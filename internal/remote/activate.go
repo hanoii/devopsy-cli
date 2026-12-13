@@ -10,26 +10,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
-// ActivateScript makes a release current, in one SSH session under the
-// release lock: remote before steps in the current release; shared/ and
-// the .env levels linked into the new one (for a rollback, the release
-// before current); its role and imports (a release's and a restore's);
-// prepare steps;
-// devopsy --missing-vars, so a variable compose requires is never found
-// missing once live; its images, built or pulled and bookmarked
-// (releaseImages), or a rollback's restored; the switch; the run step,
-// going back to the previous release when it fails and restarting that
-// one, its images first; pruning; remote after steps.
-// Nothing before the switch changes what is live.
-//
-// With sync, a release syncs its parent's data once current, before
-// the run step (SyncOptions): it stops the release's services labeled to,
-// prints SyncMarker and waits for devopsy's go or abort on stdin. Not for
-// rollbacks.
-func ActivateScript(t *Target, id string, rollback bool, projectName string, p Phases, sync *SyncOptions) string {
-	return activateScript(t, id, rollback, projectName, p, sync, nil)
-}
-
 // RestoreOptions are a full restore's (RestoreScript): the snapshot it
 // restores, by id.
 type RestoreOptions struct {
@@ -50,30 +30,15 @@ const (
 	RestoreLookedEnv = "DEVOPSY_INTERNAL_RESTORE_LOOKED"
 )
 
-// RestoreScript restores t's snapshot r.Snapshot whole: a new release,
-// its id the server's, made from the snapshot's copy of its release, run
-// as a rollback runs the release it restores (no upload, its own steps,
-// --check-mounts restored, its images from its bookmarks) but for its
-// role, imports and names, checked as a release's are, with the
-// snapshot's data written in the stretch a sync's copy would be, between
-// the images and the switch: the snapshot's tars checked whole before
-// anything stops, then the set stopped, each entry and volume emptied and
-// extracted, its history with it. Never
-// marks the release it leaves rolled back: a rollback after it goes back
-// there.
-func RestoreScript(t *Target, projectName string, r *RestoreOptions) string {
-	return activateScript(t, "", true, projectName, Phases{}, nil, r)
-}
-
-func activateScript(t *Target, id string, rollback bool, projectName string, p Phases, sync *SyncOptions, restore *RestoreOptions) string {
-	if !rollback && len(p.Run) == 0 {
-		// runRemote refuses a release without one (remote.Steps).
-		panic("remote.ActivateScript: a release without a run step")
-	}
-	a := &activation{t: t, id: id, kind: kindOf(rollback, restore), rollback: rollback, project: projectName, p: p, sync: sync}
-	if restore != nil {
-		a.restoring, a.restore = true, *restore
-	}
+// activateScript is an activation's script, its steps in order, one SSH session under the
+// release lock, whatever its kind (ActivateScript, RestoreScript): remote before steps in the
+// current release; shared/ and the .env levels linked into the release it makes current; its
+// checks, each kind its own (checks); its images, built or pulled and bookmarked
+// (releaseImages), or restored from their bookmarks; a restore's data; the switch; the run
+// step, going back to the previous release when it fails and restarting that one, its images
+// first; pruning; remote after steps.
+// Nothing before the switch changes what is live.
+func activateScript(a *activation) string {
 	return a.head() +
 		a.pick() +
 		a.guards() +
@@ -88,7 +53,7 @@ func activateScript(t *Target, id string, rollback bool, projectName string, p P
 		a.complete() +
 		a.prune() +
 		a.afterSteps() +
-		leftDownEnd(t, a.what()+" went live", a.leftDownExit())
+		leftDownEnd(a.t, a.what()+" went live", a.leftDownExit())
 }
 
 // leftDownExit is the script's exit when it went through with services left down.
@@ -120,26 +85,19 @@ fi
 // so the release root moves with a plain mv.
 const toBase = "../../../../"
 
-// activation is what every step of one activation's script reads: its kind, and with it a
-// release's id, steps and sync when it syncs, or a restore's options, by value (the zero value
-// for another kind). rollback (a rollback's and a restore's) and restoring (a restore's) are
-// the kind as its sites still read it.
+// activation is what every step of one activation's script reads: its kind, which every site
+// that differs by kind answers by (byKind), and each kind's own data, the zero value in
+// another kind's.
 type activation struct {
-	t         *Target
-	id        string
-	kind      activationKind
-	rollback  bool
-	restoring bool
-	project   string
-	p         Phases
-	sync      *SyncOptions
-	restore   RestoreOptions
-}
-
-// newRelease says this activation makes a release of its own, which goes
-// live through a pending file: a new one or a restore's, never a rollback's.
-func (a *activation) newRelease() bool {
-	return !a.rollback || a.restoring
+	t       *Target
+	project string
+	kind    activationKind
+	// A release's: its id, its steps from the checkout, its sync when it syncs.
+	id   string
+	p    Phases
+	sync *SyncOptions
+	// A restore's.
+	restore RestoreOptions
 }
 
 // releaseSnap says a snapshot of the data this activation replaces is taken, where the

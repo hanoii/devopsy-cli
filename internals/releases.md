@@ -1,6 +1,6 @@
 # Releases
 
-A release uploads the project as a new directory, then one activation session switches `current` to it; a rollback switches back to an older one. Code: `cmd/devopsy/remote.go` (the operator's side), `cmd/devopsy/release_local.go` (a release in place), `internal/remote/remote.go`, `shell.go`, `upload.go`, `pack.go`, `ssh.go` (the scripts, their shell and the sessions), `internal/remote/activate.go` (the activation, its steps in order in `activateScript`), `internal/remote/features.go` (the gate), `internal/remote/vars.go` (`--vars`).
+A release uploads the project as a new directory, then one activation session switches `current` to it; a rollback switches back to an older one. Code: `cmd/devopsy/remote.go` (the operator's side), `cmd/devopsy/release_local.go` (a release in place), `internal/remote/remote.go`, `shell.go`, `upload.go`, `pack.go`, `ssh.go` (the scripts, their shell and the sessions), `internal/remote/activate.go` (the activation, its steps in order in `activateScript`), `internal/remote/activationkind.go` (its kinds, `byKind` and a script's constructors), `internal/remote/features.go` (the gate), `internal/remote/vars.go` (`--vars`).
 
 ## The gate
 
@@ -50,20 +50,24 @@ A release uploads the project as a new directory, then one activation session sw
 
 ## Activation
 
-`ActivateScript`, one session, in this order; each area named holds the step's rules.
+`activateScript`, one session whatever the activation's kind, a release, a rollback or a full restore, in this order; each area named holds the step's rules.
 
 1. The release lock (Locks), the watcher (internals/sessions.md), `img recover` of a release left fetching.
 2. A rollback's target is the newest live release older than current (`img rollback-target`); `partialGuard` refuses a rollback, and a release that does not sync, on a partial copy (internals/syncs.md).
 3. The pending lock (fd 7), then remote before steps in `current`.
 4. Links into the release (`shared/*`, `inherit.env`, `project.env`, `instance.env`), made even when the target is missing, so one created later applies, and relative like `current`: an absolute link breaks every release when the release root moves.
-5. Releases and full restores only: `--prepare-release` when the compose files use role or import labels (`PrepareScript`, internals/roles.md).
-6. `prepare` steps, then `--missing-vars` (`cli.MissingVars`: the files as the server's compose reads them, `config -q`, and when they do not read, the required variables `config --variables` lists that are unset or empty, with compose's words), then, releases and full restores, `--check-names`, then, releases only, `--check-mounts` (below), a rollback's and a restore's `--check-mounts restored` and the restore's `check-tars`, then `--check-start` (below).
+5. The checks before the images, seven rows in the order they run, each kind running those `activation.checks` gives it: `--prepare-release` when the compose files use role or import labels (`PrepareScript`, internals/roles.md), the `prepare` steps, `--missing-vars` (`cli.MissingVars`: the files as the server's compose reads them, `config -q`, and when they do not read, the required variables `config --variables` lists that are unset or empty, with compose's words).
+6. The other four: `--check-names`, the mounts check (`--check-mounts`, or `--check-mounts restored`, both below), a snapshot's `check-tars` (internals/snapshots.md), then `--check-start` (below).
 7. The images (`fetch_release`, internals/images.md), ending in `--check-start images` (below); `ServerLogFile` is created here: a full disk fails the release before it goes live.
-8. `PendingFile` removed, `ActivatingFile` written (internals/sessions.md), `make_current`, `--mnt-owners` (before the sync of a release that syncs, after `followOutput` otherwise; in a rollback `--mnt-owners restored` from the restored release's labels, where unreadable labels only warn), the sync, `followOutput`, the run step.
+8. `PendingFile` removed, `ActivatingFile` written (internals/sessions.md), `make_current`, `--mnt-owners` (before the sync of a release that syncs, after `followOutput` otherwise; a rollback's and a full restore's `--mnt-owners restored`, from the restored release's labels, where unreadable labels only warn), the sync, `followOutput`, the run step.
 9. A failed run or sync: `FailedFile`, `failureReport` into the server's log, `current` back, and the previous release restarted (below) except on a partial copy; a first release, with nothing to restart, is taken down (`firstDown`) and leaves nothing current.
 10. A rollback marks the release it left (`RolledBackFile`).
 11. Pruning to `keep` (`img to-prune`, `img remove-releases`), then remote after steps, whose failure is reported with the release live.
 
+- A site of the activation that differs by kind answers for every kind through `byKind` (`forRelease`, `forRollback`, `forRestore`), its reason beside each answer, never by a kind's name outside `activationkind.go` (`TestActivationKindsNamedInOneFile`) nor by a test of a kind's data (for example `a.id == ""`): a site written for two kinds leaves the third an answer nobody chose.
+- A check before the images is a row of `activation.checks`, answered for every kind even where all three answer alike (`TestActivationChecksByKind`): a check written for the kinds at hand is one another kind never runs.
+- A property of `activation` (for example `pending`, `releaseSnap`, `stepsWord`) names one mechanism read at several sites, never the kinds that answer alike: a site put under a set of kinds takes that set's answer to a question nobody asked of it.
+- A release's `sync` is read only inside a release's answer, as a restore's options inside a restore's, and a release that syncs stays a release, never a fourth kind: every other site would answer twice for a release, and the two answers drift apart.
 - `--missing-vars` goes by the server's compose alone, never devopsy's compose-go: the server's compose may be newer, and it is what runs the release.
 - The variables a release reads before its upload (the `uids` feature's gate, secret-like names) come from compose-go's loader on the operator's machine (`cli.ComposeVariables`), what the files include and extend followed, never a Docker call: a release needs no Docker where it starts; what the loader cannot follow is said, and the files' own variables read alone.
 - `--check-names` and `--check-mounts` read compose's configuration, which fails while a required variable is unset, so they run after the prepare steps and `--missing-vars`.

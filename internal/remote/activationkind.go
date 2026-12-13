@@ -53,14 +53,32 @@ func (k activationKind) word() string {
 	return byKind(k, forRelease(activity.KindRelease), forRollback(activity.KindRollback), forRestore(activity.KindRestore))
 }
 
-// kindOf is the kind of an activation asked as a rollback or not, with a restore's options or
-// none.
-func kindOf(rollback bool, restore *RestoreOptions) activationKind {
-	switch {
-	case restore != nil:
-		return kindRestore
-	case rollback:
-		return kindRollback
+// ActivateScript is a release's activation (activateScript): release id, uploaded, made
+// current, its remote steps p the checkout's. With rollback, a rollback's instead: the newest
+// live release older than current made current again, its steps its own, read from its config
+// on the server, so it takes no id, no steps and no sync.
+//
+// With sync, a release syncs its parent's data once current, before
+// the run step (SyncOptions): it stops the release's services labeled to,
+// prints SyncMarker and waits for devopsy's go or abort on stdin.
+func ActivateScript(t *Target, id string, rollback bool, projectName string, p Phases, sync *SyncOptions) string {
+	if rollback {
+		return activateScript(&activation{t: t, project: projectName, kind: kindRollback})
 	}
-	return kindRelease
+	if len(p.Run) == 0 {
+		// runRemote refuses a release without one (remote.Steps).
+		panic("remote.ActivateScript: a release without a run step")
+	}
+	return activateScript(&activation{t: t, project: projectName, kind: kindRelease, id: id, p: p, sync: sync})
+}
+
+// RestoreScript is a full restore's activation (activateScript), of t's snapshot r.Snapshot: a
+// new release, its id the server's, made from the snapshot's copy of its release, with no
+// upload and its steps its own, its images from its snapshot's bookmarks, and the snapshot's
+// data written between the images and the switch: the snapshot's tars checked whole before
+// anything stops, then the set stopped, each entry and volume emptied and extracted, its
+// history with it. Never marks the release it leaves rolled back: a rollback after it goes
+// back there.
+func RestoreScript(t *Target, projectName string, r *RestoreOptions) string {
+	return activateScript(&activation{t: t, project: projectName, kind: kindRestore, restore: *r})
 }
