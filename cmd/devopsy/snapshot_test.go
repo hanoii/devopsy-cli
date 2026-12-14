@@ -3864,6 +3864,69 @@ func TestReleaseSnapshotTarListedInProgress(t *testing.T) {
 	}
 }
 
+// A release snapshot's detached tar outlives its session and says its lines (its tars, the
+// snapshot taken, its pruning) in its release's server log, proven by that session's token. A
+// later session following that log without the snapshot lock, a reload here, shows none of them
+// as a line of devopsy's unproven, which reads as a step's forgery: color forced, a line the
+// session proved is painted as devopsy's own, and any other row stays as it came. Under the real
+// flock (Linux), so that only sessions a server's snapshot lock lets overlap the tar do.
+//
+// Fails, an open bug whose fix is a design decision: the reload's tail relays the tar's frames,
+// their token the release's session's, which the reload's reader does not hold, so their text
+// shows unproven (TestMain's summary names the same lines).
+func TestLaterSessionShowsNoUnprovenLineOfADetachedTar(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s := newSyncSetup(t)
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, strings.Replace(readString(conf), "  release: deploy\n", "  release: deploy\n  reload: deploy\n", 1), 0o644)
+	s.envConfig("prod", "{releases: {keep: 3}, snapshots: {release: true, mirror: true}}")
+	s.env = append(s.env, "FAKE_REAL_FLOCK="+flock)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("the second release (%d):\n%s", code, out)
+	}
+	s.waitReleaseTars()
+	snaps := snapshotPaths{snaps: filepath.Join(s.root, "shop", "prod", "snapshots")}
+	first := releaseSnapshots(snaps)
+	if len(first) != 1 {
+		t.Fatalf("release snapshots after the second release: %+v, want one", first)
+	}
+	// The third release's detached tar, held in its tars, then the reload, held in its step, its
+	// tail following the release's server log: both let go as soon as the test has what it held
+	// them for, whatever ends it.
+	started, held := filepath.Join(t.TempDir(), "started"), filepath.Join(t.TempDir(), "held")
+	t.Cleanup(func() {
+		write(t, started+".go", "", 0o644)
+		write(t, held+".go", "", 0o644)
+	})
+	if out, code := s.run([]string{"FAKE_SLOW_TAR=" + started}, "@prod", "--release"); code != 0 {
+		t.Fatalf("the third release (%d):\n%s", code, out)
+	}
+	waitFile(t, started, "the third release's detached tar", startWait, func() string { return readString(s.log) })
+	cmd, out := s.start([]string{"FAKE_DEPLOY_WAIT=" + held, "FORCE_COLOR=1"}, nil, "@prod", "--reload")
+	waitFile(t, held, "the reload's step", startWait, func() string { return readString(s.log) })
+	// The tar goes on while the reload follows the log: its tars, then, the release's session
+	// gone, its pruning of the second release's snapshot, the last thing it says.
+	write(t, started+".go", "", 0o644)
+	pruned := false
+	for start := time.Now(); !pruned && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+		pruned = !fileExists(filepath.Join(snaps.snaps, first[0].id))
+	}
+	write(t, held+".go", "", 0o644)
+	if err := cmd.Wait(); err != nil || !pruned {
+		t.Fatalf("the reload (%v), the second release's snapshot %s pruned by the third's detached tar meanwhile: %v:\n%s", err, first[0].id, pruned, out)
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, report.Prefix) {
+			t.Errorf("the reload shows a line of devopsy's its session did not prove, a detached tar's: %q", line)
+		}
+	}
+}
+
 // A restore's check reads each tar through a FIFO its util container
 // writes (unzstd). A devopsy killed outright (SIGKILL, its group killed)
 // after docker run started but before the container opened the FIFO
