@@ -128,7 +128,8 @@ fi
 // --status and --server-info read: "none" (with the newest release's id
 // when it failed), else release, kept, synced (and synced-from, the last
 // sync's parent and where it was), the current release's own
-// address and its parent's (target, parent, from its TargetEnvFile) and
+// address and its parent's (target, parent, from devopsy's own lines of its
+// TargetEnvFile, above ImportedMarker) and
 // cut; then
 // partialStatus's, and "busy" while something holds its release lock (a
 // mark is then what is running: a restore's, an import's, a sync's).
@@ -148,11 +149,27 @@ if [ -z "$cur" ] || [ ! -d "$base/$cur/.devopsy" ]; then
 `+strings.ReplaceAll(SyncedID, "%", "%%")+`
   # Where the release went and its parent, as its release resolved both:
   # --server-info nests a child under the environment its parent is here.
-  sed -n "s/^DEVOPSY_TARGET='\(.*\)'\$/target`+"\t"+`\1/p; s/^DEVOPSY_PARENT_TARGET='\(.*\)'\$/parent`+"\t"+`\1/p" "$base/$cur/`+TargetEnvFile+`" 2>/dev/null || true
+  # Devopsy's own lines, above the imports (ImportedMarker), as PlaceIn reads them: a line
+  # an import brought under one of these names is none of them.
+  sed -n "/`+strings.ReplaceAll(sedLiteral(ImportedMarker), "%", "%%")+`/q; s/^DEVOPSY_TARGET='\(.*\)'\$/target`+"\t"+`\1/p; s/^DEVOPSY_PARENT_TARGET='\(.*\)'\$/parent`+"\t"+`\1/p" "$base/$cur/`+TargetEnvFile+`" 2>/dev/null || true
 fi
 `+partialStatus+`
 if `+LockBusy+`; then echo busy; fi
 `, RecordFile)
+
+// sedLiteral is text as a basic regular expression matching it alone, for a sed address or
+// pattern between slashes inside a script's double quotes: text holds none of the shell's own
+// (a quote, a $, a backquote) nor a newline.
+func sedLiteral(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if strings.ContainsRune(`\/.*[]^$`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
 
 // SyncedID prints the id of the last sync that completed (SyncedFile's fourth field) as
 // "synced-id", for EnvStatus and SweepState alike: the sweep tells a holder cut past its copy by
