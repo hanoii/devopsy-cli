@@ -457,7 +457,7 @@ func (g *gcScope) find() gcPlan {
 	p := gcPlan{Now: g.now, Containers: g.ages.Containers, BuildCache: g.ages.BuildCache}
 	unread := func(what string, err error) {
 		if err != nil {
-			p.Unread = append(p.Unread, what+": "+oneLine(err.Error()))
+			p.Unread = append(p.Unread, what+": "+report.OnOneLine(err.Error()))
 		}
 	}
 	if err := exec.Command(g.docker, "version").Run(); err != nil {
@@ -494,7 +494,7 @@ func (g *gcScope) find() gcPlan {
 		bs, errs := g.builders()
 		p.Builders = bs
 		for _, e := range errs {
-			p.Unread = append(p.Unread, oneLine(e.Error()))
+			p.Unread = append(p.Unread, report.OnOneLine(e.Error()))
 		}
 	}
 	unread("the one-off containers", err)
@@ -1040,7 +1040,7 @@ func removeStill[T gcRemovable](docker, what string, listed []T, list func() ([]
 		}
 		if out, err := exec.Command(docker, "image", "rm", x.ref()).CombinedOutput(); err != nil {
 			// Docker's own words, else its exit.
-			why := oneLine(cmp.Or(string(out), err.Error()))
+			why := report.OnOneLine(cmp.Or(string(out), err.Error()))
 			report.Warn(x.name()+" stays", why)
 			ok = false
 			continue
@@ -1136,7 +1136,7 @@ func (g *gcScope) remove(p gcPlan) int {
 		log.Info("removing one-off " + now[0].words(g.now))
 		if out, err := exec.Command(g.docker, "rm", c.ID).CombinedOutput(); err != nil {
 			// Docker's own words, else its exit.
-			why := oneLine(cmp.Or(string(out), err.Error()))
+			why := report.OnOneLine(cmp.Or(string(out), err.Error()))
 			log.Warn(now[0].Name+" stays", why)
 			left = true
 		}

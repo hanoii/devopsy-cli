@@ -297,8 +297,9 @@ func runSnapshotStep(cwd string, args []string) int {
 		if len(args) != 3 {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "make-release", "<snapshot>", "<release>"))
 		}
+		// A check's exit: its refusals come before anything is made (failCheck).
 		if err := snapshotMakeRelease(cwd, p, args[1], args[2]); err != nil {
-			return failErr(err)
+			return failCheck(err)
 		}
 		return 0
 	case "imported":
@@ -333,10 +334,10 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restore-look", "<snapshot>", "[with-env]", "[no-code]", "[env]"))
 		}
 		if look["env"] {
-			// The difference alone, at no cost: before a refusal that --with-env may change.
-			if !look["with-env"] {
-				envDiffers(cwd, p, args[1], look["no-code"])
-			}
+			// The snapshot's source and the difference alone, at no cost: before a refusal
+			// that --with-env may change, and before a restore's first step where no
+			// look before its question said them (remote.RestoreSaidEnv).
+			restoreSays(cwd, p, args[1], look["with-env"], look["no-code"])
 			return 0
 		}
 		return restoreLook(cwd, p, args[1], look["with-env"], look["no-code"])

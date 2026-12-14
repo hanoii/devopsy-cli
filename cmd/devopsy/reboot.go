@@ -292,7 +292,7 @@ func runRebootStep(args []string) int {
 		// A block taken since the check is logind's refusal, said by who holds it.
 		if again, _ := logindInhibitors(); !blocked(again) {
 			// What the reboot said, else its exit.
-			why := cmp.Or(oneLine(said.String()), oneLine(err.Error()))
+			why := cmp.Or(report.OnOneLine(said.String()), report.OnOneLine(err.Error()))
 			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
 		}
 		fmt.Println(remote.RebootFailed)

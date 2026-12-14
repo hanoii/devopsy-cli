@@ -402,6 +402,20 @@ func (e *Said) Error() string {
 
 func (e *Said) Unwrap() error { return e.Err }
 
+// OnOneLine is text, another machine's words or an error's lines (errors.Join), on one line
+// within this devopsy's own message, its rows joined with "; " whatever ends them (a newline, a
+// carriage return): a row of its own would read as a line of this devopsy's. What is left is
+// escaped where it is said (Copyable).
+func OnOneLine(text string) string {
+	var rows []string
+	for _, row := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if row = strings.TrimSpace(row); row != "" {
+			rows = append(rows, row)
+		}
+	}
+	return strings.Join(rows, "; ")
+}
+
 // OneLine is err's words on one line, for a record or a status line: a Said's error line with no
 // prefix (its code first, when it has one), any other error's text with its spaces joined.
 func OneLine(err error) string {

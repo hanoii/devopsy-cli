@@ -114,7 +114,7 @@ func runRemoteStatus(t *remote.Target, args []string) int {
 		err = json.Unmarshal([]byte(rest), &facts)
 	}
 	if !ok || err != nil {
-		return fail("the server's devopsy answered what this one cannot read: " + oneLine(out.String()))
+		return fail("the server's devopsy answered what this one cannot read: " + report.OnOneLine(out.String()))
 	}
 	r := statusReport{Target: targetRef(t), Server: t.Host + ":" + t.Path}
 	h := parseStatus(header)
@@ -686,10 +686,17 @@ func parseStatus(header string) envState {
 			h.syncedFrom, h.syncedWhere, _ = strings.Cut(value, "\t")
 		case "synced-id":
 			h.syncedID = value
-		case "target":
-			h.target = value
-		case "parent":
-			h.parent = value
+		case "target", "parent":
+			// Each only as an address, as remote.PlaceIn takes a release's: the lines are a
+			// config's env's to set, and both are named in commands.
+			if !remote.IsAddress(value) {
+				value = ""
+			}
+			if key == "target" {
+				h.target = value
+			} else {
+				h.parent = value
+			}
 		case "partial":
 			// The mark (remote.IncompleteLine), or nothing for a sync's
 			// files no holder settled yet.

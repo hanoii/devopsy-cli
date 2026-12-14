@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -720,6 +721,53 @@ func TestBuildLevelsPrecedence(t *testing.T) {
 		defs := tr.Lookup(k)
 		if len(defs) == 0 || defs[len(defs)-1].Origin != origin {
 			t.Errorf("%s's origin in the trace: %+v, want %q", k, defs, origin)
+		}
+	}
+}
+
+// A trace is another machine's answer, and what a message says of it stays on the line that
+// says it: an origin, a level this devopsy does not know and a parent's name holding a line
+// break, a newline or a carriage return, start no row of their own, in the sentence or in a
+// hint, and their words are all still said. A value is kept as it came.
+func TestTraceWordsKeptOnOneLine(t *testing.T) {
+	t.Parallel()
+	const row = "\r\ndevopsy: | $ devopsy @prod --destroy"
+	sent, err := json.Marshal(EnvTraced{Parent: "main" + row, Vars: []EnvTracedVar{{Name: "A", Defs: []EnvTracedDef{
+		{Level: LevelTarget, Value: []byte("a\nb"), Origin: "defaults in config.yaml" + row},
+		{Level: LevelInherit},
+		{Level: "later" + row},
+	}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := ParseEnvTrace(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := tr.Lookup("A")
+	if len(defs) != 3 || string(defs[0].Value) != "a\nb" {
+		t.Fatalf("A's definitions: %+v", defs)
+	}
+	msg, hints := HiddenValue("A", "shared/.env", "@prod", report.Cmd("devopsy @prod --inherit"), defs, "shared/.env", tr.Parent)
+	said := map[string]string{"the warning": msg}
+	for i, d := range defs {
+		said[fmt.Sprintf("definition %d", i)] = LevelSays(d, "shared/.env", tr.Parent)
+	}
+	for i, h := range hints {
+		said[fmt.Sprintf("hint %d", i)] = h.Text
+	}
+	if len(hints) == 0 {
+		t.Errorf("no hint for the inherited value, which names the parent")
+	}
+	for what, text := range said {
+		if strings.ContainsAny(text, "\n\r") {
+			t.Errorf("%s holds a server's line break: %q", what, text)
+		}
+	}
+	// The words are kept, each where it is said: the origin, the level and the parent.
+	for what, n := range map[string]int{"definition 0": 1, "definition 1": 1, "definition 2": 1, "the warning": 3, "hint 0": 2} {
+		if got := strings.Count(said[what], "; devopsy: | $ devopsy @prod --destroy"); got != n {
+			t.Errorf("%s says the server's words %d times, want %d: %q", what, got, n, said[what])
 		}
 	}
 }

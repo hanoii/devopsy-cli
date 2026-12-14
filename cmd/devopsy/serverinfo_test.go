@@ -1852,6 +1852,56 @@ projects
 	}
 }
 
+// An environment's state lines give its release's address and its parent's from devopsy's own
+// lines of devopsy-target.env, above the imports, as every other reader of a release's place
+// does (remote.PlaceIn), and each only as an address: a line an import brought under one of
+// those names is none of them (a release of no child writes no DEVOPSY_PARENT_TARGET, so an
+// import of that name lands), and a config's env may set either to any words. So
+// --server-info lists as a child only an environment whose release devopsy made for a parent.
+func TestStatusReadsAReleasesPlaceAboveItsImports(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	released := func(env, own, imports string) {
+		base := filepath.Join(root, "shop", env)
+		rel := filepath.Join(base, "releases", "20261214101500")
+		if err := os.MkdirAll(filepath.Join(rel, remote.CodeDir, cli.ProjectDirName), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		own = "COMPOSE_PROJECT_NAME='shop-" + env + "'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_INSTANCE=''\nDEVOPSY_ENVIRONMENT='" + env + "'\nDEVOPSY_TARGET='vm1:" + env + "'\n" + own
+		if imports != "" {
+			own += remote.ImportedMarker + "\n" + imports
+		}
+		write(t, filepath.Join(rel, remote.TargetEnvFile), own, 0o644)
+		if err := os.Symlink(filepath.Join("releases", "20261214101500", remote.CodeDir), filepath.Join(base, "current")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	released("prod", "", "")
+	// What a label devopsy.import.DEVOPSY_PARENT_TARGET brings.
+	released("stage", "", "DEVOPSY_PARENT_TARGET='vm1:prod'\n")
+	// What a config's env sets, words that are no address.
+	released("dev", "DEVOPSY_PARENT_TARGET='vm1:prod --destroy'\n", "")
+	// The control: a child's own line is read.
+	released("pr-7", "DEVOPSY_PARENT_TARGET='vm1:prod'\n", "")
+
+	envs, err := projectEnvironments(root, filepath.Join(root, "shop"))
+	if err != nil || len(envs) != 4 {
+		t.Fatalf("the environments of shop: %v, %+v", err, envs)
+	}
+	for _, e := range envs {
+		h, env := parseStatus(e.Status), filepath.Base(e.Path)
+		if want := "vm1:" + env; h.target != want {
+			t.Errorf("%s: its release's address read as %q, want its own line's, %q:\n%s", e.Path, h.target, want, e.Status)
+		}
+		if want := map[string]string{"pr-7": "vm1:prod"}[env]; h.parent != want {
+			t.Errorf("%s: its parent read as %q, want %q:\n%s", e.Path, h.parent, want, e.Status)
+		}
+	}
+	if up := envParents(envs); len(up) != 1 || up["shop/pr-7"] != "prod" {
+		t.Errorf("--server-info nests %v, want pr-7 alone under prod: the others have no line of devopsy's naming a parent's address", up)
+	}
+}
+
 // --server-info offers the setup as the fix for an sshd behind the door's drop-in only where
 // the setup reloads it, on a host whose init is systemd: on another, that command reloads
 // nothing, and the warning it was offered for stays, run after run.
