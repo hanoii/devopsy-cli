@@ -333,7 +333,10 @@ func TestConfigErrors(t *testing.T) {
 // a snapshots: kind and its keep, an env's values and keys, an inherit: item, a step, and a
 // server's own settings. A null (~) removes what is below however it is written, a keep is
 // the value its anchor is on, never the anchor's name, and a null key under env:, which a
-// decode into names would drop with its value, is refused as one under instances: is.
+// decode into names would drop with its value, is refused as one under instances: is. What
+// the text written out would decode to otherwise than the text is refused: a key written as
+// an alias of a <<, which is a key named <<, a scalar tagged !!binary, a merge the YAML
+// library refuses.
 func TestConfigReadWrittenOut(t *testing.T) {
 	t.Parallel()
 	parse := func(config string) (*configFile, error) {
@@ -357,6 +360,15 @@ func TestConfigReadWrittenOut(t *testing.T) {
 		"an env key by alias and written in place": {"environments:\n  dev: {env: {K: &k A}}\n  prod: {env: {*k : one, A: two}}\n", `mapping key "A" already defined`},
 		"an entry merging an environment":          {"environments:\n  prod: &p {mode: image}\ninstances:\n  site1: {<<: *p}\n", `instances: site1: unknown key "mode" (env)`},
 		"an inherit: item by alias of no name":     {"environments:\n  prod: {env: {A: &a a-b}, inherit: [*a]}\n", `inherit: "a-b" is not a variable name`},
+		// A key written as an alias of a << is a key named <<, never a merge of what is under it.
+		"an env key by alias of a <<":     {"defaults:\n  &m <<: {mode: image}\nenvironments:\n  prod: {env: {*m : {A: ~, B: two}}}\n", "cannot unmarshal !!map into string"},
+		"an environment by alias of a <<": {"defaults:\n  &m <<: {mode: image}\nenvironments:\n  prod: {}\n  *m : {~: {mode: image}}\n", `environments: "<<": lowercase letters`},
+		"an instance by alias of a <<":    {"defaults:\n  &m <<: {mode: image}\ninstances:\n  *m : {~: {env: {A: b}}}\nenvironments:\n  prod: {}\n", `instances: "<<": lowercase letters`},
+		// A !!binary scalar decodes to what its text encodes (COMPOSE_FILE here, KEY below).
+		"an inherit: item tagged !!binary":   {"environments:\n  prod: {inherit: [!!binary Q09NUE9TRV9GSUxF]}\n", "config.yaml: yaml: line 3: !!binary is not accepted: write the decoded value, without the tag"},
+		"an env key tagged !!binary":         {"environments:\n  prod: {env: {!!binary S0VZ: ~}}\n", "config.yaml: yaml: line 3: !!binary is not accepted: write the decoded value, without the tag"},
+		"a merged env holding a key twice":   {"environments:\n  prod: {env: {A: own, <<: {A: one, A: two}}}\n", `mapping key "A" already defined`},
+		"an env merging a list by its alias": {"x: &l [{A: one}]\nenvironments:\n  prod: {env: {<<: *l}}\n", "map merge requires map or sequence of maps"},
 	} {
 		if _, err := parse(c.config); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want an error holding %q", name, err, c.want)
