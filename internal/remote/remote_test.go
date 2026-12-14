@@ -898,6 +898,27 @@ func TestLogReadPicksAnActivationsLog(t *testing.T) {
 	}
 }
 
+// Bug (review of fix/prune-proof): a release that takes a release snapshot makes its snapshot log
+// before its fetch, empty until its tar starts. Cut before its switch with its session's log never
+// saved (its operator gone in the fetch), that empty file is all it has, and --log <id> showed an
+// empty log, exit 0, where a release with no log is refused, saying so.
+func TestLogReadRefusesAnEmptySnapshotLogAlone(t *testing.T) {
+	t.Parallel()
+	path := fakeDevopsy(t)
+	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "shop/prod/releases/20261001000000", SnapshotLogFile), "")
+	cmd := exec.Command("sh", "-c", LogReadScript(tg, "20261001"))
+	cmd.Env = []string{path, "FAKE_ROOT=" + root}
+	var said bytes.Buffer
+	cmd.Stderr = &said
+	out, err := cmd.Output()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 || len(out) != 0 || !strings.Contains(said.String(), "release 20261001000000 has no log") {
+		t.Errorf("--log of a release whose only log is an empty snapshot log (%v) printed %q, said:\n%s", err, out, said.String())
+	}
+}
+
 func TestPlainDirectories(t *testing.T) {
 	t.Parallel()
 	path := fakeDevopsy(t)
