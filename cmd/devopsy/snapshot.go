@@ -782,9 +782,9 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 }
 
 // releaseOwnFiles are a release's files a snapshot never takes: its logs and the tokens that prove
-// the server's (the session user's alone, never to leave the server in an export), and its tools
-// (images.ToolsFile), which a tar would carry as anyone's word.
-var releaseOwnFiles = []string{remote.LogFile, remote.ServerLogFile, remote.ProofsFile, images.ToolsFile}
+// the server's and the snapshot's (the session user's alone, never to leave the server in an
+// export), and its tools (images.ToolsFile), which a tar would carry as anyone's word.
+var releaseOwnFiles = []string{remote.LogFile, remote.ServerLogFile, remote.SnapshotLogFile, remote.ProofsFile, images.ToolsFile}
 
 // writeSnapshotDir makes the snapshot's directory tmp but its tars.
 func writeSnapshotDir(cwd string, p snapshotPaths, d *snapshotData, tmp, id, rel, kind, how string) error {

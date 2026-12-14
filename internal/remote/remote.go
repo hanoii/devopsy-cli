@@ -80,15 +80,22 @@ const (
 	// printed it, a LogSection line before each activation's part
 	// (followOutput): written whatever happens to the session.
 	ServerLogFile = "devopsy-log-server"
-	// ProofsFile holds the token of each part of ServerLogFile, one a
-	// line, written before the part (proofsKept): --log proves the server
-	// log's lines by them alone, never by one the log names.
+	// SnapshotLogFile is what a release snapshot's detached tar printed
+	// (releaseTarDetached), a LogSection line before each part, beside the
+	// release its snapshot went with: no session follows it, so a later
+	// session that follows ServerLogFile never relays a tar's lines it
+	// cannot prove, and a tar's lines never land inside a later part.
+	SnapshotLogFile = "devopsy-log-snapshot"
+	// ProofsFile holds the token of each part of ServerLogFile and
+	// SnapshotLogFile, one a line, written before the part (proofsKept):
+	// --log proves those logs' lines by them alone, never by one a log
+	// names.
 	ProofsFile = "devopsy-log-proofs"
 )
 
 // proofsKept is a script's line appending the session's token to the
 // ProofsFile in dir (a shell word, a release's directory), the session
-// user's alone, before a part of that release's server log: nothing
+// user's alone, before a part of that release's server or snapshot log: nothing
 // with no token, and a write that fails loses only --log's proof.
 func proofsKept(dir string) string {
 	return `[ -z "${` + ProofVar + `:-}" ] || (umask 077; printf '%s\n' "$` + ProofVar + `" >>` + dir + `/` + ProofsFile + `) 2>/dev/null || true

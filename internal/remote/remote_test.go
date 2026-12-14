@@ -853,9 +853,48 @@ func TestLogReadFailsNamingTheFile(t *testing.T) {
 	cmd.Stderr = &said
 	out, err := cmd.Output()
 	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 1 || string(out) != "0\n33\n0123456789abcdef0123456789abcdef\n" ||
+	if !errors.As(err, &ee) || ee.ExitCode() != 1 || string(out) != "0\n0\n33\n0123456789abcdef0123456789abcdef\n" ||
 		!strings.Contains(said.String(), "devopsy: error: could not read "+filepath.Join(rel, LogFile)+"\n") || !strings.Contains(said.String(), "ermission denied") {
 		t.Errorf("a log that does not read (%v) printed %q, said:\n%s", err, out, said.String())
+	}
+}
+
+// --log with no id shows the release whose session's or server's log was written last, never by
+// its snapshot log, which a release snapshot's detached tar writes after its session (a rollback
+// meanwhile is the activation to show); with an id, a release whose snapshot log is its only log
+// (cut before its switch, its session's log never saved) shows that one, never "no log".
+func TestLogReadPicksAnActivationsLog(t *testing.T) {
+	t.Parallel()
+	path := fakeDevopsy(t)
+	tg := &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}}
+	root := t.TempDir()
+	releases := filepath.Join(root, "shop/prod/releases")
+	at := time.Now().Add(-time.Hour)
+	for i, f := range []struct{ id, name string }{
+		{"20261001000000", LogFile},
+		{"20261002000000", ServerLogFile},
+		{"20261001000000", SnapshotLogFile},
+		{"20261003000000", SnapshotLogFile},
+	} {
+		file := filepath.Join(releases, f.id, f.name)
+		write(t, file, f.name+" of "+f.id+"\n")
+		if err := os.Chtimes(file, at.Add(time.Duration(i)*time.Minute), at.Add(time.Duration(i)*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(prefix string) (string, string, error) {
+		cmd := exec.Command("sh", "-c", LogReadScript(tg, prefix))
+		cmd.Env = []string{path, "FAKE_ROOT=" + root}
+		var said bytes.Buffer
+		cmd.Stderr = &said
+		out, err := cmd.Output()
+		return string(out), said.String(), err
+	}
+	if out, said, err := read(""); err != nil || !strings.Contains(said, filepath.Join(releases, "20261002000000")) || !strings.Contains(out, ServerLogFile+" of 20261002000000") {
+		t.Errorf("--log with no id (%v) printed %q, said:\n%s", err, out, said)
+	}
+	if out, said, err := read("20261003"); err != nil || out != "0\n"+strconv.Itoa(len(SnapshotLogFile+" of 20261003000000\n"))+"\n"+SnapshotLogFile+" of 20261003000000\n0\n0\n" {
+		t.Errorf("--log of a release with only a snapshot log (%v) printed %q, said:\n%s", err, out, said)
 	}
 }
 
@@ -3177,11 +3216,12 @@ exec /usr/bin/tail "$@"
 	}
 
 	// --log after the drop: no log saved, the output file instead, each file after its size
-	// (LogFiles: the server's whole, no tokens kept by a script with none, no session's log).
+	// (LogFiles: the server's whole, no snapshot's, no tokens kept by a script with none, no
+	// session's log).
 	logCmd := exec.Command("sh", "-c", LogReadScript(tg, "2"))
 	logCmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	serverLog := readFile(filepath.Join(base, "releases/2", ServerLogFile))
-	if out, err := logCmd.Output(); err != nil || string(out) != strconv.Itoa(len(serverLog))+"\n"+serverLog+"0\n0\n" || !strings.Contains(serverLog, "deployed") {
+	if out, err := logCmd.Output(); err != nil || string(out) != strconv.Itoa(len(serverLog))+"\n"+serverLog+"0\n0\n0\n" || !strings.Contains(serverLog, "deployed") {
 		t.Errorf("--log of release 2 (%v):\n%s", err, out)
 	}
 

@@ -2601,7 +2601,7 @@ func TestReleaseSnapshotCases(t *testing.T) {
 		}
 		s.waitReleaseTars()
 		if !fileExists(filepath.Join(snaps.snaps, before[0].id, remote.SnapshotManifest)) {
-			logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.ServerLogFile))
+			logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.SnapshotLogFile))
 			var said []string
 			for _, l := range logs {
 				for _, line := range strings.Split(readString(l), "\n") {
@@ -3865,15 +3865,13 @@ func TestReleaseSnapshotTarListedInProgress(t *testing.T) {
 }
 
 // A release snapshot's detached tar outlives its session and says its lines (its tars, the
-// snapshot taken, its pruning) in its release's server log, proven by that session's token. A
-// later session following that log without the snapshot lock, a reload here, shows none of them
-// as a line of devopsy's unproven, which reads as a step's forgery: color forced, a line the
-// session proved is painted as devopsy's own, and any other row stays as it came. Under the real
-// flock (Linux), so that only sessions a server's snapshot lock lets overlap the tar do.
-//
-// Fails, an open bug whose fix is a design decision: the reload's tail relays the tar's frames,
-// their token the release's session's, which the reload's reader does not hold, so their text
-// shows unproven (TestMain's summary names the same lines).
+// snapshot taken, its pruning) in its release's snapshot log, proven by that session's token,
+// never in the server log a later session follows. A later session that runs without the snapshot
+// lock, a reload here, shows none of them, so none as a line of devopsy's unproven, which reads as
+// a step's forgery: color forced, a line the session proved is painted as devopsy's own, and any
+// other row stays as it came. --log then shows the tar's part whole, after the reload's, never
+// inside it. Under the real flock (Linux), so that only sessions a server's snapshot lock lets
+// overlap the tar do.
 func TestLaterSessionShowsNoUnprovenLineOfADetachedTar(t *testing.T) {
 	t.Parallel()
 	flock, err := exec.LookPath("flock")
@@ -3924,6 +3922,15 @@ func TestLaterSessionShowsNoUnprovenLineOfADetachedTar(t *testing.T) {
 		if strings.HasPrefix(line, report.Prefix) {
 			t.Errorf("the reload shows a line of devopsy's its session did not prove, a detached tar's: %q", line)
 		}
+	}
+	// --log shows the tar's part whole, after the reload's (whose part began in the server's log
+	// before the tar's last lines), under its own heading, never inside the reload's part.
+	log, code := s.run(nil, "@prod", "--log")
+	reload, ended := strings.Index(log, "(reload)"), strings.Index(log, "reload exited 0")
+	before, tar, ok := strings.Cut(log, snapshotLogHeading)
+	if code != 0 || !ok || reload < 0 || ended < reload || ended > len(before) || strings.Contains(log[reload:ended], "snapshot") ||
+		!strings.Contains(tar, " taken\n") || !strings.Contains(tar, "removing snapshot "+first[0].id) || strings.Contains(tar, remote.LogAnchor) {
+		t.Errorf("--log (%d), the tar's part not whole after the reload's:\n%s", code, log)
 	}
 }
 

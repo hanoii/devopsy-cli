@@ -245,8 +245,8 @@ func frames(env []string) bool {
 }
 
 // sweepProofs fails the test for each file under dir, the setup's, that holds a frame's start or
-// end or a token announced (remote.LeaksProof), but a server's log and its tokens (remote.
-// ServerLogFile, remote.ProofsFile) in a release's own directory and the shared fakes' bin, and
+// end or a token announced (remote.LeaksProof), but a server's and a snapshot's log and their
+// tokens (remote.ServerLogFile, remote.SnapshotLogFile, remote.ProofsFile) in a release's own directory and the shared fakes' bin, and
 // for a file of tokens anywhere else (a snapshot's, an export's): a token written anywhere else
 // is in a file another reader may see, a frame there one --log or a parse may take for devopsy's.
 // Links are not followed. A test that forged on purpose is not swept.
@@ -262,7 +262,7 @@ func (s *syncSetup) sweepProofs(dir string) {
 			return filepath.SkipDir
 		case !d.Type().IsRegular():
 			return nil
-		case d.Name() == remote.ServerLogFile || d.Name() == remote.ProofsFile:
+		case d.Name() == remote.ServerLogFile || d.Name() == remote.SnapshotLogFile || d.Name() == remote.ProofsFile:
 			rel := filepath.Dir(path)
 			if filepath.Base(filepath.Dir(rel)) == "releases" && remote.ReleaseIDFormat.MatchString(filepath.Base(rel)) {
 				return nil

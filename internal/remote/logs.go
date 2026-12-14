@@ -25,8 +25,9 @@ cat %s "$d/%s"
 // LogReadScript prints the logs of the release whose id starts with
 // prefix (the newest such), or, without one, of the one most recently
 // written, for the operator to join (joinLogs): the server's log
-// (ServerLogFile), its tokens (ProofsFile) and the session's (LogFile), in
-// that order (LogFiles), each after its size in bytes on a line of its
+// (ServerLogFile), the snapshot's (SnapshotLogFile), their tokens
+// (ProofsFile) and the session's (LogFile), in that order (LogFiles),
+// each after its size in bytes on a line of its
 // own, then that many of its bytes, so a log written meanwhile never ends
 // a part: a file not there an empty part, a read that fails an error
 // naming its file, with the tool's own words, never an empty part. No
@@ -34,6 +35,8 @@ cat %s "$d/%s"
 func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
 	if prefix == "" {
+		// The snapshot log is no activation's: a release snapshot's tar that ends after a
+		// rollback would otherwise make its release the one shown.
 		s += `f=$(ls -1t "$base"/releases/*/` + LogFile + ` "$base"/releases/*/` + ServerLogFile + ` 2>/dev/null | head -n 1) || true
 [ -n "$f" ] || { devopsy --say error "no release logs in $base/releases yet"; exit 1; }
 d=$(dirname "$f")
@@ -49,8 +52,8 @@ fi
 		s += fmt.Sprintf(`r=$(`+releasesListed+` | grep -- "^"%s | head -n 1) || true
 [ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases" "its releases: $(`+releasesListed+` | tr '\n' ' ' | sed 's/ $//')"; exit 1; }
 d="$base/releases/$r"
-[ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
-`, Quote(prefix), Quote(prefix), LogFile, ServerLogFile)
+[ -f "$d/%s" ] || [ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
+`, Quote(prefix), Quote(prefix), LogFile, ServerLogFile, SnapshotLogFile)
 	}
 	s += `devopsy --say info "the logs in $d"
 for lr_f in ` + strings.Join(LogFiles, " ") + `; do
@@ -65,6 +68,6 @@ done
 
 // LogFiles are the files LogReadScript prints, in order: the session's log last, the one a
 // save rewrites (LogSaveScript), so a read that found less of it than its size shifts no other
-// part, and the tokens after the server's log, so each line read has its part's token, which is
-// written before it.
-var LogFiles = []string{ServerLogFile, ProofsFile, LogFile}
+// part, and the tokens after the server's and the snapshot's logs, so each line read has its
+// part's token, which is written before it.
+var LogFiles = []string{ServerLogFile, SnapshotLogFile, ProofsFile, LogFile}

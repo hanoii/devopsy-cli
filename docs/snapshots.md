@@ -135,7 +135,9 @@ removed past `snapshots: {release: {keep}}`, which is 1, or `all` to keep
 one for every release still kept. A release tried again after a failure
 takes another snapshot, so with `keep` 2 or more, or `all`, the earlier
 one still holds the data from before the failed attempt. An imported
-release snapshot is kept as a manual one.
+release snapshot is kept as a manual one. What a release snapshot does in
+the background (the tars from a mirror, these removals) goes to the
+release's [snapshot log](releases.md#logs), which `--log` shows.
 
 Restoring a release snapshot is a full return to that release, code and
 data, after a migration gone wrong for example. With release snapshots

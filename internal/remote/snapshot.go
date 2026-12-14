@@ -346,7 +346,7 @@ if [ -n "$rs_id" ]; then
   trap 'rd_sig=1' INT TERM HUP
   # A pass that failed under a signal was interrupted, not failed: cancelled.
   rd_failed() { if [ -n "$rd_sig" ]; then act_result cancelled; else act_result failed snapshot; fi; }
-  (umask 077; : >>"$base/$cur/` + ServerLogFile + `") || exit 1
+  (umask 077; : >>"$base/$cur/` + SnapshotLogFile + `") || exit 1
   ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
   ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }

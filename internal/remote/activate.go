@@ -1553,7 +1553,7 @@ fi
 // environment takes release snapshots and something is current: the
 // effective keep checked (one would remove the snapshot with its own
 // release), the sync and snapshot locks, the check (3: skipped, said),
-// the snapshot's id, the server log made (a full disk fails here), and
+// the snapshot's id, the snapshot log made (a full disk fails here), and
 // not_live's hook, which starts what a stopped pass left stopped.
 func releaseSnapshotSetup(t *Target, projectName string, locksHeld bool) string {
 	// With locksHeld, the script holds the sync and snapshot locks already, to its end (a
@@ -1582,7 +1582,7 @@ if [ -n "$prev" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
-    (umask 077; : >>"$rel/` + ServerLogFile + `") || not_live 1 "the server log's creation" log
+    (umask 077; : >>"$rel/` + SnapshotLogFile + `") || not_live 1 "the snapshot log's creation" log
     not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
   else
@@ -1593,12 +1593,15 @@ fi
 
 // releaseTarDetached is shell starting a release snapshot's tars ($rs_id's, --snapshot-step
 // release-tar) detached from the session, in its own session where setsid exists, its output
-// appended to the server log of the release in dir (a shell word): it holds none of the script's
-// descriptors but the snapshot lock's (6), so neither a session's end nor its locks wait for it.
-// Its devopsy proves its lines with the session's token, kept for its part (proofsKept), and
-// handed in its environment as rs_proof, which its shell takes out before it runs anything.
+// appended to the snapshot log of the release in dir (a shell word, SnapshotLogFile, made before
+// with the server log's umask), never its server log: a later session follows that one without
+// the snapshot lock (a reload, a sync's run step) and would relay the tar's lines, proven by a
+// token not its own. It holds none of the script's descriptors but the snapshot lock's (6), so
+// neither a session's end nor its locks wait for it. Its devopsy proves its lines with the
+// session's token, kept for its part (proofsKept), and handed in its environment as rs_proof,
+// which its shell takes out before it runs anything.
 func releaseTarDetached(projectName, dir string) string {
-	log := dir + "/" + ServerLogFile
+	log := dir + "/" + SnapshotLogFile
 	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
 ` + proofsKept(dir) + `if command -v setsid >/dev/null 2>&1; then
   base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
@@ -1638,7 +1641,7 @@ func releaseSnapshotFirstPass(projectName string) string {
 // services started again through not_live's hook): the first pass waited
 // for, the stopped pass, which leaves the services stopped, and the tars
 // from the mirror started detached, holding the snapshot lock alone and
-// nothing of the session's (its output to the release's server log),
+// nothing of the session's (its output to the release's snapshot log),
 // then the locks this script held for it given up.
 func releaseSnapshotStopped(projectName string, locksHeld bool) string {
 	unlock := "    exec 6>&- 5>&-\n"

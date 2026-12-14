@@ -549,10 +549,11 @@ session said and saw up to the switch, or to the run step after a sync
 (devopsy-log-session: devopsy's messages, the local steps run and how
 they ended, the server's lines, the copy's), and what the server printed
 from there on (devopsy-log-server), written whatever happens to your
-connection. A rollback's goes with the release
-it restores. Kept even when it fails, once the server was reached;
-terminal colors and progress redraws are dropped. Logs go with their
-releases when they are pruned.
+connection. A rollback's goes with the release it restores. Kept even
+when it fails, once the server was reached; terminal colors and progress
+redraws are dropped. A release snapshot's tars, made in the background,
+write to a log of their own (devopsy-log-snapshot), shown last. Logs go
+with their releases when they are pruned.
 
   devopsy @prod --log                   the most recent one
   devopsy @prod --log 20261009113901    that release's (an id, or its start;

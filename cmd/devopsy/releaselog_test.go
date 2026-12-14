@@ -148,7 +148,11 @@ func TestReleaseLogOwnMatch(t *testing.T) {
 // logRead is what LogReadScript prints for these files, in its order (remote.LogFiles): each after
 // its size.
 func logRead(proofs, session, server string) []byte {
-	files := map[string]string{remote.ProofsFile: proofs, remote.LogFile: session, remote.ServerLogFile: server}
+	return logReadFiles(map[string]string{remote.ProofsFile: proofs, remote.LogFile: session, remote.ServerLogFile: server})
+}
+
+// logReadFiles is what LogReadScript prints for files, by name, one not there an empty part.
+func logReadFiles(files map[string]string) []byte {
 	var b strings.Builder
 	for _, name := range remote.LogFiles {
 		b.WriteString(strconv.Itoa(len(files[name])) + "\n" + files[name])
@@ -292,28 +296,66 @@ func TestJoinLogs(t *testing.T) {
 	}
 }
 
-// A release snapshot's tars run detached from before the switch, their
-// output appended to the new release's server log (release-tar), so its
-// first lines land before the activation's section: "snapshot <id>:
-// mnt/database" and, in a release that syncs, every line of it,
-// "snapshot <id> taken" or its failure included. --log shows them all
-// the same (found by hand on an OrbStack server, 2026-10-27: neither the
-// session nor --log showed them).
+// A release snapshot's tars run detached from before the switch, their output appended to the
+// release's snapshot log (release-tar), which no session follows: "snapshot <id>: mnt/database",
+// "snapshot <id> taken", its pruning, all after a later reload's part has begun in the server's
+// log. --log shows that part whole, at the end under its own time and a heading naming its file,
+// after the server's parts no anchor claims, never inside a later part (found by hand on an
+// OrbStack server, 2026-10-27: neither the session nor --log showed them; later, a reload showed
+// them unproven and --log inside the reload's part). Lines of a log before its first section
+// (a detached step's) are shown all the same, the snapshot log's as the server's.
 func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
 	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
 		"2026-10-27 02:26:32=" + anchor + " a1\n" +
-		"2026-10-27 02:26:40=devopsy: release exited 0\n"
-	server := "devopsy: snapshot 20261027022606: mnt/database\n" +
-		"devopsy: snapshot 20261027022606 taken\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:30:00=devopsy reload: reload of @dev\n" +
+		"2026-10-27 02:30:01=" + anchor + " r2\n" +
+		"2026-10-27 02:30:09=devopsy: reload exited 0\n"
+	server := "devopsy: a detached step's line\n" +
 		remote.LogSection + "2026-10-27 02:26:32 a1\n" +
-		"devopsy: current is now 20261027022604\n"
-	got := joinedText(logRows(logRead("", session, server)))
-	for _, want := range []string{"snapshot 20261027022606: mnt/database", "snapshot 20261027022606 taken", "current is now 20261027022604"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in:\n%s", want, got)
-		}
+		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n" +
+		remote.LogSection + "2026-10-27 02:28:00 b9\n" +
+		"an orphan's line\n" +
+		remote.LogSection + "2026-10-27 02:30:01 r2\n" +
+		"reloaded\n"
+	snapshot := remote.LogSection + "2026-10-27 02:26:30 snapshot.20261027022606\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606: mnt/database\x1f" + proofToken + "\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606 taken\x1f" + proofToken + "\n" +
+		"\x1e" + proofToken + ":devopsy: removing snapshot 20261027010101 (keep 1 release snapshots)\x1f" + proofToken + "\n"
+	got := joinedText(logRows(logReadFiles(map[string]string{
+		remote.ProofsFile: proofToken + "\n", remote.LogFile: session, remote.ServerLogFile: server, remote.SnapshotLogFile: snapshot,
+	})))
+	pad := strings.Repeat(" ", 19)
+	want := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + "=devopsy: current is now 20261027022604\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:30:00=devopsy reload: reload of @dev\n" +
+		"2026-10-27 02:30:01=" + anchor + "\n" +
+		pad + " reloaded\n" +
+		"2026-10-27 02:30:09=devopsy: reload exited 0\n" +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + " devopsy: a detached step's line\n" +
+		"2026-10-27 02:28:00=" + anchor + "\n" +
+		pad + " an orphan's line\n" +
+		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" +
+		pad + "=devopsy: snapshot 20261027022606: mnt/database\n" +
+		pad + "=devopsy: snapshot 20261027022606 taken\n" +
+		pad + "=devopsy: removing snapshot 20261027010101 (keep 1 release snapshots)\n"
+	if got != want {
+		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
+	}
+	// The snapshot log alone (a release cut before its switch, its session's log never saved):
+	// its lines before any section shown, at its first section's time.
+	got = joinedText(logRows(logReadFiles(map[string]string{
+		remote.SnapshotLogFile: "devopsy: a line before\n" + remote.LogSection + "2026-10-27 02:26:30 snapshot.1\nsnapshot 1 taken\n",
+	})))
+	want = "2026-10-27 02:26:30=" + snapshotLogHeading + "\n" + pad + " devopsy: a line before\n" +
+		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" + pad + " snapshot 1 taken\n"
+	if got != want {
+		t.Errorf("the snapshot log alone, joined:\n%s\nwant:\n%s", got, want)
 	}
 }
 
