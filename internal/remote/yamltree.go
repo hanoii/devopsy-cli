@@ -13,6 +13,14 @@ import (
 // has every pair of it read each time.
 const maxYAMLNodes = 1 << 20
 
+// maxYAMLKeys bounds the keys of one mapping written out, its merges brought: the decoder
+// checks that a mapping holds no key twice by comparing each key with every other, so the
+// time a mapping takes grows with the square of its keys, whatever maxYAMLNodes allows of
+// them. No config or compose file comes near it (an env or a service's labels are tens of
+// keys, hundreds at most), and under both bounds no text takes more than seconds to decode:
+// a mapping of this many keys, as many times as maxYAMLNodes holds it.
+const maxYAMLKeys = 10000
+
 // ReadYAML is the root node of data's first YAML document written out, nil for a text with no
 // document: no node under it is an alias (*name) and no mapping holds a merge key (<<), each
 // alias being the node its anchor is on and each merge the pairs it brings, as a decode reads
@@ -40,8 +48,19 @@ const maxYAMLNodes = 1 << 20
 // decoder takes: past its own bound, for a key a mapping holds both in place and by alias,
 // and for any of these under a pair a merge then drops. A scalar tagged !!binary is refused
 // too (errBinary): it decodes to what its text encodes, so a check of the text would pass
-// another value than the one read.
-func ReadYAML(data []byte) (*yaml.Node, error) {
+// another value than the one read. And a mapping of more keys than maxYAMLKeys is refused,
+// its merges brought.
+func ReadYAML(data []byte) (*yaml.Node, error) { return readYAML(data, false) }
+
+// ReadYAMLWithBinary is ReadYAML for a text whose reader checks parts of it only, the rest
+// being another program's (a compose file, read for its labels): a node tagged !!binary is
+// left as written, for the reader to refuse in the parts it reads (RefuseBinary,
+// RefuseBinaryKey), since a text that program takes must stay one devopsy reads. A key so
+// tagged is told by its text, as every key is, never by what it encodes.
+func ReadYAMLWithBinary(data []byte) (*yaml.Node, error) { return readYAML(data, true) }
+
+// readYAML is ReadYAML, with binary leaving the nodes tagged !!binary as written.
+func readYAML(data []byte, binary bool) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
@@ -49,7 +68,7 @@ func ReadYAML(data []byte) (*yaml.Node, error) {
 	if len(doc.Content) == 0 {
 		return nil, nil
 	}
-	w := writtenOut{out: map[*yaml.Node]*yaml.Node{}, open: map[*yaml.Node]bool{}, sizes: map[*yaml.Node]int{}, named: map[*yaml.Node]*yaml.Node{}, unique: map[*yaml.Node]bool{}}
+	w := writtenOut{binary: binary, out: map[*yaml.Node]*yaml.Node{}, open: map[*yaml.Node]bool{}, sizes: map[*yaml.Node]int{}, named: map[*yaml.Node]*yaml.Node{}, unique: map[*yaml.Node]bool{}}
 	root, err := w.node(doc.Content[0])
 	if err != nil {
 		return nil, err
@@ -60,12 +79,54 @@ func ReadYAML(data []byte) (*yaml.Node, error) {
 	return root, nil
 }
 
-// errTooManyNodes is ReadYAML's refusal of a text past maxYAMLNodes.
-var errTooManyNodes = fmt.Errorf("yaml: too large: more than %d nodes once aliases (*name) and merges (<<) are expanded", maxYAMLNodes)
+// errTooManyNodes is ReadYAML's refusal of a text that is more than maxYAMLNodes written out.
+var errTooManyNodes = fmt.Errorf("yaml: document exceeds %d nodes once aliases (*name) and merges (<<) are expanded", maxYAMLNodes)
+
+// errTooManyRead is ReadYAML's refusal of a text whose merges read more pairs than
+// maxYAMLNodes, brought or not.
+var errTooManyRead = fmt.Errorf("yaml: merged mappings (<<) exceed %d keys in all", maxYAMLNodes)
+
+// errTooManyKeys is ReadYAML's refusal of a mapping, n, of more keys than maxYAMLKeys.
+func errTooManyKeys(n *yaml.Node) error {
+	return fmt.Errorf("yaml: line %d: mapping exceeds %d keys, merged keys (<<) included", n.Line, maxYAMLKeys)
+}
 
 // errBinary is ReadYAML's refusal of a node tagged !!binary, n, a value or a key.
 func errBinary(n *yaml.Node) error {
 	return fmt.Errorf("yaml: line %d: !!binary is not accepted: write the decoded value, without the tag", n.Line)
+}
+
+// isBinary says whether n is tagged !!binary, by either form of the tag.
+func isBinary(n *yaml.Node) bool { return n.Tag != "" && n.ShortTag() == "!!binary" }
+
+// RefuseBinary refuses, as ReadYAML does, a node tagged !!binary at n or under it, n a node
+// of a text written out (ReadYAMLWithBinary): for a part its reader checks by the nodes'
+// text. A nil n holds none.
+func RefuseBinary(n *yaml.Node) error {
+	if n == nil {
+		return nil
+	}
+	if isBinary(n) {
+		return errBinary(n)
+	}
+	for _, c := range n.Content {
+		if err := RefuseBinary(c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RefuseBinaryKey refuses, as ReadYAML does, a key tagged !!binary of the mapping m, a node
+// of a text written out (ReadYAMLWithBinary): for a mapping its reader finds names in. It
+// decodes to what its text encodes, while a merge told it from the other keys by its text.
+func RefuseBinaryKey(m *yaml.Node) error {
+	for i := 0; m != nil && m.Kind == yaml.MappingNode && i+1 < len(m.Content); i += 2 {
+		if isBinary(m.Content[i]) {
+			return errBinary(m.Content[i])
+		}
+	}
+	return nil
 }
 
 // errTwice is the decoder's refusal of a key a mapping holds twice, again and first.
@@ -81,8 +142,10 @@ func errMergeWants(key *yaml.Node) error {
 // writtenOut is one ReadYAML's pass: each node read and what stands for it (out), the nodes
 // it is inside of (open), each node's size written out (sizes), the key named << standing
 // for each anchored << a key is an alias of (named), the merged mappings found to hold no
-// key twice (unique) and the pairs its merges read so far (read).
+// key twice (unique) and the pairs its merges read so far (read); binary leaves a node
+// tagged !!binary as written (ReadYAMLWithBinary).
 type writtenOut struct {
+	binary bool
 	out    map[*yaml.Node]*yaml.Node
 	open   map[*yaml.Node]bool
 	sizes  map[*yaml.Node]int
@@ -109,7 +172,7 @@ func (w *writtenOut) node(n *yaml.Node) (*yaml.Node, error) {
 		w.out[n] = to
 		return to, nil
 	}
-	if n.Tag != "" && n.ShortTag() == "!!binary" {
+	if !w.binary && isBinary(n) {
 		return nil, errBinary(n)
 	}
 	w.open[n] = true
@@ -153,10 +216,15 @@ func (w *writtenOut) mapping(n *yaml.Node) error {
 			return errTwice(k, n.Content[first])
 		}
 	}
+	own := len(n.Content) / 2
 	if at >= 0 {
 		if from := n.Content[at+1]; from.Kind == yaml.AliasNode && from.Alias != nil && from.Alias.Kind != yaml.MappingNode {
 			return errMergeWants(n.Content[at])
 		}
+		own--
+	}
+	if own > maxYAMLKeys {
+		return errTooManyKeys(n)
 	}
 	for i, c := range n.Content {
 		to, err := w.node(c)
@@ -195,7 +263,8 @@ func (w *writtenOut) namedMerge(anchored, at *yaml.Node) *yaml.Node {
 // mappings, written out already, by the pairs they bring: n's own pairs first, then each
 // merged mapping's whose key n does not hold yet, in the order written. Keys are told by
 // their text (ReadYAML), and << is held from the start, as the decoder holds the merge key.
-// Every pair read counts against maxYAMLNodes, brought or not.
+// Every pair read counts against maxYAMLNodes, brought or not, and the pairs n holds once
+// they are brought against maxYAMLKeys.
 func (w *writtenOut) merge(n *yaml.Node, at int) error {
 	from := n.Content[at+1]
 	maps := []*yaml.Node{from}
@@ -222,7 +291,7 @@ func (w *writtenOut) merge(n *yaml.Node, at int) error {
 		var keys []string
 		for i := 0; i+1 < len(m.Content); i += 2 {
 			if w.read++; w.read > maxYAMLNodes {
-				return errTooManyNodes
+				return errTooManyRead
 			}
 			k := m.Content[i]
 			if k.Kind == yaml.ScalarNode {
@@ -232,6 +301,9 @@ func (w *writtenOut) merge(n *yaml.Node, at int) error {
 				keys = append(keys, k.Value)
 			}
 			pairs = append(pairs, k, m.Content[i+1])
+		}
+		if len(pairs)/2 > maxYAMLKeys {
+			return errTooManyKeys(n)
 		}
 		for _, k := range keys {
 			held[k] = true

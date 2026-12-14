@@ -144,8 +144,11 @@ type composeService struct {
 
 // readComposeServices reads the services of the compose file at
 // composeFile and of its override in dir, file by file, labels as
-// written, an alias or a merge among them written out (remote.DecodeYAML). Labels are lists
-// ("k=v") or maps, as compose allows.
+// written, an alias or a merge among them written out. Labels are lists
+// ("k=v") or maps, as compose allows. The file is compose's, which takes a
+// value tagged !!binary anywhere; devopsy reads the services' names and their
+// labels by the nodes' text, so the tag is refused there alone
+// (composeBinary), and the rest is read past (remote.ReadYAMLWithBinary).
 func readComposeServices(dir, composeFile string) ([]composeService, error) {
 	files := []string{composeFile}
 	for _, name := range []string{"compose.override.yaml", "compose.override.yml"} {
@@ -165,7 +168,13 @@ func readComposeServices(dir, composeFile string) ([]composeService, error) {
 				Labels yaml.Node `yaml:"labels"`
 			} `yaml:"services"`
 		}
-		if err := remote.DecodeYAML(data, &doc); err != nil {
+		root, err := remote.ReadYAMLWithBinary(data)
+		if err == nil && root != nil {
+			if err = composeBinary(root); err == nil {
+				err = root.Decode(&doc)
+			}
+		}
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
 		for name, s := range doc.Services {
@@ -173,6 +182,32 @@ func readComposeServices(dir, composeFile string) ([]composeService, error) {
 		}
 	}
 	return read, nil
+}
+
+// composeBinary refuses a !!binary tag in what devopsy reads of a compose file, root its
+// text written out: a key beside services:, a service's name, a key of a service, and
+// anything at or under a service's labels. Compose reads such a scalar as what its text
+// encodes, and devopsy a label as the text itself.
+func composeBinary(root *yaml.Node) error {
+	under := func(m *yaml.Node, key string) *yaml.Node {
+		for i := 0; m != nil && m.Kind == yaml.MappingNode && i+1 < len(m.Content); i += 2 {
+			if k := m.Content[i]; k.Kind == yaml.ScalarNode && k.Value == key {
+				return m.Content[i+1]
+			}
+		}
+		return nil
+	}
+	services := under(root, "services")
+	if err := cmp.Or(remote.RefuseBinaryKey(root), remote.RefuseBinaryKey(services)); err != nil {
+		return err
+	}
+	for i := 1; services != nil && services.Kind == yaml.MappingNode && i < len(services.Content); i += 2 {
+		service := services.Content[i]
+		if err := cmp.Or(remote.RefuseBinaryKey(service), remote.RefuseBinary(under(service, "labels"))); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // composeServices reads the services of the project's compose file and its
@@ -247,36 +282,18 @@ func labelValue(n yaml.Node, key string) (string, bool) {
 // DevopsyLabels lists the devopsy.* labels of each service in the compose
 // files of the project at projectDir (its .devopsy/), for --debug.
 func DevopsyLabels(projectDir string) (map[string]map[string]string, error) {
-	p := &loadedProject{dir: projectDir, composeFile: filepath.Join(projectDir, "compose.yaml")}
-	files := []string{p.composeFile}
-	for _, name := range []string{"compose.override.yaml", "compose.override.yml"} {
-		if fi, err := os.Stat(filepath.Join(projectDir, name)); err == nil && fi.Mode().IsRegular() {
-			files = append(files, filepath.Join(projectDir, name))
-			break
-		}
+	read, err := readComposeServices(projectDir, filepath.Join(projectDir, "compose.yaml"))
+	if err != nil {
+		return nil, err
 	}
 	out := map[string]map[string]string{}
-	for _, file := range files {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
-		}
-		var doc struct {
-			Services map[string]struct {
-				Labels yaml.Node `yaml:"labels"`
-			} `yaml:"services"`
-		}
-		if err := remote.DecodeYAML(data, &doc); err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-		for name, s := range doc.Services {
-			for k, v := range labelMap(s.Labels) {
-				if strings.HasPrefix(k, "devopsy.") {
-					if out[name] == nil {
-						out[name] = map[string]string{}
-					}
-					out[name][k] = v
+	for _, s := range read {
+		for k, v := range labelMap(s.labels) {
+			if strings.HasPrefix(k, "devopsy.") {
+				if out[s.name] == nil {
+					out[s.name] = map[string]string{}
 				}
+				out[s.name][k] = v
 			}
 		}
 	}

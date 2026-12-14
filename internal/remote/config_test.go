@@ -343,6 +343,12 @@ func TestConfigReadWrittenOut(t *testing.T) {
 		return parseConfigFile("config.yaml", []byte("project: app\n"+config), false)
 	}
 	const manual = "manual: keep: all is for release snapshots only"
+	// One key more than maxYAMLKeys, with the A beside them.
+	var many strings.Builder
+	for i := range maxYAMLKeys {
+		fmt.Fprintf(&many, "K%d: v, ", i)
+	}
+	manyKeys := many.String()
 	for name, c := range map[string]struct{ config, want string }{
 		"manual: {keep: all} in place":             {"environments:\n  prod:\n    snapshots:\n      manual: {keep: all}\n", manual},
 		"manual by alias of {keep: all}":           {"environments:\n  prod:\n    snapshots:\n      release: &r {keep: all}\n      manual: *r\n", manual},
@@ -365,10 +371,11 @@ func TestConfigReadWrittenOut(t *testing.T) {
 		"an environment by alias of a <<": {"defaults:\n  &m <<: {mode: image}\nenvironments:\n  prod: {}\n  *m : {~: {mode: image}}\n", `environments: "<<": lowercase letters`},
 		"an instance by alias of a <<":    {"defaults:\n  &m <<: {mode: image}\ninstances:\n  *m : {~: {env: {A: b}}}\nenvironments:\n  prod: {}\n", `instances: "<<": lowercase letters`},
 		// A !!binary scalar decodes to what its text encodes (COMPOSE_FILE here, KEY below).
-		"an inherit: item tagged !!binary":   {"environments:\n  prod: {inherit: [!!binary Q09NUE9TRV9GSUxF]}\n", "config.yaml: yaml: line 3: !!binary is not accepted: write the decoded value, without the tag"},
-		"an env key tagged !!binary":         {"environments:\n  prod: {env: {!!binary S0VZ: ~}}\n", "config.yaml: yaml: line 3: !!binary is not accepted: write the decoded value, without the tag"},
-		"a merged env holding a key twice":   {"environments:\n  prod: {env: {A: own, <<: {A: one, A: two}}}\n", `mapping key "A" already defined`},
-		"an env merging a list by its alias": {"x: &l [{A: one}]\nenvironments:\n  prod: {env: {<<: *l}}\n", "map merge requires map or sequence of maps"},
+		"an inherit: item tagged !!binary":        {"environments:\n  prod: {inherit: [!!binary Q09NUE9TRV9GSUxF]}\n", "config.yaml: yaml: line 3: !!binary is not accepted: write the decoded value, without the tag"},
+		"an env key tagged !!binary":              {"environments:\n  prod: {env: {!!binary S0VZ: ~}}\n", "config.yaml: yaml: line 3: !!binary is not accepted: write the decoded value, without the tag"},
+		"an env of more keys than the pass takes": {"environments:\n  prod:\n    env: {A: b, " + manyKeys + "}\n", "config.yaml: yaml: line 4: mapping exceeds 10000 keys, merged keys (<<) included"},
+		"a merged env holding a key twice":        {"environments:\n  prod: {env: {A: own, <<: {A: one, A: two}}}\n", `mapping key "A" already defined`},
+		"an env merging a list by its alias":      {"x: &l [{A: one}]\nenvironments:\n  prod: {env: {<<: *l}}\n", "map merge requires map or sequence of maps"},
 	} {
 		if _, err := parse(c.config); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want an error holding %q", name, err, c.want)

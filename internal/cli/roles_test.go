@@ -77,6 +77,50 @@ func TestProjectRoles(t *testing.T) {
 	}
 }
 
+// A compose file is the project's, for compose, which takes a scalar tagged !!binary
+// anywhere and reads it as what its text encodes. Devopsy reads the services' names and
+// their labels, by their text, so the tag is refused there, where the two would read two
+// values, and nowhere else: a value only compose reads (under environment:, an extension,
+// another service key) keeps no label from being read, and no release from going.
+func TestComposeBinaryRefusedOnlyInWhatDevopsyReads(t *testing.T) {
+	t.Parallel()
+	for name, compose := range map[string]string{
+		"a value under environment:":  "services:\n  web:\n    image: x\n    environment:\n      GREETING: !!binary aGVsbG8=\n    labels:\n      devopsy.role: web-thing\n",
+		"a key under environment:":    "services:\n  web:\n    environment: {!!binary R1JFRVRJTkc=: hello}\n    labels: [devopsy.role=web-thing]\n",
+		"a value of an extension":     "x-note: !!binary aGVsbG8=\nservices:\n  web:\n    labels:\n      devopsy.role: web-thing\n",
+		"a value merged in a service": "x-base: &base {command: !!binary aGVsbG8=}\nservices:\n  web:\n    <<: *base\n    labels:\n      devopsy.role: web-thing\n",
+	} {
+		root := project(t, "app", map[string]string{"compose.yaml": compose})
+		if role, _, err := ProjectRoles(filepath.Join(root, ProjectDirName)); err != nil || role != "web-thing" {
+			t.Errorf("%s: the role read as %q, %v, want web-thing", name, role, err)
+		}
+		if labels, err := DevopsyLabels(filepath.Join(root, ProjectDirName)); err != nil || labels["web"]["devopsy.role"] != "web-thing" {
+			t.Errorf("%s: the labels listed as %v, %v", name, labels, err)
+		}
+	}
+	for name, compose := range map[string]string{
+		"a label's value":        "services:\n  web:\n    labels:\n      devopsy.role: !!binary d2ViLXRoaW5n\n",
+		"a label's key":          "services:\n  web:\n    labels:\n      !!binary ZGV2b3BzeS5yb2xl: web-thing\n",
+		"a label in a list":      "services:\n  web:\n    labels:\n      - !!binary ZGV2b3BzeS5yb2xlPXdlYi10aGluZw==\n",
+		"a label by alias":       "x-role: &role !!binary d2ViLXRoaW5n\nservices:\n  web:\n    labels:\n      devopsy.role: *role\n",
+		"a label a merge brings": "x-labels: &labels {devopsy.role: !!binary d2ViLXRoaW5n}\nservices:\n  web:\n    labels: {<<: *labels}\n",
+		"the labels themselves":  "services:\n  web:\n    labels: !!binary d2ViLXRoaW5n\n",
+		"a service's name":       "services:\n  !!binary d2Vi:\n    labels:\n      devopsy.role: web-thing\n",
+		"a service's key":        "services:\n  web:\n    !!binary bGFiZWxz: {devopsy.role: other}\n    labels:\n      devopsy.role: web-thing\n",
+		"a key beside services:": "!!binary c2VydmljZXM=: {}\nservices:\n  web:\n    labels:\n      devopsy.role: web-thing\n",
+		"the override's label":   "",
+	} {
+		files := map[string]string{"compose.yaml": compose}
+		if compose == "" {
+			files = map[string]string{"compose.yaml": "services:\n  web:\n    image: x\n", "compose.override.yaml": "services:\n  web:\n    labels:\n      devopsy.role: !!binary d2ViLXRoaW5n\n"}
+		}
+		root := project(t, "tagged", files)
+		if role, _, err := ProjectRoles(filepath.Join(root, ProjectDirName)); err == nil || !strings.Contains(err.Error(), "!!binary") {
+			t.Errorf("%s: read as role %q, %v, want a refusal naming !!binary: compose reads what its text encodes", name, role, err)
+		}
+	}
+}
+
 // Every label of a role or an import the project wrote wrong (a bad role or import, two roles,
 // one variable imported from two sources) is the check's refusal (report.Refusal), which
 // --prepare-release exits remote.CheckRefusedExit for, so a release's activity ends refused,

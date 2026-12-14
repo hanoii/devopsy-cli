@@ -96,23 +96,32 @@ func FuzzReadYAML(f *testing.F) {
 	f.Fuzz(func(t *testing.T, text string) { asTheLibrary(t, "the text", text, false) })
 }
 
-// asTheLibrary fails t unless text, read through ReadYAML, is what the library's own decode
-// of it is, into anything and into names: the same value where both take it, and refused
-// where the library refuses it. The tree holds no alias and no merge key. With taken, a text
-// the library takes is taken too; without, ReadYAML may refuse it, as it says it may. Where
-// a mapping with a merge, or one it merges, has a key that is no string as written, the two
-// may differ (keysApart), and the library's own bound on aliases is not ReadYAML's.
+// asTheLibrary fails t unless text, read through ReadYAML and through ReadYAMLWithBinary, is
+// what the library's own decode of it is, into anything and into names: the same value where
+// both take it, and refused where the library refuses it. The tree holds no alias and no
+// merge key. With taken, a text the library takes is taken too; without, ReadYAML may refuse
+// it, as it says it may. Where a mapping with a merge, or one it merges, has a key that is
+// no string as written, the two may differ (keysApart), and the library's own bound on
+// aliases is not ReadYAML's.
 func asTheLibrary(t *testing.T, name, text string, taken bool) {
+	t.Helper()
+	readAsTheLibrary(t, name, text, taken, ReadYAML)
+	// What ReadYAML refuses for its tag alone is read here as the library reads it.
+	readAsTheLibrary(t, name+", !!binary left as written", text, taken, ReadYAMLWithBinary)
+}
+
+// readAsTheLibrary is asTheLibrary for one of the two readers, read.
+func readAsTheLibrary(t *testing.T, name, text string, taken bool, read func([]byte) (*yaml.Node, error)) {
 	t.Helper()
 	var doc yaml.Node
 	if yaml.Unmarshal([]byte(text), &doc) != nil {
-		if _, err := ReadYAML([]byte(text)); err == nil {
+		if _, err := read([]byte(text)); err == nil {
 			t.Errorf("%s: no YAML, and read written out: %q", name, text)
 		}
 		return
 	}
 	apart := keysApart(&doc)
-	root, err := ReadYAML([]byte(text))
+	root, err := read([]byte(text))
 	if err == nil && root != nil {
 		seen := map[*yaml.Node]bool{}
 		var walk func(n *yaml.Node)
@@ -264,7 +273,12 @@ func nodesOf(t *testing.T, text string) *yaml.Node {
 // that holds a key twice. And a text whose aliases or merges make more of it than
 // maxYAMLNodes, or whose merges read more pairs than that, is refused before anything walks
 // it, the nodes shared until then: a few lines of aliases one inside the other, mappings each
-// merging the one before, one mapping merged again and again.
+// merging the one before, one mapping merged again and again, each refusal saying which of
+// the two it is. A mapping of more keys than maxYAMLKeys is refused too, its own or brought
+// by its merges: the decoder's check that no key is twice compares each key with every
+// other, so a text of one wide mapping, well under maxYAMLNodes, would take minutes to
+// decode, and a text devopsy did not write (a project user's config, read by the deploy
+// user's devopsy) takes the time of a text its size whatever its shape.
 func TestReadYAMLRefuses(t *testing.T) {
 	t.Parallel()
 	refused := map[string]struct{ text, want string }{}
@@ -285,9 +299,9 @@ func TestReadYAMLRefuses(t *testing.T) {
 		again += fmt.Sprintf("k%d: 1, ", i)
 	}
 	again += "}\na: {<<: [" + strings.Repeat("*x, ", 1000) + "]}\n"
-	refused["aliases one inside the other"] = struct{ text, want string }{laughs, "more than"}
-	refused["mappings each merging the last"] = struct{ text, want string }{chain, "more than"}
-	refused["one mapping merged again and again"] = struct{ text, want string }{again, "more than"}
+	refused["aliases one inside the other"] = struct{ text, want string }{laughs, errTooManyNodes.Error()}
+	refused["mappings each merging the last"] = struct{ text, want string }{chain, errTooManyRead.Error()}
+	refused["one mapping merged again and again"] = struct{ text, want string }{again, errTooManyRead.Error()}
 	for name, c := range refused {
 		if _, err := ReadYAML([]byte(c.text)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want an error holding %q", name, err, c.want)
@@ -304,10 +318,55 @@ func TestReadYAMLRefuses(t *testing.T) {
 	}
 	// A scalar tagged !!binary, which the library decodes to what its text encodes, is
 	// refused wherever it is, by either form of its tag: a check of the text (a name, a
-	// null) would pass another value than the one read.
+	// null) would pass another value than the one read. A reader of parts of a text leaves
+	// it as written (ReadYAMLWithBinary) and refuses it in those parts: at a node or under
+	// it (RefuseBinary), or among a mapping's keys (RefuseBinaryKey).
 	for _, text := range []string{"a: !!binary S0VZ\n", "!!binary S0VZ: a\n", "a: [!<tag:yaml.org,2002:binary> S0VZ]\n", "a: &b !!binary S0VZ\nc: *b\n"} {
 		if _, err := ReadYAML([]byte(text)); err == nil || !strings.Contains(err.Error(), "!!binary") {
 			t.Errorf("%s: %v, want a refusal naming !!binary", strings.TrimSpace(text), err)
+		}
+		root, err := ReadYAMLWithBinary([]byte(text))
+		if err != nil {
+			t.Errorf("%s, !!binary left as written: %v", strings.TrimSpace(text), err)
+			continue
+		}
+		if err := RefuseBinary(root); err == nil || err.Error() != errBinary(&yaml.Node{Line: 1}).Error() {
+			t.Errorf("%s: under its root, %v, want ReadYAML's refusal", strings.TrimSpace(text), err)
+		}
+		if err, key := RefuseBinaryKey(root), strings.HasPrefix(text, "!!binary"); (err != nil) != key {
+			t.Errorf("%s: among its root's keys, %v, want a refusal %v", strings.TrimSpace(text), err, key)
+		}
+	}
+	if root, err := ReadYAMLWithBinary([]byte("a: {b: c}\nd: [e]\n")); err != nil || RefuseBinary(root) != nil || RefuseBinaryKey(root) != nil || RefuseBinary(nil) != nil || RefuseBinaryKey(nil) != nil {
+		t.Errorf("a text with no !!binary, or no node at all, refused for one (%v)", err)
+	}
+	// A mapping's keys, at the bound and past it: its own, and those its merges bring.
+	keys := func(prefix string, n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "%s%d: 1, ", prefix, i)
+		}
+		return b.String()
+	}
+	half := maxYAMLKeys / 2
+	for name, c := range map[string]struct {
+		text  string
+		taken bool
+	}{
+		"a mapping at the bound":                      {"a: {" + keys("k", maxYAMLKeys) + "}\n", true},
+		"a mapping past the bound":                    {"a: {" + keys("k", maxYAMLKeys+1) + "}\n", false},
+		"the root past the bound":                     {"{" + keys("k", maxYAMLKeys+1) + "}\n", false},
+		"a mapping at the bound beside its merge":     {"x: &x {k0: 1}\na: {<<: *x, " + keys("k", maxYAMLKeys) + "}\n", true},
+		"merges bringing a mapping to the bound":      {"x: &x {" + keys("k", half) + "}\ny: &y {" + keys("l", half) + "}\na: {<<: [*x, *y]}\n", true},
+		"merges bringing a mapping past the bound":    {"x: &x {" + keys("k", half) + "}\ny: &y {" + keys("l", half) + "}\na: {<<: [*x, *y], own: 1}\n", false},
+		"merged keys the mapping holds, at the bound": {"x: &x {" + keys("k", half) + "}\na: {<<: [*x, *x], " + keys("k", maxYAMLKeys) + "}\n", true},
+	} {
+		_, err := ReadYAML([]byte(c.text))
+		if c.taken && err != nil {
+			t.Errorf("%s: %v, want it read", name, err)
+		}
+		if want := errTooManyKeys(&yaml.Node{Line: 1}).Error(); !c.taken && (err == nil || !strings.HasSuffix(err.Error(), want[strings.Index(want, "mapping exceeds"):])) {
+			t.Errorf("%s: %v, want the refusal of a mapping of too many keys", name, err)
 		}
 	}
 }
