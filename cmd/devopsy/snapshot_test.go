@@ -3934,6 +3934,54 @@ func TestLaterSessionShowsNoUnprovenLineOfADetachedTar(t *testing.T) {
 	}
 }
 
+// Bug (review of fix/prune-proof): a manual snapshot's tars, from its mirror, run past its
+// stopped pass under the snapshot lock alone, the release and sync locks given up, their output
+// in the current release's server log, which the take's session follows (SnapshotScript's
+// followOutput). A reload meanwhile follows that same log, so each session relays the other's
+// frames, which its reader, holding only its own token, shows as lines of devopsy's unproven:
+// the reload shows the take's "snapshot <id> taken" and the take the reload's lines, the
+// detached release tar's bug, left in the manual take. Color forced, a line the session proved
+// is painted as devopsy's own, and any other row stays as it came. Under the real flock
+// (Linux), so that only sessions a server's locks let overlap the take's tars do.
+func TestManualTakeAndReloadShowNoUnprovenLineOfTheOther(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s := newSyncSetup(t)
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, strings.Replace(readString(conf), "  release: deploy\n", "  release: deploy\n  reload: deploy\n", 1), 0o644)
+	s.mirrored("prod")
+	s.env = append(s.env, "FAKE_REAL_FLOCK="+flock)
+	s.releaseProd(nil)
+	started, held := filepath.Join(t.TempDir(), "started"), filepath.Join(t.TempDir(), "held")
+	t.Cleanup(func() {
+		write(t, started+".go", "", 0o644)
+		write(t, held+".go", "", 0o644)
+	})
+	// The take, held in its tars past its stopped pass, then the reload, held in its step, both
+	// following the current release's server log.
+	take, takeOut := s.start([]string{"FAKE_SLOW_TAR=" + started, "FORCE_COLOR=1"}, nil, "@prod", "--snapshot")
+	waitFile(t, started, "the take's tars", startWait, func() string { return takeOut.String() + readString(s.log) })
+	reload, reloadOut := s.start([]string{"FAKE_DEPLOY_WAIT=" + held, "FORCE_COLOR=1"}, nil, "@prod", "--reload")
+	waitFile(t, held, "the reload's step", startWait, func() string { return reloadOut.String() + readString(s.log) })
+	write(t, started+".go", "", 0o644)
+	takeErr := take.Wait()
+	write(t, held+".go", "", 0o644)
+	reloadErr := reload.Wait()
+	if takeErr != nil || reloadErr != nil {
+		t.Fatalf("the take (%v):\n%s\nthe reload (%v):\n%s", takeErr, takeOut, reloadErr, reloadOut)
+	}
+	for who, out := range map[string]string{"the take": takeOut.String(), "the reload": reloadOut.String()} {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, report.Prefix) {
+				t.Errorf("%s shows a line of devopsy's its session did not prove, the other's: %q", who, line)
+			}
+		}
+	}
+}
+
 // A restore's check reads each tar through a FIFO its util container
 // writes (unzstd). A devopsy killed outright (SIGKILL, its group killed)
 // after docker run started but before the container opened the FIFO
