@@ -129,6 +129,7 @@ A release uploads the project as a new directory, then one activation session sw
 - A level's flag (`--vars`, `--vars-instance`, `--vars-project`) comes from `cli.VarsFlag` wherever a command names it.
 - The words of a value nearer definitions hide are one helper's (`cli.HiddenValue`, each definition named by `cli.LevelSays`), its hint how an inherited value goes, and each caller adds only its own hints (a set's `--vars set` there, in `sayLevels`).
 - The trace behind `get` and the warnings is the hidden `--env-trace` (`cli.EnvTrace`, a feature; `cli.TraceEnv` as JSON, what `--debug env` prints), never a second reading of the files, except before a first release, when `get` reads them nearest first; it runs in the release's `current` (a plain directory's `$base`) in the read's session, and after an edit in the edit's (`VarsTrace` lines, every `current` under a level's directory).
+- The words of a trace a message says (its parent's name, a definition's level and origin) are kept on one line where the trace is read (`cli.ParseEnvTrace`), never where each is said: the trace is a server's answer, and a line break in it would start a row that reads as the operator's own devopsy's.
 - `--debug env` is for internals, never a hint for an everyday question.
 
 ## Locks

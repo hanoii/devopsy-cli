@@ -802,7 +802,7 @@ func (s *doorSide) inspectImage(ref string) (images.Image, error) {
 		if slices.ContainsFunc(strings.Split(string(ee.Stderr), "\n"), images.NoSuchImage) {
 			return images.Image{}, fmt.Errorf("no image %s: %w", ref, images.ErrNoImage)
 		}
-		err = errors.New(oneLine(string(ee.Stderr)))
+		err = errors.New(report.OnOneLine(string(ee.Stderr)))
 	}
 	return images.Image{}, fmt.Errorf("cannot read the image %s: %w", ref, err)
 }

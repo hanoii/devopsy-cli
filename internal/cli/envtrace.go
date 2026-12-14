@@ -118,11 +118,22 @@ func EnvTrace(cwd string, environ, names []string) ([]byte, error) {
 	return json.Marshal(out)
 }
 
-// ParseEnvTrace reads EnvTrace's output.
+// ParseEnvTrace reads EnvTrace's output, another machine's: the words of it a message says
+// (the parent's name, a definition's level and origin) are each kept on one line
+// (report.OnOneLine), here for every reader. A value stays as it came.
 func ParseEnvTrace(b []byte) (EnvTraced, error) {
 	var t EnvTraced
-	err := json.Unmarshal(b, &t)
-	return t, err
+	if err := json.Unmarshal(b, &t); err != nil {
+		return t, err
+	}
+	t.Parent = report.OnOneLine(t.Parent)
+	for _, v := range t.Vars {
+		for i := range v.Defs {
+			v.Defs[i].Level = report.OnOneLine(v.Defs[i].Level)
+			v.Defs[i].Origin = report.OnOneLine(v.Defs[i].Origin)
+		}
+	}
+	return t, nil
 }
 
 // Lookup returns name's definitions, nil when it is not set.

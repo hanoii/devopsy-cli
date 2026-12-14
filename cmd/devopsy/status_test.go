@@ -577,7 +577,7 @@ func TestStatusBreaksAfterTheProjectRow(t *testing.T) {
 }
 
 // A server's answer --status cannot read is said within this devopsy's own line, on one line
-// whatever ends its rows (oneLine): a carriage return or a newline in it never starts a line
+// whatever ends its rows (report.OnOneLine): a carriage return or a newline in it never starts a line
 // that reads as this devopsy's.
 func TestStatusUnreadAnswerOnOneLine(t *testing.T) {
 	t.Parallel()

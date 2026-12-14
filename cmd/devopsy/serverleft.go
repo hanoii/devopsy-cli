@@ -266,7 +266,7 @@ func keylessUsers(d *remote.Door) []remote.KeylessUser {
 		project := d.Users[who].Project
 		held, err := heldBy(d, project, who)
 		if err != nil {
-			held = append(held, "what it holds, which did not read: "+oneLine(err.Error()))
+			held = append(held, "what it holds, which did not read: "+report.OnOneLine(err.Error()))
 		}
 		if len(held) > 0 {
 			out = append(out, remote.KeylessUser{User: who, Project: project, Held: held})
@@ -465,7 +465,7 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 	switch {
 	case !dockerUp:
 	case info.ImagesUnread != "":
-		warn("images", "the images could not be listed: "+oneLine(info.ImagesUnread))
+		warn("images", "the images could not be listed: "+report.OnOneLine(info.ImagesUnread))
 	case info.ContainersUnread != "":
 		// Each image's containers are counted from that list: none of it reads as none.
 	default:
@@ -609,7 +609,7 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 				onServer("once checked that none holds what is needed, remove them:", "docker volume prune"))
 		}
 	} else if dockerUp {
-		warn("volumes", "the volumes could not be listed: "+oneLine(info.VolumesUnread))
+		warn("volumes", "the volumes could not be listed: "+report.OnOneLine(info.VolumesUnread))
 	}
 
 	for _, r := range info.Removing {

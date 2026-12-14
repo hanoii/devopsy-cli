@@ -1189,7 +1189,7 @@ func projectEntries(info remote.ServerInfo, host, ref string, now time.Time) (gr
 	}
 	held := map[string][]string{}
 	if info.ContainersUnread != "" {
-		topAdd(remote.StatusWarning, "roles", "the roles are unknown: the containers could not be listed: "+oneLine(info.ContainersUnread))
+		topAdd(remote.StatusWarning, "roles", "the roles are unknown: the containers could not be listed: "+report.OnOneLine(info.ContainersUnread))
 	}
 	for _, role := range sortedKeysOf(holders) {
 		for _, p := range holders[role] {
@@ -1220,7 +1220,7 @@ func projectEntries(info remote.ServerInfo, host, ref string, now time.Time) (gr
 		switch {
 		case c.Bad != "" && c.Name == info.UIDsDir:
 			// The directory itself: nothing in it to remove.
-			topAdd(remote.StatusWarning, "uids", "the uid claims could not be read: "+oneLine(c.Bad))
+			topAdd(remote.StatusWarning, "uids", "the uid claims could not be read: "+report.OnOneLine(c.Bad))
 			continue
 		case c.Bad != "":
 			topAdd(remote.StatusWarning, "uids", c.Name+" in "+info.UIDsDir+" is no claim: "+c.Bad, rm(report.Fix)...)
@@ -1254,7 +1254,7 @@ func projectEntries(info remote.ServerInfo, host, ref string, now time.Time) (gr
 	// is busy then, nothing can run there (warned above).
 	noFlock := slices.Contains(info.Missing, "flock")
 	if info.EnvironmentsUnread != "" {
-		topAdd(remote.StatusWarning, "environments", "not every environment could be read: "+oneLine(info.EnvironmentsUnread))
+		topAdd(remote.StatusWarning, "environments", "not every environment could be read: "+report.OnOneLine(info.EnvironmentsUnread))
 	}
 	parents := envParents(info.Environments)
 	for _, env := range info.Environments {
@@ -1408,20 +1408,6 @@ func instanceOf(rest string) (instance, env string) {
 		return i, e
 	}
 	return "", rest
-}
-
-// oneLine is text, another machine's words or an error's lines (errors.Join), on one line within
-// this devopsy's own message, its rows joined with "; " whatever ends them (a newline, a carriage
-// return): a row of its own would read as a line of this devopsy's. What is left is escaped
-// where it is said (report.Copyable).
-func oneLine(text string) string {
-	var rows []string
-	for _, row := range strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }) {
-		if row = strings.TrimSpace(row); row != "" {
-			rows = append(rows, row)
-		}
-	}
-	return strings.Join(rows, "; ")
 }
 
 // clockOffset says d, the server's clock less the local one, as
