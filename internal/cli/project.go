@@ -89,14 +89,14 @@ func lookupOf(name string) func(*Env) string {
 	return func(env *Env) string { v, _ := env.Lookup(name); return v }
 }
 
-// loadProject finds the project from cwd and loads its environment over the
-// caller's.
 // session is the session p's devopsy runs in, for a hint about p's environment
 // (remote.SessionIn), read from the caller's environment alone.
 func (p *loadedProject) session() remote.Session {
 	return remote.SessionIn(p.dir, func(k string) string { return p.env.caller[k] })
 }
 
+// loadProject finds the project from cwd and loads its environment over the
+// caller's.
 func loadProject(cwd string, environ []string) (*loadedProject, error) {
 	projectDir, err := FindProjectDir(cwd)
 	if err != nil {
