@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compose-spec/compose-go/v2/dotenv"
-
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -243,23 +241,14 @@ func SessionIn(projectDir string, getenv func(string) string) Session {
 	return SessionFrom(getenv).In(ReleaseNames(projectDir))
 }
 
-// ReleaseNames reads, for the project at projectDir (its .devopsy/), its release's compose
-// name and DEVOPSY_TARGET from the release's own file (TargetEnvFile), never from the
-// environment, which a session opened elsewhere set; both "" when it is no release.
+// ReleaseNames is, for the project at projectDir (its .devopsy/), its release's compose name
+// and address (ReleasePlaceOf); both "" when it is no release.
 func ReleaseNames(projectDir string) (name, address string) {
-	file := ReleaseFile(projectDir, TargetEnvFile)
-	if file == "" {
-		return "", ""
-	}
-	data, err := os.ReadFile(file)
+	place, _, err := ReleasePlaceOf(projectDir)
 	if err != nil {
 		return "", ""
 	}
-	vars, err := dotenv.UnmarshalWithLookup(string(data), nil)
-	if err != nil {
-		return "", ""
-	}
-	return vars["COMPOSE_PROJECT_NAME"], vars["DEVOPSY_TARGET"]
+	return place.ComposeName, place.Address
 }
 
 // On is the command devopsy @<Address> args, the environment's placeholder in its place

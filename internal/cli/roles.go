@@ -497,7 +497,7 @@ func targetOrigins(own string) map[string]string {
 }
 
 // ImportedMarker starts the imported lines in a release's target.env.
-const ImportedMarker = "# Imported at release (devopsy.import labels)."
+const ImportedMarker = remote.ImportedMarker
 
 // ImportState is one import of a running compose project and what its
 // current release has, for `devopsy --debug imports`.

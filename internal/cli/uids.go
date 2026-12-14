@@ -2,13 +2,11 @@ package cli
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -32,20 +30,15 @@ var ClaimUIDs func(root string, env uids.Owner) (envUID, projectUID uint32, proj
 
 // releaseOwners is the owner of the environment a release at projectDir is of, and the
 // release root it sits under, read from where the release is and checked against the
-// target lines devopsy wrote into it (never a variable a .env could set): the release's
+// target lines devopsy wrote into it (remote.ReleasePlaceOf, never a variable a .env could
+// set): the release's
 // base is <root>/<project>/[<instance>/]<environment>.
 func releaseOwners(projectDir string) (root string, env uids.Owner, err error) {
-	targetFile := remote.ReleaseFile(projectDir, remote.TargetEnvFile)
-	data, err := os.ReadFile(targetFile)
+	rel, targetFile, err := remote.ReleasePlaceOf(projectDir)
 	if err != nil {
 		return "", env, err
 	}
-	head, _, _ := strings.Cut(string(data), ImportedMarker)
-	lines, err := dotenv.UnmarshalWithLookup(head, nil)
-	if err != nil {
-		return "", env, fmt.Errorf("%s: %w", targetFile, err)
-	}
-	env, err = uids.EnvOwner(lines["DEVOPSY_PROJECT"], lines["DEVOPSY_INSTANCE"], lines["DEVOPSY_ENVIRONMENT"])
+	env, err = uids.EnvOwner(rel.Project, rel.Instance, rel.Environment)
 	if err != nil {
 		return "", env, fmt.Errorf("%s: %w", targetFile, err)
 	}

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compose-spec/compose-go/v2/dotenv"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 
@@ -2437,21 +2436,13 @@ func ReleaseEnvironment(projectDir string) (*Target, error) {
 }
 
 // releaseConfig is a release's own config and the environment it was made for, the name in
-// its target.env.
+// its target.env (ReleasePlaceOf).
 func releaseConfig(projectDir string) (*Config, string, error) {
-	file := ReleaseFile(projectDir, TargetEnvFile)
-	if file == "" {
-		return nil, "", fmt.Errorf("%s is not a release's", projectDir)
-	}
-	data, err := os.ReadFile(file)
+	place, file, err := ReleasePlaceOf(projectDir)
 	if err != nil {
 		return nil, "", err
 	}
-	vars, err := dotenv.UnmarshalWithLookup(string(data), nil)
-	if err != nil {
-		return nil, "", fmt.Errorf("%s: %w", file, err)
-	}
-	name := vars["DEVOPSY_ENVIRONMENT"]
+	name := place.Environment
 	if name == "" {
 		return nil, "", fmt.Errorf("%s names no environment (DEVOPSY_ENVIRONMENT)", file)
 	}
