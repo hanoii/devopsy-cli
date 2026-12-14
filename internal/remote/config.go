@@ -653,10 +653,10 @@ func readConfigFile(file string, user bool) (*configFile, error) {
 	return parseConfigFile(file, data, user)
 }
 
-// parseConfigFile is readConfigFile of data, file's text.
+// parseConfigFile is readConfigFile of data, file's text, read written out (configNodes).
 func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
-	var top map[string]yaml.Node
-	if err := yaml.Unmarshal(data, &top); err != nil {
+	top, err := configNodes(data)
+	if err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	f := &configFile{environments: map[string]*Target{}, aliases: map[string]Alias{}}
@@ -805,7 +805,7 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 			}
 			f.defaults, f.defaultsNulls = t, nulls
 		case key == "environments" && !user:
-			nodes, err := namedNodes(file, "environments", &node, "an environment", " or a pattern")
+			nodes, err := namedNodes(file, "environments", &node, "an environment", " or a pattern", envName.MatchString)
 			if err != nil {
 				return nil, err
 			}
@@ -879,16 +879,24 @@ func decodeSecrets(n *yaml.Node) ([]string, error) {
 // server's config may come from another devopsy version. ok is false when
 // it cannot tell.
 func ConfigSecrets(data []byte) (secrets []string, ok bool) {
-	var top map[string]yaml.Node
-	if err := yaml.Unmarshal(data, &top); err != nil {
+	top, err := configNodes(data)
+	if err != nil {
 		return nil, false
 	}
 	n, found := top["secrets"]
 	if !found {
 		return nil, true
 	}
-	secrets, err := decodeSecrets(&n)
+	secrets, err = decodeSecrets(&n)
 	return secrets, err == nil
+}
+
+// configNodes are the sections of a config's text by their keys, each a node of the text
+// written out (ReadYAML): every check below reads a node's kind, tag, value and keys as they
+// are, none being an alias or holding a merge.
+func configNodes(data []byte) (map[string]yaml.Node, error) {
+	var top map[string]yaml.Node
+	return top, DecodeYAML(data, &top)
 }
 
 // The keys a target's node takes (decodeTarget), by what it is: defaults: takes every key but
@@ -905,14 +913,13 @@ var (
 // does, true being an empty one, and never restricts names: an entry only gives its instance
 // what it sets, entries nil for anything but a map. Null is false.
 func decodeInstances(file string, n *yaml.Node) (on bool, entries map[string]*Target, err error) {
-	n = aliased(n)
 	if n.Kind != yaml.MappingNode {
 		if err := n.Decode(&on); err != nil || n.Kind != yaml.ScalarNode {
 			return false, nil, fmt.Errorf("%s: instances: true, false, or a map of instances %s", file, report.Example("site1: {env: {KEY: value}}"))
 		}
 		return on, nil, nil
 	}
-	nodes, err := namedNodes(file, "instances", n, "an instance", "")
+	nodes, err := namedNodes(file, "instances", n, "an instance", "", nameRe.MatchString)
 	if err != nil {
 		return false, nil, err
 	}
@@ -936,28 +943,11 @@ func decodeInstances(file string, n *yaml.Node) (on bool, entries map[string]*Ta
 	return true, entries, nil
 }
 
-// aliased is the node n stands for: itself, or for a YAML alias (*name) the node its anchor
-// is on, which is what a decode reads. Every check of a node's keys or kind reads it through
-// this, or an alias would be decoded unchecked.
-func aliased(n *yaml.Node) *yaml.Node {
-	for n.Kind == yaml.AliasNode && n.Alias != nil {
-		n = n.Alias
-	}
-	return n
-}
-
 // namedNodes are the entries of n, the mapping under key (environments, instances), by their
-// names, each the name of what one says (an instance), or what else says (a pattern). A key
-// that is null (~, null, a key left out) is refused, in n and in a mapping it merges (<<): a
-// decode into names drops it without a word. One written null is told how to name one so,
-// the one null a pair of quotes makes a name.
-func namedNodes(file, key string, n *yaml.Node, one, orElse string) (map[string]yaml.Node, error) {
-	if k := nullKey(n); k != nil {
-		quoted := ""
-		if k.Value == "null" {
-			quoted = `, "null" in quotes for ` + one + " named null"
-		}
-		return nil, fmt.Errorf("%s: %s: a null key%s: each key is %s's name%s%s", file, key, written(k), one, orElse, quoted)
+// names, none of them null (nullKeyError).
+func namedNodes(file, key string, n *yaml.Node, one, orElse string, named func(string) bool) (map[string]yaml.Node, error) {
+	if err := nullKeyError(file+": "+key, n, one, orElse, named); err != nil {
+		return nil, err
 	}
 	var nodes map[string]yaml.Node
 	if err := n.Decode(&nodes); err != nil {
@@ -966,49 +956,52 @@ func namedNodes(file, key string, n *yaml.Node, one, orElse string) (map[string]
 	return nodes, nil
 }
 
-// written is a null key as its file writes it, in parentheses after a space, "" for one left
-// out.
-func written(k *yaml.Node) string {
-	if k.Value == "" {
-		return ""
+// nullKeyError refuses the first null key (~, null, a key left out) of n, a mapping of names
+// at where (its file and the keys above it), written in place, by alias or brought by a
+// merge: a decode into names drops it and what it holds without a word. It is said as the
+// text writes it, one left out as a value with no key. Each key is the name of what one says
+// (an instance), or what orElse says (a pattern), and a word YAML reads as null that one
+// could be named (named) is told how to be that name, in quotes.
+func nullKeyError(where string, n *yaml.Node, one, orElse string, named func(string) bool) error {
+	k := nullKey(n)
+	if k == nil {
+		return nil
 	}
-	return " (" + k.Value + ")"
+	what, quoted := "a null key ("+k.Value+")", ""
+	if k.Value == "" {
+		what = "a value with no key"
+	}
+	if k.Value != "" && k.Value != "~" && named(k.Value) {
+		quoted = fmt.Sprintf("; for %s named %s, write %q in quotes", one, k.Value, k.Value)
+	}
+	return fmt.Errorf("%s: %s: each key is %s's name%s%s", where, what, one, orElse, quoted)
 }
 
-// nullKey is the first null key of the mapping n or of one it merges (<<), nil without one.
+// nullKey is the first null key of the mapping n, nil without one.
 func nullKey(n *yaml.Node) *yaml.Node {
-	n = aliased(n)
 	if n.Kind != yaml.MappingNode {
 		return nil
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		switch k, v := n.Content[i], aliased(n.Content[i+1]); {
-		case k.Tag == "!!null":
+		if k := n.Content[i]; k.Tag == "!!null" {
 			return k
-		case k.Tag == "!!merge" && v.Kind == yaml.SequenceNode:
-			for _, m := range v.Content {
-				if k := nullKey(m); k != nil {
-					return k
-				}
-			}
-		case k.Tag == "!!merge":
-			if k := nullKey(v); k != nil {
-				return k
-			}
 		}
 	}
 	return nil
 }
 
 // decodeTarget reads a target's node, defaults:, an environment or an instance's entry, which
-// takes keys alone, the node an alias stands for checked as one written in place.
+// takes keys alone, env's each a variable's name, none of them null.
 func decodeTarget(file, name string, n *yaml.Node, keys []string) (*Target, map[string]bool, error) {
-	n = aliased(n)
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			switch k, v := n.Content[i].Value, aliased(n.Content[i+1]); {
+			switch k, v := n.Content[i].Value, n.Content[i+1]; {
 			case !slices.Contains(keys, k):
 				return nil, nil, fmt.Errorf("%s: %s: unknown key %q (%s)", file, name, k, strings.Join(keys, ", "))
+			case k == "env":
+				if err := nullKeyError(file+": "+name+": env", v, "a variable", "", func(string) bool { return true }); err != nil {
+					return nil, nil, err
+				}
 			case k == "snapshots":
 				if err := checkSnapshots(v); err != nil {
 					return nil, nil, fmt.Errorf("%s: %s: snapshots: %w", file, name, err)
@@ -1131,16 +1124,16 @@ func origins(t *Target, from string) map[string]string {
 // the built-in).
 func nullKeys(n *yaml.Node) map[string]bool {
 	nulls := map[string]bool{}
-	if n = aliased(n); n.Kind != yaml.MappingNode {
+	if n.Kind != yaml.MappingNode {
 		return nulls
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		switch k, v := n.Content[i].Value, aliased(n.Content[i+1]); {
+		switch k, v := n.Content[i].Value, n.Content[i+1]; {
 		case (k == "inherit" || k == "snapshots" || k == "parent") && v.Tag == "!!null":
 			nulls[k] = true
 		case k == "snapshots" && v.Kind == yaml.MappingNode:
 			for j := 0; j+1 < len(v.Content); j += 2 {
-				kind, kv := v.Content[j].Value, aliased(v.Content[j+1])
+				kind, kv := v.Content[j].Value, v.Content[j+1]
 				if kv.Tag == "!!null" {
 					nulls["snapshots."+kind] = true
 				}

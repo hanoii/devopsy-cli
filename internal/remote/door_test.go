@@ -54,6 +54,11 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "unknown key") {
 		t.Errorf("an entry with a key nobody knows: %v", err)
 	}
+	// An entry is read written out, as the config is: a key a merge brings is the entry's.
+	write(filepath.Join("door", "users", "devopsy-shop.yaml"), "<<: {shell: /bin/bash}\nproject: shop\n")
+	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), `unknown key "shell"`) {
+		t.Errorf("an entry with a key nobody knows, brought by a merge: %v", err)
+	}
 	// A config that does not read is no user missing (ErrNotADoorUser), which the door says
 	// apart, by the admin's code.
 	if _, err := DoorSettingsOf("devopsy-shop"); err == nil || errors.Is(err, ErrNotADoorUser) {

@@ -303,11 +303,11 @@ func TestConfigErrors(t *testing.T) {
 		"an environment by alias, a bad parent": {"instances:\n  site1: {}\ndefaults:\n  env: &e {A: b}\nenvironments:\n  prod: {parent: *e}\n", "prod: parent: the name of another environment"},
 		"instances by alias of a map":           {"defaults:\n  env: &e {A: b}\ninstances: *e\nenvironments:\n  prod: {}\n", `instances: "A": lowercase letters`},
 		"a ~ key under instances":               {"instances:\n  ~: {env: {A: b}}\nenvironments:\n  prod: {}\n", "instances: a null key (~): each key is an instance's name"},
-		"a null key under instances":            {"instances:\n  null: {env: {A: b}}\nenvironments:\n  prod: {}\n", `instances: a null key (null): each key is an instance's name, "null" in quotes for an instance named null`},
+		"a null key under instances":            {"instances:\n  null: {env: {A: b}}\nenvironments:\n  prod: {}\n", `instances: a null key (null): each key is an instance's name; for an instance named null, write "null" in quotes`},
 		"a null key in a map instances merges":  {"instances:\n  <<: {~: {}}\n  site1: {}\nenvironments:\n  prod: {}\n", "instances: a null key (~): each key is an instance's name"},
 		"a null key under environments":         {"instances: true\nenvironments:\n  prod: {}\n  ~: {}\n", "environments: a null key (~): each key is an environment's name or a pattern"},
-		"a key written null, environments":      {"instances: true\nenvironments:\n  prod: {}\n  null: {}\n", `environments: a null key (null): each key is an environment's name or a pattern, "null" in quotes for an environment named null`},
-		"a key left out under instances":        {"instances:\n  ?\n  : {}\nenvironments:\n  prod: {}\n", "instances: a null key: each key is an instance's name"},
+		"a key written null, environments":      {"instances: true\nenvironments:\n  prod: {}\n  null: {}\n", `environments: a null key (null): each key is an environment's name or a pattern; for an environment named null, write "null" in quotes`},
+		"a key left out under instances":        {"instances:\n  ?\n  : {}\nenvironments:\n  prod: {}\n", "instances: a value with no key: each key is an instance's name"},
 	} {
 		dir := t.TempDir()
 		write(t, filepath.Join(dir, ConfigFile), "project: app\n"+c.config)
@@ -325,6 +325,116 @@ func TestConfigErrors(t *testing.T) {
 	write(t, filepath.Join(dir, ConfigFile), "project: app\nenvironments:\n  prod: {}\n")
 	if _, err := LoadTarget(dir, "vm1:Prod", nil); err == nil || !strings.Contains(err.Error(), "lowercase") {
 		t.Errorf("an uppercase address: %v, want an error naming lowercase", err)
+	}
+}
+
+// A config is read written out (ReadYAML), so what an alias (*name) stands for and what a
+// merge (<<) brings are checked and read as the same words written in place, at any depth:
+// a snapshots: kind and its keep, an env's values and keys, an inherit: item, a step, and a
+// server's own settings. A null (~) removes what is below however it is written, a keep is
+// the value its anchor is on, never the anchor's name, and a null key under env:, which a
+// decode into names would drop with its value, is refused as one under instances: is.
+func TestConfigReadWrittenOut(t *testing.T) {
+	t.Parallel()
+	parse := func(config string) (*configFile, error) {
+		return parseConfigFile("config.yaml", []byte("project: app\n"+config), false)
+	}
+	const manual = "manual: keep: all is for release snapshots only"
+	for name, c := range map[string]struct{ config, want string }{
+		"manual: {keep: all} in place":             {"environments:\n  prod:\n    snapshots:\n      manual: {keep: all}\n", manual},
+		"manual by alias of {keep: all}":           {"environments:\n  prod:\n    snapshots:\n      release: &r {keep: all}\n      manual: *r\n", manual},
+		"manual by alias, in defaults":             {"defaults:\n  snapshots: {release: &r {keep: all}, manual: *r}\nenvironments:\n  prod: {}\n", manual},
+		"manual merging {keep: all}":               {"environments:\n  prod:\n    snapshots:\n      release: &r {keep: all}\n      manual: {<<: *r, enabled: true}\n", manual},
+		"a key by alias of a null, instances":      {"defaults:\n  env: {A: &n ~}\ninstances:\n  *n : {env: {B: c}}\nenvironments:\n  prod: {}\n", "instances: a null key (~): each key is an instance's name"},
+		"a key by alias of a null, environments":   {"defaults:\n  env: {A: &n ~}\nenvironments:\n  prod: {}\n  *n : {mode: image}\n", "environments: a null key (~): each key is an environment's name or a pattern"},
+		"a NULL key under defaults' env":           {"defaults:\n  env: {NULL: x}\nenvironments:\n  prod: {}\n", `defaults: env: a null key (NULL): each key is a variable's name; for a variable named NULL, write "NULL" in quotes`},
+		"a NULL key under an entry's env":          {"instances:\n  site1: {env: {NULL: x}}\nenvironments:\n  prod: {}\n", `instances: site1: env: a null key (NULL): each key is a variable's name; for a variable named NULL, write "NULL" in quotes`},
+		"a NULL key under an environment's env":    {"environments:\n  prod: {env: {NULL: x}}\n", `prod: env: a null key (NULL): each key is a variable's name; for a variable named NULL, write "NULL" in quotes`},
+		"a ~ key under an env":                     {"environments:\n  prod: {env: {~: x}}\n", "prod: env: a null key (~): each key is a variable's name"},
+		"a key left out under an env":              {"environments:\n  prod:\n    env:\n      ?\n      : x\n", "prod: env: a value with no key: each key is a variable's name"},
+		"an env key by alias of a null":            {"environments:\n  dev: {env: {A: &n ~}}\n  prod: {env: {*n : x}}\n", "prod: env: a null key (~): each key is a variable's name"},
+		"a null key a map an env merges brings":    {"environments:\n  prod: {env: {<<: {~: x}, B: two}}\n", "prod: env: a null key (~): each key is a variable's name"},
+		"an env key by alias and written in place": {"environments:\n  dev: {env: {K: &k A}}\n  prod: {env: {*k : one, A: two}}\n", `mapping key "A" already defined`},
+		"an entry merging an environment":          {"environments:\n  prod: &p {mode: image}\ninstances:\n  site1: {<<: *p}\n", `instances: site1: unknown key "mode" (env)`},
+		"an inherit: item by alias of no name":     {"environments:\n  prod: {env: {A: &a a-b}, inherit: [*a]}\n", `inherit: "a-b" is not a variable name`},
+	} {
+		if _, err := parse(c.config); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want an error holding %q", name, err, c.want)
+		}
+	}
+	// KEY: ~ removes the key from the level below (a null, never an empty value), written in
+	// place, by alias of a null, or brought by a map the env merges.
+	for name, config := range map[string]string{
+		"in place":              "environments:\n  prod: {env: {A: ~, B: two}}\n",
+		"by alias of a null":    "environments:\n  dev: {env: {A: &n ~}}\n  prod: {env: {A: *n, B: two}}\n",
+		"in a map env merges":   "environments:\n  dev: {env: &off {A: ~}}\n  prod: {env: {<<: *off, B: two}}\n",
+		"in an entry, by alias": "environments:\n  dev: {env: {A: &n ~}}\n  prod: {}\ninstances:\n  site1: {env: {A: *n, B: two}}\n",
+	} {
+		f, err := parse(config)
+		if err != nil {
+			t.Errorf("A: ~ %s: %v", name, err)
+			continue
+		}
+		tg := f.environments["prod"]
+		if e := f.entries["site1"]; e != nil {
+			tg = e
+		}
+		if _, set := tg.Env["A"]; set || !tg.nulls["env.A"] || tg.Env["B"] != "two" {
+			t.Errorf("A: ~ %s: env %q, nulls %v, want A removed (a null) and B alone set", name, tg.Env, tg.nulls)
+		}
+	}
+	// An own value stays over a null a merge brings, and a null over a merged value removes.
+	f, err := parse("environments:\n  dev: {env: &e {A: ~, B: merged}}\n  prod: {env: {<<: *e, A: own, B: ~}}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tg := f.environments["prod"]; tg.Env["A"] != "own" || tg.nulls["env.A"] || !tg.nulls["env.B"] || len(tg.Env) != 1 {
+		t.Errorf("own over a merged null, a null over a merged value: env %q, nulls %v", tg.Env, tg.nulls)
+	}
+	// A target's node that merges another takes its keys, its own over them, each whole.
+	f, err = parse("environments:\n  dev: &d {mode: image, releases: {keep: 3}, env: {A: one}}\n  prod: {<<: *d, env: {B: two}}\n")
+	if err != nil {
+		t.Fatalf("an environment merging another: %v", err)
+	}
+	if tg := f.environments["prod"]; tg.Mode != "image" || tg.Releases == nil || tg.Releases.Keep != 3 || !maps.Equal(tg.Env, map[string]string{"B": "two"}) {
+		t.Errorf("an environment merging another: %+v, env %v", tg, tg.Env)
+	}
+	// A snapshots: keep by alias of a null goes back to what is below, as keep: ~ does.
+	f, err = parse("defaults:\n  snapshots: {release: {keep: &n ~}, manual: {keep: 3}}\nenvironments:\n  prod: {snapshots: {manual: {keep: *n}}}\n")
+	if err != nil || !f.environments["prod"].nulls["snapshots.manual.keep"] {
+		t.Errorf("snapshots: {manual: {keep: *n}}, n a null: manual's keep not removed (%v)", err)
+	}
+	// A keep by alias is the value its anchor is on, whatever the anchor is named.
+	f, err = parse("environments:\n  dev: {snapshots: {release: {keep: &all 5}}}\n  prod: {snapshots: {release: {keep: *all}}}\n")
+	if err != nil {
+		t.Fatalf("release: {keep: *all}, its anchor on 5: %v", err)
+	}
+	if keep := f.environments["prod"].Snapshots.Release.Keep; keep != 5 {
+		t.Errorf("release: {keep: *all}, its anchor on 5: a keep of %d, want 5", keep)
+	}
+	// An inherit: item by alias of a name is that name, and a step by alias that step.
+	f, err = parse("environments:\n  prod: {env: {A: &a A}, inherit: [*a], release: {before: [&s {local: build}], after: [*s]}}\n  dev: {parent: prod}\n")
+	if err != nil {
+		t.Fatalf("an inherit: item and a step by alias: %v", err)
+	}
+	if tg := f.environments["prod"]; !slices.Equal(tg.Inherit, []string{"A"}) || !slices.Equal(tg.Release.After, []Step{{Cmd: "build"}}) {
+		t.Errorf("an inherit: item and a step by alias: inherit %v, after %+v", tg.Inherit, tg.Release.After)
+	}
+	// A server's own settings alike: a value by alias is the value, an alias's entry by
+	// alias the entry, and an unknown key a merge brings is refused as one written there.
+	u, err := parseConfigFile("config.yaml", []byte("gc: {containers: &d 6h, build_cache: *d}\naliases:\n  a: &x {to: \"vm1:main\"}\n  b: *x\n"), true)
+	if err != nil {
+		t.Fatalf("a server's settings by alias: %v", err)
+	}
+	if u.gc.Containers != 6*time.Hour || u.gc.BuildCache != 6*time.Hour || u.aliases["b"].To != "vm1:main" {
+		t.Errorf("a server's settings by alias: gc %+v, aliases %+v", u.gc, u.aliases)
+	}
+	if _, err := parseConfigFile("config.yaml", []byte("aliases:\n  a: &x {to: \"vm1:main\"}\ngc: {<<: *x}\n"), true); err == nil || !strings.Contains(err.Error(), `gc: unknown key "to"`) {
+		t.Errorf("gc: merging an alias's entry: %v, want its key refused", err)
+	}
+	// ConfigSecrets reads the same tree: a list written once, named twice.
+	if secrets, ok := ConfigSecrets([]byte("project: app\npublic: &s [A_*, B]\nsecrets: *s\n")); !ok || !slices.Equal(secrets, []string{"A_*", "B"}) {
+		t.Errorf("secrets: by alias of a list: %v %v", secrets, ok)
 	}
 }
 

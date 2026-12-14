@@ -192,14 +192,15 @@ func ServerDoor() (*Door, error) {
 		if err != nil {
 			return nil, &DoorUnread{Err: err}
 		}
-		var n yaml.Node
-		if err := yaml.Unmarshal(data, &n); err != nil {
+		// Written out, as config.yaml's door: is (configNodes): decodeDoorUser checks its keys.
+		n, err := ReadYAML(data)
+		if err != nil {
 			return nil, &DoorUnread{Err: fmt.Errorf("%s: %w", e, err)}
 		}
-		if len(n.Content) == 0 {
+		if n == nil {
 			return nil, &DoorUnread{Err: fmt.Errorf("%s: empty", e)}
 		}
-		u, err := decodeDoorUser(name, *n.Content[0])
+		u, err := decodeDoorUser(name, *n)
 		if err != nil {
 			return nil, &DoorUnread{Err: fmt.Errorf("%s: %w", e, err)}
 		}
