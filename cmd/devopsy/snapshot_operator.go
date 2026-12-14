@@ -153,12 +153,17 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	}
 	if !yes {
 		// What decides whether it will work, said while --with-env can still be added; the
-		// restore then says it no more, unless the look did not complete. Without a terminal
-		// the question refuses, and nothing is looked at.
+		// restore then says no more of it what the look said: the snapshot's source and
+		// its env's difference once the look said them, the rest once it completed.
+		// Without a terminal the question refuses, and nothing is looked at.
 		if atTerminal() {
 			report.Info("looking at snapshot " + id + " before asking")
-			if code, err := (remote.Call{Target: t, Script: remote.RestoreLookScript(t, projectName, id, withEnv, noCode, false), Stdin: bytes.NewReader(nil), Stdout: io.Discard}).Run(context.Background()); err == nil && code == 0 {
-				looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
+			code, err := (remote.Call{Target: t, Script: remote.RestoreLookScript(t, projectName, id, withEnv, noCode, false), Stdin: bytes.NewReader(nil), Stdout: io.Discard}).Run(context.Background())
+			if err == nil && (code == 0 || code == remote.RestoreLookSaidExit) {
+				looked = remote.RestoreSaidEnv + "=1; export " + remote.RestoreSaidEnv + "\n"
+			}
+			if err == nil && code == 0 {
+				looked += remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
 			}
 		} else {
 			// The question refuses: where the snapshot comes from and what --with-env would

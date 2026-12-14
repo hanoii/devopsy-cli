@@ -246,8 +246,9 @@ cd "$base/current" 2>/dev/null || cd "$base"
 // under the snapshot lock as every check of a snapshot's tars (their containers are named
 // for the snapshot), never waiting for it: nothing for an environment with none, a
 // snapshot not there (the restore refuses both) or a lock held (the restore looks itself).
-// It exits 0 only when the look completed. envOnly looks at the .env difference alone, which
-// reads no tar: no lock.
+// It exits 0 only when the look completed, and RestoreLookSaidExit when it said what it says
+// first (the snapshot's source, the .env difference) and could not look at the rest. envOnly
+// says those two alone, which reads no tar: no lock.
 func RestoreLookScript(t *Target, projectName, id string, withEnv, noCode, envOnly bool) string {
 	args := []string{SnapshotStepFlag, "restore-look"}
 	lock := `exec 6>"$base/` + SnapshotLockFile + `"
@@ -261,6 +262,11 @@ func RestoreLookScript(t *Target, projectName, id string, withEnv, noCode, envOn
 cd "$base/current" 2>/dev/null || exit 1
 ` + lock + devopsyCall(projectName, args, true) + ` "$snap"` + map[bool]string{true: " with-env"}[withEnv] + map[bool]string{true: " no-code"}[noCode] + map[bool]string{true: " env"}[envOnly] + "\n"
 }
+
+// RestoreLookSaidExit is --snapshot-step restore-look's exit when it said what a restore says
+// of its snapshot before anything stops and could not look at its data: the restore says the
+// first no more (RestoreSaidEnv). Between devopsy's pieces only.
+const RestoreLookSaidExit = 3
 
 // SnapshotsRemoveScript removes t's snapshots ids, under the snapshot
 // lock (waited for, as is the server's image lock): each with its
@@ -301,7 +307,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	}
 	s += `
 ` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + wipingRefusal(t, "nothing changed", activity.ResultRefused, "exit 1") + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
-` + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
+` + restoreSays(projectName, r.WithEnv, true) + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
 ` + step("check-tars", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
 `
 	// Its run step starts the current release's images on the variables

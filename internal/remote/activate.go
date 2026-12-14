@@ -25,10 +25,23 @@ type RestoreOptions struct {
 const (
 	RestoreEnvEnv = "DEVOPSY_INTERNAL_RESTORE_ENV"
 	RestoreByEnv  = "DEVOPSY_INTERNAL_RESTORE_BY"
-	// RestoreLookedEnv says the look before a restore's question (RestoreLookScript) said
-	// what it says, which the restore then leaves unsaid.
+	// RestoreLookedEnv says the look before a restore's question (RestoreLookScript) looked
+	// at everything, which the restore then leaves unsaid.
 	RestoreLookedEnv = "DEVOPSY_INTERNAL_RESTORE_LOOKED"
+	// RestoreSaidEnv says that look said what it says first, at no cost (the snapshot's
+	// source, its env's difference), which the restore then does not say itself
+	// (restoreSays).
+	RestoreSaidEnv = "DEVOPSY_INTERNAL_RESTORE_SAID"
 )
+
+// restoreSays is shell saying, at a restore's start and before any of its steps, what the
+// look before its question says first (--snapshot-step restore-look ... env), unless that
+// look said it (RestoreSaidEnv): with --yes, or a look that could not start, the restore says
+// it before anything stops, a snapshot of the data it replaces included. Never a failure.
+func restoreSays(projectName string, withEnv, noCode bool) string {
+	return `[ -n "${` + RestoreSaidEnv + `:-}" ] || (cd "$base/current" && ` + devopsyCall(projectName, []string{SnapshotStepFlag, "restore-look"}, false) + ` "$snap" env` + map[bool]string{true: " with-env"}[withEnv] + map[bool]string{true: " no-code"}[noCode] + `) || true
+`
+}
 
 // activateScript is an activation's script, its steps in order, one SSH session under the
 // release lock, whatever its kind (ActivateScript, RollbackScript, RestoreScript): remote before steps in the
@@ -323,7 +336,11 @@ id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 act_set release "$id"
 act_ph=prepare
 devopsy --say info "restoring snapshot ` + inDQ(a.restore.Snapshot) + ` as release $id"
-` + timerStart("restore_t") + NotLive + a.snapStep("make-release", `"$snap"`, `"$base/releases/$id"`) + ` || { rm -rf "$base/releases/$id"; exit 1; }
+` + restoreSays(a.project, a.restore.WithEnv, false) + timerStart("restore_t") + NotLive + `mr=0
+# A check: what it refuses (a format unknown, a config with no place for this target) it
+# refuses before it makes anything.
+(cd "$base/current" && ` + checkCall(a.project, []string{SnapshotStepFlag, "make-release"}) + ` "$snap" "$base/releases/$id") || mr=$?
+[ "$mr" = 0 ] || { rm -rf "$base/releases/$id"; ` + actChecked(`"$mr"`) + `; }
 `
 }
 
@@ -502,7 +519,9 @@ func (a *activation) checks() string {
 		forRelease(missing),
 		// The config's lines as its older release wrote them.
 		forRollback(missing),
-		// The snapshot's config lines, against the variables the restore brings.
+		// The config's lines its release was made with (the snapshot's own, or for another
+		// target's snapshot those of its config for this one: make-release), against the
+		// variables the restore brings.
 		forRestore(missing))
 
 	// 4. Its names (--check-names): another environment's compose project of the same name, or

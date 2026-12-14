@@ -69,88 +69,113 @@ func mergeTargetEnv(snap, current string) string {
 	return b.String()
 }
 
-// releasePlace is where a release's devopsy-target.env says it runs: its project, instance
-// and environment, and its resolved address (four of remote.TargetWhereLines).
-type releasePlace struct{ project, instance, environment, address string }
-
-// placeOf reads a release's place from its devopsy-target.env's text, ok only when it names an
-// environment: a file from before these lines, or of no release, names no target.
-func placeOf(targetEnv string) (place releasePlace, ok bool) {
-	own, _, _ := strings.Cut(targetEnv, cli.ImportedMarker)
-	vars, err := dotenv.UnmarshalWithLookup(own, nil)
-	if err != nil || vars["DEVOPSY_ENVIRONMENT"] == "" {
-		return releasePlace{}, false
-	}
-	return releasePlace{vars["DEVOPSY_PROJECT"], vars["DEVOPSY_INSTANCE"], vars["DEVOPSY_ENVIRONMENT"], vars["DEVOPSY_TARGET"]}, true
+// restoreFrom is the two releases a restore tells its target by, each read once: the
+// snapshot's devopsy-target.env (snap) and the current release's (current), the target the
+// snapshot was taken of (source) and the one restoring it (here), each by the one reader of
+// those lines (remote.PlaceIn), and whether the source is another target (other): another
+// project, instance or environment, whatever its server (a snapshot imported from another
+// server for the same target is this target's). A snapshot or a release naming no
+// environment is taken for the same target: nothing says otherwise.
+type restoreFrom struct {
+	snap, current string
+	source, here  remote.ReleasePlace
+	other         bool
 }
 
-// says is the place as a message names it: its resolved address, since devopsy read it
-// itself, else its instance and environment.
-func (r releasePlace) says() string {
-	if r.address != "" {
-		return "@" + r.address
-	}
-	if r.instance != "" {
-		return r.instance + "/" + r.environment
-	}
-	return r.environment
+// snapshotSource is the restoreFrom of a snapshot's devopsy-target.env and the current
+// release's: the one test of a restore across targets, for what it says (saySnapshotSource),
+// the lines it writes (restoredTargetEnv) and the keys it takes from its parent (envDiffers).
+func snapshotSource(snapTargetEnv, currentTargetEnv string) restoreFrom {
+	f := restoreFrom{snap: snapTargetEnv, current: currentTargetEnv}
+	f.source, _ = remote.PlaceIn(snapTargetEnv)
+	f.here, _ = remote.PlaceIn(currentTargetEnv)
+	f.other = f.source.Environment != "" && f.here.Environment != "" &&
+		(f.source.Project != f.here.Project || f.source.Instance != f.here.Instance || f.source.Environment != f.here.Environment)
+	return f
 }
 
-// snapshotSource is the target a snapshot was taken of (source) and the one restoring it
-// (here), from the snapshot's devopsy-target.env and the current release's, and whether the
-// source is another target: another project, instance or environment, whatever its server
-// (a snapshot imported from another server for the same target is this target's). A
-// snapshot or a release naming no target is taken for the same one: nothing says otherwise.
-// The one test of a restore across targets, for what it says and for the lines it writes.
-func snapshotSource(snapTargetEnv, currentTargetEnv string) (source, here releasePlace, other bool) {
-	source, named := placeOf(snapTargetEnv)
-	here, runs := placeOf(currentTargetEnv)
-	other = named && runs && (source.project != here.project || source.instance != here.instance || source.environment != here.environment)
-	return source, here, other
-}
-
-// saySnapshotSource says, before a restore's question or before anything stops, where snap
-// comes from when that is another target than the one restoring it, cwd's release's
-// (snapshotSource), each by its resolved address: a restore across instances or environments
-// is said, never a surprise. It is no failure, and a snapshot of this target says nothing.
-func saySnapshotSource(cwd, snap string) {
+// readSnapshotSource is snapshotSource for snapshot snap restored at cwd, a release's code,
+// from their two files; a file that does not read names no target.
+func readSnapshotSource(cwd, snap string) restoreFrom {
 	current, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
-		return
+		return restoreFrom{}
 	}
 	snapTargetEnv, _ := os.ReadFile(filepath.Join(snap, remote.TargetEnvFile))
 	currentTargetEnv, _ := os.ReadFile(filepath.Join(filepath.Dir(current), remote.TargetEnvFile))
-	if source, here, other := snapshotSource(string(snapTargetEnv), string(currentTargetEnv)); other {
-		report.Info(fmt.Sprintf("snapshot %s was taken of %s, not of %s", filepath.Base(snap), source.says(), here.says()))
+	return snapshotSource(string(snapTargetEnv), string(currentTargetEnv))
+}
+
+// placeSaid is a release's place as a message names it: its resolved address, since devopsy
+// read it itself, else its instance and environment, said to be an environment (a name alone
+// beside an address reads as a token). The words are the file's, an imported snapshot's
+// anyone's, so they stay on the line that says them.
+func placeSaid(r remote.ReleasePlace) string {
+	if r.Address != "" {
+		return "@" + report.OnOneLine(r.Address)
+	}
+	if r.Instance != "" {
+		return "environment " + report.OnOneLine(r.Instance+"/"+r.Environment)
+	}
+	return "environment " + report.OnOneLine(r.Environment)
+}
+
+// said is what a restore says of a snapshot taken of another target: the two by their
+// addresses, and by their projects too where those differ, which no address names.
+func (f restoreFrom) said(id string) string {
+	source, here := placeSaid(f.source), placeSaid(f.here)
+	if f.source.Project != f.here.Project {
+		source, here = "project "+report.OnOneLine(f.source.Project)+"'s "+source, "project "+report.OnOneLine(f.here.Project)+"'s "+here
+	}
+	return "snapshot " + id + " was taken of " + source + ", not of " + here
+}
+
+// saySnapshotSource says, before a restore's question or before anything stops, where snap
+// comes from when that is another target than the one restoring it (from.other): a restore
+// across projects, instances or environments is said, never a surprise. It is no failure,
+// and a snapshot of this target says nothing.
+func saySnapshotSource(snap string, from restoreFrom) {
+	if from.other {
+		report.Info(from.said(filepath.Base(snap)))
+	}
+}
+
+// restoreSays says what a restore says of snap before its question, or before anything stops:
+// its source when that is another target (saySnapshotSource) and, unless the restore brings
+// the snapshot's env back (withEnv), the keys of its env that differ (envDiffers). The one
+// place both are said, by the look before the question or the restore's own script
+// (remote.RestoreSaidEnv).
+func restoreSays(cwd string, p snapshotPaths, snap string, withEnv, noCode bool) {
+	from := readSnapshotSource(cwd, snap)
+	saySnapshotSource(snap, from)
+	if !withEnv {
+		envDiffers(cwd, p, snap, noCode, from)
 	}
 }
 
 // restoredTargetEnv is the devopsy-target.env of the release a full restore of snap makes,
-// from the snapshot's own (snapTargetEnv) and the current release's (currentTargetEnv),
-// merged as mergeTargetEnv says. A snapshot of this same target keeps its own config lines
-// as they were released, a local config's among them, which the snapshot's code does not
-// hold (a release's pack leaves config.local.yaml out). One of another target
-// (snapshotSource) would give this one that target's values, an instance's entry or an
-// environment's own, so its config lines are computed again, from the snapshot's config for
-// the target restoring it, by what a release writes them with (remote.ConfigTarget,
-// targetEnv), the snapshot's commit kept: a config that has no such environment, or none
-// for its instance, fails with its own error (noPlaceInConfig says it).
-func restoredTargetEnv(snap, snapTargetEnv, currentTargetEnv string) (string, error) {
-	_, here, other := snapshotSource(snapTargetEnv, currentTargetEnv)
-	if !other {
-		return mergeTargetEnv(snapTargetEnv, currentTargetEnv), nil
+// from the snapshot's own and the current release's (from), merged as mergeTargetEnv says.
+// A snapshot of this same target keeps its own config lines as they were released, a local
+// config's among them, which the snapshot's code does not hold (a release's pack leaves
+// config.local.yaml out). One of another target (from.other) would give this one that
+// target's values, an instance's entry or an environment's own, so its config lines are
+// computed again, from the snapshot's config for the target restoring it, by what a release
+// writes them with (remote.ConfigTarget, targetEnv), the snapshot's commit kept: a config
+// that does not give that target fails with its own error (noPlaceInConfig says it).
+func restoredTargetEnv(snap string, from restoreFrom) (string, error) {
+	if !from.other {
+		return mergeTargetEnv(from.snap, from.current), nil
 	}
-	t, err := remote.ConfigTarget(filepath.Join(snap, remote.CodeDir, cli.ProjectDirName), here.instance, here.environment)
+	t, err := remote.ConfigTarget(filepath.Join(snap, remote.CodeDir, cli.ProjectDirName), from.here.Instance, from.here.Environment)
 	if err != nil {
 		return "", err
 	}
-	own, _, _ := strings.Cut(snapTargetEnv, cli.ImportedMarker)
-	vars, _ := dotenv.UnmarshalWithLookup(own, nil)
-	return mergeTargetEnv(string(targetEnv(t, "", vars[remote.TargetCommitLine])), currentTargetEnv), nil
+	return mergeTargetEnv(string(targetEnv(t, "", from.source.Commit)), from.current), nil
 }
 
-// noPlaceInConfig is a full restore's refusal when snap's config does not resolve for the
-// target restoring it, cwd's (err, the config's own error, its words a detail and its fixes
+// noPlaceInConfig is a full restore's refusal when snap's config does not give the target
+// restoring it, cwd's (err, the config's own error, whatever it is: no such environment, an
+// instance it lacks or needs, a file that does not read; its words a detail and its fixes
 // left out: they name an address to type, which is no way out of a restore). The target is
 // named as the session typed it, else by its release's address, and the way out is the same
 // snapshot's data alone.
@@ -160,7 +185,7 @@ func noPlaceInConfig(cwd, snap string, err error) error {
 	if hint.Address != "" {
 		on = "@" + hint.Address
 	}
-	return report.Refused(&report.Failure{Msg: "snapshot " + id + "'s config.yaml does not have " + on + ": nothing restored", Details: []string{report.Default().Words(err)},
+	return report.Refused(&report.Failure{Msg: "snapshot " + id + "'s config.yaml does not give the variables for " + on + ": nothing restored", Details: []string{report.Default().Words(err)},
 		Remedies: []report.Remedy{report.Offer(report.Fix, "to restore the snapshot's data alone, under the current release:", hint.Releasing("--snapshots restore "+id+" --no-code"))}})
 }
 
@@ -178,14 +203,10 @@ func snapshotMakeRelease(cwd string, p snapshotPaths, snap, rel string) error {
 	if m.format != remote.SnapshotFormat {
 		return report.Refused(fmt.Errorf("snapshot %s is of a format this devopsy does not know (%s): upgrade the server's devopsy", filepath.Base(snap), cmp.Or(m.format, "none")))
 	}
-	current, err := filepath.EvalSymlinks(cwd)
-	if err != nil {
+	if _, err := filepath.EvalSymlinks(cwd); err != nil {
 		return err
 	}
-	current = filepath.Dir(current)
-	snapTargetEnv, _ := os.ReadFile(filepath.Join(snap, remote.TargetEnvFile))
-	currentTargetEnv, _ := os.ReadFile(filepath.Join(current, remote.TargetEnvFile))
-	targetLines, err := restoredTargetEnv(snap, string(snapTargetEnv), string(currentTargetEnv))
+	targetLines, err := restoredTargetEnv(snap, readSnapshotSource(cwd, snap))
 	if err != nil {
 		return noPlaceInConfig(cwd, snap, err)
 	}
@@ -441,20 +462,25 @@ func tarSizes(ctx context.Context, cwd, snap string, m *manifest, suffix string,
 
 // envDiffers warns when snap's shared/.env differs from the environment's, or its
 // shared/inherit.env in a key the release the restore runs takes from its parent (the loader
-// reads no other: a full restore's, the snapshot's code; a --no-code one's, the current
-// release), which a restore without --with-env keeps: data made under the snapshot's values (a
-// database's password, inherited or its own) may not work with these. Its hint is the same
-// restore with --with-env.
-func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
+// reads no other: a full restore's, by the snapshot's config for the environment restoring
+// it, from.here, whose release it makes; a --no-code one's, the current release), which a
+// restore without --with-env keeps: data made under the snapshot's values (a database's
+// password, inherited or its own) may not work with these. Its hint is the same restore with
+// --with-env.
+func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool, from restoreFrom) {
 	var files, keys []string
-	for from, to := range map[string]string{"shared.env": ".env", "inherit.env": remote.InheritFile} {
-		ks, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, from), filepath.Join(p.base, "shared", to))
+	for its, to := range map[string]string{"shared.env": ".env", "inherit.env": remote.InheritFile} {
+		ks, differs := envKeysDiffer(filepath.Join(snap, remote.SnapshotData, its), filepath.Join(p.base, "shared", to))
 		if differs && to == remote.InheritFile {
-			runs := filepath.Join(p.base, "current", cli.ProjectDirName)
-			if !noCode {
-				runs = filepath.Join(snap, remote.CodeDir, cli.ProjectDirName)
+			var takes []string
+			switch code := filepath.Join(snap, remote.CodeDir, cli.ProjectDirName); {
+			case noCode:
+				takes, _ = remote.ReleaseInherits(filepath.Join(p.base, "current", cli.ProjectDirName))
+			case from.here.Environment != "":
+				takes, _ = remote.Inherits(code, from.here.Environment)
+			default:
+				takes, _ = remote.ReleaseInherits(code)
 			}
-			takes, _ := remote.ReleaseInherits(runs)
 			ks = slices.DeleteFunc(ks, func(k string) bool { return !slices.Contains(takes, k) })
 			differs = len(ks) > 0
 		}
@@ -487,30 +513,29 @@ func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
 		report.Offer(report.Hint, "--with-env brings it back too:", sessionHint(cwd).Releasing(again)))
 }
 
-// restoreLook says, before a restore's question, what decides whether it will work: snap's
-// shared/.env differing (unless withEnv), and its data not fitting, measured against the code
-// at cwd (the current release's: the restored one is not made yet). It changes nothing and
-// refuses nothing: the restore checks everything again. It exits 0 only when it looked at
-// everything, which spares the restore saying it again (RestoreLookedEnv), and 1, saying
-// nothing more, when it could not.
+// restoreLook says, before a restore's question, what decides whether it will work: where
+// snap comes from and its shared/.env differing (restoreSays), and its data not fitting,
+// measured against the code at cwd (the current release's: the restored one is not made yet).
+// It changes nothing and refuses nothing: the restore checks everything again. It exits 0
+// only when it looked at everything, which spares the restore saying any of it again
+// (RestoreLookedEnv), and remote.RestoreLookSaidExit, saying nothing more, when it said the
+// first two and could not look at the data: the restore then says those two no more
+// (RestoreSaidEnv), and looks at the data itself.
 func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool) int {
-	saySnapshotSource(cwd, snap)
-	if !withEnv {
-		envDiffers(cwd, p, snap, noCode)
-	}
+	restoreSays(cwd, p, snap, withEnv, noCode)
 	ctx, stop := interruptible()
 	defer stop()
 	m, err := readManifest(snap)
 	if err != nil || m.format != remote.SnapshotFormat || ensureUtilImage(ctx) != nil {
-		return 1
+		return remote.RestoreLookSaidExit
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
-		return 1
+		return remote.RestoreLookSaidExit
 	}
 	sizes, err := tarSizes(ctx, cwd, snap, m, "-look", nil, true)
 	if err != nil || !restoreSpace(ctx, cwd, filepath.Base(snap), projectDir, services, sizes) {
-		return 1
+		return remote.RestoreLookSaidExit
 	}
 	return 0
 }
@@ -834,13 +859,6 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 	m, err := readManifest(snap)
 	if err != nil {
 		return failErr(err)
-	}
-	// Before anything stops, unless the look before the question said it.
-	if os.Getenv(remote.RestoreLookedEnv) == "" {
-		saySnapshotSource(cwd, snap)
-		if os.Getenv(remote.RestoreEnvEnv) == "" {
-			envDiffers(cwd, p, snap, noCode)
-		}
 	}
 	// What its snapshot of the data it replaces left stopped (release
 	// snapshots on, its pre-restore pass in this same session, named by

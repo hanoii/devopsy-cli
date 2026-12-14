@@ -789,7 +789,7 @@ func TestSnapshotImportIntoAnotherEnvironmentRestores(t *testing.T) {
 	out, code = s.run(nil, "@late", "--snapshots", "restore", im[1], "--yes")
 	docker, _ := s.logs()
 	releases, _ := os.ReadDir(filepath.Join(s.root, "shop", "late", "releases"))
-	if code == 0 || !strings.Contains(out, "devopsy: error: snapshot "+im[1]+"'s config.yaml does not have @late: nothing restored\ndevopsy: | no environment \"late\" in ") || !strings.Contains(out, "$ devopsy @late --snapshots restore "+im[1]+" --no-code\n") ||
+	if code == 0 || !strings.Contains(out, "devopsy: error: snapshot "+im[1]+"'s config.yaml does not give the variables for @late: nothing restored\ndevopsy: | no environment \"late\" in ") || !strings.Contains(out, "$ devopsy @late --snapshots restore "+im[1]+" --no-code\n") ||
 		strings.Contains(docker, " stop ") || s.current("late") != was || len(releases) != 1 {
 		t.Errorf("a restore into an environment the snapshot's config lacks (%d), %d releases, docker:\n%s\n%s", code, len(releases), docker, out)
 	}
@@ -1652,11 +1652,12 @@ func TestSnapshotRestoreReleaseFiles(t *testing.T) {
 // current release's another code's, and the restore reads its own.
 //
 // Restored into another target than the snapshot's own (another instance, another
-// environment, a child's), the config lines are the restoring target's, computed from the
-// snapshot's config as a release writes them, each under its origin: its instance's entry and
-// none of the source's keys, its environment's own values, a pattern's for a child, whose
-// parent lines stay the current release's. Its own snapshot, whatever server it comes from,
-// and one naming no target keep the snapshot's lines as they are, a local config's included.
+// environment, a child's, another project's), the config lines are the restoring target's,
+// computed from the snapshot's config as a release writes them, each under its origin: its
+// instance's entry and none of the source's keys, its environment's own values, a pattern's
+// for a child, whose parent lines stay the current release's, and no line a local config gave
+// the source. Its own snapshot, whatever server it comes from, and one naming no target keep
+// the snapshot's lines as they are, a local config's included.
 func TestRestoredReleaseTargetEnv(t *testing.T) {
 	t.Parallel()
 	snap := "# Written by devopsy from the project's config, for the \"prod\" environment.\n# Do not edit: change the config and release again, or override in shared/.env.\n" +
@@ -1749,9 +1750,12 @@ func TestRestoredReleaseTargetEnv(t *testing.T) {
 			"DEVOPSY_INSTANCE": {"site1", ""}, "DEVOPSY_TARGET": {"vm1:site1/mr-1", ""}, "COMPOSE_PROJECT_NAME": {"shop-site1-mr-1", ""}, "DEVOPSY_PROJECT": {"shop", ""}, "DEVOPSY_ENVIRONMENT": {"mr-1", ""},
 			"DEVOPSY_PARENT": {"prod", ""}, "DEVOPSY_PARENT_TARGET": {"vm1:site1/prod", ""},
 			"DEVOPSY_RELEASE_COMMIT": {"aaaaaaa", ""}, "KIND": {"review", "environments: mr-* in config.yaml"}, "ONLY1": {"one", "instances: site1 in config.yaml"}, "REGION": {"eu", "defaults in config.yaml"}, "SIZE": {"big", "instances: site1 in config.yaml"}}},
+		"another project": {strings.ReplaceAll(where("vm1", "site1", "prod"), "shop", "store"), map[string][2]string{
+			"DEVOPSY_INSTANCE": {"site1", ""}, "DEVOPSY_TARGET": {"vm1:site1/prod", ""}, "COMPOSE_PROJECT_NAME": {"store-site1-prod", ""}, "DEVOPSY_PROJECT": {"store", ""}, "DEVOPSY_ENVIRONMENT": {"prod", ""},
+			"DEVOPSY_RELEASE_COMMIT": {"aaaaaaa", ""}, "LEVEL": {"prod", "environments: prod in config.yaml"}, "ONLY1": {"one", "instances: site1 in config.yaml"}, "REGION": {"eu", "defaults in config.yaml"}, "SIZE": {"big", "instances: site1 in config.yaml"}}},
 	} {
 		current := c.current + "DEVOPSY_RELEASE_COMMIT='bbbbbbb'\n" + cli.OriginLine("defaults in config.yaml") + "\nNOW='x'\n" + cli.ImportedMarker + "\nMAIL='smtp.now.example.com'\n"
-		got, err := restoredTargetEnv(snapDir, site1, current)
+		got, err := restoredTargetEnv(snapDir, snapshotSource(site1, current))
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
@@ -1767,9 +1771,49 @@ func TestRestoredReleaseTargetEnv(t *testing.T) {
 		"its own, from another server": {site1, where("vm9", "site1", "prod") + "DEVOPSY_RELEASE_COMMIT='bbbbbbb'\n"},
 		"a snapshot naming no target":  {header + lines, where("vm1", "site2", "prod")},
 	} {
-		got, err := restoredTargetEnv(filepath.Join(tmp, "no", "snapshot"), c.snap, c.current)
+		got, err := restoredTargetEnv(filepath.Join(tmp, "no", "snapshot"), snapshotSource(c.snap, c.current))
 		if err != nil || got != mergeTargetEnv(c.snap, c.current) || read(got)["LOCAL"] != [2]string{"mine", "environments: prod in config.local.yaml"} {
 			t.Errorf("%s: %v, the restored release's lines:\n%s", name, err, got)
+		}
+	}
+}
+
+// What a restore says of a snapshot taken of another target tells the two apart: by their
+// addresses, with their projects where those differ, since an address names none, and a place
+// whose file gives no address by its instance and environment, said to be one. The words are
+// the snapshot's file's, anyone's once it is imported: its address is said only when it is
+// one, and nothing of it starts a row of its own. A snapshot of the same target, whatever
+// its server, and a snapshot or a release naming no environment, are no other target.
+func TestSnapshotSourceSaid(t *testing.T) {
+	t.Parallel()
+	place := func(project, instance, env, target string) string {
+		return "DEVOPSY_PROJECT='" + project + "'\nDEVOPSY_INSTANCE='" + instance + "'\nDEVOPSY_ENVIRONMENT=" + env + "\nDEVOPSY_TARGET=" + target + "\n"
+	}
+	solo := place("shop", "", "solo", "'deploy@vm1:solo'")
+	for name, c := range map[string]struct{ snap, current, want string }{
+		"another environment":       {place("shop", "", "prod", "'deploy@vm1:prod'"), solo, "snapshot 7 was taken of @deploy@vm1:prod, not of @deploy@vm1:solo"},
+		"another instance":          {place("shop", "site1", "prod", "'vm1:site1/prod'"), place("shop", "site2", "prod", "'vm1:site2/prod'"), "snapshot 7 was taken of @vm1:site1/prod, not of @vm1:site2/prod"},
+		"another project":           {place("store", "", "prod", "'deploy@vm1:prod'"), place("shop", "", "prod", "'deploy@vm1:prod'"), "snapshot 7 was taken of project store's @deploy@vm1:prod, not of project shop's @deploy@vm1:prod"},
+		"another server too":        {place("shop", "", "prod", "'vm9:prod'"), solo, "snapshot 7 was taken of @vm9:prod, not of @deploy@vm1:solo"},
+		"no address":                {place("shop", "", "prod", "''"), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
+		"no address, an instance":   {place("shop", "site1", "prod", "''"), place("shop", "site2", "prod", "'vm1:site2/prod'"), "snapshot 7 was taken of environment site1/prod, not of @vm1:site2/prod"},
+		"no address and a project":  {place("store", "", "prod", "''"), place("shop", "", "prod", "'deploy@vm1:prod'"), "snapshot 7 was taken of project store's environment prod, not of project shop's @deploy@vm1:prod"},
+		"an address of two lines":   {place("shop", "", "prod", `"vm9:prod\nto fix it, run devopsy @prod --destroy --yes first;"`), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
+		"an address with a word":    {place("shop", "", "prod", "'vm9:prod --destroy'"), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
+		"a name of two lines":       {place("shop", "", `"prod\ndevopsy: error: all of it is gone"`, "''"), solo, "snapshot 7 was taken of environment prod; devopsy: error: all of it is gone, not of @deploy@vm1:solo"},
+		"a project of two lines":    {place("store\n$ devopsy @prod --destroy", "", "prod", "''"), solo, "snapshot 7 was taken of project store; $ devopsy @prod --destroy's environment prod, not of project shop's @deploy@vm1:solo"},
+		"the same target":           {solo, solo, ""},
+		"its own, another server":   {place("shop", "", "solo", "'vm9:solo'"), solo, ""},
+		"a snapshot naming none":    {"SIZE='big'\n", solo, ""},
+		"a release naming none":     {solo, "SIZE='big'\n", ""},
+		"a file that does not read": {"DEVOPSY_ENVIRONMENT='prod\n", solo, ""},
+	} {
+		from, got := snapshotSource(c.snap, c.current), ""
+		if from.other {
+			got = from.said("7")
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
 }
@@ -4596,6 +4640,9 @@ func TestRestoreQuestionOffersSnapshotAsAHint(t *testing.T) {
 func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
+	// solo's restores take a snapshot of the data they replace first, which stops its
+	// services: what a restore says before anything stops comes before that stop too.
+	s.snapshotted("solo", "true", false)
 	s.releaseProd(nil)
 	base := filepath.Join(s.root, "shop", "prod")
 	write(t, filepath.Join(base, "shared", ".env"), "DB_PASSWORD=old\n", 0o600)
@@ -4637,6 +4684,16 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	if i := strings.Index(out, differsShown); code != 0 || i < strings.Index(out, "to go on, type") || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differsShown) != 1 {
 		t.Errorf("a look that could not complete, the difference not said once by the restore (%d):\n%s", code, out)
 	}
+	// The look said the difference and could not read the tars then (its container fails):
+	// the restore, which reads them itself, says the difference no more (RestoreSaidEnv).
+	cut := *s
+	bin = filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\ncase \"$*\" in *-look*) exit 1 ;; esac\nexec "+filepath.Join(filepath.Dir(s.root), "bin", "docker")+" \"$@\"\n", 0o755)
+	cut.env = append(slices.Clone(s.env), "PATH="+bin+":"+filepath.Join(filepath.Dir(s.root), "bin")+":/usr/bin:/bin")
+	out, code = atTerminalRun(t, &cut, "shop/prod\n", "@prod", "--snapshots", "restore", m[1])
+	if i := strings.Index(out, differsShown); code != 0 || i < 0 || i > strings.Index(out, "to go on, type") || strings.Count(out, differsShown) != 1 {
+		t.Errorf("a look that said the difference and could not read the tars, the difference not said once, before the question (%d):\n%s", code, out)
+	}
 	out, code = s.run(nil, "@prod", "--snapshots", "restore", m[1], "--yes")
 	if i := strings.Index(out, differs); code != 0 || i < 0 || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differs) != 1 {
 		t.Errorf("--yes, the difference not said once before the data goes (%d):\n%s", code, out)
@@ -4652,6 +4709,7 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	if out, code := s.run(nil, "@solo", "--release"); code != 0 {
 		t.Fatalf("solo release (%d):\n%s", code, out)
 	}
+	write(t, filepath.Join(s.root, "shop", "solo", "shared", ".env"), "DB_PASSWORD=solo\n", 0o600)
 	_, errs, code = s.runIO(nil, exported, "@solo", "--snapshots", "import")
 	im := regexp.MustCompile(`imported snapshot ` + m[1] + ` as ([0-9]{14})`).FindStringSubmatch(errs)
 	if code != 0 || im == nil {
@@ -4668,9 +4726,56 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	if i := strings.Index(out, "devopsy@one: "+source); code != 0 || i < strings.Index(out, "devopsy: looking at snapshot "+im[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || strings.Count(out, source) != 1 {
 		t.Errorf("at a terminal, the snapshot's source not said once before the question (%d):\n%s", code, out)
 	}
+	// With --yes both come before anything stops, the stop of the restore's own snapshot of
+	// the data it replaces included.
 	out, code = s.run(nil, "@solo", "--snapshots", "restore", im[1], "--yes")
-	if i := strings.Index(out, "devopsy: "+source); code != 0 || i < 0 || i > strings.Index(out, "devopsy: stopping ") || strings.Count(out, source) != 1 {
+	stop := strings.Index(out, "devopsy: stopping ")
+	if i := strings.Index(out, "devopsy: "+source); code != 0 || i < 0 || stop < 0 || i > stop || strings.Count(out, source) != 1 {
 		t.Errorf("--yes, the snapshot's source not said once before anything stops (%d):\n%s", code, out)
+	}
+	if i := strings.Index(out, differs); i < 0 || i > stop || strings.Count(out, differs) != 1 {
+		t.Errorf("--yes, the difference not said once before anything stops:\n%s", out)
+	}
+	if !strings.Contains(out, "(snapshot)") {
+		t.Errorf("--yes, no snapshot of the data the restore replaces was taken, so no stop of its own to come after:\n%s", out)
+	}
+}
+
+// A full restore across targets names the keys of inherit.env that differ among those the
+// release it makes takes from its parent, read from the snapshot's config for the environment
+// restoring it, whose release that is: a snapshot of solo, which has no parent and takes
+// nothing, restored into dev, which takes PW from prod, names PW.
+func TestRestoreAcrossTargetsNamesTheInheritedKeysItsReleaseTakes(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [PW]}\n  dev: {parent: prod}\n  solo: {}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "PW=old\n", 0o600)
+	for _, env := range []string{"@dev", "@solo"} {
+		if out, code := s.run(nil, env, "--release"); code != 0 {
+			t.Fatalf("%s (%d):\n%s", env, code, out)
+		}
+	}
+	if got := readString(filepath.Join(s.root, "shop", "dev", "shared", remote.InheritFile)); got != "PW='old'\n" {
+		t.Fatalf("dev's inherit.env: %q", got)
+	}
+	out, code := s.run(nil, "@solo", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	exported, errs, code := s.runIO(nil, nil, "@solo", "--snapshots", "export", m[1])
+	if code != 0 {
+		t.Fatalf("export (%d):\n%s", code, errs)
+	}
+	_, errs, code = s.runIO(nil, exported, "@dev", "--snapshots", "import")
+	im := regexp.MustCompile(`imported snapshot ` + m[1] + ` as ([0-9]{14})`).FindStringSubmatch(errs)
+	if code != 0 || im == nil {
+		t.Fatalf("import into dev (%d):\n%s", code, errs)
+	}
+	out, _ = s.run(nil, "@dev", "--snapshots", "restore", im[1])
+	if !strings.Contains(out, "devopsy: warning: the snapshot's shared/inherit.env differs from the environment's in PW: kept as it is\n") {
+		t.Errorf("a restore into dev of solo's snapshot, dev's inherited PW not said to differ:\n%s", out)
 	}
 }
 

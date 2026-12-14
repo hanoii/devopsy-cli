@@ -499,8 +499,10 @@ func TestActivityStepExitIsTheProjects(t *testing.T) {
 // Each script's call of a check asks for that exit (remote.CheckCodesEnv), or its refusal
 // would end failed: a network another project owns (--check-names) and a data version lower
 // than its data's (--images check) refuse a release, that version a rollback too (--images
-// rollback-target), and a snapshot the current labels do not fit a --no-code restore
-// (--snapshot-step check-fit).
+// rollback-target), a snapshot the current labels do not fit a --no-code restore
+// (--snapshot-step check-fit), and a full restore what its first step refuses before it makes
+// anything (--snapshot-step make-release): a snapshot of another target whose config does
+// not give this one, and one of a format this devopsy does not know.
 func TestActivityCheckRefusesOrFails(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -516,6 +518,22 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 	// db ran at 12 on its data (img ran, which the fakes' containers do not make).
 	write(t, filepath.Join(s.root, "shop", "prod", images.HistoryFile), "1\tdb\tran\tshop-prod-db\tsha256:b\t\t12\t\n", 0o644)
 	write(t, s.log+".shop-slow", "FAKE_APP_OWNER=10001:10001\n", 0o644)
+	// ends runs devopsy and checks that its operation of kind ended as result, exiting 1.
+	ends := func(extra, args []string, kind, result string) string {
+		t.Helper()
+		before := len(activityLines(t, host))
+		out, code := s.run(extra, args...)
+		var end *activity.Line
+		for _, l := range activityLines(t, host)[before:] {
+			if l.Kind == kind && l.Phase == activity.PhaseEnd {
+				end = &l
+			}
+		}
+		if code != 1 || end == nil || end.Result != result {
+			t.Errorf("%v %v (%d): ended as %+v, want %s\n%s", extra, args, code, end, result, out)
+		}
+		return out
+	}
 	for _, c := range []struct {
 		extra  []string
 		args   []string
@@ -530,17 +548,27 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 		{[]string{"FAKE_DB=none"}, []string{"@prod", "--snapshots", "restore", m[1], "--no-code", "--yes"}, activity.KindRestoreData, activity.ResultRefused},
 		{[]string{"FAKE_UTIL_MISSING=1", "FAIL_UTIL_BUILD=1"}, []string{"@slow", "--release"}, activity.KindRelease, activity.ResultFailed},
 	} {
-		before := len(activityLines(t, host))
-		out, code := s.run(c.extra, c.args...)
-		var end *activity.Line
-		for _, l := range activityLines(t, host)[before:] {
-			if l.Kind == c.kind && l.Phase == activity.PhaseEnd {
-				end = &l
-			}
-		}
-		if code != 1 || end == nil || end.Result != c.result {
-			t.Errorf("%v %v (%d): ended as %+v, want %s\n%s", c.extra, c.args, code, end, c.result, out)
-		}
+		ends(c.extra, c.args, c.kind, c.result)
+	}
+	// The snapshot as one taken of another environment, its config without this one.
+	snap := filepath.Join(s.root, "shop", "prod", "snapshots", m[1])
+	target := readString(filepath.Join(snap, remote.TargetEnvFile))
+	if !strings.Contains(target, "DEVOPSY_ENVIRONMENT='prod'\n") {
+		t.Fatalf("the snapshot's %s names no environment:\n%s", remote.TargetEnvFile, target)
+	}
+	write(t, filepath.Join(snap, remote.TargetEnvFile), strings.Replace(target, "DEVOPSY_ENVIRONMENT='prod'\n", "DEVOPSY_ENVIRONMENT='other'\n", 1), 0o644)
+	write(t, filepath.Join(snap, remote.CodeDir, ".devopsy", "config.yaml"), "project: shop\nenvironments:\n  other: {}\n", 0o644)
+	releases, _ := os.ReadDir(filepath.Join(s.root, "shop", "prod", "releases"))
+	if out := ends(nil, []string{"@prod", "--snapshots", "restore", m[1], "--yes"}, activity.KindRestore, activity.ResultRefused); !strings.Contains(out, "nothing restored") {
+		t.Errorf("a restore refused for its snapshot's config, its refusal not said:\n%s", out)
+	}
+	if left, _ := os.ReadDir(filepath.Join(s.root, "shop", "prod", "releases")); len(left) != len(releases) {
+		t.Errorf("a restore refused before it makes anything left a release: %d, of %d before", len(left), len(releases))
+	}
+	manifest := readString(filepath.Join(snap, remote.SnapshotManifest))
+	write(t, filepath.Join(snap, remote.SnapshotManifest), strings.Replace(manifest, "format\t"+remote.SnapshotFormat+"\n", "format\t9\n", 1), 0o644)
+	if out := ends(nil, []string{"@prod", "--snapshots", "restore", m[1], "--yes"}, activity.KindRestore, activity.ResultRefused); !strings.Contains(out, "of a format this devopsy does not know (9)") {
+		t.Errorf("a restore refused for its snapshot's format, its refusal not said:\n%s", out)
 	}
 }
 
