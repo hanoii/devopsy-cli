@@ -310,7 +310,7 @@ none run on a first release.
   - image mode: uploads .devopsy/; images come from a registry.
 
 The release links the server's shared/ (.env, mnt/...) and writes
-devopsy-target.env from the target's env in config.yaml, plus
+devopsy-target.env from the target's env in the project's config, plus
 DEVOPSY_RELEASE_COMMIT, the commit released, for image tags. It lands in
 <project>[/<instance>]/<environment> under the server's release root
 (its user-level config's releases: root, else the deploy user's home).
@@ -864,8 +864,9 @@ Example:
 
 The target's variables on the server: shared/.env for an environment with
 releases (it can be set before the first release), or .devopsy/.env for a
-plain directory. These are its secrets and overrides, linked into every
-release; config.yaml's env goes to devopsy-target.env instead.
+plain directory. These are the target's secrets and overrides, linked into
+every release; the target's env in the project's config goes to
+devopsy-target.env instead.
 
 ` + varsOptions() + `
 set and unset edit their file only, and say what that means against the
