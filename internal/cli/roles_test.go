@@ -56,6 +56,12 @@ func TestProjectRoles(t *testing.T) {
 		t.Fatalf("%q %+v", role, imports)
 	}
 
+	// A label an alias (*name) or a merge (<<) brings is the service's, as compose reads it.
+	root = project(t, "anchored", map[string]string{"compose.yaml": "x-labels: &labels {devopsy.role: web-thing}\nx-imports: &imports [\"devopsy.import.SMTP_HOST=mail/HOST?\"]\nservices:\n  web:\n    labels: {<<: *labels, other: x}\n  worker:\n    labels: *imports\n"})
+	if role, imports, err = ProjectRoles(filepath.Join(root, ProjectDirName)); err != nil || role != "web-thing" || len(imports) != 1 || imports[0] != want[1] {
+		t.Errorf("labels by merge and by alias: %q %+v (%v)", role, imports, err)
+	}
+
 	for name, labels := range map[string]string{
 		"bad role":         "devopsy.role: ${ROLE}",
 		"bad import":       "devopsy.import.X: proxy",

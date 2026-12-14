@@ -183,6 +183,16 @@ func TestShell(t *testing.T) {
 		t.Errorf("services with a variable in a label: %q", got)
 	}
 
+	// Labels written as an alias (*name) or brought by a merge (<<) are the service's, as
+	// compose reads them, a merging mapping's own label over the merged one.
+	anchored := project(t, "anchored", map[string]string{"compose.yaml": "x-shell: &shell {devopsy.shell: \"true\", devopsy.shell.user: app}\nx-base: &base {image: x, labels: *shell}\nservices:\n  app: {<<: *base}\n  job:\n    image: y\n    labels: {<<: *shell, devopsy.shell: \"false\"}\n"})
+	if plan, err = build(anchored, []string{"--shell"}, nil); err != nil {
+		t.Fatalf("labels by alias and by merge: %v", err)
+	}
+	if got := plan.Args[len(plan.Args)-7 : len(plan.Args)-3]; !slices.Equal(got, []string{"exec", "--user", "app", "app"}) {
+		t.Errorf("labels by alias and by merge: %q", got)
+	}
+
 	// A command after --: run directly, in the same service and user.
 	for args, want := range map[string][]string{
 		"--shell -- drush status":        {"exec", "--user", "app", "app", "drush", "status"},

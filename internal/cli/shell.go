@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/template"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"go.yaml.in/yaml/v3"
 )
@@ -143,7 +144,8 @@ type composeService struct {
 
 // readComposeServices reads the services of the compose file at
 // composeFile and of its override in dir, file by file, labels as
-// written. Labels are lists ("k=v") or maps, as compose allows.
+// written, an alias or a merge among them written out (remote.DecodeYAML). Labels are lists
+// ("k=v") or maps, as compose allows.
 func readComposeServices(dir, composeFile string) ([]composeService, error) {
 	files := []string{composeFile}
 	for _, name := range []string{"compose.override.yaml", "compose.override.yml"} {
@@ -163,7 +165,7 @@ func readComposeServices(dir, composeFile string) ([]composeService, error) {
 				Labels yaml.Node `yaml:"labels"`
 			} `yaml:"services"`
 		}
-		if err := yaml.Unmarshal(data, &doc); err != nil {
+		if err := remote.DecodeYAML(data, &doc); err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
 		for name, s := range doc.Services {
@@ -264,7 +266,7 @@ func DevopsyLabels(projectDir string) (map[string]map[string]string, error) {
 				Labels yaml.Node `yaml:"labels"`
 			} `yaml:"services"`
 		}
-		if err := yaml.Unmarshal(data, &doc); err != nil {
+		if err := remote.DecodeYAML(data, &doc); err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
 		}
 		for name, s := range doc.Services {
