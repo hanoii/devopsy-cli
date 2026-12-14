@@ -28,6 +28,14 @@ func TestAliasedNodesBelowATargetsKeys(t *testing.T) {
 	if _, err := parse("environments:\n  prod:\n    snapshots:\n      release: &r {keep: all}\n      manual: *r\n"); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("manual: by alias of {keep: all}: %v, want an error holding %q", err, want)
 	}
+	// A keep written as an alias is the value its anchor is on, never the anchor's name: an
+	// alias node's own value is that name, so one named all reads as keep: all whatever it
+	// stands for (SnapshotKind.UnmarshalYAML, the same reading one level further down).
+	if f, err := parse("environments:\n  dev: {snapshots: {release: {keep: &all 5}}}\n  prod: {snapshots: {release: {keep: *all}}}\n"); err != nil {
+		t.Errorf("release: {keep: *all}, its anchor on 5: %v", err)
+	} else if keep := f.environments["prod"].Snapshots.Release.Keep; keep != 5 {
+		t.Errorf("release: {keep: *all}, its anchor on 5: a keep of %d, want 5", keep)
+	}
 	// KEY: ~ removes the key from the level below (a null, never an empty value), written in
 	// place, by alias of a null, or brought by a map the env merges.
 	for name, config := range map[string]string{
