@@ -39,3 +39,44 @@ func TestRestoreSaysAnotherProjectsSnapshotApart(t *testing.T) {
 		t.Errorf("another project's snapshot, its source said as the target restoring it, %s:\n%s", said[1], out)
 	}
 }
+
+// Bug (review round 3, open): a full restore names the keys of inherit.env that differ, of
+// those the release it makes takes (envDiffers), by the environment the snapshot's own
+// devopsy-target.env names (remote.ReleaseInherits on the snapshot's code), never by the
+// target restoring it, whose release the restore makes (its DEVOPSY_ENVIRONMENT is the current
+// release's, and its loader reads inherit: for that one). A snapshot of solo, which has no
+// parent and takes nothing, restored into dev, which takes PW from prod, says nothing of PW,
+// though the restored dev reads its own inherited PW over data made without it.
+func TestRestoreAcrossTargetsSaysInheritedDiffersByTheTargetRestoring(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {inherit: [PW]}\n  dev: {parent: prod}\n  solo: {}\n", 0o644)
+	s.releaseProd(nil)
+	write(t, filepath.Join(s.root, "shop", "prod", "shared", ".env"), "PW=old\n", 0o600)
+	for _, env := range []string{"@dev", "@solo"} {
+		if out, code := s.run(nil, env, "--release"); code != 0 {
+			t.Fatalf("%s (%d):\n%s", env, code, out)
+		}
+	}
+	if got := readString(filepath.Join(s.root, "shop", "dev", "shared", remote.InheritFile)); got != "PW='old'\n" {
+		t.Fatalf("dev's inherit.env: %q", got)
+	}
+	out, code := s.run(nil, "@solo", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("take (%d):\n%s", code, out)
+	}
+	exported, errs, code := s.runIO(nil, nil, "@solo", "--snapshots", "export", m[1])
+	if code != 0 {
+		t.Fatalf("export (%d):\n%s", code, errs)
+	}
+	_, errs, code = s.runIO(nil, exported, "@dev", "--snapshots", "import")
+	im := regexp.MustCompile(`imported snapshot ` + m[1] + ` as ([0-9]{14})`).FindStringSubmatch(errs)
+	if code != 0 || im == nil {
+		t.Fatalf("import into dev (%d):\n%s", code, errs)
+	}
+	out, _ = s.run(nil, "@dev", "--snapshots", "restore", im[1])
+	if !strings.Contains(out, "devopsy: warning: the snapshot's shared/inherit.env differs from the environment's in PW: kept as it is\n") {
+		t.Errorf("a restore into dev of solo's snapshot, dev's inherited PW not said to differ:\n%s", out)
+	}
+}
