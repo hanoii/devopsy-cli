@@ -201,7 +201,7 @@ func TestHiddenConfigValueSaid(t *testing.T) {
 	// Each hint followed: nothing hidden, nothing said.
 	set("", "@prod", "--vars-project", "unset", "DB_BUFFER")
 	set("", "@prod", "--vars", "unset", "REGION")
-	if out, code := s.run(nil, "@prod", "--reload"); code != 0 || strings.Contains(out, "has no effect on") {
+	if out, code := s.run(nil, "@prod", "--reload"); code != 0 || strings.Contains(out, "devopsy: warning: ") {
 		t.Errorf("a reload once the files no longer set them (%d):\n%s", code, out)
 	}
 }
