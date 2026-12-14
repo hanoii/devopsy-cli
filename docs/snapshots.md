@@ -174,12 +174,23 @@ steps, else its `release:` steps. In order:
 
 The restored release's `devopsy-target.env` takes the target's lines
 from this server, because a snapshot from another server would name that
-server. The restore runs a release's variables, names and networks
-checks on the snapshot's code ([Checks before the
-switch](releases.md#checks-before-the-switch)) and reads the imports
-again, as a release does ([Roles, exports and imports](roles.md)), from
-what this server exports now. When a required import's source is not
-running, the restore is refused before anything stops.
+server. A snapshot of this same target keeps the config's variables as
+its release had them. For a snapshot of another instance or
+environment, devopsy computes them again from the snapshot's
+`config.yaml`, as a release does, for the target restoring it: the
+restored release gets this target's values (its instance's entry, the
+environment's own) and none of the other target's. Computed again,
+they hold no value from a `config.local.yaml`, since a release leaves
+that file on the machine it runs from: the next release from that
+machine brings this target's again. When the snapshot's `config.yaml`
+has no such environment, or none for this target's instance, the
+restore is refused before anything stops. The restore runs a release's
+variables, names and networks checks on the snapshot's code ([Checks
+before the switch](releases.md#checks-before-the-switch)) and reads the
+imports again, as a release does ([Roles, exports and
+imports](roles.md)), from what this server exports now. When a required
+import's source is not running, the restore is refused before anything
+stops.
 
 To restore while the source is down, first set the import's variable
 with `--vars set`: a variable the environment sets is not imported, and

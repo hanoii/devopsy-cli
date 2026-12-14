@@ -69,9 +69,77 @@ func mergeTargetEnv(snap, current string) string {
 	return b.String()
 }
 
+// releasePlace is where a release's devopsy-target.env says it runs: its project, instance
+// and environment, and its resolved address (four of remote.TargetWhereLines).
+type releasePlace struct{ project, instance, environment, address string }
+
+// placeOf reads a release's place from its devopsy-target.env's text, ok only when it names an
+// environment: a file from before these lines, or of no release, names no target.
+func placeOf(targetEnv string) (place releasePlace, ok bool) {
+	own, _, _ := strings.Cut(targetEnv, cli.ImportedMarker)
+	vars, err := dotenv.UnmarshalWithLookup(own, nil)
+	if err != nil || vars["DEVOPSY_ENVIRONMENT"] == "" {
+		return releasePlace{}, false
+	}
+	return releasePlace{vars["DEVOPSY_PROJECT"], vars["DEVOPSY_INSTANCE"], vars["DEVOPSY_ENVIRONMENT"], vars["DEVOPSY_TARGET"]}, true
+}
+
+// snapshotSource is the target a snapshot was taken of (source) and the one restoring it
+// (here), from the snapshot's devopsy-target.env and the current release's, and whether the
+// source is another target: another project, instance or environment, whatever its server
+// (a snapshot imported from another server for the same target is this target's). A
+// snapshot or a release naming no target is taken for the same one: nothing says otherwise.
+// The one test of a restore across targets, for what it says and for the lines it writes.
+func snapshotSource(snapTargetEnv, currentTargetEnv string) (source, here releasePlace, other bool) {
+	source, named := placeOf(snapTargetEnv)
+	here, runs := placeOf(currentTargetEnv)
+	other = named && runs && (source.project != here.project || source.instance != here.instance || source.environment != here.environment)
+	return source, here, other
+}
+
+// restoredTargetEnv is the devopsy-target.env of the release a full restore of snap makes,
+// from the snapshot's own (snapTargetEnv) and the current release's (currentTargetEnv),
+// merged as mergeTargetEnv says. A snapshot of this same target keeps its own config lines
+// as they were released, a local config's among them, which the snapshot's code does not
+// hold (a release's pack leaves config.local.yaml out). One of another target
+// (snapshotSource) would give this one that target's values, an instance's entry or an
+// environment's own, so its config lines are computed again, from the snapshot's config for
+// the target restoring it, by what a release writes them with (remote.ConfigTarget,
+// targetEnv), the snapshot's commit kept: a config that has no such environment, or none
+// for its instance, fails with its own error (noPlaceInConfig says it).
+func restoredTargetEnv(snap, snapTargetEnv, currentTargetEnv string) (string, error) {
+	_, here, other := snapshotSource(snapTargetEnv, currentTargetEnv)
+	if !other {
+		return mergeTargetEnv(snapTargetEnv, currentTargetEnv), nil
+	}
+	t, err := remote.ConfigTarget(filepath.Join(snap, remote.CodeDir, cli.ProjectDirName), here.instance, here.environment)
+	if err != nil {
+		return "", err
+	}
+	own, _, _ := strings.Cut(snapTargetEnv, cli.ImportedMarker)
+	vars, _ := dotenv.UnmarshalWithLookup(own, nil)
+	return mergeTargetEnv(string(targetEnv(t, "", vars[remote.TargetCommitLine])), currentTargetEnv), nil
+}
+
+// noPlaceInConfig is a full restore's refusal when snap's config does not resolve for the
+// target restoring it, cwd's (err, the config's own error, its words a detail and its fixes
+// left out: they name an address to type, which is no way out of a restore). The target is
+// named as the session typed it, else by its release's address, and the way out is the same
+// snapshot's data alone.
+func noPlaceInConfig(cwd, snap string, err error) error {
+	id, hint := filepath.Base(snap), sessionHint(cwd)
+	on := "this environment"
+	if hint.Address != "" {
+		on = "@" + hint.Address
+	}
+	return report.Refused(&report.Failure{Msg: "snapshot " + id + "'s config.yaml does not have " + on + ": nothing restored", Details: []string{report.Default().Words(err)},
+		Remedies: []report.Remedy{report.Offer(report.Fix, "to restore the snapshot's data alone, under the current release:", hint.Releasing("--snapshots restore "+id+" --no-code"))}})
+}
+
 // snapshotMakeRelease makes the restore's release rel from snapshot
 // snap's copy of its release: its code, its files but its logs, its
-// devopsy-target.env merged with the current release's (mergeTargetEnv),
+// devopsy-target.env for the target restoring it (restoredTargetEnv), read
+// before anything is made,
 // a record naming the snapshot, pending until the switch, and the
 // snapshot's images bookmarked for it, which its images restore from.
 func snapshotMakeRelease(cwd string, p snapshotPaths, snap, rel string) error {
@@ -87,6 +155,12 @@ func snapshotMakeRelease(cwd string, p snapshotPaths, snap, rel string) error {
 		return err
 	}
 	current = filepath.Dir(current)
+	snapTargetEnv, _ := os.ReadFile(filepath.Join(snap, remote.TargetEnvFile))
+	currentTargetEnv, _ := os.ReadFile(filepath.Join(current, remote.TargetEnvFile))
+	targetLines, err := restoredTargetEnv(snap, string(snapTargetEnv), string(currentTargetEnv))
+	if err != nil {
+		return noPlaceInConfig(cwd, snap, err)
+	}
 	if err := os.Mkdir(rel, 0o755); err != nil {
 		return err
 	}
@@ -100,9 +174,7 @@ func snapshotMakeRelease(cwd string, p snapshotPaths, snap, rel string) error {
 		// writes) is the old release's state, and an imported one anyone's.
 		switch name := f.Name(); {
 		case name == remote.TargetEnvFile:
-			s, _ := os.ReadFile(filepath.Join(snap, name))
-			c, _ := os.ReadFile(filepath.Join(current, name))
-			if err := os.WriteFile(filepath.Join(rel, name), []byte(mergeTargetEnv(string(s), string(c))), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(rel, name), []byte(targetLines), 0o644); err != nil {
 				return err
 			}
 		case name == remote.RecordFile:

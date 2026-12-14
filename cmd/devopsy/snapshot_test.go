@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -736,9 +737,16 @@ func TestSnapshotExportImport(t *testing.T) {
 // so the import's cut of the listing to the current release's services
 // and repositories keeps nothing of shop-solo's, and the restore's
 // release must not be refused for listing no images.
+//
+// The restored release's config lines are solo's, computed from the snapshot's config, never
+// prod's as the snapshot's release had them. And into an environment the snapshot's config
+// does not have, the restore is refused with the config's own error before anything stops,
+// its release not left behind.
 func TestSnapshotImportIntoAnotherEnvironmentRestores(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
+	s.envConfig("prod", "{env: {WHO: prod}}")
+	s.envConfig("solo", "{env: {WHO: solo}}")
 	s.releaseProd(nil)
 	out, code := s.run(nil, "@prod", "--snapshot")
 	m := snapshotID.FindStringSubmatch(out)
@@ -760,6 +768,30 @@ func TestSnapshotImportIntoAnotherEnvironmentRestores(t *testing.T) {
 	out, code = s.run(nil, "@solo", "--snapshots", "restore", im[1], "--yes")
 	if code != 0 || readString(filepath.Join(s.mnt("solo"), "storage", "file.txt")) != "from prod\n" {
 		t.Errorf("a full restore in solo of the snapshot imported from prod (%d):\n%s", code, out)
+	}
+	restored := readString(filepath.Join(s.root, "shop", "solo", s.current("solo"), remote.TargetEnvFile))
+	if !strings.Contains(restored, cli.OriginLine("environments: solo in config.yaml")+"\nWHO='solo'\n") || strings.Contains(restored, "WHO='prod'") || !strings.Contains(restored, "DEVOPSY_ENVIRONMENT='solo'\n") {
+		t.Errorf("the release restored in solo from prod's snapshot, its config lines not solo's:\n%s", restored)
+	}
+
+	// An environment made since, which the snapshot's config does not have.
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, readString(conf)+"  late: {}\n", 0o644)
+	if out, code := s.run(nil, "@late", "--release"); code != 0 {
+		t.Fatalf("late release (%d):\n%s", code, out)
+	}
+	_, errs, code = s.runIO(nil, exported, "@late", "--snapshots", "import")
+	if im = regexp.MustCompile(`imported snapshot ` + m[1] + ` as ([0-9]{14})`).FindStringSubmatch(errs); code != 0 || im == nil {
+		t.Fatalf("import into late (%d):\n%s", code, errs)
+	}
+	was := s.current("late")
+	s.logs()
+	out, code = s.run(nil, "@late", "--snapshots", "restore", im[1], "--yes")
+	docker, _ := s.logs()
+	releases, _ := os.ReadDir(filepath.Join(s.root, "shop", "late", "releases"))
+	if code == 0 || !strings.Contains(out, "devopsy: error: snapshot "+im[1]+"'s config.yaml does not have @late: nothing restored\ndevopsy: | no environment \"late\" in ") || !strings.Contains(out, "$ devopsy @late --snapshots restore "+im[1]+" --no-code\n") ||
+		strings.Contains(docker, " stop ") || s.current("late") != was || len(releases) != 1 {
+		t.Errorf("a restore into an environment the snapshot's config lacks (%d), %d releases, docker:\n%s\n%s", code, len(releases), docker, out)
 	}
 }
 
@@ -1618,6 +1650,13 @@ func TestSnapshotRestoreReleaseFiles(t *testing.T) {
 // and commit with the current release's lines for where it runs, and no
 // import of either: the snapshot's are another moment's or server's, the
 // current release's another code's, and the restore reads its own.
+//
+// Restored into another target than the snapshot's own (another instance, another
+// environment, a child's), the config lines are the restoring target's, computed from the
+// snapshot's config as a release writes them, each under its origin: its instance's entry and
+// none of the source's keys, its environment's own values, a pattern's for a child, whose
+// parent lines stay the current release's. Its own snapshot, whatever server it comes from,
+// and one naming no target keep the snapshot's lines as they are, a local config's included.
 func TestRestoredReleaseTargetEnv(t *testing.T) {
 	t.Parallel()
 	snap := "# Written by devopsy from the project's config, for the \"prod\" environment.\n# Do not edit: change the config and release again, or override in shared/.env.\n" +
@@ -1668,6 +1707,70 @@ func TestRestoredReleaseTargetEnv(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Logf("the restored release's %s:\n%s", remote.TargetEnvFile, strings.TrimRight(merged, "\n"))
+	}
+
+	// A snapshot of site1's prod, its code with it, and the releases it is restored into.
+	snapDir := filepath.Join(tmp, "snapshots", "20261214101500")
+	write(t, filepath.Join(snapDir, remote.CodeDir, ".devopsy", "config.yaml"), "project: shop\ninstances:\n  site1: {env: {SIZE: big, ONLY1: one}}\n  site2: {env: {SIZE: small}}\n"+
+		"defaults:\n  mode: image\n  env: {REGION: eu, SIZE: medium}\nenvironments:\n  prod: {env: {LEVEL: prod}}\n  dev: {env: {LEVEL: dev, SIZE: tiny}}\n  \"mr-*\": {parent: prod, env: {KIND: review}}\n", 0o644)
+	where := func(server, instance, env string) string {
+		return "COMPOSE_PROJECT_NAME='shop-" + instance + "-" + env + "'\nDEVOPSY_PROJECT='shop'\nDEVOPSY_INSTANCE='" + instance + "'\nDEVOPSY_ENVIRONMENT='" + env + "'\nDEVOPSY_TARGET='" + server + ":" + instance + "/" + env + "'\n"
+	}
+	header := "# Written by devopsy from the project's config, for the \"prod\" environment.\n# Do not edit: change the config and release again, or override in shared/.env.\n"
+	lines := "DEVOPSY_RELEASE_COMMIT='aaaaaaa'\n" + cli.OriginLine("environments: prod in config.yaml") + "\nLEVEL='prod'\n" + cli.OriginLine("environments: prod in config.local.yaml") + "\nLOCAL='mine'\n" +
+		cli.OriginLine("instances: site1 in config.yaml") + "\nONLY1='one'\n" + cli.OriginLine("defaults in config.yaml") + "\nREGION='eu'\n" + cli.OriginLine("instances: site1 in config.yaml") + "\nSIZE='big'\n"
+	site1 := header + where("vm1", "site1", "prod") + lines + cli.ImportedMarker + "\nMAIL='smtp.vm1.example.com'\n"
+	// read is a devopsy-target.env's lines by key, each with the origin over it.
+	read := func(text string) map[string][2]string {
+		got, origin := map[string][2]string{}, ""
+		for _, l := range strings.Split(text, "\n") {
+			if o, ok := strings.CutPrefix(l, cli.OriginMarker); ok {
+				origin = o
+				continue
+			}
+			if k, v, ok := strings.Cut(l, "="); ok && !strings.HasPrefix(l, "#") {
+				got[k] = [2]string{strings.Trim(v, "'"), origin}
+			}
+			origin = ""
+		}
+		return got
+	}
+	for name, c := range map[string]struct {
+		current string
+		want    map[string][2]string
+	}{
+		"another instance": {where("vm1", "site2", "prod"), map[string][2]string{
+			"DEVOPSY_INSTANCE": {"site2", ""}, "DEVOPSY_TARGET": {"vm1:site2/prod", ""}, "COMPOSE_PROJECT_NAME": {"shop-site2-prod", ""}, "DEVOPSY_PROJECT": {"shop", ""}, "DEVOPSY_ENVIRONMENT": {"prod", ""},
+			"DEVOPSY_RELEASE_COMMIT": {"aaaaaaa", ""}, "LEVEL": {"prod", "environments: prod in config.yaml"}, "REGION": {"eu", "defaults in config.yaml"}, "SIZE": {"small", "instances: site2 in config.yaml"}}},
+		"another environment": {where("vm1", "site1", "dev"), map[string][2]string{
+			"DEVOPSY_INSTANCE": {"site1", ""}, "DEVOPSY_TARGET": {"vm1:site1/dev", ""}, "COMPOSE_PROJECT_NAME": {"shop-site1-dev", ""}, "DEVOPSY_PROJECT": {"shop", ""}, "DEVOPSY_ENVIRONMENT": {"dev", ""},
+			"DEVOPSY_RELEASE_COMMIT": {"aaaaaaa", ""}, "LEVEL": {"dev", "environments: dev in config.yaml"}, "ONLY1": {"one", "instances: site1 in config.yaml"}, "REGION": {"eu", "defaults in config.yaml"}, "SIZE": {"tiny", "environments: dev in config.yaml"}}},
+		"a child, by its pattern": {where("vm1", "site1", "mr-1") + "DEVOPSY_PARENT='prod'\nDEVOPSY_PARENT_TARGET='vm1:site1/prod'\n", map[string][2]string{
+			"DEVOPSY_INSTANCE": {"site1", ""}, "DEVOPSY_TARGET": {"vm1:site1/mr-1", ""}, "COMPOSE_PROJECT_NAME": {"shop-site1-mr-1", ""}, "DEVOPSY_PROJECT": {"shop", ""}, "DEVOPSY_ENVIRONMENT": {"mr-1", ""},
+			"DEVOPSY_PARENT": {"prod", ""}, "DEVOPSY_PARENT_TARGET": {"vm1:site1/prod", ""},
+			"DEVOPSY_RELEASE_COMMIT": {"aaaaaaa", ""}, "KIND": {"review", "environments: mr-* in config.yaml"}, "ONLY1": {"one", "instances: site1 in config.yaml"}, "REGION": {"eu", "defaults in config.yaml"}, "SIZE": {"big", "instances: site1 in config.yaml"}}},
+	} {
+		current := c.current + "DEVOPSY_RELEASE_COMMIT='bbbbbbb'\n" + cli.OriginLine("defaults in config.yaml") + "\nNOW='x'\n" + cli.ImportedMarker + "\nMAIL='smtp.now.example.com'\n"
+		got, err := restoredTargetEnv(snapDir, site1, current)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if !maps.Equal(read(got), c.want) {
+			t.Errorf("%s: the restored release's lines are %v, want %v\n%s", name, read(got), c.want, got)
+		}
+	}
+	// Its own snapshot, taken here or on another server, and one naming no target: as the
+	// snapshot's lines and the current release's merge alone, with no config read.
+	for name, c := range map[string]struct{ snap, current string }{
+		"its own snapshot":             {site1, where("vm1", "site1", "prod") + "DEVOPSY_RELEASE_COMMIT='bbbbbbb'\n"},
+		"its own, from another server": {site1, where("vm9", "site1", "prod") + "DEVOPSY_RELEASE_COMMIT='bbbbbbb'\n"},
+		"a snapshot naming no target":  {header + lines, where("vm1", "site2", "prod")},
+	} {
+		got, err := restoredTargetEnv(filepath.Join(tmp, "no", "snapshot"), c.snap, c.current)
+		if err != nil || got != mergeTargetEnv(c.snap, c.current) || read(got)["LOCAL"] != [2]string{"mine", "environments: prod in config.local.yaml"} {
+			t.Errorf("%s: %v, the restored release's lines:\n%s", name, err, got)
+		}
 	}
 }
 

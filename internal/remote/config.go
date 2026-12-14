@@ -2389,6 +2389,31 @@ func resolveTarget(c *Config, a address, addr string, alias *Alias, aliasName st
 	return &t, nil
 }
 
+// ConfigTarget is environment name at instance ("" for none) as the config at projectDir (a
+// .devopsy/) defines it, layered and checked as an address's target is (resolveTarget), with
+// no server and no parent resolved: for a devopsy on a server reading a config for the
+// environment it runs in, which is not the one the config was released for (a snapshot's,
+// restored into another target). It refuses as an address does: no such environment, an
+// instance where the project has none, none where it needs one.
+func ConfigTarget(projectDir, instance, name string) (*Target, error) {
+	c, err := LoadConfig(projectDir)
+	if err != nil {
+		return nil, err
+	}
+	if c.Project == nil || c.Project.Name == "" {
+		return nil, fmt.Errorf("set project: (its name on servers) in %s", filepath.Join(projectDir, ConfigFile))
+	}
+	addr := name
+	if instance != "" {
+		addr = instance + "/" + name
+	}
+	t, err := resolveTarget(c, address{env: name, instance: instance, instanceSet: true}, addr, nil, "", nil, false, false)
+	if err != nil {
+		return nil, err
+	}
+	return t, InstanceMissing(t)
+}
+
 // ReleaseEnvironment is the environment a release was made for, as the
 // release's own config defines it: the name in its target.env, its
 // config.yaml, defaults applied. --rollback, the restart after a failed
