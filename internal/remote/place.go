@@ -39,6 +39,18 @@ func PlaceIn(targetEnv string) (ReleasePlace, error) {
 	return p, nil
 }
 
+// OwnAddress is the place's address where it names the place's own instance and
+// environment, else "": the lines are a config's env's to set, and an imported snapshot's
+// anyone's, so an address may be another environment's than the one its names give, and
+// said beside them it would name that one.
+func (p ReleasePlace) OwnAddress() string {
+	a, err := parseAddress(p.Address)
+	if p.Address == "" || err != nil || a.instance != p.Instance || a.env != p.Environment {
+		return ""
+	}
+	return p.Address
+}
+
 // ReleasePlaceOf is PlaceIn for the release the project at projectDir (its .devopsy/) is in,
 // from the release's own file (TargetEnvFile), file, never from the environment, which a
 // session opened elsewhere set. It fails outside a release and for a file that does not read.

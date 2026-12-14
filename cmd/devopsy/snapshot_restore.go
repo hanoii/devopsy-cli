@@ -106,13 +106,15 @@ func readSnapshotSource(cwd, snap string) restoreFrom {
 	return snapshotSource(string(snapTargetEnv), string(currentTargetEnv))
 }
 
-// placeSaid is a release's place as a message names it: its resolved address, since devopsy
-// read it itself, else its instance and environment, said to be an environment (a name alone
-// beside an address reads as a token). The words are the file's, an imported snapshot's
+// placeSaid is a release's place as a message names it: its resolved address where that
+// names the place's own instance and environment (remote.ReleasePlace.OwnAddress), the
+// names a restore tells two targets apart by, else its instance and environment, said to
+// be an environment (a name alone beside an address reads as a token): two targets told
+// apart are never said by the same words. The words are the file's, an imported snapshot's
 // anyone's, so they stay on the line that says them.
 func placeSaid(r remote.ReleasePlace) string {
-	if r.Address != "" {
-		return "@" + report.OnOneLine(r.Address)
+	if a := r.OwnAddress(); a != "" {
+		return "@" + report.OnOneLine(a)
 	}
 	if r.Instance != "" {
 		return "environment " + report.OnOneLine(r.Instance+"/"+r.Environment)
@@ -189,6 +191,17 @@ func noPlaceInConfig(cwd, snap string, err error) error {
 		Remedies: []report.Remedy{report.Offer(report.Fix, "to restore the snapshot's data alone, under the current release:", hint.Releasing("--snapshots restore "+id+" --no-code"))}})
 }
 
+// formatUnknown is the refusal of a snapshot whose manifest gives a format this devopsy
+// does not know (format, "" for none), a newer devopsy's: what names the snapshot ("snapshot
+// <id>", or "the snapshot" for one an import has not landed yet), outcome is what the refusal
+// leaves (nothing restored, nothing imported), and the way out is the server's upgrade, its
+// admin's to run for a project user, who cannot write the binary.
+func formatUnknown(what, format, outcome string) error {
+	return report.Refused(&report.Failure{Msg: what + "'s format (" + cmp.Or(format, "none") + ") is unknown to this server's devopsy: " + outcome,
+		Remedies: []report.Remedy{report.Offer(report.Fix, "upgrade this server's devopsy:", remote.ServerCommand(sessionServer(), "--upgrade")),
+			report.Fix("without the deploy user's login, ask the server's admin to run it")}})
+}
+
 // snapshotMakeRelease makes the restore's release rel from snapshot
 // snap's copy of its release: its code, its files but its logs, its
 // devopsy-target.env for the target restoring it (restoredTargetEnv), read
@@ -201,7 +214,7 @@ func snapshotMakeRelease(cwd string, p snapshotPaths, snap, rel string) error {
 		return fmt.Errorf("snapshot %s: %w", filepath.Base(snap), err)
 	}
 	if m.format != remote.SnapshotFormat {
-		return report.Refused(fmt.Errorf("snapshot %s is of a format this devopsy does not know (%s): upgrade the server's devopsy", filepath.Base(snap), cmp.Or(m.format, "none")))
+		return formatUnknown("snapshot "+filepath.Base(snap), m.format, "nothing restored")
 	}
 	if _, err := filepath.EvalSymlinks(cwd); err != nil {
 		return err
@@ -364,7 +377,7 @@ func snapshotCheckTars(cwd string, p snapshotPaths, snap string, restore bool) (
 		return err
 	}
 	if m.format != remote.SnapshotFormat {
-		return report.Refused(fmt.Errorf("snapshot %s is of a format this devopsy does not know (%s): upgrade the server's devopsy", filepath.Base(snap), cmp.Or(m.format, "none")))
+		return formatUnknown("snapshot "+filepath.Base(snap), m.format, map[bool]string{true: "nothing restored", false: "nothing imported"}[restore])
 	}
 	if err := ensureUtilImage(ctx); err != nil {
 		return err
@@ -715,7 +728,7 @@ func snapshotImported(cwd string, p snapshotPaths, tmp string) (string, error) {
 		return "", report.Refused(fmt.Errorf("the snapshot has no manifest (%w): nothing imported", err))
 	}
 	if m.format != remote.SnapshotFormat {
-		return "", report.Refused(fmt.Errorf("the snapshot is of a format this devopsy does not know (%s): upgrade the server's devopsy: nothing imported", cmp.Or(m.format, "none")))
+		return "", formatUnknown("the snapshot", m.format, "nothing imported")
 	}
 	if err := snapshotCheckTars(cwd, p, dir, false); err != nil {
 		return "", err

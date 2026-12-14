@@ -567,8 +567,8 @@ func TestActivityCheckRefusesOrFails(t *testing.T) {
 	}
 	manifest := readString(filepath.Join(snap, remote.SnapshotManifest))
 	write(t, filepath.Join(snap, remote.SnapshotManifest), strings.Replace(manifest, "format\t"+remote.SnapshotFormat+"\n", "format\t9\n", 1), 0o644)
-	if out := ends(nil, []string{"@prod", "--snapshots", "restore", m[1], "--yes"}, activity.KindRestore, activity.ResultRefused); !strings.Contains(out, "of a format this devopsy does not know (9)") {
-		t.Errorf("a restore refused for its snapshot's format, its refusal not said:\n%s", out)
+	if out := ends(nil, []string{"@prod", "--snapshots", "restore", m[1], "--yes"}, activity.KindRestore, activity.ResultRefused); !strings.Contains(out, "'s format (9) is unknown to this server's devopsy: nothing restored") || !strings.Contains(out, " --upgrade") {
+		t.Errorf("a restore refused for its snapshot's format, its refusal not said with what it leaves and the upgrade offered:\n%s", out)
 	}
 }
 

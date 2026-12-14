@@ -182,16 +182,18 @@ it: the restored release gets this target's values (its instance's
 entry, the environment's own) and none of the other target's. Computed
 again, they hold no value from a `config.local.yaml`, since a release
 leaves that file on the machine it runs from: the next release from that
-machine brings that file's values again. When devopsy cannot compute
-this target's variables from the snapshot's `config.yaml` (no such
-environment, no entry for this target's instance, or a file that is
-missing or invalid), the restore is refused before anything stops. The
-restore runs a release's variables, names and networks checks on the
-snapshot's code ([Checks before the
-switch](releases.md#checks-before-the-switch)) and reads the imports
-again, as a release does ([Roles, exports and imports](roles.md)), from
-what this server exports now. When a required import's source is not
-running, the restore is refused before anything stops.
+machine brings that file's values again. The restore is refused before
+anything stops when devopsy cannot compute this target's variables from
+the snapshot's `config.yaml`: the file is missing or invalid, it does
+not have this target's environment, this target is an instance and the
+snapshot's project has no instances, or this target is not an instance
+and the snapshot's project needs one. The restore runs a release's
+variables, names and networks checks on the snapshot's code ([Checks
+before the switch](releases.md#checks-before-the-switch)) and reads the
+imports again, as a release does ([Roles, exports and
+imports](roles.md)), from what this server exports now. When a required
+import's source is not running, the restore is refused before anything
+stops.
 
 To restore while the source is down, first set the import's variable
 with `--vars set`: a variable the environment sets is not imported, and

@@ -1780,10 +1780,13 @@ func TestRestoredReleaseTargetEnv(t *testing.T) {
 
 // What a restore says of a snapshot taken of another target tells the two apart: by their
 // addresses, with their projects where those differ, since an address names none, and a place
-// whose file gives no address by its instance and environment, said to be one. The words are
-// the snapshot's file's, anyone's once it is imported: its address is said only when it is
-// one, and nothing of it starts a row of its own. A snapshot of the same target, whatever
-// its server, and a snapshot or a release naming no environment, are no other target.
+// whose file gives no address by its instance and environment, said to be one. The two are
+// told apart by their names, so a side whose address is another environment's or instance's
+// than its names give (a config's env may set it, and an imported file is anyone's) is said
+// by its names: the two never read alike. The words are the snapshot's file's, anyone's once
+// it is imported: its address is said only when it is one, and nothing of it starts a row of
+// its own. A snapshot of the same target, whatever its server, and a snapshot or a release
+// naming no environment, are no other target.
 func TestSnapshotSourceSaid(t *testing.T) {
 	t.Parallel()
 	place := func(project, instance, env, target string) string {
@@ -1791,22 +1794,27 @@ func TestSnapshotSourceSaid(t *testing.T) {
 	}
 	solo := place("shop", "", "solo", "'deploy@vm1:solo'")
 	for name, c := range map[string]struct{ snap, current, want string }{
-		"another environment":       {place("shop", "", "prod", "'deploy@vm1:prod'"), solo, "snapshot 7 was taken of @deploy@vm1:prod, not of @deploy@vm1:solo"},
-		"another instance":          {place("shop", "site1", "prod", "'vm1:site1/prod'"), place("shop", "site2", "prod", "'vm1:site2/prod'"), "snapshot 7 was taken of @vm1:site1/prod, not of @vm1:site2/prod"},
-		"another project":           {place("store", "", "prod", "'deploy@vm1:prod'"), place("shop", "", "prod", "'deploy@vm1:prod'"), "snapshot 7 was taken of project store's @deploy@vm1:prod, not of project shop's @deploy@vm1:prod"},
-		"another server too":        {place("shop", "", "prod", "'vm9:prod'"), solo, "snapshot 7 was taken of @vm9:prod, not of @deploy@vm1:solo"},
-		"no address":                {place("shop", "", "prod", "''"), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
-		"no address, an instance":   {place("shop", "site1", "prod", "''"), place("shop", "site2", "prod", "'vm1:site2/prod'"), "snapshot 7 was taken of environment site1/prod, not of @vm1:site2/prod"},
-		"no address and a project":  {place("store", "", "prod", "''"), place("shop", "", "prod", "'deploy@vm1:prod'"), "snapshot 7 was taken of project store's environment prod, not of project shop's @deploy@vm1:prod"},
-		"an address of two lines":   {place("shop", "", "prod", `"vm9:prod\nto fix it, run devopsy @prod --destroy --yes first;"`), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
-		"an address with a word":    {place("shop", "", "prod", "'vm9:prod --destroy'"), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
-		"a name of two lines":       {place("shop", "", `"prod\ndevopsy: error: all of it is gone"`, "''"), solo, "snapshot 7 was taken of environment prod; devopsy: error: all of it is gone, not of @deploy@vm1:solo"},
-		"a project of two lines":    {place("store\n$ devopsy @prod --destroy", "", "prod", "''"), solo, "snapshot 7 was taken of project store; $ devopsy @prod --destroy's environment prod, not of project shop's @deploy@vm1:solo"},
-		"the same target":           {solo, solo, ""},
-		"its own, another server":   {place("shop", "", "solo", "'vm9:solo'"), solo, ""},
-		"a snapshot naming none":    {"SIZE='big'\n", solo, ""},
-		"a release naming none":     {solo, "SIZE='big'\n", ""},
-		"a file that does not read": {"DEVOPSY_ENVIRONMENT='prod\n", solo, ""},
+		"another environment":      {place("shop", "", "prod", "'deploy@vm1:prod'"), solo, "snapshot 7 was taken of @deploy@vm1:prod, not of @deploy@vm1:solo"},
+		"another instance":         {place("shop", "site1", "prod", "'vm1:site1/prod'"), place("shop", "site2", "prod", "'vm1:site2/prod'"), "snapshot 7 was taken of @vm1:site1/prod, not of @vm1:site2/prod"},
+		"another project":          {place("store", "", "prod", "'deploy@vm1:prod'"), place("shop", "", "prod", "'deploy@vm1:prod'"), "snapshot 7 was taken of project store's @deploy@vm1:prod, not of project shop's @deploy@vm1:prod"},
+		"another server too":       {place("shop", "", "prod", "'vm9:prod'"), solo, "snapshot 7 was taken of @vm9:prod, not of @deploy@vm1:solo"},
+		"no address":               {place("shop", "", "prod", "''"), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
+		"no address, an instance":  {place("shop", "site1", "prod", "''"), place("shop", "site2", "prod", "'vm1:site2/prod'"), "snapshot 7 was taken of environment site1/prod, not of @vm1:site2/prod"},
+		"no address and a project": {place("store", "", "prod", "''"), place("shop", "", "prod", "'deploy@vm1:prod'"), "snapshot 7 was taken of project store's environment prod, not of project shop's @deploy@vm1:prod"},
+		// An address that is not of the names beside it: each side by its names.
+		"the snapshot's address another environment's": {place("shop", "", "staging", "'vm1:prod'"), place("shop", "", "prod", "'vm1:prod'"), "snapshot 7 was taken of environment staging, not of @vm1:prod"},
+		"the release's address another environment's":  {place("shop", "", "prod", "'vm1:prod'"), place("shop", "", "solo", "'vm1:prod'"), "snapshot 7 was taken of @vm1:prod, not of environment solo"},
+		"an address another instance's":                {place("shop", "site1", "prod", "'vm1:site2/prod'"), place("shop", "site2", "prod", "'vm1:site2/prod'"), "snapshot 7 was taken of environment site1/prod, not of @vm1:site2/prod"},
+		"an address with no instance, of one":          {place("shop", "site1", "prod", "'vm1:prod'"), place("shop", "", "prod", "'vm1:prod'"), "snapshot 7 was taken of environment site1/prod, not of @vm1:prod"},
+		"an address of two lines":                      {place("shop", "", "prod", `"vm9:prod\nto fix it, run devopsy @prod --destroy --yes first;"`), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
+		"an address with a word":                       {place("shop", "", "prod", "'vm9:prod --destroy'"), solo, "snapshot 7 was taken of environment prod, not of @deploy@vm1:solo"},
+		"a name of two lines":                          {place("shop", "", `"prod\ndevopsy: error: all of it is gone"`, "''"), solo, "snapshot 7 was taken of environment prod; devopsy: error: all of it is gone, not of @deploy@vm1:solo"},
+		"a project of two lines":                       {place("store\n$ devopsy @prod --destroy", "", "prod", "''"), solo, "snapshot 7 was taken of project store; $ devopsy @prod --destroy's environment prod, not of project shop's @deploy@vm1:solo"},
+		"the same target":                              {solo, solo, ""},
+		"its own, another server":                      {place("shop", "", "solo", "'vm9:solo'"), solo, ""},
+		"a snapshot naming none":                       {"SIZE='big'\n", solo, ""},
+		"a release naming none":                        {solo, "SIZE='big'\n", ""},
+		"a file that does not read":                    {"DEVOPSY_ENVIRONMENT='prod\n", solo, ""},
 	} {
 		from, got := snapshotSource(c.snap, c.current), ""
 		if from.other {
