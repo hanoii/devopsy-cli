@@ -4588,6 +4588,11 @@ func TestRestoreQuestionOffersSnapshotAsAHint(t *testing.T) {
 // the question refuses, after the .env difference alone, which --with-env may still change.
 // With --yes it is said before anything stops, and once; and once when
 // the look could not complete (the snapshot lock held: it never waits), by the restore.
+//
+// A snapshot taken of another target (prod's, imported into solo) says so in the same places,
+// both by their resolved addresses, as info: before the refusal without a terminal, --with-env
+// or not, before the question at one, and with --yes before anything stops, once each. A
+// target's own snapshot says nothing of where it comes from.
 func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -4636,7 +4641,42 @@ func TestRestoreSaysItsRisksBeforeItsQuestion(t *testing.T) {
 	if i := strings.Index(out, differs); code != 0 || i < 0 || i > strings.Index(out, "restoring mnt/") || strings.Count(out, differs) != 1 {
 		t.Errorf("--yes, the difference not said once before the data goes (%d):\n%s", code, out)
 	}
+	if strings.Contains(out, sourceSaid) {
+		t.Errorf("a target's own snapshot, said to come from elsewhere:\n%s", out)
+	}
+
+	exported, errs, code := s.runIO(nil, nil, "@prod", "--snapshots", "export", m[1])
+	if code != 0 {
+		t.Fatalf("export (%d):\n%s", code, errs)
+	}
+	if out, code := s.run(nil, "@solo", "--release"); code != 0 {
+		t.Fatalf("solo release (%d):\n%s", code, out)
+	}
+	_, errs, code = s.runIO(nil, exported, "@solo", "--snapshots", "import")
+	im := regexp.MustCompile(`imported snapshot ` + m[1] + ` as ([0-9]{14})`).FindStringSubmatch(errs)
+	if code != 0 || im == nil {
+		t.Fatalf("import into solo (%d):\n%s", code, errs)
+	}
+	source := "snapshot " + im[1] + sourceSaid + "@devopsy@one:prod, not of @devopsy@one:solo\n"
+	for _, words := range [][]string{nil, {"--with-env"}} {
+		out, code = s.run(nil, append([]string{"@solo", "--snapshots", "restore", im[1]}, words...)...)
+		if i := strings.Index(out, "devopsy: "+source); code == 0 || i < 0 || i > strings.Index(out, "nothing restored: no terminal to confirm it on") || strings.Count(out, source) != 1 {
+			t.Errorf("%v: without a terminal, the snapshot's source not said once before the refusal (%d):\n%s", words, code, out)
+		}
+	}
+	out, code = atTerminalRun(t, s, "shop/solo\n", "@solo", "--snapshots", "restore", im[1], "--no-code")
+	if i := strings.Index(out, "devopsy@one: "+source); code != 0 || i < strings.Index(out, "devopsy: looking at snapshot "+im[1]+" before asking\n") || i > strings.Index(out, "to go on, type") || strings.Count(out, source) != 1 {
+		t.Errorf("at a terminal, the snapshot's source not said once before the question (%d):\n%s", code, out)
+	}
+	out, code = s.run(nil, "@solo", "--snapshots", "restore", im[1], "--yes")
+	if i := strings.Index(out, "devopsy: "+source); code != 0 || i < 0 || i > strings.Index(out, "devopsy: stopping ") || strings.Count(out, source) != 1 {
+		t.Errorf("--yes, the snapshot's source not said once before anything stops (%d):\n%s", code, out)
+	}
 }
+
+// sourceSaid is what a restore says of a snapshot taken of another target, between the
+// snapshot's id and the two addresses.
+const sourceSaid = " was taken of "
 
 // A full restore makes a volume it restores that Docker lacks, one with options among them,
 // with the restored release's compose, before anything stops: the release it replaces may

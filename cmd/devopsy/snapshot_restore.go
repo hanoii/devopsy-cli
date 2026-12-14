@@ -84,6 +84,18 @@ func placeOf(targetEnv string) (place releasePlace, ok bool) {
 	return releasePlace{vars["DEVOPSY_PROJECT"], vars["DEVOPSY_INSTANCE"], vars["DEVOPSY_ENVIRONMENT"], vars["DEVOPSY_TARGET"]}, true
 }
 
+// says is the place as a message names it: its resolved address, since devopsy read it
+// itself, else its instance and environment.
+func (r releasePlace) says() string {
+	if r.address != "" {
+		return "@" + r.address
+	}
+	if r.instance != "" {
+		return r.instance + "/" + r.environment
+	}
+	return r.environment
+}
+
 // snapshotSource is the target a snapshot was taken of (source) and the one restoring it
 // (here), from the snapshot's devopsy-target.env and the current release's, and whether the
 // source is another target: another project, instance or environment, whatever its server
@@ -95,6 +107,22 @@ func snapshotSource(snapTargetEnv, currentTargetEnv string) (source, here releas
 	here, runs := placeOf(currentTargetEnv)
 	other = named && runs && (source.project != here.project || source.instance != here.instance || source.environment != here.environment)
 	return source, here, other
+}
+
+// saySnapshotSource says, before a restore's question or before anything stops, where snap
+// comes from when that is another target than the one restoring it, cwd's release's
+// (snapshotSource), each by its resolved address: a restore across instances or environments
+// is said, never a surprise. It is no failure, and a snapshot of this target says nothing.
+func saySnapshotSource(cwd, snap string) {
+	current, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return
+	}
+	snapTargetEnv, _ := os.ReadFile(filepath.Join(snap, remote.TargetEnvFile))
+	currentTargetEnv, _ := os.ReadFile(filepath.Join(filepath.Dir(current), remote.TargetEnvFile))
+	if source, here, other := snapshotSource(string(snapTargetEnv), string(currentTargetEnv)); other {
+		report.Info(fmt.Sprintf("snapshot %s was taken of %s, not of %s", filepath.Base(snap), source.says(), here.says()))
+	}
 }
 
 // restoredTargetEnv is the devopsy-target.env of the release a full restore of snap makes,
@@ -466,6 +494,7 @@ func envDiffers(cwd string, p snapshotPaths, snap string, noCode bool) {
 // everything, which spares the restore saying it again (RestoreLookedEnv), and 1, saying
 // nothing more, when it could not.
 func restoreLook(cwd string, p snapshotPaths, snap string, withEnv, noCode bool) int {
+	saySnapshotSource(cwd, snap)
 	if !withEnv {
 		envDiffers(cwd, p, snap, noCode)
 	}
@@ -807,8 +836,11 @@ func snapshotRestoreData(cwd string, p snapshotPaths, snap, rel string, noCode b
 		return failErr(err)
 	}
 	// Before anything stops, unless the look before the question said it.
-	if os.Getenv(remote.RestoreEnvEnv) == "" && os.Getenv(remote.RestoreLookedEnv) == "" {
-		envDiffers(cwd, p, snap, noCode)
+	if os.Getenv(remote.RestoreLookedEnv) == "" {
+		saySnapshotSource(cwd, snap)
+		if os.Getenv(remote.RestoreEnvEnv) == "" {
+			envDiffers(cwd, p, snap, noCode)
+		}
 	}
 	// What its snapshot of the data it replaces left stopped (release
 	// snapshots on, its pre-restore pass in this same session, named by

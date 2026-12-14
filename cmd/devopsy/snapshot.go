@@ -333,7 +333,9 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "restore-look", "<snapshot>", "[with-env]", "[no-code]", "[env]"))
 		}
 		if look["env"] {
-			// The difference alone, at no cost: before a refusal that --with-env may change.
+			// The snapshot's source and the difference alone, at no cost: before a refusal
+			// that --with-env may change.
+			saySnapshotSource(cwd, args[1])
 			if !look["with-env"] {
 				envDiffers(cwd, p, args[1], look["no-code"])
 			}

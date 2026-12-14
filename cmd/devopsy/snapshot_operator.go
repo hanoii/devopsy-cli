@@ -160,8 +160,9 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 			if code, err := (remote.Call{Target: t, Script: remote.RestoreLookScript(t, projectName, id, withEnv, noCode, false), Stdin: bytes.NewReader(nil), Stdout: io.Discard}).Run(context.Background()); err == nil && code == 0 {
 				looked = remote.RestoreLookedEnv + "=1; export " + remote.RestoreLookedEnv + "\n"
 			}
-		} else if !withEnv {
-			// The question refuses: what --with-env would change is said first, the tars unread.
+		} else {
+			// The question refuses: where the snapshot comes from and what --with-env would
+			// change are said first, the tars unread.
 			_, _ = remote.Call{Target: t, Script: remote.RestoreLookScript(t, projectName, id, withEnv, noCode, true), Stdin: bytes.NewReader(nil), Stdout: io.Discard}.Run(context.Background())
 		}
 		how := ", as a new release"

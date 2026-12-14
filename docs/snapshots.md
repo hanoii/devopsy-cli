@@ -218,7 +218,9 @@ variables](syncs.md#inherited-variables)).
 Before the prompt, which asks for the environment's full name (`--yes`
 in CI), devopsy says that difference and whether the data may not fit,
 read against the current release, while `--with-env` can still be
-added. With `--yes` both come before anything stops.
+added. It also names the target a snapshot was taken of when that is
+another instance or environment. With `--yes` all three come before
+anything stops.
 
 A restore completes once its run step has gone through. A restore cut
 after its first write keeps down what it stopped. When its run step
