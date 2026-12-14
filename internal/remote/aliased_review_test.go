@@ -41,3 +41,35 @@ func TestAliasedValuesCheckedAsWrittenInPlace(t *testing.T) {
 		t.Errorf("inherit: [*a], a the name A: %v, want [A]", err)
 	}
 }
+
+// Review round 2, a bug: f39cd45 refuses a null key under instances: and environments:, which
+// a decode into names drops without a word, but an env: map is decoded into names the same
+// way: a key YAML reads as null (~, null, and NULL, a variable's name as written) is dropped
+// with its value, in defaults:, an instance's entry and an environment alike, and the release
+// runs without the variable. Refused or kept, never dropped.
+func TestEnvNullKeyNotDropped(t *testing.T) {
+	t.Parallel()
+	for name, config := range map[string]string{
+		"defaults":        "defaults:\n  env: {NULL: x}\nenvironments:\n  prod: {}\n",
+		"an entry":        "instances:\n  site1: {env: {NULL: x}}\nenvironments:\n  prod: {}\n",
+		"an environment":  "environments:\n  prod: {env: {NULL: x}}\n",
+		"a ~ environment": "environments:\n  prod: {env: {~: x}}\n",
+	} {
+		f, err := parseConfigFile("config.yaml", []byte("project: app\n"+config), false)
+		if err != nil {
+			continue
+		}
+		var env map[string]string
+		switch {
+		case f.defaults != nil:
+			env = f.defaults.Env
+		case f.entries["site1"] != nil:
+			env = f.entries["site1"].Env
+		default:
+			env = f.environments["prod"].Env
+		}
+		if len(env) == 0 {
+			t.Errorf("%s: env %v, the null key dropped without a word", name, env)
+		}
+	}
+}
