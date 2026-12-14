@@ -5,7 +5,9 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -354,6 +356,71 @@ func TestAppendWaitsForALogNotYetTheWriters(t *testing.T) {
 	}
 	if n := UnwrittenCount(g.Unwritten); len(r.Entries) != 1 || n != 0 {
 		t.Errorf("a line written while the new log was not yet the writer's: %d in the log, %d counted as not taken", len(r.Entries), n)
+	}
+}
+
+// An open of the log refused is a rotation's moment by what was at its path before the open
+// and after it (rotationGap), never by the look after it alone: a new log given to its owner
+// and written between the open and that look holds lines by then, as a log never the caller's
+// does, and only that one, the same file with lines on both sides of the open, is no rotation.
+func TestRotationGapJudgedAroundTheOpen(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root opens a file whatever its mode")
+	}
+	line := `{"op":"1.a","kind":"upload","phase":"note"}` + "\n"
+	// put makes the file at p hold s, anyone's of the test's to open or no one's (closed), as
+	// logrotate's create leaves a new log for a moment.
+	put := func(p, s string, closed bool) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if closed {
+			if err := os.Chmod(p, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// given gives the log at p to its owner, who writes a line.
+	given := func(p string) {
+		t.Helper()
+		if err := os.Chmod(p, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		put(p, line, false)
+	}
+	none := func(string) {}
+	for _, c := range []struct {
+		name string
+		// The log at the look before the open, what happens to it between that look and the
+		// open, which is refused, and between the open and the look after it.
+		start, before, since func(p string)
+		want                 bool
+	}{
+		{"a new log not yet the caller's", func(p string) { put(p, "", true) }, none, none, true},
+		{"a new log given to its owner and written since the open", func(p string) { put(p, "", true) }, none, given, true},
+		{"a new log made since the look, given and written since the open", none, func(p string) { put(p, "", true) }, given, true},
+		{"the log rotated since the look, its new one given and written since the open", func(p string) { put(p, line, false) }, func(p string) {
+			if err := os.Rename(p, p+".1"); err != nil {
+				t.Fatal(err)
+			}
+			put(p, "", true)
+		}, given, true},
+		{"a log with lines, never the caller's", func(p string) { put(p, line, true) }, none, none, false},
+	} {
+		path := filepath.Join(t.TempDir(), "activity.log")
+		c.start(path)
+		look, _ := os.Lstat(path)
+		c.before(path)
+		_, err := openRegular(path, os.O_RDONLY)
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("%s: the open: %v, want it refused", c.name, err)
+		}
+		c.since(path)
+		if got := rotationGap(path, look, err); got != c.want {
+			t.Errorf("%s: a rotation's moment %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 

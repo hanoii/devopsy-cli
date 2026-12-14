@@ -376,9 +376,9 @@ type tail struct {
 // writer's too), reads on in the file held, else nothing, pos kept; an error only where it
 // cannot be opened otherwise.
 func (t *tail) read() ([]Entry, error) {
-	nf, err := openRegular(t.path, os.O_RDONLY)
+	nf, gap, err := openLog(t.path, os.O_RDONLY)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) || rotationGap(t.path, err):
+	case errors.Is(err, fs.ErrNotExist) || gap:
 		nf = nil
 	case err != nil:
 		return nil, err
