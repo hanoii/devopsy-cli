@@ -24,6 +24,7 @@ Three logs per release, never overlapping, none rewritten, pruned with it. Code:
 - The upload's stdout, the release's id, is its answer, never a line of the session's log.
 - No log carries devopsy's local coloring or marks: a `report.Stream` writes only to a terminal (`remote.Show`), `--log`'s output too.
 - `--log` at a terminal shows a line of devopsy's (`=`, or a server log's line a token proved) under the server's second mark, its time after the mark, one relayed (`>`) under both, and any other under the first mark padded to the second's width (`printLog`, `Stream.AlignOwn`); through a pipe each line as its time and text.
+- An anchor is a line of devopsy's (`=`) alone: a step's line printing an anchor's words claims no part.
 - `--log` joins the session's log and the server's by anchors, never by time (`LogReadScript`, `joinLogs`): each server part goes after the session's anchor with its tag, cleaned the same way and indented; two machines' clocks, and lines of the same second, give no order.
 - Parts no anchor claims (an operator gone before saving) follow at the end under their `LogSection` time, never under a later anchor; a part with no line shows no heading.
 - The snapshot's log is read by the server log's rules (`logPartsOf`): an anchor claims a part of either log by its tag, its row then the part's heading, which names its file (`LogAnchor`, `snapshotLogHeading`), and the snapshot log's parts no anchor claims (a release snapshot's) follow the server's at the end.

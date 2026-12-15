@@ -367,7 +367,8 @@ func joinLogs(files map[string][]byte) []logRow {
 		if row.kind != '=' && row.kind != '>' {
 			row.kind = ' '
 		}
-		if tag, ok := strings.CutPrefix(row.text, remote.LogAnchor); ok {
+		// An anchor is a line of devopsy's alone (cutLog.at): a step printing its words claims nothing.
+		if tag, ok := strings.CutPrefix(row.text, remote.LogAnchor); ok && row.kind == '=' {
 			row.text = remote.LogAnchor
 			p := byTag[strings.TrimSpace(tag)]
 			if p != nil && !p.shown {
