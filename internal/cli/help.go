@@ -455,12 +455,12 @@ the tars are made from it afterwards, nobody waiting.
 
 Before the services start again a Ctrl-C or a session gone cancels it,
 the services started again; past that it finishes on its own, its output
-in the server's log (devopsy @<target> --log). Refused on an environment
-whose data a sync, an import or a restore left incomplete, with nothing
-with data, with a service with data writing a bind from outside the
-project or mounting no entry or named volume, with a bind source a
-link in its entry leads out of it, with snapshots: {manual: false}, or
-without the space for it.
+in the snapshot log, devopsy-log-snapshot (devopsy @<target> --log).
+Refused on an environment whose data a sync, an import or a restore left
+incomplete, with nothing with data, with a service with data writing a
+bind from outside the project or mounting no entry or named volume, with
+a bind source a link in its entry leads out of it, with
+snapshots: {manual: false}, or without the space for it.
 The server's snapshots: {mirror: false} keeps any environment from
 keeping a mirror. The environment's snapshots: manual keep
 (3) says how many stay, at most the server's snapshots: max_keep; where
@@ -543,18 +543,24 @@ target.
 `,
 	"--log": `Usage: devopsy @<target> --log [<release id>]
 
-Every release, rollback and sync is recorded on the server in the
-release's directory, in logs that --log shows joined: what your session
-said and saw up to the switch, or to the run step after a sync
-(devopsy-log-session: devopsy's messages, the local steps run and how
-they ended, the server's lines, the copy's), and what the server printed
-from there on (devopsy-log-server), written whatever happens to your
-connection. A rollback's goes with the release it restores. Kept even
-when it fails, once the server was reached; terminal colors and progress
-redraws are dropped. A snapshot's tars and the older snapshots they
-remove are in devopsy-log-snapshot: a take's where its session's log
-stops, a release snapshot's, made in the background, last. Logs go with
-their releases when they are pruned.
+Every release, rollback and sync is recorded on the server, in the
+release's directory, even a failed one once the server was reached. A
+rollback is recorded in the release it restores. --log shows the three
+logs joined, without terminal colors or progress redraws.
+
+devopsy-log-session is what your session said and saw up to the switch,
+or to the run step after a sync. It holds devopsy's messages, the local
+steps run and how they ended, the server's lines and the copy's.
+
+devopsy-log-server is what the server printed from there on, written
+whatever happens to your connection.
+
+devopsy-log-snapshot is what a snapshot printed while it made its tars
+and removed older snapshots. --log shows a --snapshot's lines where that
+command's session log stops. A release snapshot makes its tars in the
+background, so --log shows its lines last.
+
+Pruning a release removes its logs.
 
   devopsy @prod --log                   the most recent one
   devopsy @prod --log 20261009113901    that release's (an id, or its start;

@@ -394,7 +394,7 @@ func joinLogs(files map[string][]byte) []logRow {
 
 // snapshotLogHeading heads a part of the snapshot's log (remote.SnapshotLogFile) in --log, as
 // remote.LogAnchor heads a part of the server's: it names the file it comes from.
-const snapshotLogHeading = report.Prefix + "from here, the snapshots' own log (" + remote.SnapshotLogFile + "):"
+const snapshotLogHeading = report.Prefix + "from here, the snapshot log (" + remote.SnapshotLogFile + "):"
 
 // A logPart is a part of a server log (the server's or the snapshot's): its section's time and
 // tag, the heading it shows under when no anchor claims it, its lines, and whether --log put it
