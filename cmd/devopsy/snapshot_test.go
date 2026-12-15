@@ -4301,7 +4301,7 @@ func TestSnapshotTakeRefusesLeavingBindsBeforeStopping(t *testing.T) {
 	}
 }
 
-// A take, and a --no-code restore taking its release snapshot, whose snapshot log cannot be made
+// A take, a --no-code restore taking its release snapshot, and a release taking one, whose snapshot log cannot be made
 // (here a directory in its place) fail before they stop anything, their error said and their
 // activity's step log: past its stopped pass a take's tars' output goes there, whatever happens
 // to its session, and a release snapshot's detached tar's always does.
@@ -4336,6 +4336,20 @@ func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
 		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
 			t.Errorf("%s without its snapshot log (%d), ended %+v:\n%s\n%s", c.kind, code, end, out, docker)
 		}
+	}
+	// A release taking a release snapshot makes its own snapshot log before its fetch, its
+	// failure there not live, before the stopped pass: current as it was, nothing stopped, its
+	// step log. The release's prepare step puts a directory in the log's place.
+	cur := s.current("prod")
+	write(t, filepath.Join(s.dot, "commands", "nolog"), "#!/bin/sh\n## Description: takes the snapshot log's place\nmkdir \"$DEVOPSY_PROJECT_DIR/../../"+remote.SnapshotLogFile+"\"\n", 0o755)
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, strings.Replace(readString(conf), "prod: {snapshots: {release: true}}", "prod: {releases: {keep: 3}, snapshots: {release: true}, release: {prepare: [nolog], run: deploy}}", 1), 0o644)
+	s.logs()
+	out, code := s.run(nil, "@prod", "--release")
+	docker, _ := s.logs()
+	end := syncEnd(activityLines(t, host), activity.KindRelease, "shop/prod")
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+		t.Errorf("a release without its snapshot log (%d), current %s (was %s), ended %+v:\n%s\n%s", code, s.current("prod"), cur, end, out, docker)
 	}
 }
 
