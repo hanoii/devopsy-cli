@@ -104,6 +104,15 @@ func snapshotLogMade(dir string) string {
 	return `(umask 077; : >>` + dir + `/` + SnapshotLogFile + `)`
 }
 
+// snapshotLogOr is a line of a take's or a --no-code restore's script making the snapshot log of
+// the release in dir (snapshotLogMade) before anything stops, else failing in step log, its
+// error saying outcome (the operation's, for example "no snapshot taken") and that nothing
+// stopped: the release's activation fails through not_live instead.
+func snapshotLogOr(dir, outcome string) string {
+	return snapshotLogMade(dir) + ` || { act_result failed log; devopsy --say error "the snapshot log's creation failed: ` + outcome + `, nothing stopped"; exit 1; }
+`
+}
+
 // proofsKept is a script's line appending the session's token to the
 // ProofsFile in dir (a shell word, a release's directory), the session
 // user's alone, before a part of that release's server or snapshot log: nothing

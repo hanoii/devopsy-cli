@@ -164,8 +164,7 @@ cd "$base/current"
 	s += releaseLock(false, false) + syncLock("", "") + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 act_set release "${cur#releases/}"
-` + snapshotLogMade(`"$base/$cur"`) + ` || { act_result failed log; devopsy --say error "the snapshot log's creation failed: no snapshot taken, nothing stopped"; exit 1; }
-id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
+` + snapshotLogOr(`"$base/$cur"`, "no snapshot taken") + `id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 act_set snapshot "$id"
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
 ` + timerStart(SnapshotSinceEnv) + `export ` + SnapshotSinceEnv + `
@@ -350,8 +349,7 @@ if [ -n "$rs_id" ]; then
   trap 'rd_sig=1' INT TERM HUP
   # A pass that failed under a signal was interrupted, not failed: cancelled.
   rd_failed() { if [ -n "$rd_sig" ]; then act_result cancelled; else act_result failed snapshot; fi; }
-  ` + snapshotLogMade(`"$base/$cur"`) + ` || exit 1
-  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
+  ` + snapshotLogOr(`"$base/$cur"`, "nothing restored") + `  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
   ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }
