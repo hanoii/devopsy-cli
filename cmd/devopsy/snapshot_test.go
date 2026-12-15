@@ -4301,10 +4301,11 @@ func TestSnapshotTakeRefusesLeavingBindsBeforeStopping(t *testing.T) {
 	}
 }
 
-// A take, a --no-code restore taking its release snapshot, and a release taking one, whose snapshot log cannot be made
-// (here a directory in its place) fail before they stop anything, their error said and their
-// activity's step log: past its stopped pass a take's tars' output goes there, whatever happens
-// to its session, and a release snapshot's detached tar's always does.
+// A take, a --no-code restore taking its release snapshot, and a release taking one, whose
+// snapshot log cannot be made (here a directory in its place) fail before they stop anything,
+// their error said and their activity's step log: past its stopped pass a take's tars' output
+// goes there, whatever happens to its session, and a release snapshot's detached tar's always
+// does.
 func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
