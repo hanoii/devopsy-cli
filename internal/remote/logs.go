@@ -2,6 +2,7 @@ package remote
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -36,6 +37,12 @@ cat %s "$d/%s"
 // empty before its tars start, all a release cut in its fetch may have).
 func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
+	// Some log of $d holds something, its tokens apart.
+	var held []string
+	for _, f := range LogFilesBut(ProofsFile) {
+		held = append(held, `[ -s "$d/`+f+`" ]`)
+	}
+	logsHeld := strings.Join(held, " || ") + ";"
 	if prefix == "" {
 		// The snapshot log is no activation's: a release snapshot's tar that ends after a
 		// rollback would otherwise make its release the one shown. An empty log is none, as
@@ -55,8 +62,8 @@ fi
 		s += fmt.Sprintf(`r=$(`+releasesListed+` | grep -- "^"%s | head -n 1) || true
 [ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases" "its releases: $(`+releasesListed+` | tr '\n' ' ' | sed 's/ $//')"; exit 1; }
 d="$base/releases/$r"
-[ -s "$d/%s" ] || [ -s "$d/%s" ] || [ -s "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
-`, Quote(prefix), Quote(prefix), LogFile, ServerLogFile, SnapshotLogFile)
+{ `+logsHeld+` } || { devopsy --say error "release $r has no log"; exit 1; }
+`, Quote(prefix), Quote(prefix))
 	}
 	s += `devopsy --say info "the logs in $d"
 for lr_f in ` + strings.Join(LogFiles, " ") + `; do
@@ -74,3 +81,15 @@ done
 // part, and the tokens after the server's and the snapshot's logs, so each line read has its
 // part's token, which is written before it.
 var LogFiles = []string{ServerLogFile, SnapshotLogFile, ProofsFile, LogFile}
+
+// LogFilesBut are LogFiles but those named, in their order: a list of a release's logs derived
+// from the one list, so a log added is one edit.
+func LogFilesBut(names ...string) []string {
+	var files []string
+	for _, f := range LogFiles {
+		if !slices.Contains(names, f) {
+			files = append(files, f)
+		}
+	}
+	return files
+}
