@@ -4354,6 +4354,40 @@ func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
 	}
 }
 
+// Bug (review of fix/prune-proof): a --no-code restore taking its release snapshot made its
+// release's server log before its mirror pass, and failed there, nothing stopped, when it could
+// not. It now makes the snapshot log there, and the server log only in followOutput, past its
+// release snapshot's stopped pass: with the server log impossible to make (here a directory in
+// its place) the shell ends on its own error, exit 2, no error of devopsy's said, and the
+// services the release snapshot stopped stay down. The restore writes to both logs, its own
+// output to the server's and its detached tar's to the snapshot's, so both are made before
+// anything stops.
+func TestNoCodeRestoreFailsBeforeStoppingWithoutItsServerLog(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	taken, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(taken)
+	if code != 0 || m == nil {
+		t.Fatalf("the first take (%d):\n%s", code, taken)
+	}
+	log := filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.ServerLogFile)
+	if err := os.RemoveAll(log); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(log, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.envConfig("prod", "{snapshots: {release: true}}")
+	s.logs()
+	out, code := s.run(nil, "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
+	docker, _ := s.logs()
+	stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
+	if code != 1 || strings.Contains(docker, " stop ") || stopped != "" {
+		t.Errorf("a --no-code restore without its server log (%d) left %q stopped:\n%s\n%s", code, stopped, out, docker)
+	}
+}
+
 // An export on a target stops its set (db, own, and app, which depends
 // on it) and starts it again on the same data: with a bind source
 // leading out of its entry through a link there, the start gate refuses
