@@ -4481,15 +4481,22 @@ func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A second release and a take of it, its code holding the prepare step a full restore runs.
-	s.releaseProd(nil)
+	s.logs()
+	released, code := s.run(nil, "@prod", "--release")
 	s.waitReleaseTars()
+	// The image lock's take, which every fetch starts with, as the fake flock logs it: a release
+	// that went live logged it, so its absence below says a fetch never started.
+	const imageLock = "\nflock -n -s 8\n"
+	if fetched, _ := s.logs(); code != 0 || !strings.Contains(fetched, imageLock) {
+		t.Fatalf("the second release (%d), its fetch's take of the image lock not logged as %q:\n%s\n%s", code, imageLock, released, fetched)
+	}
 	cur := s.current("prod")
 	taken, code = s.run(nil, "@prod", "--snapshot")
 	m = snapshotID.FindStringSubmatch(taken)
 	if code != 0 || m == nil || cur == first {
 		t.Fatalf("the second release (%s, was %s) and its take (%d):\n%s", cur, first, code, taken)
 	}
-	fails := func(what, kind, log string, args ...string) (out string) {
+	fails := func(what, kind, log string, args ...string) (docker string) {
 		t.Helper()
 		if log == "" {
 			if err := os.Remove(told); err != nil {
@@ -4502,30 +4509,31 @@ func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 		out, code := s.run(nil, append([]string{"@prod"}, args...)...)
 		// A release snapshot's detached tar, where one started, ends before the setup is swept.
 		s.waitReleaseTars()
-		docker, _ := s.logs()
+		docker, _ = s.logs()
 		stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
 		end := syncEnd(activityLines(t, host), kind, "shop/prod")
 		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || strings.Contains(out, "stopping ") || stopped != "" || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
 			t.Errorf("%s (%d), current %s (was %s), %q stopped, ended %+v:\n%s\n%s", what, code, s.current("prod"), cur, stopped, end, out, docker)
 		}
-		return out
+		return docker
 	}
 	// A release taking a release snapshot makes its snapshot log before its stopped pass.
 	fails("a release taking a release snapshot without its snapshot log", activity.KindRelease, remote.SnapshotLogFile, "--release")
 	// A full restore taking one, its locks held from its pick, makes its server log before it.
 	fails("a full restore taking a release snapshot without its server log", activity.KindRestore, remote.ServerLogFile, "--snapshots", "restore", m[1], "--yes")
-	// An activation taking none makes its server log before it fetches anything: a release
-	// pulls no image, a rollback restores none.
+	// An activation taking none makes its server log before it fetches anything, by the calls
+	// logged: a release's fetch, which would pull its images, and a rollback's, which would
+	// restore them, never take the image lock.
 	configured("")
-	if out := fails("a release taking no release snapshot without its server log", activity.KindRelease, remote.ServerLogFile, "--release"); strings.Contains(out, "pulling ") {
-		t.Errorf("a release without its server log fetched its images first:\n%s", out)
+	if docker := fails("a release taking no release snapshot without its server log", activity.KindRelease, remote.ServerLogFile, "--release"); strings.Contains(docker, imageLock) {
+		t.Errorf("a release without its server log started its fetch first:\n%s", docker)
 	}
 	log := filepath.Join(s.root, "shop", "prod", first, remote.ServerLogFile)
 	if err := os.Mkdir(log, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out := fails("a rollback without its target's server log", activity.KindRollback, "", "--rollback", "--yes"); strings.Contains(out, "images of ") {
-		t.Errorf("a rollback without its server log restored its images first:\n%s", out)
+	if docker := fails("a rollback without its target's server log", activity.KindRollback, "", "--rollback", "--yes"); strings.Contains(docker, imageLock) {
+		t.Errorf("a rollback without its server log started its fetch first:\n%s", docker)
 	}
 }
 
