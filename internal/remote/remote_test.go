@@ -3098,6 +3098,31 @@ func TestReleaseLockReopens(t *testing.T) {
 	}
 }
 
+// followOutput itself keeps its caller alive whatever happens to the session, for every caller:
+// with the session's stderr a pipe no one reads (a session gone) and no token, so its marker is
+// the shell's own write, the shell goes on to what follows it, exit 0, rather than dying of
+// SIGPIPE. GNU's tail only: without it followOutput does nothing.
+func TestFollowOutputSurvivesADeadSession(t *testing.T) {
+	t.Parallel()
+	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() != nil {
+		t.Skip("needs GNU tail")
+	}
+	out := filepath.Join(t.TempDir(), ServerLogFile)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	cmd := exec.Command("sh", "-c", "set -eu\nout="+Quote(out)+"\n"+ProofVar+"=\n"+followOutput+"echo went on\n")
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	cmd.Stdout, cmd.Stderr = w, w
+	err = cmd.Run()
+	w.Close()
+	if err != nil || !strings.Contains(readFile(out), "went on\n") {
+		t.Errorf("followOutput into a session gone (%v), its log:\n%s", err, readFile(out))
+	}
+}
+
 // From the switch on, a release finishes or goes back whatever happens
 // to its session (followOutput): one gone without a signal mid-run kills
 // only the tails, and the run step ends well; so does one that gets
