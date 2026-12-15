@@ -31,7 +31,9 @@ cat %s "$d/%s"
 // own, then that many of its bytes, so a log written meanwhile never ends
 // a part: a file not there an empty part, a read that fails an error
 // naming its file, with the tool's own words, never an empty part. No
-// copy: a server whose disk is full still shows its logs.
+// copy: a server whose disk is full still shows its logs. A release whose
+// logs are all empty or not there has no log (a snapshot log is made
+// empty before its tars start, all a release cut in its fetch may have).
 func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
 	if prefix == "" {
@@ -52,7 +54,7 @@ fi
 		s += fmt.Sprintf(`r=$(`+releasesListed+` | grep -- "^"%s | head -n 1) || true
 [ -n "$r" ] || { devopsy --say error "no release starting with "%s" in $base/releases" "its releases: $(`+releasesListed+` | tr '\n' ' ' | sed 's/ $//')"; exit 1; }
 d="$base/releases/$r"
-[ -f "$d/%s" ] || [ -f "$d/%s" ] || [ -f "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
+[ -s "$d/%s" ] || [ -s "$d/%s" ] || [ -s "$d/%s" ] || { devopsy --say error "release $r has no log"; exit 1; }
 `, Quote(prefix), Quote(prefix), LogFile, ServerLogFile, SnapshotLogFile)
 	}
 	s += `devopsy --say info "the logs in $d"
