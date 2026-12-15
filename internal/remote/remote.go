@@ -97,19 +97,22 @@ const (
 	ProofsFile = "devopsy-log-proofs"
 )
 
-// snapshotLogMade is shell making the SnapshotLogFile of the release in dir (a shell word) with
-// the server log's umask, failing when it cannot, for its caller to stop before anything does:
-// a snapshot's tars write there.
-func snapshotLogMade(dir string) string {
-	return `(umask 077; : >>` + dir + `/` + SnapshotLogFile + `)`
+// logMade is shell making the log at path (a shell word: a release's ServerLogFile or
+// SnapshotLogFile, the deploy user's alone, umask 077), or keeping it as it is, failing when it
+// cannot: made where its writer must not fail later (past a switch, a stopped pass).
+func logMade(path string) string {
+	return `(umask 077; : >>` + path + `)`
 }
 
-// snapshotLogOr is a line of a take's or a --no-code restore's script making the snapshot log of
-// the release in dir (snapshotLogMade) before anything stops, else failing in step log, its
-// error saying outcome (the operation's, for example "no snapshot taken") and that nothing
-// stopped: the release's activation fails through not_live instead.
-func snapshotLogOr(dir, outcome string) string {
-	return snapshotLogMade(dir) + ` || { act_result failed log; devopsy --say error "the snapshot log's creation failed: ` + outcome + `, nothing stopped"; exit 1; }
+// logWords name each of a release's logs a script makes before a point (logMade) in what it says.
+var logWords = map[string]string{ServerLogFile: "the server log", SnapshotLogFile: "the snapshot log"}
+
+// logMadeOr is a line of a script making the log file of the release in dir (a shell word,
+// logMade) before anything stops, else failing in step log, its error naming the log and saying
+// outcome (the operation's, for example "no snapshot taken") and that nothing stopped: a
+// release's activation fails through not_live instead, with the log's words.
+func logMadeOr(dir, file, outcome string) string {
+	return logMade(dir+`/`+file) + ` || { act_result failed log; devopsy --say error "` + logWords[file] + `'s creation failed: ` + outcome + `, nothing stopped"; exit 1; }
 `
 }
 

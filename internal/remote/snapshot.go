@@ -164,7 +164,7 @@ cd "$base/current"
 	s += releaseLock(false, false) + syncLock("", "") + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 act_set release "${cur#releases/}"
-` + snapshotLogOr(`"$base/$cur"`, "no snapshot taken") + `id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
+` + logMadeOr(`"$base/$cur"`, SnapshotLogFile, "no snapshot taken") + `id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 act_set snapshot "$id"
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
 ` + timerStart(SnapshotSinceEnv) + `export ` + SnapshotSinceEnv + `
@@ -330,6 +330,9 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	}
 	s += `[ -z "${` + ImagesAcceptEnv + `:-}" ] || export ` + ImagesAcceptEnv + `
 ` + startChecks(projectName, true, env, `{ act_checked $?; `+saidOutcome("nothing restored")+`; exit "$act_cx"; }`, "--restore", r.Snapshot, "--again", again)
+	// Its server log, which it writes past its point of no return (followOutput), made before
+	// anything stops, as the snapshot log its release snapshot writes is.
+	s += logMadeOr(`"$base/$cur"`, ServerLogFile, "nothing restored")
 	// With release snapshots on, the data it replaces first, as a
 	// release's: what it stops stays down for the data step, and anything
 	// that ends this before it starts them again (rd_unsnap).
@@ -349,7 +352,7 @@ if [ -n "$rs_id" ]; then
   trap 'rd_sig=1' INT TERM HUP
   # A pass that failed under a signal was interrupted, not failed: cancelled.
   rd_failed() { if [ -n "$rd_sig" ]; then act_result cancelled; else act_result failed snapshot; fi; }
-  ` + snapshotLogOr(`"$base/$cur"`, "nothing restored") + `  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
+  ` + logMadeOr(`"$base/$cur"`, SnapshotLogFile, "nothing restored") + `  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
   ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }

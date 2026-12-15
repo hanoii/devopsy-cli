@@ -717,7 +717,7 @@ func (a *activation) fetch() string {
     trap '' INT TERM HUP PIPE
     set +e
     if [ -n "$ws_gone" ]; then
-      (umask 077; : >>"$1/` + ServerLogFile + `") || true
+      ` + logMade(`"$1/`+ServerLogFile+`"`) + ` || true
       ` + proofsKept(`"$1"`) + `      exec >>"$1/` + ServerLogFile + `" 2>&1
       echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') cancel.$$"
       devopsy --say warning "the session is gone: undoing the fetch"
@@ -775,9 +775,9 @@ fi
 out="$rel/` + ServerLogFile + `"
 # Made before the switch: a full disk or a bad mode fails here, the
 # release not live, rather than at the log's first write after it.
-if ! (umask 077; : >>"$out"); then
+if ! ` + logMade(`"$out"`) + `; then
   set +e
-` + a.undoLocked() + `  not_live 1 "the server log's creation" log
+` + a.undoLocked() + `  not_live 1 "` + logWords[ServerLogFile] + `'s creation" log
 fi
 `
 	return s
@@ -1413,7 +1413,7 @@ func firstDown(projectName string) string {
 // tail (macOS, in tests), as before.
 var followOutput = `trap '' PIPE
 if tail --version >/dev/null 2>&1; then
-  (umask 077; : >>"$out")
+  ` + logMade(`"$out"`) + `
   ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
   echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true
   if [ -z "${sync_gone:-}" ]; then
@@ -1587,7 +1587,7 @@ if [ -n "$prev" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
-    ` + snapshotLogMade(`"$rel"`) + ` || not_live 1 "the snapshot log's creation" log
+    ` + logMade(`"$rel/`+SnapshotLogFile+`"`) + ` || not_live 1 "` + logWords[SnapshotLogFile] + `'s creation" log
     not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
   else
