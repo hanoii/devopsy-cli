@@ -130,6 +130,13 @@ func TestSnapshotTake(t *testing.T) {
 	if rec := readString(filepath.Join(s.root, "shop", "prod", ".devopsy-sync.services")); strings.Contains(rec, "snapshot ") {
 		t.Errorf("snapshot lines left in the record:\n%s", rec)
 	}
+	// The take's session's log, saved beside its release, names at its anchor the log its tars'
+	// part is in, the snapshot log, where a followed output has one (GNU tail).
+	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() == nil {
+		if session := readString(filepath.Join(s.root, "shop", "prod", "releases", rel, remote.LogFile)); !strings.Contains(session, "("+remote.SnapshotLogFile+"): snapshot."+id+"\n") {
+			t.Errorf("the take's anchor names another log than %s:\n%s", remote.SnapshotLogFile, session)
+		}
+	}
 
 	// keep: 3 by default; a fourth take removes the oldest.
 	for range 3 {
