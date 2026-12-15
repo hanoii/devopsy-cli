@@ -104,15 +104,21 @@ func logMade(path string) string {
 	return `(umask 077; : >>` + path + `)`
 }
 
-// logWords name each of a release's logs a script makes before a point (logMade) in what it says.
-var logWords = map[string]string{ServerLogFile: "the server log", SnapshotLogFile: "the snapshot log"}
-
 // logMadeOr is a line of a script making the log file of the release in dir (a shell word,
 // logMade) before anything stops, else failing in step log, its error naming the log and saying
-// outcome (the operation's, for example "no snapshot taken") and that nothing stopped: a
-// release's activation fails through not_live instead, with the log's words.
+// outcome (the operation's, for example "no snapshot taken") and that nothing stopped.
 func logMadeOr(dir, file, outcome string) string {
-	return logMade(dir+`/`+file) + ` || { act_result failed log; devopsy --say error "` + logWords[file] + `'s creation failed: ` + outcome + `, nothing stopped"; exit 1; }
+	return logMade(dir+`/`+file) + ` || { act_result failed log; devopsy --say error "` + releaseLog(file).creation() + ` failed: ` + outcome + `, nothing stopped"; exit 1; }
+`
+}
+
+// logMadeNotLive is logMadeOr for an activation, before its switch: shell making the log file of
+// the release in dir, else running undo (shell lines, "" for none) and failing not live in step
+// log.
+func logMadeNotLive(dir, file, undo string) string {
+	return `if ! ` + logMade(dir+`/`+file) + `; then
+` + undo + `  not_live 1 "` + releaseLog(file).creation() + `" log
+fi
 `
 }
 

@@ -72,20 +72,18 @@ func (c *cutLog) Relayed(line string) {
 	}
 }
 
-// at ends the log with the switch's anchor, a line of devopsy's, once: the anchor of the log
-// SwitchMarker's rest names (LogAnchors), the server's when it names none it knows, and the
-// part's tag.
+// at ends the log, once, with the switch's anchor, a line of devopsy's naming the log
+// SwitchMarker's rest names and the part's tag (switchedTo, AnchorLine): with no log it knows
+// named, the log ends with no anchor, and --log shows that part at the end under its own time.
 func (c *cutLog) at(rest string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cut {
 		return
 	}
-	anchor, tag := LogAnchor, strings.TrimSpace(rest)
-	if file, t, ok := strings.Cut(tag, " "); ok && LogAnchors[file] != "" {
-		anchor, tag = LogAnchors[file], strings.TrimSpace(t)
+	if l, tag, ok := switchedTo(rest); ok {
+		c.w.Proven(l.AnchorLine(tag))
 	}
-	c.w.Proven(anchor + " " + tag)
 	c.cut = true
 }
 

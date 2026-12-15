@@ -76,20 +76,92 @@ done
 	return s
 }
 
-// LogFiles are the files LogReadScript prints, in order: the session's log last, the one a
-// save rewrites (LogSaveScript), so a read that found less of it than its size shifts no other
-// part, and the tokens after the server's and the snapshot's logs, so each line read has its
-// part's token, which is written before it.
-var LogFiles = []string{ServerLogFile, SnapshotLogFile, ProofsFile, LogFile}
+// A ReleaseLog is one of a release's log files, beside its code: every list of them, and each
+// fact of one (its anchor, its words), comes from ReleaseLogs, so a log added is one entry.
+type ReleaseLog struct {
+	// File is its name in the release's directory.
+	File string
+	// Anchor, for a log a session follows past its switch (followOutput), is the session's
+	// log's line where it stops for a part of this log, before the part's tag (AnchorLine), and
+	// the heading --log shows over a part no anchor claims; "" for a log no session follows.
+	Anchor string
+	// Words name it in what a script says (for example "the server log's creation").
+	Words string
+	// Part names one of its parts in the line ending it (followOutput's fo_end).
+	Part string
+}
 
-// LogFilesBut are LogFiles but those named, in their order: a list of a release's logs derived
-// from the one list, so a log added is one edit.
+// ReleaseLogs are a release's logs in the order LogReadScript prints them: the session's log
+// last, the one a save rewrites (LogSaveScript), so a read that found less of it than its size
+// shifts no other part, and the tokens after the server's and the snapshot's logs, so each line
+// read has its part's token, which is written before it.
+var ReleaseLogs = []ReleaseLog{
+	{File: ServerLogFile, Anchor: LogAnchor, Words: "the server log", Part: "the server's part"},
+	{File: SnapshotLogFile, Anchor: SnapshotLogAnchor, Words: "the snapshot log", Part: "the snapshot's part"},
+	{File: ProofsFile},
+	{File: LogFile},
+}
+
+// LogFiles are ReleaseLogs' files, in their order.
+var LogFiles = LogFilesBut()
+
+// LogFilesBut are LogFiles but those named, in their order.
 func LogFilesBut(names ...string) []string {
 	var files []string
-	for _, f := range LogFiles {
-		if !slices.Contains(names, f) {
-			files = append(files, f)
+	for _, l := range ReleaseLogs {
+		if !slices.Contains(names, l.File) {
+			files = append(files, l.File)
 		}
 	}
 	return files
+}
+
+// FollowedLogs are the ReleaseLogs a session follows past its switch (followOutput), each with
+// its anchor, in their order.
+func FollowedLogs() []ReleaseLog {
+	var logs []ReleaseLog
+	for _, l := range ReleaseLogs {
+		if l.Anchor != "" {
+			logs = append(logs, l)
+		}
+	}
+	return logs
+}
+
+// releaseLog is the entry of ReleaseLogs for file, which a caller names by its constant.
+func releaseLog(file string) ReleaseLog {
+	for _, l := range ReleaseLogs {
+		if l.File == file {
+			return l
+		}
+	}
+	panic("no release log " + file)
+}
+
+// creation is what a script says failed when it could not make the log (logMade).
+func (l ReleaseLog) creation() string { return l.Words + "'s creation" }
+
+// AnchorLine is the session's log's anchor for a part of l with tag (cutLog.at).
+func (l ReleaseLog) AnchorLine(tag string) string { return l.Anchor + " " + tag }
+
+// AnchorOf reads line as an anchor (AnchorLine): the followed log it names and the part's tag.
+func AnchorOf(line string) (ReleaseLog, string, bool) {
+	for _, l := range FollowedLogs() {
+		if tag, ok := strings.CutPrefix(line, l.Anchor+" "); ok {
+			return l, tag, true
+		}
+	}
+	return ReleaseLog{}, "", false
+}
+
+// switchedTo reads SwitchMarker's rest (followOutput's, " <file> <tag>"): the followed log it
+// names and the part's tag, none for a name no followed log has.
+func switchedTo(rest string) (ReleaseLog, string, bool) {
+	file, tag, _ := strings.Cut(strings.TrimSpace(rest), " ")
+	for _, l := range FollowedLogs() {
+		if l.File == file && tag != "" {
+			return l, tag, true
+		}
+	}
+	return ReleaseLog{}, "", false
 }

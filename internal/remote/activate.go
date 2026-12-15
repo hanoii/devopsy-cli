@@ -775,11 +775,7 @@ fi
 out="$rel/` + ServerLogFile + `"
 # Made before the switch: a full disk or a bad mode fails here, the
 # release not live, rather than at the log's first write after it.
-if ! ` + logMade(`"$out"`) + `; then
-  set +e
-` + a.undoLocked() + `  not_live 1 "` + logWords[ServerLogFile] + `'s creation" log
-fi
-`
+` + logMadeNotLive(`"$rel"`, ServerLogFile, "  set +e\n"+a.undoLocked()) + ``
 	return s
 }
 
@@ -1431,14 +1427,25 @@ if tail --version >/dev/null 2>&1; then
       kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 ` + bgClosed() + ` &
     fo_hp=$!
     ` + framedLines(SwitchMarker+` ${out##*/} $fo_tag`) + ` || true
-    # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
-    fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
+    # fo_end: the part's end, once the tail relayed the rest, in $out alone, named as its log
+    # names its parts.
+` + followedPart + `    fo_end() { devopsy --say info "$fo_part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
     # fo_exit: on_exit's part (NoExit255), the tail's end once it relayed the rest.
     fo_exit() { kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; fo_end "$1"; }
   fi
   exec >>"$out" 2>&1
 fi
 `
+
+// followedPart is shell setting fo_part to the words naming a part of $out, the followed log
+// it is (ReleaseLog.Part).
+var followedPart = func() string {
+	s := "    case ${out##*/} in\n"
+	for _, l := range FollowedLogs() {
+		s += "      " + l.File + ") fo_part=" + Quote(l.Part) + " ;;\n"
+	}
+	return s + "    esac\n"
+}()
 
 // ImagesAcceptEnv names, space-separated, the services whose image an
 // activation, a sync's holder, an import or a --no-code restore lets
@@ -1589,9 +1596,7 @@ if [ -n "$prev" ]; then
     : >"$base/` + SnapshotHoldingFile + `"
     # Both logs made before its stopped pass: the server log is otherwise made at the fetch's
     # end, past it, and the detached tar writes the snapshot log.
-    ` + logMade(`"$rel/`+ServerLogFile+`"`) + ` || not_live 1 "` + logWords[ServerLogFile] + `'s creation" log
-    ` + logMade(`"$rel/`+SnapshotLogFile+`"`) + ` || not_live 1 "` + logWords[SnapshotLogFile] + `'s creation" log
-    not_live_hook() {
+` + indent(logMadeNotLive(`"$rel"`, ServerLogFile, "")+logMadeNotLive(`"$rel"`, SnapshotLogFile, ""), "    ") + `    not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
   else
 ` + unlock + `  fi
@@ -1748,8 +1753,8 @@ const LogSection = "devopsy-log-section "
 // before its output goes to its log (ServerLogFile, or SnapshotLogFile for
 // a take's tars), followed by that log's file name and the part's tag: the
 // operator's devopsy takes it out (Call.Run's marks), ends its log with the
-// anchor of that log (LogAnchors) and the tag, and records nothing of the
-// session after it, which the server's log has.
+// anchor of that log and the tag (ReleaseLog.AnchorLine), and records
+// nothing of the session after it, which that log has.
 const SwitchMarker = "devopsy-internal-switch"
 
 // LogAnchor is the session's log's line where it stops at SwitchMarker for
@@ -1763,7 +1768,3 @@ const LogAnchor = report.Prefix + "from here, the server's own log (" + ServerLo
 // take's tars), and the heading --log shows over such a part no anchor
 // claims (a release snapshot's).
 const SnapshotLogAnchor = report.Prefix + "from here, the snapshot log (" + SnapshotLogFile + "):"
-
-// LogAnchors are the anchor of each log a session follows past its switch, by its file name,
-// as SwitchMarker names it: the anchor names the log its part is in.
-var LogAnchors = map[string]string{ServerLogFile: LogAnchor, SnapshotLogFile: SnapshotLogAnchor}
