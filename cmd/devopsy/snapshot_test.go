@@ -4419,12 +4419,25 @@ func TestSnapshotTakeRefusesLeavingBindsBeforeStopping(t *testing.T) {
 //     take's tars and a release snapshot's detached tar write there;
 //   - a --no-code restore without the server log: its output past its point of no return goes
 //     there;
-//   - a release taking a release snapshot, without either log: both are made before its stopped
-//     pass, current as it was;
-//   - a release taking none, without its server log: made before its switch, current as it was.
+//   - a release taking a release snapshot, without its snapshot log, and a full restore taking
+//     one, its locks held from its pick, without its server log: both are made before its
+//     stopped pass, current as it was;
+//   - a release and a rollback taking none, without their server log: made before they fetch
+//     anything, current as it was.
 func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
+	// The prepare step (a rollback's too) puts a directory in the place of the log named in
+	// told, when there is one.
+	told := filepath.Join(s.root, "shop", "prod", "nolog")
+	write(t, filepath.Join(s.dot, "commands", "nolog"), "#!/bin/sh\n## Description: takes a log's place once told\n[ ! -e \"$DEVOPSY_PROJECT_DIR/../../../../nolog\" ] || mkdir \"$DEVOPSY_PROJECT_DIR/../../$(cat \"$DEVOPSY_PROJECT_DIR/../../../../nolog\")\"\n", 0o755)
+	conf, prod := filepath.Join(s.dot, "config.yaml"), "prod: {}"
+	configured := func(snapshots string) {
+		next := "prod: {releases: {keep: 5}, " + snapshots + "release: {prepare: [nolog], run: deploy}, rollback: {prepare: [nolog], run: deploy}}"
+		write(t, conf, strings.Replace(readString(conf), prod, next, 1), 0o644)
+		prod = next
+	}
+	configured("snapshots: {release: true}, ")
 	s.releaseProd(nil)
 	taken, code := s.run(nil, "@prod", "--snapshot")
 	m := snapshotID.FindStringSubmatch(taken)
@@ -4444,7 +4457,6 @@ func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.envConfig("prod", "{snapshots: {release: true}}")
 	restore := []string{"--snapshots", "restore", m[1], "--no-code", "--yes"}
 	for _, c := range []struct {
 		kind, log, other string
@@ -4464,33 +4476,56 @@ func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 			t.Errorf("%s without its %s (%d), %q stopped, ended %+v:\n%s\n%s", c.kind, c.log, code, stopped, end, out, docker)
 		}
 	}
-	if err := os.RemoveAll(filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.ServerLogFile)); err != nil {
+	first := s.current("prod")
+	if err := os.RemoveAll(filepath.Join(s.root, "shop", "prod", first, remote.ServerLogFile)); err != nil {
 		t.Fatal(err)
 	}
-	// The release's prepare step puts a directory in the log's place.
+	// A second release and a take of it, its code holding the prepare step a full restore runs.
+	s.releaseProd(nil)
+	s.waitReleaseTars()
 	cur := s.current("prod")
-	nolog := filepath.Join(s.dot, "commands", "nolog")
-	conf, prod := filepath.Join(s.dot, "config.yaml"), "prod: {snapshots: {release: true}}"
-	for _, c := range []struct {
-		log, snapshots string
-	}{
-		{remote.SnapshotLogFile, "snapshots: {release: true}, "},
-		{remote.ServerLogFile, "snapshots: {release: true}, "},
-		{remote.ServerLogFile, ""},
-	} {
-		write(t, nolog, "#!/bin/sh\n## Description: takes a log's place\nmkdir \"$DEVOPSY_PROJECT_DIR/../../"+c.log+"\"\n", 0o755)
-		next := "prod: {releases: {keep: 3}, " + c.snapshots + "release: {prepare: [nolog], run: deploy}}"
-		write(t, conf, strings.Replace(readString(conf), prod, next, 1), 0o644)
-		prod = next
+	taken, code = s.run(nil, "@prod", "--snapshot")
+	m = snapshotID.FindStringSubmatch(taken)
+	if code != 0 || m == nil || cur == first {
+		t.Fatalf("the second release (%s, was %s) and its take (%d):\n%s", cur, first, code, taken)
+	}
+	fails := func(what, kind, log string, args ...string) (out string) {
+		t.Helper()
+		if log == "" {
+			if err := os.Remove(told); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			write(t, told, log, 0o644)
+		}
 		s.logs()
-		out, code := s.run(nil, "@prod", "--release")
+		out, code := s.run(nil, append([]string{"@prod"}, args...)...)
 		// A release snapshot's detached tar, where one started, ends before the setup is swept.
 		s.waitReleaseTars()
 		docker, _ := s.logs()
-		end := syncEnd(activityLines(t, host), activity.KindRelease, "shop/prod")
-		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || strings.Contains(out, "stopping ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
-			t.Errorf("a release (%s) without its %s (%d), current %s (was %s), ended %+v:\n%s\n%s", c.snapshots, c.log, code, s.current("prod"), cur, end, out, docker)
+		stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
+		end := syncEnd(activityLines(t, host), kind, "shop/prod")
+		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || strings.Contains(out, "stopping ") || stopped != "" || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+			t.Errorf("%s (%d), current %s (was %s), %q stopped, ended %+v:\n%s\n%s", what, code, s.current("prod"), cur, stopped, end, out, docker)
 		}
+		return out
+	}
+	// A release taking a release snapshot makes its snapshot log before its stopped pass.
+	fails("a release taking a release snapshot without its snapshot log", activity.KindRelease, remote.SnapshotLogFile, "--release")
+	// A full restore taking one, its locks held from its pick, makes its server log before it.
+	fails("a full restore taking a release snapshot without its server log", activity.KindRestore, remote.ServerLogFile, "--snapshots", "restore", m[1], "--yes")
+	// An activation taking none makes its server log before it fetches anything: a release
+	// pulls no image, a rollback restores none.
+	configured("")
+	if out := fails("a release taking no release snapshot without its server log", activity.KindRelease, remote.ServerLogFile, "--release"); strings.Contains(out, "pulling ") {
+		t.Errorf("a release without its server log fetched its images first:\n%s", out)
+	}
+	log := filepath.Join(s.root, "shop", "prod", first, remote.ServerLogFile)
+	if err := os.Mkdir(log, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := fails("a rollback without its target's server log", activity.KindRollback, "", "--rollback", "--yes"); strings.Contains(out, "images of ") {
+		t.Errorf("a rollback without its server log restored its images first:\n%s", out)
 	}
 }
 
