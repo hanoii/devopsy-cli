@@ -904,6 +904,15 @@ func TestLogReadPicksAnActivationsLog(t *testing.T) {
 	if !errors.As(err, &ee) || ee.ExitCode() != 1 || out != "" || !strings.Contains(said, "release 20261004000000 has no log") {
 		t.Errorf("--log of a release whose only log is an empty snapshot log (%v) printed %q, said:\n%s", err, out, said)
 	}
+	// Bug (review of fix/prune-proof): --log with no id picks the newest session's or server's
+	// log whatever its size, so a release whose server log was made before its switch and left
+	// empty (cut there, its operator gone, its session's log never saved) is the one shown, an
+	// empty log, though --log <id> of it says it has no log. The newest log with something in it
+	// is the one shown.
+	write(t, filepath.Join(releases, "20261005000000", ServerLogFile), "")
+	if out, said, err := read(""); err != nil || !strings.Contains(said, filepath.Join(releases, "20261002000000")) || !strings.Contains(out, ServerLogFile+" of 20261002000000") {
+		t.Errorf("--log with no id beside a newer empty server log (%v) printed %q, said:\n%s", err, out, said)
+	}
 }
 
 func TestPlainDirectories(t *testing.T) {
