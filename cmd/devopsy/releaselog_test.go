@@ -359,6 +359,46 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 	}
 }
 
+// A manual snapshot's tars write the snapshot log, as a release snapshot's do, its session
+// following that part (followOutput): --log shows the part right after the take's anchor, the
+// anchor's row naming the snapshot log, and a release snapshot's part, which no anchor claims,
+// at the end under that same heading.
+func TestJoinLogsPutsATakesPartAtItsAnchor(t *testing.T) {
+	t.Parallel()
+	anchor := remote.LogAnchor
+	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
+		"2026-10-27 02:26:32=" + anchor + " a1\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:31:00=devopsy snapshot: snapshot of @dev\n" +
+		"2026-10-27 02:31:01=devopsy: taking snapshot 20261027023100 of 20261027022604\n" +
+		"2026-10-27 02:31:02=" + anchor + " snapshot.20261027023100\n" +
+		"2026-10-27 02:31:09=devopsy: snapshot exited 0\n"
+	server := remote.LogSection + "2026-10-27 02:26:32 a1\n" +
+		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n"
+	snapshot := remote.LogSection + "2026-10-27 02:26:30 snapshot.20261027022606\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606 taken\x1f" + proofToken + "\n" +
+		remote.LogSection + "2026-10-27 02:31:02 snapshot.20261027023100\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027023100 taken\x1f" + proofToken + "\n"
+	got := joinedText(logRows(logReadFiles(map[string]string{
+		remote.ProofsFile: proofToken + "\n", remote.LogFile: session, remote.ServerLogFile: server, remote.SnapshotLogFile: snapshot,
+	})))
+	pad := strings.Repeat(" ", 19)
+	want := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + "=devopsy: current is now 20261027022604\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:31:00=devopsy snapshot: snapshot of @dev\n" +
+		"2026-10-27 02:31:01=devopsy: taking snapshot 20261027023100 of 20261027022604\n" +
+		"2026-10-27 02:31:02=" + snapshotLogHeading + "\n" +
+		pad + "=devopsy: snapshot 20261027023100 taken\n" +
+		"2026-10-27 02:31:09=devopsy: snapshot exited 0\n" +
+		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" +
+		pad + "=devopsy: snapshot 20261027022606 taken\n"
+	if got != want {
+		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A release that never reached its switch has no server log, and a --log refused by the
 // server (no such release) has neither: no part is shown, its heading neither, where an empty
 // one printed the anchor's line alone, with a leading space. A log whose sizes do not read

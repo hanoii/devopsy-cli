@@ -3934,15 +3934,13 @@ func TestLaterSessionShowsNoUnprovenLineOfADetachedTar(t *testing.T) {
 	}
 }
 
-// Bug (review of fix/prune-proof): a manual snapshot's tars, from its mirror, run past its
-// stopped pass under the snapshot lock alone, the release and sync locks given up, their output
-// in the current release's server log, which the take's session follows (SnapshotScript's
-// followOutput). A reload meanwhile follows that same log, so each session relays the other's
-// frames, which its reader, holding only its own token, shows as lines of devopsy's unproven:
-// the reload shows the take's "snapshot <id> taken" and the take the reload's lines, the
-// detached release tar's bug, left in the manual take. Color forced, a line the session proved
-// is painted as devopsy's own, and any other row stays as it came. Under the real flock
-// (Linux), so that only sessions a server's locks let overlap the take's tars do.
+// A manual snapshot's tars, past its stopped pass, hold the snapshot lock alone and write the
+// snapshot log, which only that lock guards, its session following it; a reload meanwhile holds
+// the release lock and follows the server's log. Neither session relays the other's frames, which
+// its reader, holding only its own token, would show as lines of devopsy's unproven, and --log
+// shows the take's part right after its anchor, under the snapshot log's heading. Color forced, a
+// line the session proved is painted as devopsy's own, and any other row stays as it came. Under
+// the real flock (Linux), so that only sessions a server's locks let overlap the take's tars do.
 func TestManualTakeAndReloadShowNoUnprovenLineOfTheOther(t *testing.T) {
 	t.Parallel()
 	flock, err := exec.LookPath("flock")
@@ -3979,6 +3977,16 @@ func TestManualTakeAndReloadShowNoUnprovenLineOfTheOther(t *testing.T) {
 				t.Errorf("%s shows a line of devopsy's its session did not prove, the other's: %q", who, line)
 			}
 		}
+	}
+	m := snapshotID.FindStringSubmatch(takeOut.String())
+	log, code := s.run(nil, "@prod", "--log")
+	if m == nil {
+		t.Fatalf("the take named no snapshot:\n%s", takeOut)
+	}
+	_, part, _ := strings.Cut(log, m[0])
+	part, _, ended := strings.Cut(part, "snapshot exited 0")
+	if code != 0 || !ended || !strings.Contains(part, snapshotLogHeading+"\n") || !strings.Contains(part, "snapshot "+m[1]+" taken") {
+		t.Errorf("--log (%d), the take's part not after its anchor under the snapshot log's heading:\n%s", code, log)
 	}
 }
 
@@ -4290,6 +4298,25 @@ func TestSnapshotTakeRefusesLeavingBindsBeforeStopping(t *testing.T) {
 	stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
 	if stopped != "" {
 		t.Errorf("a take on data with a link out of its entry at a bind source (%d) left %q stopped:\n%s\n%s", code, stopped, out, docker)
+	}
+}
+
+// A take whose snapshot log cannot be made (here a directory in its place) fails before it
+// stops anything, its error said and its activity's step log: past its stopped pass its tars'
+// output goes there, whatever happens to its session.
+func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if err := os.Mkdir(filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.SnapshotLogFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.logs()
+	out, code := s.run(nil, "@prod", "--snapshot")
+	docker, _ := s.logs()
+	end := syncEnd(activityLines(t, host), activity.KindSnapshot, "shop/prod")
+	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+		t.Errorf("a take without its snapshot log (%d), ended %+v:\n%s\n%s", code, end, out, docker)
 	}
 }
 
