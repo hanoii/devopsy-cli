@@ -293,10 +293,12 @@ are three logs:
   on the server however your session ends, ending with the time its part
   ended and its exit code. A release that never reached its switch has
   none.
-- `devopsy-log-snapshot`: what a [release
-  snapshot](snapshots.md#release-snapshots) printed while it made its
-  tars in the background and removed older snapshots, often after your
-  session ended. No session shows these lines; only `--log` does.
+- `devopsy-log-snapshot`: what a [snapshot](snapshots.md) printed while
+  it made its tars and removed older snapshots. A take's session shows
+  its own lines. A [release
+  snapshot](snapshots.md#release-snapshots) makes its tars in the
+  background, often after your session ended, and only `--log` shows
+  its lines.
 
 Beside them, `devopsy-log-proofs` holds the token of each session that
 wrote to `devopsy-log-server` or `devopsy-log-snapshot`
@@ -304,7 +306,8 @@ wrote to `devopsy-log-server` or `devopsy-log-snapshot`
 
 `--log` shows them joined, with progress displays reduced to their
 final state: the most recent release's, or one release's with `--log
-<id>`. The snapshot's log comes last, under a heading of its own.
+<id>`. A take's part of the snapshot log shows where its session's log
+stops; a release snapshot's parts come last, under a heading of their own.
 While a release runs and has no log yet, `--log` shows the latest one
 saved and says so. The local steps' output stays on your screen only,
 so they keep their terminal.

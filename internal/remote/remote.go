@@ -80,11 +80,15 @@ const (
 	// printed it, a LogSection line before each activation's part
 	// (followOutput): written whatever happens to the session.
 	ServerLogFile = "devopsy-log-server"
-	// SnapshotLogFile is what a release snapshot's detached tar printed
-	// (releaseTarDetached), a LogSection line before each part, beside the
-	// release its snapshot went with: no session follows it, so a later
-	// session that follows ServerLogFile never relays a tar's lines it
-	// cannot prove, and a tar's lines never land inside a later part.
+	// SnapshotLogFile is what a snapshot's tars printed under the
+	// snapshot lock alone, a LogSection line before each part, beside the
+	// release its snapshot went with: a release snapshot's detached tar
+	// (releaseTarDetached), which no session follows, and a manual take's
+	// past its stopped pass (SnapshotScript, followOutput), which its own
+	// session follows. Each log is written and followed only under its
+	// own lock: a session that follows ServerLogFile under the release
+	// lock (a reload, a sync's run step) never relays a tar's lines it
+	// cannot prove, and a tar's lines never land inside its part.
 	SnapshotLogFile = "devopsy-log-snapshot"
 	// ProofsFile holds the token of each part of ServerLogFile and
 	// SnapshotLogFile, one a line, written before the part (proofsKept):
@@ -92,6 +96,13 @@ const (
 	// names.
 	ProofsFile = "devopsy-log-proofs"
 )
+
+// snapshotLogMade is shell making the SnapshotLogFile of the release in dir (a shell word) with
+// the server log's umask, failing when it cannot, for its caller to stop before anything does:
+// a snapshot's tars write there.
+func snapshotLogMade(dir string) string {
+	return `(umask 077; : >>` + dir + `/` + SnapshotLogFile + `)`
+}
 
 // proofsKept is a script's line appending the session's token to the
 // ProofsFile in dir (a shell word, a release's directory), the session

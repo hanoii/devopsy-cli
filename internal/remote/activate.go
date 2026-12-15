@@ -1386,7 +1386,8 @@ func firstDown(projectName string) string {
 // copy's lines come through the push), and before a sync's run step. A session
 // gone without a signal (CI's -T) kills whatever writes to it next: the
 // shell, compose, the switch back halfway. So the output goes to a file
-// ($out: ServerLogFile, appended after a LogSection line; the operator's
+// ($out: ServerLogFile, or SnapshotLogFile for a manual take's tars, which
+// hold the snapshot lock alone; appended after a LogSection line; the operator's
 // devopsy stops logging at SwitchMarker, which is written even with the
 // session gone: PIPE is ignored by then), both streams in their order,
 // and a tail copies it to the session's stderr: only the tail dies with
@@ -1582,7 +1583,7 @@ if [ -n "$prev" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
-    (umask 077; : >>"$rel/` + SnapshotLogFile + `") || not_live 1 "the snapshot log's creation" log
+    ` + snapshotLogMade(`"$rel"`) + ` || not_live 1 "the snapshot log's creation" log
     not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
   else

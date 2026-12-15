@@ -460,7 +460,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "tar", "<id>"))
 		}
 		// Past the stopped pass nothing interrupts it: a signal, a session
-		// gone (its writes go to the server's log).
+		// gone (its writes go to the snapshot log).
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 		if err := snapshotTar(cwd, p, args[1]); err != nil {
 			return failErr(err)

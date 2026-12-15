@@ -93,14 +93,17 @@ const syncLockHolders = "a sync or an export from ${env_on:-$base}"
 // watched as an activation is (WatchEnv), so before the end of its
 // stopped pass a session gone or a signal cancels it, the services
 // started again; past it, it finishes on its own, its output in the
-// current release's server log (followOutput, SwitchMarker), the
-// session following it.
+// current release's snapshot log (SnapshotLogFile, followOutput,
+// SwitchMarker), the session following it: its tars hold the snapshot
+// lock alone, which guards that log, never the server's, which a reload
+// meanwhile follows.
 //
 // In order: the first pass into the mirror under the snapshot lock
 // alone (the release lock dropped, so no release waits minutes); then
 // the release lock, the sync lock (fd 5: a push or an export from this
 // environment stops the same services) and the snapshot lock again, the
-// mark checked, the id, the stopped pass (devopsy stops every service
+// mark checked, the snapshot log made (its failure stops nothing), the
+// id, the stopped pass (devopsy stops every service
 // with data and its dependents, copies what changed, starts them, and
 // writes the snapshot's manifest and code); then the release and sync
 // locks go, and the tars are made under the snapshot lock alone.
@@ -161,6 +164,7 @@ cd "$base/current"
 	s += releaseLock(false, false) + syncLock("", "") + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 act_set release "${cur#releases/}"
+` + snapshotLogMade(`"$base/$cur"`) + ` || { act_result failed log; devopsy --say error "the snapshot log's creation failed: no snapshot taken, nothing stopped"; exit 1; }
 id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 act_set snapshot "$id"
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
@@ -180,7 +184,7 @@ devopsy --say info "taking snapshot $id of ${cur#releases/}"
 trap '' INT TERM HUP
 if [ -n "${watch_pid:-}" ] && ! mv "$ws_armed" "$ws_armed.off" 2>/dev/null && [ -e "$ws_armed.fired" ]; then exit 130; fi
 exec 9>&- 5>&-
-out="$base/$cur/` + ServerLogFile + `"
+out="$base/$cur/` + SnapshotLogFile + `"
 fo_tag="snapshot.$id"
 act_ph=tar
 ` + followOutput + call("tar", []string{`"$id"`}, false) + "\n"
@@ -346,7 +350,7 @@ if [ -n "$rs_id" ]; then
   trap 'rd_sig=1' INT TERM HUP
   # A pass that failed under a signal was interrupted, not failed: cancelled.
   rd_failed() { if [ -n "$rd_sig" ]; then act_result cancelled; else act_result failed snapshot; fi; }
-  (umask 077; : >>"$base/$cur/` + SnapshotLogFile + `") || exit 1
+  ` + snapshotLogMade(`"$base/$cur"`) + ` || exit 1
   ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
   ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }

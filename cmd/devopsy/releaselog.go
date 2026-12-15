@@ -326,26 +326,27 @@ func logParts(out []byte) (map[string][]byte, error) {
 
 // joinLogs is --log's view of what LogReadScript printed (logParts): the session's log (remote.LogFile), its
 // lines' kinds as the operator wrote them, with each part of the server's (remote.ServerLogFile)
-// after the anchor with its tag (remote.LogAnchor, the tag shown nowhere), cleaned like the
-// session's and indented. A line of the server's or the snapshot's log is devopsy's only when a
-// token of the release's proofs (remote.ProofsFile) proves it (serverLogLines), never one a line of
-// the log names. Parts no anchor claims (an operator gone before saving its log) follow at the end,
-// under their own time, the snapshot log's (remote.SnapshotLogFile, a release snapshot's detached
-// tar, which no session follows) after the server's, never claimed. A section line is one only
-// when its time parses (logSection): any other is a line of the log, whatever it starts with, and
-// no word of it reaches a heading. The two never overlap: the session's log stops at the switch
-// (remote.SwitchMarker).
+// or the snapshot's log (remote.SnapshotLogFile, a manual take's tars) after the anchor with its
+// tag (remote.LogAnchor, the tag shown nowhere), the anchor's row the part's heading, which names
+// its file, the part cleaned like the session's and indented. A line of the server's or the
+// snapshot's log is devopsy's only when a token of the release's proofs (remote.ProofsFile)
+// proves it (serverLogLines), never one a line of the log names. Parts no anchor claims (an
+// operator gone before saving its log, a release snapshot's detached tar, which no session
+// follows) follow at the end, under their own time, the snapshot log's after the server's. A
+// section line is one only when its time parses (logSection): any other is a line of the log,
+// whatever it starts with, and no word of it reaches a heading. The two never overlap: the
+// session's log stops at the switch (remote.SwitchMarker).
 func joinLogs(files map[string][]byte) []logRow {
 	tokens := strings.Fields(string(files[remote.ProofsFile]))
 	session := files[remote.LogFile]
 	parts := logPartsOf(files[remote.ServerLogFile], tokens, remote.LogAnchor)
+	parts = append(parts, logPartsOf(files[remote.SnapshotLogFile], tokens, snapshotLogHeading)...)
 	byTag := map[string]*logPart{}
 	for _, p := range parts {
 		if p.tag != "" {
 			byTag[p.tag] = p
 		}
 	}
-	parts = append(parts, logPartsOf(files[remote.SnapshotLogFile], tokens, snapshotLogHeading)...)
 	indent := strings.Repeat(" ", len(logTime))
 	var rows []logRow
 	put := func(p *logPart) {
@@ -368,8 +369,12 @@ func joinLogs(files map[string][]byte) []logRow {
 		}
 		if tag, ok := strings.CutPrefix(row.text, remote.LogAnchor); ok {
 			row.text = remote.LogAnchor
+			p := byTag[strings.TrimSpace(tag)]
+			if p != nil && !p.shown {
+				row.text = p.heading
+			}
 			rows = append(rows, row)
-			if p := byTag[strings.TrimSpace(tag)]; p != nil && !p.shown {
+			if p != nil && !p.shown {
 				put(p)
 			}
 			continue
@@ -388,8 +393,8 @@ func joinLogs(files map[string][]byte) []logRow {
 }
 
 // snapshotLogHeading heads a part of the snapshot's log (remote.SnapshotLogFile) in --log, as
-// remote.LogAnchor heads a part of the server's no anchor claimed: it names the file it comes from.
-const snapshotLogHeading = report.Prefix + "from here, the release snapshot's own log (" + remote.SnapshotLogFile + "):"
+// remote.LogAnchor heads a part of the server's: it names the file it comes from.
+const snapshotLogHeading = report.Prefix + "from here, the snapshots' own log (" + remote.SnapshotLogFile + "):"
 
 // A logPart is a part of a server log (the server's or the snapshot's): its section's time and
 // tag, the heading it shows under when no anchor claims it, its lines, and whether --log put it
