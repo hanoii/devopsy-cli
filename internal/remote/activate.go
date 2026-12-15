@@ -623,6 +623,10 @@ func imgRefusing(args string) string {
 // cancels, and the log's check after it.
 func (a *activation) fetch() string {
 	s := "act_ph=images\n"
+	// The server log, written past the switch whatever happens to the session (followOutput),
+	// made before anything is fetched or stops (a release snapshot's stopped pass, the data
+	// step): a full disk or a bad mode fails here, the release not live, with nothing to undo.
+	s += logMadeNotLive(`"$rel"`, ServerLogFile, "")
 	// fetch_release: the release's images under the shared lock,
 	// undone before the lock goes on a failure or a signal, so no
 	// removal comes in between: a new release's own images are
@@ -773,9 +777,7 @@ if [ "$fr" -ne 0 ]; then
   not_live "$fr" ` + NotLiveSaid + `
 fi
 out="$rel/` + ServerLogFile + `"
-# Made before the switch: a full disk or a bad mode fails here, the
-# release not live, rather than at the log's first write after it.
-` + logMadeNotLive(`"$rel"`, ServerLogFile, "  set +e\n"+a.undoLocked()) + ``
+`
 	return s
 }
 
@@ -1565,8 +1567,9 @@ fi
 // environment takes release snapshots and something is current: the
 // effective keep checked (one would remove the snapshot with its own
 // release), the sync and snapshot locks, the check (3: skipped, said),
-// the snapshot's id, the snapshot log made (a full disk fails here), and
-// not_live's hook, which starts what a stopped pass left stopped.
+// the snapshot's id, the snapshot log made (a full disk fails here; the
+// server log is made before it, at the fetch's start), and not_live's
+// hook, which starts what a stopped pass left stopped.
 func releaseSnapshotSetup(t *Target, projectName string, locksHeld bool) string {
 	// With locksHeld, the script holds the sync and snapshot locks already, to its end (a
 	// restore): none is taken, none given up.
@@ -1594,9 +1597,9 @@ if [ -n "$prev" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
-    # Both logs made before its stopped pass: the server log is otherwise made at the fetch's
-    # end, past it, and the detached tar writes the snapshot log.
-` + indent(logMadeNotLive(`"$rel"`, ServerLogFile, "")+logMadeNotLive(`"$rel"`, SnapshotLogFile, ""), "    ") + `    not_live_hook() {
+    # The snapshot log, which the detached tar writes, made before the stopped pass, as the
+    # server log is (fetch).
+` + indent(logMadeNotLive(`"$rel"`, SnapshotLogFile, ""), "    ") + `    not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
   else
 ` + unlock + `  fi

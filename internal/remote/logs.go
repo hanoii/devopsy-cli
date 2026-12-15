@@ -33,8 +33,9 @@ cat %s "$d/%s"
 // a part: a file not there an empty part, a read that fails an error
 // naming its file, with the tool's own words, never an empty part. No
 // copy: a server whose disk is full still shows its logs. A release whose
-// logs are all empty or not there has no log (a snapshot log is made
-// empty before its tars start, all a release cut in its fetch may have).
+// logs are all empty or not there has no log (its server log and its
+// snapshot log are made empty at its fetch's start, all a release cut in
+// its fetch may have).
 func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
 	// Some log of $d holds something, its tokens apart.

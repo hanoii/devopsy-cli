@@ -863,8 +863,8 @@ func TestLogReadFailsNamingTheFile(t *testing.T) {
 // its snapshot log, which a release snapshot's detached tar writes after its session (a rollback
 // meanwhile is the activation to show); with an id, a release whose snapshot log is its only log
 // (cut before its switch, its session's log never saved) shows that one, never "no log", and one
-// whose only log is an empty snapshot log (made before its fetch, cut there before its tar
-// started) has no log, said, exit 1, never an empty log shown.
+// whose only logs are an empty server log and an empty snapshot log (made at its fetch's start,
+// cut there before its tar started) has no log, said, exit 1, never an empty log shown.
 func TestLogReadPicksAnActivationsLog(t *testing.T) {
 	t.Parallel()
 	path := fakeDevopsy(t)
@@ -898,11 +898,12 @@ func TestLogReadPicksAnActivationsLog(t *testing.T) {
 	if out, said, err := read("20261003"); err != nil || out != "0\n"+strconv.Itoa(len(SnapshotLogFile+" of 20261003000000\n"))+"\n"+SnapshotLogFile+" of 20261003000000\n0\n0\n" {
 		t.Errorf("--log of a release with only a snapshot log (%v) printed %q, said:\n%s", err, out, said)
 	}
+	write(t, filepath.Join(releases, "20261004000000", ServerLogFile), "")
 	write(t, filepath.Join(releases, "20261004000000", SnapshotLogFile), "")
 	out, said, err := read("20261004")
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != 1 || out != "" || !strings.Contains(said, "release 20261004000000 has no log") {
-		t.Errorf("--log of a release whose only log is an empty snapshot log (%v) printed %q, said:\n%s", err, out, said)
+		t.Errorf("--log of a release whose only logs are an empty server log and snapshot log (%v) printed %q, said:\n%s", err, out, said)
 	}
 	// --log with no id shows the newest log with something in it: a release whose server log was
 	// made before its switch and left empty (cut there, its operator gone, its session's log never
