@@ -289,7 +289,7 @@ func TestTakeFinishesWithItsSessionGone(t *testing.T) {
 				t.Fatalf("the take did not finish on its own, no snapshot %s; it said:\n%s\ndocker:\n%s", m[1], takeOut, readString(s.log))
 			}
 			log, code := s.run(nil, "@prod", "--log")
-			_, part, shown := strings.Cut(log, snapshotLogHeading+"\n")
+			_, part, shown := strings.Cut(log, remote.SnapshotLogAnchor+"\n")
 			if code != 0 || !shown || !strings.Contains(part, "snapshot "+m[1]+" taken") || !strings.Contains(part, "the server's part ended at") || !strings.Contains(part, ", exit 0\n") {
 				t.Errorf("--log (%d) does not show how the take ended:\n%s", code, log)
 			}
@@ -3984,7 +3984,7 @@ func TestLaterSessionShowsNoUnprovenLineOfADetachedTar(t *testing.T) {
 	// before the tar's last lines), under its own heading, never inside the reload's part.
 	log, code := s.run(nil, "@prod", "--log")
 	reload, ended := strings.Index(log, "(reload)"), strings.Index(log, "reload exited 0")
-	before, tar, ok := strings.Cut(log, snapshotLogHeading)
+	before, tar, ok := strings.Cut(log, remote.SnapshotLogAnchor)
 	if code != 0 || !ok || reload < 0 || ended < reload || ended > len(before) || strings.Contains(log[reload:ended], "snapshot") ||
 		!strings.Contains(tar, " taken\n") || !strings.Contains(tar, "removing snapshot "+first[0].id) || strings.Contains(tar, remote.LogAnchor) {
 		t.Errorf("--log (%d), the tar's part not whole after the reload's:\n%s", code, log)
@@ -4042,7 +4042,7 @@ func TestManualTakeAndReloadShowNoUnprovenLineOfTheOther(t *testing.T) {
 	}
 	_, part, _ := strings.Cut(log, m[0])
 	part, _, ended := strings.Cut(part, "snapshot exited 0")
-	if code != 0 || !ended || !strings.Contains(part, snapshotLogHeading+"\n") || !strings.Contains(part, "snapshot "+m[1]+" taken") {
+	if code != 0 || !ended || !strings.Contains(part, remote.SnapshotLogAnchor+"\n") || !strings.Contains(part, "snapshot "+m[1]+" taken") {
 		t.Errorf("--log (%d), the take's part not after its anchor under the snapshot log's heading:\n%s", code, log)
 	}
 }
@@ -4095,8 +4095,8 @@ func TestTakeBehindADetachedTarShowsNoLineOfIt(t *testing.T) {
 	log, code := s.run(nil, "@prod", "--log")
 	_, part, _ := strings.Cut(log, m[0])
 	part, last, ended := strings.Cut(part, "snapshot exited 0")
-	if code != 0 || !ended || strings.Count(log, snapshotLogHeading) != 2 || !strings.Contains(part, snapshotLogHeading+"\n") || !strings.Contains(part, "snapshot "+m[1]+" taken") ||
-		!strings.Contains(last, snapshotLogHeading+"\n") || !strings.Contains(last, " taken\n") {
+	if code != 0 || !ended || strings.Count(log, remote.SnapshotLogAnchor) != 2 || !strings.Contains(part, remote.SnapshotLogAnchor+"\n") || !strings.Contains(part, "snapshot "+m[1]+" taken") ||
+		!strings.Contains(last, remote.SnapshotLogAnchor+"\n") || !strings.Contains(last, " taken\n") {
 		t.Errorf("--log (%d), the take's part not at its anchor or the release snapshot's not last, each once:\n%s", code, log)
 	}
 }

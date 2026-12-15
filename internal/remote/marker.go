@@ -72,15 +72,21 @@ func (c *cutLog) Relayed(line string) {
 	}
 }
 
-// at ends the log with the switch's anchor (LogAnchor and the part's tag), a line of devopsy's,
-// once.
-func (c *cutLog) at(tag string) {
+// at ends the log with the switch's anchor, a line of devopsy's, once: the anchor of the log
+// SwitchMarker's rest names (LogAnchors), the server's when it names none it knows, and the
+// part's tag.
+func (c *cutLog) at(rest string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.cut {
-		c.w.Proven(LogAnchor + tag)
-		c.cut = true
+	if c.cut {
+		return
 	}
+	anchor, tag := LogAnchor, strings.TrimSpace(rest)
+	if file, t, ok := strings.Cut(tag, " "); ok && LogAnchors[file] != "" {
+		anchor, tag = LogAnchors[file], strings.TrimSpace(t)
+	}
+	c.w.Proven(anchor + " " + tag)
+	c.cut = true
 }
 
 // errorWatch passes a session's stderr on, setting seen once a line the session proved is an

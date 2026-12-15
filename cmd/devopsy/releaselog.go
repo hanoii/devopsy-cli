@@ -326,25 +326,28 @@ func logParts(out []byte) (map[string][]byte, error) {
 
 // joinLogs is --log's view of what LogReadScript printed (logParts): the session's log (remote.LogFile), its
 // lines' kinds as the operator wrote them, with each part of the server's (remote.ServerLogFile)
-// or the snapshot's log (remote.SnapshotLogFile, a manual take's tars) after the anchor with its
-// tag (remote.LogAnchor, the tag shown nowhere), the anchor's row the part's heading, which names
-// its file, the part cleaned like the session's and indented. A line of the server's or the
-// snapshot's log is devopsy's only when a token of the release's proofs (remote.ProofsFile)
-// proves it (serverLogLines), never one a line of the log names. Parts no anchor claims (an
-// operator gone before saving its log, a release snapshot's detached tar, which no session
-// follows) follow at the end, under their own time, the snapshot log's after the server's. A
-// section line is one only when its time parses (logSection): any other is a line of the log,
-// whatever it starts with, and no word of it reaches a heading. The two never overlap: the
-// session's log stops at the switch (remote.SwitchMarker).
+// or the snapshot's log (remote.SnapshotLogFile, a manual take's tars) after the anchor naming
+// that log with its tag (remote.LogAnchors, the tag shown nowhere), the part cleaned like the
+// session's and indented. A line of the server's or the snapshot's log is devopsy's only when a
+// token of the release's proofs (remote.ProofsFile) proves it (serverLogLines), never one a line
+// of the log names. Parts no anchor claims (an operator gone before saving its log, a release
+// snapshot's detached tar, which no session follows) follow at the end, under their own time and
+// their log's anchor as a heading, the snapshot log's after the server's. A section line is one
+// only when its time parses (logSection): any other is a line of the log, whatever it starts
+// with, and no word of it reaches a heading. The two never overlap: the session's log stops at
+// the switch (remote.SwitchMarker).
 func joinLogs(files map[string][]byte) []logRow {
 	tokens := strings.Fields(string(files[remote.ProofsFile]))
 	session := files[remote.LogFile]
-	parts := logPartsOf(files[remote.ServerLogFile], tokens, remote.LogAnchor)
-	parts = append(parts, logPartsOf(files[remote.SnapshotLogFile], tokens, snapshotLogHeading)...)
-	byTag := map[string]*logPart{}
-	for _, p := range parts {
-		if p.tag != "" {
-			byTag[p.tag] = p
+	var parts []*logPart
+	byTag := map[string]map[string]*logPart{}
+	for _, file := range []string{remote.ServerLogFile, remote.SnapshotLogFile} {
+		byTag[file] = map[string]*logPart{}
+		for _, p := range logPartsOf(files[file], tokens, remote.LogAnchors[file]) {
+			parts = append(parts, p)
+			if p.tag != "" {
+				byTag[file][p.tag] = p
+			}
 		}
 	}
 	indent := strings.Repeat(" ", len(logTime))
@@ -367,15 +370,10 @@ func joinLogs(files map[string][]byte) []logRow {
 		if row.kind != '=' && row.kind != '>' {
 			row.kind = ' '
 		}
-		// An anchor is a line of devopsy's alone (cutLog.at): a step printing its words claims nothing.
-		if tag, ok := strings.CutPrefix(row.text, remote.LogAnchor); ok && row.kind == '=' {
-			row.text = remote.LogAnchor
-			p := byTag[strings.TrimSpace(tag)]
-			if p != nil && !p.shown {
-				row.text = p.heading
-			}
+		if file, tag, ok := anchorOf(row); ok {
+			row.text = remote.LogAnchors[file]
 			rows = append(rows, row)
-			if p != nil && !p.shown {
+			if p := byTag[file][tag]; p != nil && !p.shown {
 				put(p)
 			}
 			continue
@@ -393,9 +391,19 @@ func joinLogs(files map[string][]byte) []logRow {
 	return rows
 }
 
-// snapshotLogHeading heads a part of the snapshot's log (remote.SnapshotLogFile) in --log, as
-// remote.LogAnchor heads a part of the server's: it names the file it comes from.
-const snapshotLogHeading = report.Prefix + "from here, the snapshot log (" + remote.SnapshotLogFile + "):"
+// anchorOf reads row as an anchor (cutLog.at): the log it names, by its file (remote.LogAnchors),
+// and its tag. An anchor is a line of devopsy's alone: a step printing its words claims nothing.
+func anchorOf(row logRow) (file, tag string, ok bool) {
+	if row.kind != '=' {
+		return "", "", false
+	}
+	for file, anchor := range remote.LogAnchors {
+		if tag, ok := strings.CutPrefix(row.text, anchor); ok {
+			return file, strings.TrimSpace(tag), true
+		}
+	}
+	return "", "", false
+}
 
 // A logPart is a part of a server log (the server's or the snapshot's): its section's time and
 // tag, the heading it shows under when no anchor claims it, its lines, and whether --log put it

@@ -339,7 +339,7 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 		pad + " devopsy: a line before any section\n" +
 		"2026-10-27 02:28:00=" + anchor + "\n" +
 		pad + " an orphan's line\n" +
-		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" +
 		pad + "=devopsy: snapshot 20261027022606: mnt/database\n" +
 		pad + "=devopsy: snapshot 20261027022606 taken\n" +
 		pad + "=devopsy: removing snapshot 20261027010101 (keep 1 release snapshots)\n"
@@ -351,16 +351,16 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 	got = joinedText(logRows(logReadFiles(map[string]string{
 		remote.SnapshotLogFile: "devopsy: a line before\n" + remote.LogSection + "2026-10-27 02:26:30 snapshot.1\nsnapshot 1 taken\n",
 	})))
-	want = "2026-10-27 02:26:30=" + snapshotLogHeading + "\n" + pad + " devopsy: a line before\n" +
-		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" + pad + " snapshot 1 taken\n"
+	want = "2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" + pad + " devopsy: a line before\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" + pad + " snapshot 1 taken\n"
 	if got != want {
 		t.Errorf("the snapshot log alone, joined:\n%s\nwant:\n%s", got, want)
 	}
 }
 
 // A manual snapshot's tars write the snapshot log, as a release snapshot's do, its session
-// following that part (followOutput): --log shows the part right after the take's anchor, the
-// anchor's row naming the snapshot log, and a release snapshot's part, which no anchor claims,
+// following that part (followOutput): --log shows the part right after the take's anchor, which
+// names the snapshot log, and a release snapshot's part, which no anchor claims,
 // at the end under that same heading.
 func TestJoinLogsPutsATakesPartAtItsAnchor(t *testing.T) {
 	t.Parallel()
@@ -370,7 +370,7 @@ func TestJoinLogsPutsATakesPartAtItsAnchor(t *testing.T) {
 		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
 		"2026-10-27 02:31:00=devopsy snapshot: snapshot of @dev\n" +
 		"2026-10-27 02:31:01=devopsy: taking snapshot 20261027023100 of 20261027022604\n" +
-		"2026-10-27 02:31:02=" + anchor + " snapshot.20261027023100\n" +
+		"2026-10-27 02:31:02=" + remote.SnapshotLogAnchor + " snapshot.20261027023100\n" +
 		"2026-10-27 02:31:09=devopsy: snapshot exited 0\n"
 	server := remote.LogSection + "2026-10-27 02:26:32 a1\n" +
 		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n"
@@ -388,10 +388,10 @@ func TestJoinLogsPutsATakesPartAtItsAnchor(t *testing.T) {
 		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
 		"2026-10-27 02:31:00=devopsy snapshot: snapshot of @dev\n" +
 		"2026-10-27 02:31:01=devopsy: taking snapshot 20261027023100 of 20261027022604\n" +
-		"2026-10-27 02:31:02=" + snapshotLogHeading + "\n" +
+		"2026-10-27 02:31:02=" + remote.SnapshotLogAnchor + "\n" +
 		pad + "=devopsy: snapshot 20261027023100 taken\n" +
 		"2026-10-27 02:31:09=devopsy: snapshot exited 0\n" +
-		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" +
 		pad + "=devopsy: snapshot 20261027022606 taken\n"
 	if got != want {
 		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
@@ -423,7 +423,7 @@ func TestJoinLogsAnchorIsALineOfDevopsys(t *testing.T) {
 		"2026-10-27 02:26:32=" + anchor + "\n" +
 		pad + "=devopsy: current is now 20261027022604\n" +
 		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
-		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" +
 		pad + "=devopsy: snapshot 20261027022606 taken\n"
 	if got != want {
 		t.Errorf("joined:\n%s\nwant:\n%s", got, want)

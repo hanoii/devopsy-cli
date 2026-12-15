@@ -1430,7 +1430,7 @@ if tail --version >/dev/null 2>&1; then
     ( while fo_live $$; do sleep 1; done
       kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 ` + bgClosed() + ` &
     fo_hp=$!
-    ` + framedLines(SwitchMarker+` $fo_tag`) + ` || true
+    ` + framedLines(SwitchMarker+` ${out##*/} $fo_tag`) + ` || true
     # fo_end: the part's end, once the tail relayed the rest: in the server's log alone.
     fo_end() { devopsy --say info "the server's part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
     # fo_exit: on_exit's part (NoExit255), the tail's end once it relayed the rest.
@@ -1742,13 +1742,25 @@ trap 'on_exit $?' EXIT
 const LogSection = "devopsy-log-section "
 
 // SwitchMarker is the line followOutput prints on the session, proven,
-// before its output goes to ServerLogFile: the operator's devopsy takes it
-// out (Call.Run's marks) and records nothing of the session after it,
-// which the server's log has.
+// before its output goes to its log (ServerLogFile, or SnapshotLogFile for
+// a take's tars), followed by that log's file name and the part's tag: the
+// operator's devopsy takes it out (Call.Run's marks), ends its log with the
+// anchor of that log (LogAnchors) and the tag, and records nothing of the
+// session after it, which the server's log has.
 const SwitchMarker = "devopsy-internal-switch"
 
-// LogAnchor is the session's log's line where it stops at SwitchMarker,
-// followed by the marker's tag: --log puts the server's part with that
-// tag (its LogSection line's) after it, so neither two machines' clocks
-// nor a part whose session log was never saved decide where one goes.
+// LogAnchor is the session's log's line where it stops at SwitchMarker for
+// a part of ServerLogFile, followed by the marker's tag: --log puts the
+// server's part with that tag (its LogSection line's) after it, so neither
+// two machines' clocks nor a part whose session log was never saved decide
+// where one goes.
 const LogAnchor = report.Prefix + "from here, the server's own log (" + ServerLogFile + "):"
+
+// SnapshotLogAnchor is LogAnchor for a part of SnapshotLogFile (a manual
+// take's tars), and the heading --log shows over such a part no anchor
+// claims (a release snapshot's).
+const SnapshotLogAnchor = report.Prefix + "from here, the snapshot log (" + SnapshotLogFile + "):"
+
+// LogAnchors are the anchor of each log a session follows past its switch, by its file name,
+// as SwitchMarker names it: the anchor names the log its part is in.
+var LogAnchors = map[string]string{ServerLogFile: LogAnchor, SnapshotLogFile: SnapshotLogAnchor}
