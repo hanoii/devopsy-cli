@@ -4412,12 +4412,13 @@ func TestSnapshotTakeRefusesLeavingBindsBeforeStopping(t *testing.T) {
 	}
 }
 
-// A take, a --no-code restore taking its release snapshot, and a release taking one, whose
-// snapshot log cannot be made (here a directory in its place) fail before they stop anything,
-// their error said and their activity's step log: past its stopped pass a take's tars' output
-// goes there, whatever happens to its session, and a release snapshot's detached tar's always
-// does.
-func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
+// A log written past a point of no return that cannot be made (here a directory in its place)
+// fails what writes it before anything stops, its error said and its activity's step log: a take
+// or a --no-code restore taking its release snapshot without the snapshot log (a take's tars, a
+// release snapshot's detached tar write there), a --no-code restore without the server log (its
+// output past its point of no return goes there), and a release taking a release snapshot without
+// its snapshot log, current as it was.
+func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
 	s.releaseProd(nil)
@@ -4426,32 +4427,43 @@ func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
 	if code != 0 || m == nil {
 		t.Fatalf("the first take (%d):\n%s", code, taken)
 	}
-	log := filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.SnapshotLogFile)
-	if err := os.Remove(log); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(log, 0o755); err != nil {
-		t.Fatal(err)
+	// unmade puts a directory in the place of the current release's log file, the other log
+	// left a file or none.
+	unmade := func(file, other string) {
+		dir := filepath.Join(s.root, "shop", "prod", s.current("prod"))
+		for _, f := range []string{file, other} {
+			if err := os.RemoveAll(filepath.Join(dir, f)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Mkdir(filepath.Join(dir, file), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s.envConfig("prod", "{snapshots: {release: true}}")
+	restore := []string{"--snapshots", "restore", m[1], "--no-code", "--yes"}
 	for _, c := range []struct {
-		kind string
-		args []string
+		kind, log, other string
+		args             []string
 	}{
-		{activity.KindSnapshot, []string{"--snapshot"}},
-		{activity.KindRestoreData, []string{"--snapshots", "restore", m[1], "--no-code", "--yes"}},
+		{activity.KindSnapshot, remote.SnapshotLogFile, remote.ServerLogFile, []string{"--snapshot"}},
+		{activity.KindRestoreData, remote.SnapshotLogFile, remote.ServerLogFile, restore},
+		{activity.KindRestoreData, remote.ServerLogFile, remote.SnapshotLogFile, restore},
 	} {
+		unmade(c.log, c.other)
 		s.logs()
 		out, code := s.run(nil, append([]string{"@prod"}, c.args...)...)
 		docker, _ := s.logs()
+		stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
 		end := syncEnd(activityLines(t, host), c.kind, "shop/prod")
-		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
-			t.Errorf("%s without its snapshot log (%d), ended %+v:\n%s\n%s", c.kind, code, end, out, docker)
+		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(docker, " stop ") || stopped != "" || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+			t.Errorf("%s without its %s (%d), %q stopped, ended %+v:\n%s\n%s", c.kind, c.log, code, stopped, end, out, docker)
 		}
 	}
-	// A release taking a release snapshot makes its own snapshot log before its fetch, its
-	// failure there not live, before the stopped pass: current as it was, nothing stopped, its
-	// step log. The release's prepare step puts a directory in the log's place.
+	if err := os.RemoveAll(filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.ServerLogFile)); err != nil {
+		t.Fatal(err)
+	}
+	// The release's prepare step puts a directory in its snapshot log's place.
 	cur := s.current("prod")
 	write(t, filepath.Join(s.dot, "commands", "nolog"), "#!/bin/sh\n## Description: takes the snapshot log's place\nmkdir \"$DEVOPSY_PROJECT_DIR/../../"+remote.SnapshotLogFile+"\"\n", 0o755)
 	conf := filepath.Join(s.dot, "config.yaml")
@@ -4462,40 +4474,6 @@ func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
 	end := syncEnd(activityLines(t, host), activity.KindRelease, "shop/prod")
 	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
 		t.Errorf("a release without its snapshot log (%d), current %s (was %s), ended %+v:\n%s\n%s", code, s.current("prod"), cur, end, out, docker)
-	}
-}
-
-// Bug (review of fix/prune-proof): a --no-code restore taking its release snapshot made its
-// release's server log before its mirror pass, and failed there, nothing stopped, when it could
-// not. It now makes the snapshot log there, and the server log only in followOutput, past its
-// release snapshot's stopped pass: with the server log impossible to make (here a directory in
-// its place) the shell ends on its own error, exit 2, no error of devopsy's said, and the
-// services the release snapshot stopped stay down. The restore writes to both logs, its own
-// output to the server's and its detached tar's to the snapshot's, so both are made before
-// anything stops.
-func TestNoCodeRestoreFailsBeforeStoppingWithoutItsServerLog(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	taken, code := s.run(nil, "@prod", "--snapshot")
-	m := snapshotID.FindStringSubmatch(taken)
-	if code != 0 || m == nil {
-		t.Fatalf("the first take (%d):\n%s", code, taken)
-	}
-	log := filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.ServerLogFile)
-	if err := os.RemoveAll(log); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(log, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	s.envConfig("prod", "{snapshots: {release: true}}")
-	s.logs()
-	out, code := s.run(nil, "@prod", "--snapshots", "restore", m[1], "--no-code", "--yes")
-	docker, _ := s.logs()
-	stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
-	if code != 1 || strings.Contains(docker, " stop ") || stopped != "" {
-		t.Errorf("a --no-code restore without its server log (%d) left %q stopped:\n%s\n%s", code, stopped, out, docker)
 	}
 }
 
