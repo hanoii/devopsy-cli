@@ -4413,11 +4413,15 @@ func TestSnapshotTakeRefusesLeavingBindsBeforeStopping(t *testing.T) {
 }
 
 // A log written past a point of no return that cannot be made (here a directory in its place)
-// fails what writes it before anything stops, its error said and its activity's step log: a take
-// or a --no-code restore taking its release snapshot without the snapshot log (a take's tars, a
-// release snapshot's detached tar write there), a --no-code restore without the server log (its
-// output past its point of no return goes there), and a release taking a release snapshot without
-// its snapshot log, current as it was.
+// fails what writes it before anything stops, its error said and its activity's step log, never
+// the phase it ran in:
+//   - a take or a --no-code restore taking its release snapshot, without the snapshot log: a
+//     take's tars and a release snapshot's detached tar write there;
+//   - a --no-code restore without the server log: its output past its point of no return goes
+//     there;
+//   - a release taking a release snapshot, without either log: both are made before its stopped
+//     pass, current as it was;
+//   - a release taking none, without its server log: made before its switch, current as it was.
 func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -4463,17 +4467,30 @@ func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.ServerLogFile)); err != nil {
 		t.Fatal(err)
 	}
-	// The release's prepare step puts a directory in its snapshot log's place.
+	// The release's prepare step puts a directory in the log's place.
 	cur := s.current("prod")
-	write(t, filepath.Join(s.dot, "commands", "nolog"), "#!/bin/sh\n## Description: takes the snapshot log's place\nmkdir \"$DEVOPSY_PROJECT_DIR/../../"+remote.SnapshotLogFile+"\"\n", 0o755)
-	conf := filepath.Join(s.dot, "config.yaml")
-	write(t, conf, strings.Replace(readString(conf), "prod: {snapshots: {release: true}}", "prod: {releases: {keep: 3}, snapshots: {release: true}, release: {prepare: [nolog], run: deploy}}", 1), 0o644)
-	s.logs()
-	out, code := s.run(nil, "@prod", "--release")
-	docker, _ := s.logs()
-	end := syncEnd(activityLines(t, host), activity.KindRelease, "shop/prod")
-	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
-		t.Errorf("a release without its snapshot log (%d), current %s (was %s), ended %+v:\n%s\n%s", code, s.current("prod"), cur, end, out, docker)
+	nolog := filepath.Join(s.dot, "commands", "nolog")
+	conf, prod := filepath.Join(s.dot, "config.yaml"), "prod: {snapshots: {release: true}}"
+	for _, c := range []struct {
+		log, snapshots string
+	}{
+		{remote.SnapshotLogFile, "snapshots: {release: true}, "},
+		{remote.ServerLogFile, "snapshots: {release: true}, "},
+		{remote.ServerLogFile, ""},
+	} {
+		write(t, nolog, "#!/bin/sh\n## Description: takes a log's place\nmkdir \"$DEVOPSY_PROJECT_DIR/../../"+c.log+"\"\n", 0o755)
+		next := "prod: {releases: {keep: 3}, " + c.snapshots + "release: {prepare: [nolog], run: deploy}}"
+		write(t, conf, strings.Replace(readString(conf), prod, next, 1), 0o644)
+		prod = next
+		s.logs()
+		out, code := s.run(nil, "@prod", "--release")
+		// A release snapshot's detached tar, where one started, ends before the setup is swept.
+		s.waitReleaseTars()
+		docker, _ := s.logs()
+		end := syncEnd(activityLines(t, host), activity.KindRelease, "shop/prod")
+		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || strings.Contains(out, "stopping ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+			t.Errorf("a release (%s) without its %s (%d), current %s (was %s), ended %+v:\n%s\n%s", c.snapshots, c.log, code, s.current("prod"), cur, end, out, docker)
+		}
 	}
 }
 
