@@ -303,7 +303,7 @@ func TestJoinLogs(t *testing.T) {
 // after the server's parts no anchor claims, never inside a later part. Lines of a log before its
 // first section, which no part of devopsy's writes, are shown all the same, the snapshot log's as
 // the server's.
-func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
+func TestJoinLogsShowsAReleaseSnapshotsPartLast(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
 	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
@@ -398,12 +398,9 @@ func TestJoinLogsPutsATakesPartAtItsAnchor(t *testing.T) {
 	}
 }
 
-// Bug (review of fix/prune-proof): joinLogs takes any row of the session's log that starts with
-// remote.LogAnchor for an anchor, whatever its kind, though the operator writes an anchor as a
-// line of devopsy's alone (cutLog.at, '='). A step's line before the switch (a build's, kind ' ')
-// naming a part's tag, here the release snapshot's, whose id the release printed, claims that
-// part: --log shows the snapshot's lines inside the step's output, under the snapshot log's
-// heading, never last. A line of another program's is shown as it came, and claims nothing.
+// An anchor is a line of devopsy's alone (cutLog.at, '='): a step's line before the switch (a
+// build's, kind ' ') printing an anchor's words with a part's tag, here the release snapshot's,
+// whose id the release printed, is shown as it came and claims nothing, the part shown last.
 func TestJoinLogsAnchorIsALineOfDevopsys(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
