@@ -1587,6 +1587,9 @@ if [ -n "$prev" ]; then
     # A take from here to its detached tar's end, which keeps fd 6: the
     # holding file says so to --snapshots and --status.
     : >"$base/` + SnapshotHoldingFile + `"
+    # Both logs made before its stopped pass: the server log is otherwise made at the fetch's
+    # end, past it, and the detached tar writes the snapshot log.
+    ` + logMade(`"$rel/`+ServerLogFile+`"`) + ` || not_live 1 "` + logWords[ServerLogFile] + `'s creation" log
     ` + logMade(`"$rel/`+SnapshotLogFile+`"`) + ` || not_live 1 "` + logWords[SnapshotLogFile] + `'s creation" log
     not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
