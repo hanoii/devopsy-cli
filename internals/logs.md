@@ -19,7 +19,7 @@ Three logs per release, never overlapping, none rewritten, pruned with it. Code:
 - A file `LogReadScript` finds not there is an empty part, and any other failure to read one an error naming the file, the tool's own words beside it, exit 1: a read that failed must never show as a release that logged nothing.
 - `--log <id>` of a release whose logs are all empty or not there (an empty snapshot log, made before the fetch, is all a release cut there may have) says it has no log, exit 1, never an empty log.
 - No first size is no log read, an error unless the script refused and said why, never an empty log (`logParts`).
-- `--log` without an id shows the release whose session's or server's log was written last, a snapshot's log not counted: a release snapshot's tar ending after a rollback would show the release it went with, not the rollback.
+- `--log` without an id shows the release whose session's or server's log was written last, a snapshot's log not counted, nor an empty log (as `--log <id>` counts none): a release snapshot's tar ending after a rollback would show the release it went with, not the rollback.
 - A frame of the server's or the snapshot's log whose token `ProofsFile` lacks shows as its text, unproven, by the reader's one rule on such frames (internals/sessions.md), wherever it starts in its line: `--log` shows no token.
 - The upload's stdout, the release's id, is its answer, never a line of the session's log.
 - No log carries devopsy's local coloring or marks: a `report.Stream` writes only to a terminal (`remote.Show`), `--log`'s output too.

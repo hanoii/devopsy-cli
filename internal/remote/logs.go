@@ -38,8 +38,9 @@ func LogReadScript(t *Target, prefix string) string {
 	s := "set -eu\n" + basePrelude(t)
 	if prefix == "" {
 		// The snapshot log is no activation's: a release snapshot's tar that ends after a
-		// rollback would otherwise make its release the one shown.
-		s += `f=$(ls -1t "$base"/releases/*/` + LogFile + ` "$base"/releases/*/` + ServerLogFile + ` 2>/dev/null | head -n 1) || true
+		// rollback would otherwise make its release the one shown. An empty log is none, as
+		// for --log <id>: a server log made before a switch never reached.
+		s += `f=$(ls -1t "$base"/releases/*/` + LogFile + ` "$base"/releases/*/` + ServerLogFile + ` 2>/dev/null | while IFS= read -r lr_f; do if [ -s "$lr_f" ]; then printf '%s\n' "$lr_f"; break; fi; done) || true
 [ -n "$f" ] || { devopsy --say error "no release logs in $base/releases yet"; exit 1; }
 d=$(dirname "$f")
 # A newer release under way (its pending file's lock held, asked without waiting, as
