@@ -398,6 +398,38 @@ func TestJoinLogsPutsATakesPartAtItsAnchor(t *testing.T) {
 	}
 }
 
+// Bug (review of fix/prune-proof): joinLogs takes any row of the session's log that starts with
+// remote.LogAnchor for an anchor, whatever its kind, though the operator writes an anchor as a
+// line of devopsy's alone (cutLog.at, '='). A step's line before the switch (a build's, kind ' ')
+// naming a part's tag, here the release snapshot's, whose id the release printed, claims that
+// part: --log shows the snapshot's lines inside the step's output, under the snapshot log's
+// heading, never last. A line of another program's is shown as it came, and claims nothing.
+func TestJoinLogsAnchorIsALineOfDevopsys(t *testing.T) {
+	t.Parallel()
+	anchor := remote.LogAnchor
+	forged := "2026-10-27 02:26:10 " + anchor + " snapshot.20261027022606\n"
+	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" + forged +
+		"2026-10-27 02:26:32=" + anchor + " a1\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n"
+	server := remote.LogSection + "2026-10-27 02:26:32 a1\n" +
+		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n"
+	snapshot := remote.LogSection + "2026-10-27 02:26:30 snapshot.20261027022606\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606 taken\x1f" + proofToken + "\n"
+	got := joinedText(logRows(logReadFiles(map[string]string{
+		remote.ProofsFile: proofToken + "\n", remote.LogFile: session, remote.ServerLogFile: server, remote.SnapshotLogFile: snapshot,
+	})))
+	pad := strings.Repeat(" ", 19)
+	want := "2026-10-27 02:26:04=devopsy release: release of @dev\n" + forged +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + "=devopsy: current is now 20261027022604\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" +
+		pad + "=devopsy: snapshot 20261027022606 taken\n"
+	if got != want {
+		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 // A release that never reached its switch has no server log, and a --log refused by the
 // server (no such release) has neither: no part is shown, its heading neither, where an empty
 // one printed the anchor's line alone, with a leading space. A log whose sizes do not read
