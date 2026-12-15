@@ -291,8 +291,12 @@ are three logs:
   for any other, whatever its words.
 - `devopsy-log-server`: what the server printed from there on, written
   on the server however your session ends, ending with the time its part
-  ended and its exit code. A release that never reached its switch has
-  none.
+  ended and its exit code. A release that failed or was cut before its
+  switch leaves the file empty, and `--log` shows an empty one as no
+  log. If your session was lost while the server fetched the release's
+  images, the file holds only what the server printed while it
+  cancelled the release. A release that stopped before fetching its
+  images has no such file.
 - `devopsy-log-snapshot`: what a [snapshot](snapshots.md) printed while
   it made its tars and removed older snapshots. A take's session also
   shows the take's lines, as they are printed. A [release

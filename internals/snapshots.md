@@ -123,13 +123,13 @@
 
 - `snapshots: {release: true|{enabled, keep}}` (off; keep 1 or `all`, `KeepAll`; sent as `DEVOPSY_INTERNAL_SNAPSHOT_RELEASE_KEEP`) makes an activation replacing a current release, and a restore, full or `--no-code`, take a snapshot of the data it replaces, from the release replaced in `$base/current`; rollbacks take none.
 - The checkout's config decides, as for a release's `keep`.
-- `releaseSnapshotSetup` runs before the fetch, in this order:
+- `releaseSnapshotSetup` runs inside `fetch`, after the server log is made and before `fetch_release`, in this order:
   1. A killed holder's files settled (`settleSync`, since a release that syncs runs no `partialGuard`).
   2. The snapshots' settings exported (`snapshotEnv`); the bookmarks and the detached pruning take the server's image lock themselves (`serverImages`, internals/images.md).
   3. The effective releases `keep` checked (1 would prune the snapshot with its own release; `releases: keep: 1` with them on is a config error too).
   4. The sync and snapshot locks (release, sync, snapshot, then the fetch's image lock).
   5. `release-check`, the leftovers first, as a take's: `remote.SnapshotSkippedExit` is no release snapshot, said (a marked environment, nothing with data), and the release goes on; any other failure, the space check's included, cancels the release (`not_live`).
-  6. The id, the snapshot log made (the server log is already, at the fetch's start, internals/logs.md), and `not_live`'s hook, which starts the record's `snapshot` lines again on every failure before the switch, the write after the fetch included.
+  6. The id, the snapshot log made (the server log is already made, at the fetch's start, internals/logs.md), and `not_live`'s hook, which starts the record's `snapshot` lines again on every failure before the switch.
 - Inside `fetch_release`, before its disarm, so that a session gone or a signal still cancels: the mirror's first pass beside the fetch (a background job, waited for), then `release-stopped`, which leaves the set stopped for the run step's `up` to start under the new code and names it in the new release's `devopsy-snapshot-stopped`, then `release-tar` detached (`setsid`, `nice`, its output to the release's snapshot log, internals/logs.md, fd 6 alone kept).
 - `release-tar` makes the mirror's tars and, once the activation's pid is gone, prunes both kinds and every release snapshot whose release is gone (`pruneGone`, which `--snapshots remove` runs too once one of the snapshots it was asked went, an interrupt cutting it only between its ids or in one's removal, never once the last went: `removeAsked`, its prune under the same interrupt, one taken during the last id or in the prune skipping the rest of the prune, left to the next take, removal or `--gc`), waiting up to 10 minutes for the image lock the activation held; it keeps the snapshot lock to its end, so a take or a removal meanwhile waits.
 - Every release snapshot counts towards `keep`, and a release tried again keeps its own: the one before a failed run step holds the only copy of the data from before it.
