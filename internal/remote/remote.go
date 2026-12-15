@@ -104,23 +104,26 @@ func logMade(path string) string {
 	return `(umask 077; : >>` + path + `)`
 }
 
-// logMadeOr is a line of a script making the log file of the release in dir (a shell word,
-// logMade) before anything stops, else failing in step log, its error naming the log and saying
-// outcome (the operation's, for example "no snapshot taken") and that nothing stopped.
-func logMadeOr(dir, file, outcome string) string {
-	return logMade(dir+`/`+file) + ` || { act_result failed log; devopsy --say error "` + releaseLog(file).creation() + ` failed: ` + outcome + `, nothing stopped"; exit 1; }
-`
-}
-
-// logMadeNotLive is logMadeOr for an activation, before its switch: shell making the log file of
-// the release in dir, else running undo (shell lines, "" for none) and failing not live in step
-// log.
-func logMadeNotLive(dir, file, undo string) string {
+// logMadeOr is shell making the log file of the release in dir (a shell word, logMade) before
+// anything stops, else running what fail gives for the log's creation (its words, for example
+// "the server log's creation"), which ends the script failed in step log.
+func logMadeOr(dir, file string, fail func(creation string) string) string {
 	return `if ! ` + logMade(dir+`/`+file) + `; then
-` + undo + `  not_live 1 "` + releaseLog(file).creation() + `" log
+  ` + fail(releaseLog(file).creation()) + `
 fi
 `
 }
+
+// refusedSaying is a take's or a --no-code restore's way out of logMadeOr: its error says outcome
+// (the operation's, for example "no snapshot taken") and that nothing stopped.
+func refusedSaying(outcome string) func(string) string {
+	return func(creation string) string {
+		return `act_result failed log; devopsy --say error "` + creation + ` failed: ` + outcome + `, nothing stopped"; exit 1`
+	}
+}
+
+// notLiveLog is an activation's way out of logMadeOr, before its switch: not live, in step log.
+func notLiveLog(creation string) string { return `not_live 1 "` + creation + `" log` }
 
 // proofsKept is a script's line appending the session's token to the
 // ProofsFile in dir (a shell word, a release's directory), the session

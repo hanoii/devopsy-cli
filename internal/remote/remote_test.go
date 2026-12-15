@@ -3121,7 +3121,7 @@ func TestFollowOutputSurvivesADeadSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Close()
-	cmd := exec.Command("sh", "-c", "set -eu\nout="+Quote(out)+"\n"+ProofVar+"=\n"+followOutput+"echo went on\n")
+	cmd := exec.Command("sh", "-c", "set -eu\n"+ProofVar+"=\n"+followOutput(Quote(filepath.Dir(out)), ServerLogFile)+"echo went on\n")
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	cmd.Stdout, cmd.Stderr = w, w
 	err = cmd.Run()

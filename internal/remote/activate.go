@@ -626,7 +626,7 @@ func (a *activation) fetch() string {
 	// The server log, written past the switch whatever happens to the session (followOutput),
 	// made before anything is fetched or stops (a release snapshot's stopped pass, the data
 	// step): a full disk or a bad mode fails here, the release not live, with nothing to undo.
-	s += logMadeNotLive(`"$rel"`, ServerLogFile, "")
+	s += logMadeOr(`"$rel"`, ServerLogFile, notLiveLog)
 	// fetch_release: the release's images under the shared lock,
 	// undone before the lock goes on a failure or a signal, so no
 	// removal comes in between: a new release's own images are
@@ -776,7 +776,6 @@ if [ "$fr" -ne 0 ]; then
   [ -z "${fi_failed:-}" ] || [ -n "$fetch_sig" ] || not_live "$fr" "its images' fetch"
   not_live "$fr" ` + NotLiveSaid + `
 fi
-out="$rel/` + ServerLogFile + `"
 `
 	return s
 }
@@ -800,7 +799,7 @@ func (a *activation) snapshotData() string {
 	// interrupts it, so its output goes to the server's log from here
 	// (followOutput's marker tells the operator's devopsy it goes on),
 	// and a failure settles the fetch as the log check does.
-	return "act_ph=data\n" + followOutput + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
+	return "act_ph=data\n" + followOutput(`"$rel"`, ServerLogFile) + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
 ln -sfn "` + toBase + `shared/` + InheritFile + `" "$code/.devopsy/` + InheritFile + `"
 [ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
 rd_status=0
@@ -1004,7 +1003,7 @@ func (a *activation) runStretch() string {
 	// (syncWait) and whose copy's lines reach the session's log from the
 	// push, so --log shows them in their place. followOutput ignores PIPE
 	// again, which a sync's end restores.
-	follow := followOutput
+	follow := followOutput(`"$rel"`, ServerLogFile)
 	s += byKind(a.kind,
 		// The log, then the owners; when it syncs, the owners, the sync, then the log.
 		forRelease(a.ownersSyncFollow(owners, follow)),
@@ -1386,9 +1385,10 @@ func firstDown(projectName string) string {
 // shell, compose, the switch back halfway. So followOutput ignores PIPE
 // first, for every caller, the caller's writes after it too (its
 // marker's write to a session gone then fails, never kills the shell),
-// and the output goes to a file
-// ($out: ServerLogFile, or SnapshotLogFile for a manual take's tars, which
-// hold the snapshot lock alone; appended after a LogSection line; the operator's
+// and the output goes to the log file of the release in dir (a shell word), $out
+// (ServerLogFile, or SnapshotLogFile for a manual take's tars, which hold
+// the snapshot lock alone, a followed log of ReleaseLogs whose marker and
+// words it writes; appended after a LogSection line; the operator's
 // devopsy stops logging at SwitchMarker, which is written even with the
 // session gone), both streams in their order,
 // and a tail copies it to the session's stderr: only the tail dies with
@@ -1409,7 +1409,13 @@ func firstDown(projectName string) string {
 // None of the three holds the locks (5, 6, 8, 9: a lock the script drops
 // before its run step must go then) nor the sync's answer. Without GNU's
 // tail (macOS, in tests), as before.
-var followOutput = `trap '' PIPE
+func followOutput(dir, file string) string {
+	l := releaseLog(file)
+	if l.Anchor == "" {
+		panic("no session follows " + file)
+	}
+	return `out=` + dir + `/` + file + `
+trap '' PIPE
 if tail --version >/dev/null 2>&1; then
   ` + logMade(`"$out"`) + `
   ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
@@ -1428,26 +1434,16 @@ if tail --version >/dev/null 2>&1; then
     ( while fo_live $$; do sleep 1; done
       kill -9 $fo_sl; fo_drain ) </dev/null >/dev/null 2>&1 ` + bgClosed() + ` &
     fo_hp=$!
-    ` + framedLines(SwitchMarker+` ${out##*/} $fo_tag`) + ` || true
-    # fo_end: the part's end, once the tail relayed the rest, in $out alone, named as its log
-    # names its parts.
-` + followedPart + `    fo_end() { devopsy --say info "$fo_part ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
+    ` + framedLines(SwitchMarker+` `+file+` $fo_tag`) + ` || true
+    # fo_end: the part's end, once the tail relayed the rest, in $out alone.
+    fo_end() { devopsy --say info "` + l.Part + ` ended at $(date -u '+%Y-%m-%d %H:%M:%S') UTC, exit $1" || true; }
     # fo_exit: on_exit's part (NoExit255), the tail's end once it relayed the rest.
     fo_exit() { kill -9 $fo_hp 2>/dev/null || true; kill -9 $fo_sl 2>/dev/null || true; wait $fo_sl 2>/dev/null || true; fo_drain; wait $fo_tp 2>/dev/null || true; fo_end "$1"; }
   fi
   exec >>"$out" 2>&1
 fi
 `
-
-// followedPart is shell setting fo_part to the words naming a part of $out, the followed log
-// it is (ReleaseLog.Part).
-var followedPart = func() string {
-	s := "    case ${out##*/} in\n"
-	for _, l := range FollowedLogs() {
-		s += "      " + l.File + ") fo_part=" + Quote(l.Part) + " ;;\n"
-	}
-	return s + "    esac\n"
-}()
+}
 
 // ImagesAcceptEnv names, space-separated, the services whose image an
 // activation, a sync's holder, an import or a --no-code restore lets
@@ -1599,7 +1595,7 @@ if [ -n "$prev" ]; then
     : >"$base/` + SnapshotHoldingFile + `"
     # The snapshot log, which the detached tar writes, made before the stopped pass, as the
     # server log is (fetch).
-` + indent(logMadeNotLive(`"$rel"`, SnapshotLogFile, ""), "    ") + `    not_live_hook() {
+` + indent(logMadeOr(`"$rel"`, SnapshotLogFile, notLiveLog), "    ") + `    not_live_hook() {
 ` + indent(settleTaken(projectName), "      ") + `    }
   else
 ` + unlock + `  fi

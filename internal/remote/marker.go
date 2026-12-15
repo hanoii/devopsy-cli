@@ -39,8 +39,8 @@ func (m *marks) Proven(line string) {
 // Relayed passes on a line another server's devopsy proved, which is never this session's marker.
 func (m *marks) Relayed(line string) { m.next.Relayed(line) }
 
-// cutLog is a session's log up to its switch (SwitchMarker), where --log puts the server's own
-// log (followOutput): once cut, it records nothing more.
+// cutLog is a session's log up to its switch (SwitchMarker), where --log puts the part of the log
+// the marker names (followOutput): once cut, it records nothing more.
 type cutLog struct {
 	mu  sync.Mutex
 	w   report.Sink
