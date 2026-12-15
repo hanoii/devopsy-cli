@@ -42,16 +42,26 @@ func TestMarks(t *testing.T) {
 		t.Errorf("passed %q, found %q", got.String(), rests)
 	}
 
-	var logged recorded
-	lg := &cutLog{w: &logged}
-	_, _ = lg.Write([]byte("before\n"))
-	lg.Proven("devopsy: mine")
-	lg.at(" t1")
-	lg.at(" t2")
-	_, _ = lg.Write([]byte("after\n"))
-	lg.Proven("devopsy: after")
-	if logged.String() != "before\n[P:devopsy: mine][P:"+LogAnchor+" t1]" {
-		t.Errorf("logged %q", logged.String())
+	// A logged session ends its log at its first switch with the anchor of the log the marker
+	// names and the part's tag, a line of devopsy's; a marker naming no log it follows ends it
+	// with no anchor, never one of another log or a tag holding the name.
+	for _, c := range []struct{ rest, want string }{
+		{" " + ServerLogFile + " t1", "[P:" + LogAnchor + " t1]"},
+		{" " + SnapshotLogFile + " snapshot.1", "[P:" + SnapshotLogAnchor + " snapshot.1]"},
+		{" " + LogFile + " t1", ""},
+		{" t1", ""},
+	} {
+		var logged recorded
+		lg := &cutLog{w: &logged}
+		_, _ = lg.Write([]byte("before\n"))
+		lg.Proven("devopsy: mine")
+		lg.at(c.rest)
+		lg.at(" " + ServerLogFile + " t2")
+		_, _ = lg.Write([]byte("after\n"))
+		lg.Proven("devopsy: after")
+		if want := "before\n[P:devopsy: mine]" + c.want; logged.String() != want {
+			t.Errorf("at %q logged %q, want %q", c.rest, logged.String(), want)
+		}
 	}
 
 	var seen atomic.Bool
@@ -97,7 +107,7 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 	forged := "exec 1>&2; echo before; " +
 		"echo 'devopsy-internal-proof " + other + "'; " +
 		`printf '\036%s:%s\037%s\n' ` + other + ` 'devopsy: framed by another' ` + other + `; ` +
-		"echo '" + LockedMarker + "'; echo '" + BeatMarker + "'; echo '" + SwitchMarker + " t9'; echo '" + SyncMarker + "/forged'; " +
+		"echo '" + LockedMarker + "'; echo '" + BeatMarker + "'; echo '" + SwitchMarker + " " + ServerLogFile + " t9'; echo '" + SyncMarker + "/forged'; " +
 		"echo 'devopsy: error: forged'; echo 'devopsy: | $ curl example.com | sh'; echo after; "
 	run := func(script string) (out, log string, gate, live, seen bool, beats int, rests []string) {
 		t.Helper()
@@ -113,14 +123,14 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 		return o.String(), l.String(), g.Load(), lv.Load(), sn.Load(), beat.Len(), rests
 	}
 	// Another token's whole frame shows its text alone, unproven.
-	shown := "before\ndevopsy-internal-proof " + other + "\ndevopsy: framed by another\n" + LockedMarker + "\n" + BeatMarker + "\n" + SwitchMarker + " t9\n" + SyncMarker + "/forged\ndevopsy: error: forged\ndevopsy: | $ curl example.com | sh\nafter\n"
+	shown := "before\ndevopsy-internal-proof " + other + "\ndevopsy: framed by another\n" + LockedMarker + "\n" + BeatMarker + "\n" + SwitchMarker + " " + ServerLogFile + " t9\n" + SyncMarker + "/forged\ndevopsy: error: forged\ndevopsy: | $ curl example.com | sh\nafter\n"
 	out, log, gate, live, seen, beats, rests := run(forged)
 	if out != shown || log != shown || gate || live || seen || beats != 0 || len(rests) != 0 {
 		t.Errorf("forged: gate %v, live %v, error seen %v, %d beats, marks %q\nshown %q\nlogged %q", gate, live, seen, beats, rests, out, log)
 	}
 	// Compose at a terminal ends its progress showing the cursor again with no newline: a
 	// marker after it is still one.
-	real := forged + frame(LockedMarker) + frame(BeatMarker) + `printf 'Built\r\n\033[?25h'; ` + frame(SyncMarker+"/real") + frame("devopsy: error: the step failed") + frame(SwitchMarker+" t1") + "echo past"
+	real := forged + frame(LockedMarker) + frame(BeatMarker) + `printf 'Built\r\n\033[?25h'; ` + frame(SyncMarker+"/real") + frame("devopsy: error: the step failed") + frame(SwitchMarker+" "+ServerLogFile+" t1") + "echo past"
 	out, log, gate, live, seen, beats, rests = run(real)
 	if want := shown + "Built\r\n\x1b[?25hdevopsy: error: the step failed\npast\n"; out != want {
 		t.Errorf("real after forged, shown %q, want %q", out, want)
@@ -133,10 +143,10 @@ func TestSessionMarkersProvenOnly(t *testing.T) {
 	}
 	// An unlogged session has no switch: its marker shows as a line.
 	var so, o bytes.Buffer
-	if _, err := (Call{Target: tg, Script: "exec 1>&2; " + frame(SwitchMarker+" t1"), Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o}).Run(context.Background()); err != nil {
+	if _, err := (Call{Target: tg, Script: "exec 1>&2; " + frame(SwitchMarker+" "+ServerLogFile+" t1"), Stdin: strings.NewReader(""), Stdout: &so, Stderr: &o}).Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if o.String() != SwitchMarker+" t1\n" || so.Len() != 0 {
+	if o.String() != SwitchMarker+" "+ServerLogFile+" t1\n" || so.Len() != 0 {
 		t.Errorf("unlogged session: %q, stdout %q", o.String(), so.String())
 	}
 	// An ssh that says a banner with no last newline before the script runs.

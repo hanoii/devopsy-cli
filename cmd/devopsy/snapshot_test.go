@@ -290,7 +290,7 @@ func TestTakeFinishesWithItsSessionGone(t *testing.T) {
 			}
 			log, code := s.run(nil, "@prod", "--log")
 			_, part, shown := strings.Cut(log, remote.SnapshotLogAnchor+"\n")
-			if code != 0 || !shown || !strings.Contains(part, "snapshot "+m[1]+" taken") || !strings.Contains(part, "the server's part ended at") || !strings.Contains(part, ", exit 0\n") {
+			if code != 0 || !shown || !strings.Contains(part, "snapshot "+m[1]+" taken") || !strings.Contains(part, "the snapshot's part ended at") || !strings.Contains(part, ", exit 0\n") {
 				t.Errorf("--log (%d) does not show how the take ended:\n%s", code, log)
 			}
 		})
