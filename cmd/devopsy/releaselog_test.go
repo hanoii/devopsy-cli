@@ -300,10 +300,9 @@ func TestJoinLogs(t *testing.T) {
 // release's snapshot log (release-tar), which no session follows: "snapshot <id>: mnt/database",
 // "snapshot <id> taken", its pruning, all after a later reload's part has begun in the server's
 // log. --log shows that part whole, at the end under its own time and a heading naming its file,
-// after the server's parts no anchor claims, never inside a later part (found by hand on an
-// OrbStack server, 2026-10-27: neither the session nor --log showed them; later, a reload showed
-// them unproven and --log inside the reload's part). Lines of a log before its first section
-// (a detached step's) are shown all the same, the snapshot log's as the server's.
+// after the server's parts no anchor claims, never inside a later part. Lines of a log before its
+// first section, which no part of devopsy's writes, are shown all the same, the snapshot log's as
+// the server's.
 func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
@@ -313,7 +312,7 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 		"2026-10-27 02:30:00=devopsy reload: reload of @dev\n" +
 		"2026-10-27 02:30:01=" + anchor + " r2\n" +
 		"2026-10-27 02:30:09=devopsy: reload exited 0\n"
-	server := "devopsy: a detached step's line\n" +
+	server := "devopsy: a line before any section\n" +
 		remote.LogSection + "2026-10-27 02:26:32 a1\n" +
 		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n" +
 		remote.LogSection + "2026-10-27 02:28:00 b9\n" +
@@ -337,7 +336,7 @@ func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
 		pad + " reloaded\n" +
 		"2026-10-27 02:30:09=devopsy: reload exited 0\n" +
 		"2026-10-27 02:26:32=" + anchor + "\n" +
-		pad + " devopsy: a detached step's line\n" +
+		pad + " devopsy: a line before any section\n" +
 		"2026-10-27 02:28:00=" + anchor + "\n" +
 		pad + " an orphan's line\n" +
 		"2026-10-27 02:26:30=" + snapshotLogHeading + "\n" +

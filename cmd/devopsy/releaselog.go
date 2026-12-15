@@ -407,8 +407,8 @@ type logPart struct {
 
 // logPartsOf are a server log's parts, read by the release's tokens (serverLogLines), each
 // starting at a section line (logSection), under heading when no anchor claims it. Lines before
-// any section (a detached step's, written ahead of the activation's) are a part of their own, at
-// the first section's time, never dropped.
+// any section, which no part of devopsy's writes, are a part of their own, at the first section's
+// time, never dropped: whatever a log holds shows.
 func logPartsOf(log []byte, tokens []string, heading string) []*logPart {
 	var parts []*logPart
 	for _, line := range serverLogLines(log, tokens) {
