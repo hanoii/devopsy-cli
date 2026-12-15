@@ -57,7 +57,7 @@ export ` + TargetPendingEnv + `="$rl_pending"
 ` + check("--check-mounts") + ` || ` + refuse + `
 ` + startChecks(projectName, true, "", refuse) + `if [ -n "${watch_pid:-}" ]; then
 ` + waitBeat(`{ act_result cancelled; rm -f "$rl_pending"; devopsy --say error "the session ended: nothing reloaded"; exit 1; }`) + `fi
-trap '' INT TERM HUP PIPE
+trap '' INT TERM HUP
 # From here it goes on whatever happens to the session: the output to
 # the release's server log, which the session follows.
 out="$rel/` + ServerLogFile + `"

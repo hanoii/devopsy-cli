@@ -361,7 +361,7 @@ if [ -n "$rs_id" ]; then
 	}
 	s += `if [ -n "${watch_pid:-}" ]; then
 ` + waitBeat(`{ act_result cancelled; `+unsnap+`devopsy --say error "the session ended: nothing restored"; exit 1; }`) + `fi
-trap '' INT TERM HUP PIPE
+trap '' INT TERM HUP
 # From here it goes on whatever happens to the session: the output to the
 # current release's server log, which the session follows.
 out="$base/$cur/` + ServerLogFile + `"

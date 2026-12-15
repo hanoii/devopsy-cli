@@ -802,7 +802,7 @@ func (a *activation) snapshotData() string {
 	// interrupts it, so its output goes to the server's log from here
 	// (followOutput's marker tells the operator's devopsy it goes on),
 	// and a failure settles the fetch as the log check does.
-	return "act_ph=data\ntrap '' PIPE\n" + followOutput + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
+	return "act_ph=data\n" + followOutput + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
 ln -sfn "` + toBase + `shared/` + InheritFile + `" "$code/.devopsy/` + InheritFile + `"
 [ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
 rd_status=0
@@ -1004,9 +1004,9 @@ func (a *activation) runStretch() string {
 	// from before it, and its one write tolerates a gone session) and
 	// after a sync, which has its own way through a dropped session
 	// (syncWait) and whose copy's lines reach the session's log from the
-	// push, so --log shows them in their place. PIPE is ignored again: a
-	// sync's end restores it.
-	follow := "trap '' PIPE\n" + followOutput
+	// push, so --log shows them in their place. followOutput ignores PIPE
+	// again, which a sync's end restores.
+	follow := followOutput
 	s += byKind(a.kind,
 		// The log, then the owners; when it syncs, the owners, the sync, then the log.
 		forRelease(a.ownersSyncFollow(owners, follow)),
@@ -1385,11 +1385,14 @@ func firstDown(projectName string) string {
 // release that syncs: the sync has its own way through a drop, and its
 // copy's lines come through the push), and before a sync's run step. A session
 // gone without a signal (CI's -T) kills whatever writes to it next: the
-// shell, compose, the switch back halfway. So the output goes to a file
+// shell, compose, the switch back halfway. So followOutput ignores PIPE
+// first, for every caller, the caller's writes after it too (its
+// marker's write to a session gone then fails, never kills the shell),
+// and the output goes to a file
 // ($out: ServerLogFile, or SnapshotLogFile for a manual take's tars, which
 // hold the snapshot lock alone; appended after a LogSection line; the operator's
 // devopsy stops logging at SwitchMarker, which is written even with the
-// session gone: PIPE is ignored by then), both streams in their order,
+// session gone), both streams in their order,
 // and a tail copies it to the session's stderr: only the tail dies with
 // it. A tag (time and pid) on the LogSection line and the marker ties
 // this part to the session log's anchor. No tail once a sync found
@@ -1408,7 +1411,8 @@ func firstDown(projectName string) string {
 // None of the three holds the locks (5, 6, 8, 9: a lock the script drops
 // before its run step must go then) nor the sync's answer. Without GNU's
 // tail (macOS, in tests), as before.
-var followOutput = `if tail --version >/dev/null 2>&1; then
+var followOutput = `trap '' PIPE
+if tail --version >/dev/null 2>&1; then
   (umask 077; : >>"$out")
   ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
   echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true

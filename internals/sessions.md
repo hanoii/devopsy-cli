@@ -147,6 +147,7 @@ How a release notices its operator gone, what a signal may stop, how a release g
 
 ## From the switch on
 
+- `followOutput` ignores PIPE before its first write, for every caller (a release, a rollback, a restore, a reload, a take, a sync's run step), whatever the caller ignored before it: a session gone would otherwise kill the shell at the marker, its one write to the session.
 - Right after `make_current` (after the sync, in a release that syncs) `followOutput` sends the script's output, both streams, to `ServerLogFile` (the deploy user's alone, umask 077; each activation's part after a `LogSection` line with its time and a tag) and `tail -f` (GNU's or uutils', one that answers `--version`) copies it to the session: a session gone then kills only the tail, never the shell, compose mid-`up` or the switch back.
 - `SwitchMarker`, printed just before, tells the operator's devopsy to stop logging the session and log `LogAnchor` there (`cutLog`, on logged sessions only; a session not logged passes the marker on as a line).
 - The tail ends once it has copied everything, watching with `tail --pid` a sleeper the shell ends and reaps, never the shell, which an unreaped zombie keeps alive to `--pid`; the EXIT trap, or a helper that finds the shell gone without it, ends the sleeper and waits for the tail at most five seconds: a fixed wait lost the last lines on a loaded server.
