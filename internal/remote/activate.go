@@ -619,8 +619,8 @@ func imgRefusing(args string) string {
 	return `{ img_checked ` + args + ` || { fr_rc=$?; fr_checked; }; }`
 }
 
-// fetch gets the release's images, the last stretch that a session gone
-// cancels, and the log's check after it.
+// fetch makes the server log, then gets the release's images, the last
+// stretch that a session gone cancels.
 func (a *activation) fetch() string {
 	s := "act_ph=images\n"
 	// The server log, written past the switch whatever happens to the session (followOutput),
@@ -721,7 +721,6 @@ func (a *activation) fetch() string {
     trap '' INT TERM HUP PIPE
     set +e
     if [ -n "$ws_gone" ]; then
-      ` + logMade(`"$1/`+ServerLogFile+`"`) + ` || true
       ` + proofsKept(`"$1"`) + `      exec >>"$1/` + ServerLogFile + `" 2>&1
       echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') cancel.$$"
       devopsy --say warning "the session is gone: undoing the fetch"
@@ -798,7 +797,8 @@ func (a *activation) snapshotData() string {
 	// again; from it the set stays down under a restore mark. Nothing
 	// interrupts it, so its output goes to the server's log from here
 	// (followOutput's marker tells the operator's devopsy it goes on),
-	// and a failure settles the fetch as the log check does.
+	// and a failure undoes the fetch itself (img undo, under the image
+	// lock taken again: undoLocked).
 	return "act_ph=data\n" + followOutput(`"$rel"`, ServerLogFile) + `ln -sfn "` + toBase + `shared/.env" "$code/.devopsy/.env"
 ln -sfn "` + toBase + `shared/` + InheritFile + `" "$code/.devopsy/` + InheritFile + `"
 [ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
