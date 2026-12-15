@@ -4301,22 +4301,41 @@ func TestSnapshotTakeRefusesLeavingBindsBeforeStopping(t *testing.T) {
 	}
 }
 
-// A take whose snapshot log cannot be made (here a directory in its place) fails before it
-// stops anything, its error said and its activity's step log: past its stopped pass its tars'
-// output goes there, whatever happens to its session.
+// A take, and a --no-code restore taking its release snapshot, whose snapshot log cannot be made
+// (here a directory in its place) fail before they stop anything, their error said and their
+// activity's step log: past its stopped pass a take's tars' output goes there, whatever happens
+// to its session, and a release snapshot's detached tar's always does.
 func TestTakeFailsBeforeStoppingWithoutItsSnapshotLog(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
 	s.releaseProd(nil)
-	if err := os.Mkdir(filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.SnapshotLogFile), 0o755); err != nil {
+	taken, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(taken)
+	if code != 0 || m == nil {
+		t.Fatalf("the first take (%d):\n%s", code, taken)
+	}
+	log := filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.SnapshotLogFile)
+	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}
-	s.logs()
-	out, code := s.run(nil, "@prod", "--snapshot")
-	docker, _ := s.logs()
-	end := syncEnd(activityLines(t, host), activity.KindSnapshot, "shop/prod")
-	if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
-		t.Errorf("a take without its snapshot log (%d), ended %+v:\n%s\n%s", code, end, out, docker)
+	if err := os.Mkdir(log, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.envConfig("prod", "{snapshots: {release: true}}")
+	for _, c := range []struct {
+		kind string
+		args []string
+	}{
+		{activity.KindSnapshot, []string{"--snapshot"}},
+		{activity.KindRestoreData, []string{"--snapshots", "restore", m[1], "--no-code", "--yes"}},
+	} {
+		s.logs()
+		out, code := s.run(nil, append([]string{"@prod"}, c.args...)...)
+		docker, _ := s.logs()
+		end := syncEnd(activityLines(t, host), c.kind, "shop/prod")
+		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(docker, " stop ") || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+			t.Errorf("%s without its snapshot log (%d), ended %+v:\n%s\n%s", c.kind, code, end, out, docker)
+		}
 	}
 }
 
