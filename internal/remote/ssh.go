@@ -38,7 +38,8 @@ type Call struct {
 	// TTY asks for a terminal (ssh -t), else none (-T).
 	TTY bool
 	// Log gets both streams too (an activation's, a sync holder's): it stops at SwitchMarker
-	// with LogAnchor, where --log puts the server's own log (followOutput).
+	// with the anchor of the log the marker names, where --log puts that log's part
+	// (followOutput, cutLog.at).
 	Log io.Writer
 	// Options are ssh's options before SSHOptions, so they win (--shell-host --root's -l root).
 	Options []string
@@ -236,9 +237,9 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	out, errw, shown := sessionWriters(t, stdout, stderr, tty, isTerminal, Color, report.TTY(), c.Relay)
 	sink := report.AsSink(errw)
 	// A logged session (an activation, a sync's holder) gets both streams logged until its
-	// switch (SwitchMarker), where --log puts the server's own log (followOutput), and the log
-	// ends with LogAnchor there. Other sessions stay a plain passthrough: a shell's typing, an
-	// export's data.
+	// switch (SwitchMarker), where --log puts the part of the log the marker names (followOutput),
+	// and the log ends with that log's anchor there (cutLog.at). Other sessions stay a plain
+	// passthrough: a shell's typing, an export's data.
 	var found []mark
 	if log != nil {
 		lg := &cutLog{w: report.AsSink(log)}

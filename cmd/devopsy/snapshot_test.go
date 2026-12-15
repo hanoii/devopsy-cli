@@ -130,6 +130,13 @@ func TestSnapshotTake(t *testing.T) {
 	if rec := readString(filepath.Join(s.root, "shop", "prod", ".devopsy-sync.services")); strings.Contains(rec, "snapshot ") {
 		t.Errorf("snapshot lines left in the record:\n%s", rec)
 	}
+	// The take's session's log, saved beside its release, names at its anchor the log its tars'
+	// part is in, the snapshot log, where a followed output has one (GNU tail).
+	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() == nil {
+		if session := readString(filepath.Join(s.root, "shop", "prod", "releases", rel, remote.LogFile)); !strings.Contains(session, "("+remote.SnapshotLogFile+"): snapshot."+id+"\n") {
+			t.Errorf("the take's anchor names another log than %s:\n%s", remote.SnapshotLogFile, session)
+		}
+	}
 
 	// keep: 3 by default; a fourth take removes the oldest.
 	for range 3 {
@@ -237,6 +244,56 @@ func TestSnapshotInterrupt(t *testing.T) {
 		if left, _ := filepath.Glob(filepath.Join(base, "snapshots", "2*")); len(left) > 0 {
 			t.Errorf("%s: snapshots left: %v", slow, left)
 		}
+	}
+}
+
+// Past its stopped pass a take finishes on its own, whatever happens to its session: with its
+// operator killed outright while its tars are made, or its session ended by a second Ctrl-C, the
+// snapshot lands all the same, its lines going to its release's snapshot log alone, and --log
+// shows that part with its end.
+func TestTakeFinishesWithItsSessionGone(t *testing.T) {
+	t.Parallel()
+	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() != nil {
+		t.Skip("no GNU tail: followOutput writes no log")
+	}
+	for _, how := range []string{"its operator killed", "a second Ctrl-C"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			s := newSyncSetup(t)
+			s.mirrored("prod")
+			s.releaseProd(nil)
+			started := filepath.Join(t.TempDir(), "started")
+			t.Cleanup(func() { write(t, started+".go", "", 0o644) })
+			take, takeOut := s.start([]string{"FAKE_SLOW_TAR=" + started}, nil, "@prod", "--snapshot")
+			waitFile(t, started, "the take's tars", startWait, func() string { return takeOut.String() + readString(s.log) })
+			if how == "its operator killed" {
+				_ = syscall.Kill(-take.Process.Pid, syscall.SIGKILL)
+			} else {
+				_ = take.Process.Signal(syscall.SIGINT)
+				for start := time.Now(); !strings.Contains(takeOut.String(), "Ctrl-C again ends the session"); time.Sleep(50 * time.Millisecond) {
+					if time.Since(start) > startWait {
+						t.Fatalf("the first Ctrl-C never said the take goes on:\n%s", takeOut)
+					}
+				}
+				_ = take.Process.Signal(syscall.SIGINT)
+			}
+			_ = take.Wait()
+			m := snapshotID.FindStringSubmatch(takeOut.String())
+			if m == nil {
+				t.Fatalf("the take named no snapshot:\n%s", takeOut)
+			}
+			// The session gone, the tars are let go: the take writes them, and ends, on its own.
+			write(t, started+".go", "", 0o644)
+			s.waitReleaseTars()
+			if !fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", m[1], remote.SnapshotManifest)) {
+				t.Fatalf("the take did not finish on its own, no snapshot %s; it said:\n%s\ndocker:\n%s", m[1], takeOut, readString(s.log))
+			}
+			log, code := s.run(nil, "@prod", "--log")
+			_, part, shown := strings.Cut(log, remote.SnapshotLogAnchor+"\n")
+			if code != 0 || !shown || !strings.Contains(part, "snapshot "+m[1]+" taken") || !strings.Contains(part, "the snapshot's part ended at") || !strings.Contains(part, ", exit 0\n") {
+				t.Errorf("--log (%d) does not show how the take ended:\n%s", code, log)
+			}
+		})
 	}
 }
 
@@ -2601,7 +2658,7 @@ func TestReleaseSnapshotCases(t *testing.T) {
 		}
 		s.waitReleaseTars()
 		if !fileExists(filepath.Join(snaps.snaps, before[0].id, remote.SnapshotManifest)) {
-			logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.ServerLogFile))
+			logs, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.SnapshotLogFile))
 			var said []string
 			for _, l := range logs {
 				for _, line := range strings.Split(readString(l), "\n") {
@@ -3861,6 +3918,186 @@ func TestReleaseSnapshotTarListedInProgress(t *testing.T) {
 		if scode != 0 || !strings.Contains(status, "snapshot") {
 			t.Errorf("%s: --status while its release snapshot's tars are made (%d):\n%s", c.name, scode, status)
 		}
+	}
+}
+
+// A release snapshot's detached tar outlives its session and says its lines (its tars, the
+// snapshot taken, its pruning) in its release's snapshot log, proven by that session's token,
+// never in the server log a later session follows. A later session that runs without the snapshot
+// lock, a reload here, shows none of them, so none as a line of devopsy's unproven, which reads as
+// a step's forgery: color forced, a line the session proved is painted as devopsy's own, and any
+// other row stays as it came. --log then shows the tar's part whole, after the reload's, never
+// inside it. Under the real flock (Linux), so that only sessions a server's snapshot lock lets
+// overlap the tar do.
+func TestLaterSessionShowsNoUnprovenLineOfADetachedTar(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s := newSyncSetup(t)
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, strings.Replace(readString(conf), "  release: deploy\n", "  release: deploy\n  reload: deploy\n", 1), 0o644)
+	s.envConfig("prod", "{releases: {keep: 3}, snapshots: {release: true, mirror: true}}")
+	s.env = append(s.env, "FAKE_REAL_FLOCK="+flock)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("the second release (%d):\n%s", code, out)
+	}
+	s.waitReleaseTars()
+	snaps := snapshotPaths{snaps: filepath.Join(s.root, "shop", "prod", "snapshots")}
+	first := releaseSnapshots(snaps)
+	if len(first) != 1 {
+		t.Fatalf("release snapshots after the second release: %+v, want one", first)
+	}
+	// The third release's detached tar, held in its tars, then the reload, held in its step, its
+	// tail following the release's server log: both let go as soon as the test has what it held
+	// them for, whatever ends it.
+	started, held := filepath.Join(t.TempDir(), "started"), filepath.Join(t.TempDir(), "held")
+	t.Cleanup(func() {
+		write(t, started+".go", "", 0o644)
+		write(t, held+".go", "", 0o644)
+	})
+	if out, code := s.run([]string{"FAKE_SLOW_TAR=" + started}, "@prod", "--release"); code != 0 {
+		t.Fatalf("the third release (%d):\n%s", code, out)
+	}
+	waitFile(t, started, "the third release's detached tar", startWait, func() string { return readString(s.log) })
+	cmd, out := s.start([]string{"FAKE_DEPLOY_WAIT=" + held, "FORCE_COLOR=1"}, nil, "@prod", "--reload")
+	waitFile(t, held, "the reload's step", startWait, func() string { return readString(s.log) })
+	// The tar goes on while the reload follows the log: its tars, then, the release's session
+	// gone, its pruning of the second release's snapshot, the last thing it says.
+	write(t, started+".go", "", 0o644)
+	pruned := false
+	for start := time.Now(); !pruned && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
+		pruned = !fileExists(filepath.Join(snaps.snaps, first[0].id))
+	}
+	write(t, held+".go", "", 0o644)
+	if err := cmd.Wait(); err != nil || !pruned {
+		t.Fatalf("the reload (%v), the second release's snapshot %s pruned by the third's detached tar meanwhile: %v:\n%s", err, first[0].id, pruned, out)
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(line, report.Prefix) {
+			t.Errorf("the reload shows a line of devopsy's its session did not prove, a detached tar's: %q", line)
+		}
+	}
+	// --log shows the tar's part whole, after the reload's (whose part began in the server's log
+	// before the tar's last lines), under its own heading, never inside the reload's part.
+	log, code := s.run(nil, "@prod", "--log")
+	reload, ended := strings.Index(log, "(reload)"), strings.Index(log, "reload exited 0")
+	before, tar, ok := strings.Cut(log, remote.SnapshotLogAnchor)
+	if code != 0 || !ok || reload < 0 || ended < reload || ended > len(before) || strings.Contains(log[reload:ended], "snapshot") ||
+		!strings.Contains(tar, " taken\n") || !strings.Contains(tar, "removing snapshot "+first[0].id) || strings.Contains(tar, remote.LogAnchor) {
+		t.Errorf("--log (%d), the tar's part not whole after the reload's:\n%s", code, log)
+	}
+}
+
+// A manual snapshot's tars, past its stopped pass, hold the snapshot lock alone and write the
+// snapshot log, which only that lock guards, its session following it; a reload meanwhile holds
+// the release lock and follows the server's log. Neither session relays the other's frames, which
+// its reader, holding only its own token, would show as lines of devopsy's unproven, and --log
+// shows the take's part right after its anchor, under the snapshot log's heading. Color forced, a
+// line the session proved is painted as devopsy's own, and any other row stays as it came. Under
+// the real flock (Linux), so that only sessions a server's locks let overlap the take's tars do.
+func TestManualTakeAndReloadShowNoUnprovenLineOfTheOther(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s := newSyncSetup(t)
+	conf := filepath.Join(s.dot, "config.yaml")
+	write(t, conf, strings.Replace(readString(conf), "  release: deploy\n", "  release: deploy\n  reload: deploy\n", 1), 0o644)
+	s.mirrored("prod")
+	s.env = append(s.env, "FAKE_REAL_FLOCK="+flock)
+	s.releaseProd(nil)
+	started, held := filepath.Join(t.TempDir(), "started"), filepath.Join(t.TempDir(), "held")
+	t.Cleanup(func() {
+		write(t, started+".go", "", 0o644)
+		write(t, held+".go", "", 0o644)
+	})
+	// The take, held in its tars past its stopped pass, then the reload, held in its step, both
+	// following the current release's server log.
+	take, takeOut := s.start([]string{"FAKE_SLOW_TAR=" + started, "FORCE_COLOR=1"}, nil, "@prod", "--snapshot")
+	waitFile(t, started, "the take's tars", startWait, func() string { return takeOut.String() + readString(s.log) })
+	reload, reloadOut := s.start([]string{"FAKE_DEPLOY_WAIT=" + held, "FORCE_COLOR=1"}, nil, "@prod", "--reload")
+	waitFile(t, held, "the reload's step", startWait, func() string { return reloadOut.String() + readString(s.log) })
+	write(t, started+".go", "", 0o644)
+	takeErr := take.Wait()
+	write(t, held+".go", "", 0o644)
+	reloadErr := reload.Wait()
+	if takeErr != nil || reloadErr != nil {
+		t.Fatalf("the take (%v):\n%s\nthe reload (%v):\n%s", takeErr, takeOut, reloadErr, reloadOut)
+	}
+	for who, out := range map[string]string{"the take": takeOut.String(), "the reload": reloadOut.String()} {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, report.Prefix) {
+				t.Errorf("%s shows a line of devopsy's its session did not prove, the other's: %q", who, line)
+			}
+		}
+	}
+	m := snapshotID.FindStringSubmatch(takeOut.String())
+	log, code := s.run(nil, "@prod", "--log")
+	if m == nil {
+		t.Fatalf("the take named no snapshot:\n%s", takeOut)
+	}
+	_, part, _ := strings.Cut(log, m[0])
+	part, _, ended := strings.Cut(part, "snapshot exited 0")
+	if code != 0 || !ended || !strings.Contains(part, remote.SnapshotLogAnchor+"\n") || !strings.Contains(part, "snapshot "+m[1]+" taken") {
+		t.Errorf("--log (%d), the take's part not after its anchor under the snapshot log's heading:\n%s", code, log)
+	}
+}
+
+// A release snapshot's detached tar and a manual take write the same snapshot log, each under the
+// snapshot lock: a take started while the tar still runs waits for it, then follows the log from
+// where its own part starts. Its session shows none of the tar's frames, which its reader,
+// holding only its own token, would show as lines of devopsy's unproven, and --log shows the
+// take's part at its anchor and the release snapshot's last, each once under the snapshot log's
+// heading. Color forced, a line the session proved is painted as devopsy's own, and any other row
+// stays as it came. Under the real flock (Linux), so that the take waits as on a server.
+func TestTakeBehindADetachedTarShowsNoLineOfIt(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s := newSyncSetup(t)
+	s.envConfig("prod", "{releases: {keep: 3}, snapshots: {release: true, mirror: true}}")
+	s.env = append(s.env, "FAKE_REAL_FLOCK="+flock)
+	s.releaseProd(nil)
+	started := filepath.Join(t.TempDir(), "started")
+	t.Cleanup(func() { write(t, started+".go", "", 0o644) })
+	// The second release takes a release snapshot, its detached tar held, then the take, which
+	// waits for the snapshot lock the tar holds.
+	if out, code := s.run([]string{"FAKE_SLOW_TAR=" + started}, "@prod", "--release"); code != 0 {
+		t.Fatalf("the second release (%d):\n%s", code, out)
+	}
+	waitFile(t, started, "the release snapshot's detached tar", startWait, func() string { return readString(s.log) })
+	take, takeOut := s.start([]string{"FORCE_COLOR=1"}, nil, "@prod", "--snapshot")
+	for start := time.Now(); !strings.Contains(takeOut.String(), "waiting for another snapshot"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("the take never waited for the snapshot lock the tar holds:\n%s", takeOut)
+		}
+	}
+	write(t, started+".go", "", 0o644)
+	if err := take.Wait(); err != nil {
+		t.Fatalf("the take (%v):\n%s", err, takeOut)
+	}
+	for _, line := range strings.Split(takeOut.String(), "\n") {
+		if strings.HasPrefix(line, report.Prefix) {
+			t.Errorf("the take shows a line of devopsy's its session did not prove, the tar's: %q", line)
+		}
+	}
+	s.waitReleaseTars()
+	m := snapshotID.FindStringSubmatch(takeOut.String())
+	if m == nil {
+		t.Fatalf("the take named no snapshot:\n%s", takeOut)
+	}
+	log, code := s.run(nil, "@prod", "--log")
+	_, part, _ := strings.Cut(log, m[0])
+	part, last, ended := strings.Cut(part, "snapshot exited 0")
+	if code != 0 || !ended || strings.Count(log, remote.SnapshotLogAnchor) != 2 || !strings.Contains(part, remote.SnapshotLogAnchor+"\n") || !strings.Contains(part, "snapshot "+m[1]+" taken") ||
+		!strings.Contains(last, remote.SnapshotLogAnchor+"\n") || !strings.Contains(last, " taken\n") {
+		t.Errorf("--log (%d), the take's part not at its anchor or the release snapshot's not last, each once:\n%s", code, log)
 	}
 }
 

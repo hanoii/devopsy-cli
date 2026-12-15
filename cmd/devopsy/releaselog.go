@@ -326,46 +326,33 @@ func logParts(out []byte) (map[string][]byte, error) {
 
 // joinLogs is --log's view of what LogReadScript printed (logParts): the session's log (remote.LogFile), its
 // lines' kinds as the operator wrote them, with each part of the server's (remote.ServerLogFile)
-// after the anchor with its tag (remote.LogAnchor, the tag shown nowhere), cleaned like the
-// session's and indented. A line of the server's log is devopsy's only when a token of the
-// release's proofs (remote.ProofsFile) proves it (serverLogLines), never one a line of the log
-// names. Parts no anchor claims (an operator gone before saving its log) follow at the end, under
-// their own time. A section line is one only when its time parses (logSection): any other is a
-// line of the log, whatever it starts with, and no word of it reaches a heading. The two never
-// overlap: the session's log stops at the switch (remote.SwitchMarker).
+// or the snapshot's log (remote.SnapshotLogFile, a manual take's tars) after the anchor naming
+// that log with its tag (remote.AnchorOf, the tag shown nowhere), the part cleaned like the
+// session's and indented. A line of the server's or the snapshot's log is devopsy's only when a
+// token of the release's proofs (remote.ProofsFile) proves it (serverLogLines), never one a line
+// of the log names. Parts no anchor claims (an operator gone before saving its log, a release
+// snapshot's detached tar, which no session follows) follow at the end, under their own time and
+// their log's anchor as a heading, the snapshot log's after the server's. A section line is one
+// only when its time parses (logSection): any other is a line of the log, whatever it starts
+// with, and no word of it reaches a heading. The two never overlap: the session's log stops at
+// the switch (remote.SwitchMarker).
 func joinLogs(files map[string][]byte) []logRow {
-	proofs, session, server := files[remote.ProofsFile], files[remote.LogFile], files[remote.ServerLogFile]
-	type part struct {
-		at, tag string
-		lines   []logLine
-		shown   bool
-	}
-	var parts []*part
-	byTag := map[string]*part{}
-	for _, line := range serverLogLines(server, strings.Fields(string(proofs))) {
-		if at, tag, ok := logSection(line); ok {
-			p := &part{at: at, tag: tag}
-			if tag != "" {
-				byTag[tag] = p
-			}
+	tokens := strings.Fields(string(files[remote.ProofsFile]))
+	session := files[remote.LogFile]
+	var parts []*logPart
+	byTag := map[string]map[string]*logPart{}
+	for _, l := range remote.FollowedLogs() {
+		byTag[l.File] = map[string]*logPart{}
+		for _, p := range logPartsOf(files[l.File], tokens, l.Anchor) {
 			parts = append(parts, p)
-			continue
+			if p.tag != "" {
+				byTag[l.File][p.tag] = p
+			}
 		}
-		// Lines before any section (a detached step's, written ahead of the activation's) are a
-		// part of their own, at the first section's time, never dropped (review: a release
-		// snapshot's lines were in no --log).
-		if len(parts) == 0 {
-			parts = append(parts, &part{})
-		}
-		p := parts[len(parts)-1]
-		p.lines = append(p.lines, line)
-	}
-	if len(parts) > 1 && parts[0].at == "" {
-		parts[0].at = parts[1].at
 	}
 	indent := strings.Repeat(" ", len(logTime))
 	var rows []logRow
-	put := func(p *part) {
+	put := func(p *logPart) {
 		p.shown = true
 		for _, line := range cleanLines(p.lines) {
 			rows = append(rows, logRow{indent, line.text, logKind(line)[0]})
@@ -383,10 +370,11 @@ func joinLogs(files map[string][]byte) []logRow {
 		if row.kind != '=' && row.kind != '>' {
 			row.kind = ' '
 		}
-		if tag, ok := strings.CutPrefix(row.text, remote.LogAnchor); ok {
-			row.text = remote.LogAnchor
+		// An anchor is a line of devopsy's alone: a step printing its words claims nothing.
+		if l, tag, ok := remote.AnchorOf(row.text); ok && row.kind == '=' {
+			row.text = l.Anchor
 			rows = append(rows, row)
-			if p := byTag[strings.TrimSpace(tag)]; p != nil && !p.shown {
+			if p := byTag[l.File][tag]; p != nil && !p.shown {
 				put(p)
 			}
 			continue
@@ -397,11 +385,43 @@ func joinLogs(files map[string][]byte) []logRow {
 		// A part with nothing to show (no server log: a release cut before its switch, a
 		// --log the server refused) gets no heading either.
 		if !p.shown && len(cleanLines(p.lines)) > 0 {
-			rows = append(rows, logRow{p.at, remote.LogAnchor, '='})
+			rows = append(rows, logRow{p.at, p.heading, '='})
 			put(p)
 		}
 	}
 	return rows
+}
+
+// A logPart is a part of a server log (the server's or the snapshot's): its section's time and
+// tag, the heading it shows under when no anchor claims it, its lines, and whether --log put it
+// yet.
+type logPart struct {
+	at, tag, heading string
+	lines            []logLine
+	shown            bool
+}
+
+// logPartsOf are a server log's parts, read by the release's tokens (serverLogLines), each
+// starting at a section line (logSection), under heading when no anchor claims it. Lines before
+// any section, which no part of devopsy's writes, are a part of their own, at the first section's
+// time, never dropped: whatever a log holds shows.
+func logPartsOf(log []byte, tokens []string, heading string) []*logPart {
+	var parts []*logPart
+	for _, line := range serverLogLines(log, tokens) {
+		if at, tag, ok := logSection(line); ok {
+			parts = append(parts, &logPart{at: at, tag: tag, heading: heading})
+			continue
+		}
+		if len(parts) == 0 {
+			parts = append(parts, &logPart{heading: heading})
+		}
+		p := parts[len(parts)-1]
+		p.lines = append(p.lines, line)
+	}
+	if len(parts) > 1 && parts[0].at == "" {
+		parts[0].at = parts[1].at
+	}
+	return parts
 }
 
 // logSection reads line as a section line of the server's log (remote.LogSection): its time, the

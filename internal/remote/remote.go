@@ -80,15 +80,54 @@ const (
 	// printed it, a LogSection line before each activation's part
 	// (followOutput): written whatever happens to the session.
 	ServerLogFile = "devopsy-log-server"
-	// ProofsFile holds the token of each part of ServerLogFile, one a
-	// line, written before the part (proofsKept): --log proves the server
-	// log's lines by them alone, never by one the log names.
+	// SnapshotLogFile is what a snapshot's tars printed under the
+	// snapshot lock alone, a LogSection line before each part, beside the
+	// release its snapshot went with: a release snapshot's detached tar
+	// (releaseTarDetached), which no session follows, and a manual take's
+	// past its stopped pass (SnapshotScript, followOutput), which its own
+	// session follows. Each log is written and followed only under its
+	// own lock: a session that follows ServerLogFile under the release
+	// lock (a reload, a sync's run step) never relays a tar's lines it
+	// cannot prove, and a tar's lines never land inside its part.
+	SnapshotLogFile = "devopsy-log-snapshot"
+	// ProofsFile holds the token of each part of ServerLogFile and
+	// SnapshotLogFile, one a line, written before the part (proofsKept):
+	// --log proves those logs' lines by them alone, never by one a log
+	// names.
 	ProofsFile = "devopsy-log-proofs"
 )
 
+// logMade is shell making the log at path (a shell word: a release's ServerLogFile or
+// SnapshotLogFile, the deploy user's alone, umask 077), or keeping it as it is, failing when it
+// cannot: made where its writer must not fail later (past a switch, a stopped pass).
+func logMade(path string) string {
+	return `(umask 077; : >>` + path + `)`
+}
+
+// logMadeOr is shell making the log file of the release in dir (a shell word, logMade) before
+// anything stops, else running what fail gives for the log's creation (its words, for example
+// "the server log's creation"), which ends the script failed in step log.
+func logMadeOr(dir, file string, fail func(creation string) string) string {
+	return `if ! ` + logMade(dir+`/`+file) + `; then
+  ` + fail(releaseLog(file).creation()) + `
+fi
+`
+}
+
+// refusedSaying is a take's or a --no-code restore's way out of logMadeOr: its error says outcome
+// (the operation's, for example "no snapshot taken") and that nothing stopped.
+func refusedSaying(outcome string) func(string) string {
+	return func(creation string) string {
+		return `act_result failed log; devopsy --say error "` + creation + ` failed: ` + outcome + `, nothing stopped"; exit 1`
+	}
+}
+
+// notLiveLog is an activation's way out of logMadeOr, before its switch: not live, in step log.
+func notLiveLog(creation string) string { return `not_live 1 "` + creation + `" log` }
+
 // proofsKept is a script's line appending the session's token to the
 // ProofsFile in dir (a shell word, a release's directory), the session
-// user's alone, before a part of that release's server log: nothing
+// user's alone, before a part of that release's server or snapshot log: nothing
 // with no token, and a write that fails loses only --log's proof.
 func proofsKept(dir string) string {
 	return `[ -z "${` + ProofVar + `:-}" ] || (umask 077; printf '%s\n' "$` + ProofVar + `" >>` + dir + `/` + ProofsFile + `) 2>/dev/null || true

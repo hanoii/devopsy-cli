@@ -381,6 +381,7 @@ what `config.yaml` sets.
   `--shell-host`, editing files under the releases) unless the user asks:
   devopsy settles what a cut-off command left, and a repair by hand
   leaves a state it does not know.
-- `--log` can run to thousands of lines (a build's, for one): read its
-  tail or grep it (`devopsy @<target> --log | tail -n 100`) rather than
-  all of it.
+- Grep `--log` rather than read all of it or only its end
+  (`devopsy @<target> --log | grep -n -e error -e exited`): it can run
+  to thousands of lines (a build's, for one), and its last lines may be
+  a release snapshot's, which come after the release's own.

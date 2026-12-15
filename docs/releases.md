@@ -280,7 +280,7 @@ and `--status` says so and names what finishes it:
 Each release and rollback is recorded on the server, in the release's
 directory, including failed ones, as long as the server was reached. A
 rollback's and a sync's logs are added to the release they go to. There
-are two logs:
+are three logs:
 
 - `devopsy-log-session`: what your session said and saw up to the
   switch, or up to the run step after a sync: devopsy's messages, but
@@ -291,24 +291,39 @@ are two logs:
   for any other, whatever its words.
 - `devopsy-log-server`: what the server printed from there on, written
   on the server however your session ends, ending with the time its part
-  ended and its exit code. A release that never reached its switch has
-  none. Beside it, `devopsy-log-proofs` holds the token of each session
-  that wrote to `devopsy-log-server` ([Output](local.md#output)); like
-  the log, only its owner can read it.
+  ended and its exit code. A release that failed or was cut before its
+  switch may leave the file empty, and `--log` shows an empty one as no
+  log. If your session was lost while the server fetched the release's
+  images, the file holds what the server printed while it cancelled the
+  release. A release that stopped before fetching its images has no
+  such file.
+- `devopsy-log-snapshot`: what a [snapshot](snapshots.md) printed while
+  it made its tars and removed older snapshots. A take's session also
+  shows the take's lines, as they are printed. A [release
+  snapshot](snapshots.md#release-snapshots) makes its tars in the
+  background, often after your session ended, so only `--log` shows its
+  lines.
 
-`--log` shows the two joined, with progress displays reduced to their
+Beside them, `devopsy-log-proofs` holds the token of each session that
+wrote to `devopsy-log-server` or `devopsy-log-snapshot`
+([Output](local.md#output)); like the logs, only its owner can read it.
+
+`--log` shows them joined, with progress displays reduced to their
 final state: the most recent release's, or one release's with `--log
-<id>`. While a release runs and has no log yet, `--log` shows the latest
-one saved and says so. The local steps' output stays on your screen
-only, so they keep their terminal.
+<id>`. A take's part of the snapshot log comes where the take's session
+log stops, and a release snapshot's parts come last, each under a
+heading of its own.
+While a release runs and has no log yet, `--log` shows the latest one
+saved and says so. The local steps' output stays on your screen only,
+so they keep their terminal.
 
 At a terminal, `--log` shows each line of devopsy's, your own devopsy's
 or the server's, under the server's second mark, its time after the
 mark (`devopsy@vm1: 2026-10-09 15:24:32 current is now 20261009152410`),
 and every other line under the first mark, padded so the times line up.
-A line of `devopsy-log-server` counts as devopsy's only when it carries
-a token of `devopsy-log-proofs`. Through a pipe, `--log` prints the same
-lines with no mark, no `=` and no `>`.
+A line of `devopsy-log-server` or `devopsy-log-snapshot` counts as
+devopsy's only when it carries a token of `devopsy-log-proofs`. Through
+a pipe, `--log` prints the same lines with no mark, no `=` and no `>`.
 
 What is likely to take long says its time when it goes through, on a line
 of its own and in the log too: `images fetched (1m12s)`, `'devopsy deploy'
@@ -394,7 +409,8 @@ only the project:
 - `devopsy-compose.yaml` (below);
 - `devopsy-fetch.yaml` while a build-mode fetch runs: the name each build
   lands under, removed once the fetch is done;
-- `devopsy-log-session`, `devopsy-log-server` and `devopsy-log-proofs`;
+- `devopsy-log-session`, `devopsy-log-server`, `devopsy-log-snapshot`
+  and `devopsy-log-proofs`;
 - `devopsy-pending` until it goes live, `devopsy-fetching` while it gets
   its images, `devopsy-failed` when it never went live or its run
   failed, and `devopsy-rolled-back` once a rollback left it.

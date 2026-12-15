@@ -28,7 +28,8 @@ var announcement = regexp.MustCompile(regexp.QuoteMeta(report.ProofAnnounce) + `
 
 // LeaksProof says whether b holds a frame's start or end or a token announced: what a session's
 // stderr past its reader, whatever a test's operator printed and any file under a test's roots but
-// the server's log and its tokens (ServerLogFile, ProofsFile) must never hold.
+// a release's logs that devopsy frames and their tokens (ServerLogFile, SnapshotLogFile,
+// ProofsFile) must never hold.
 func LeaksProof(b []byte) bool {
 	return bytes.ContainsAny(b, "\x1e\x1f") || LeaksToken(b)
 }

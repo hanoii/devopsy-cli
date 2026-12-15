@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -148,7 +149,11 @@ func TestReleaseLogOwnMatch(t *testing.T) {
 // logRead is what LogReadScript prints for these files, in its order (remote.LogFiles): each after
 // its size.
 func logRead(proofs, session, server string) []byte {
-	files := map[string]string{remote.ProofsFile: proofs, remote.LogFile: session, remote.ServerLogFile: server}
+	return logReadFiles(map[string]string{remote.ProofsFile: proofs, remote.LogFile: session, remote.ServerLogFile: server})
+}
+
+// logReadFiles is what LogReadScript prints for files, by name, one not there an empty part.
+func logReadFiles(files map[string]string) []byte {
 	var b strings.Builder
 	for _, name := range remote.LogFiles {
 		b.WriteString(strconv.Itoa(len(files[name])) + "\n" + files[name])
@@ -292,28 +297,134 @@ func TestJoinLogs(t *testing.T) {
 	}
 }
 
-// A release snapshot's tars run detached from before the switch, their
-// output appended to the new release's server log (release-tar), so its
-// first lines land before the activation's section: "snapshot <id>:
-// mnt/database" and, in a release that syncs, every line of it,
-// "snapshot <id> taken" or its failure included. --log shows them all
-// the same (found by hand on an OrbStack server, 2026-10-27: neither the
-// session nor --log showed them).
-func TestJoinLogsBeforeTheFirstSection(t *testing.T) {
+// A release snapshot's tars run detached from before the switch, their output appended to the
+// release's snapshot log (release-tar), which no session follows: "snapshot <id>: mnt/database",
+// "snapshot <id> taken", its pruning, all after a later reload's part has begun in the server's
+// log. --log shows that part whole, at the end under its own time and a heading naming its file,
+// after the server's parts no anchor claims, never inside a later part. Lines of a log before its
+// first section, which no part of devopsy's writes, are shown all the same, the snapshot log's as
+// the server's.
+func TestJoinLogsShowsAReleaseSnapshotsPartLast(t *testing.T) {
 	t.Parallel()
 	anchor := remote.LogAnchor
 	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
 		"2026-10-27 02:26:32=" + anchor + " a1\n" +
-		"2026-10-27 02:26:40=devopsy: release exited 0\n"
-	server := "devopsy: snapshot 20261027022606: mnt/database\n" +
-		"devopsy: snapshot 20261027022606 taken\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:30:00=devopsy reload: reload of @dev\n" +
+		"2026-10-27 02:30:01=" + anchor + " r2\n" +
+		"2026-10-27 02:30:09=devopsy: reload exited 0\n"
+	server := "devopsy: a line before any section\n" +
 		remote.LogSection + "2026-10-27 02:26:32 a1\n" +
-		"devopsy: current is now 20261027022604\n"
-	got := joinedText(logRows(logRead("", session, server)))
-	for _, want := range []string{"snapshot 20261027022606: mnt/database", "snapshot 20261027022606 taken", "current is now 20261027022604"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in:\n%s", want, got)
-		}
+		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n" +
+		remote.LogSection + "2026-10-27 02:28:00 b9\n" +
+		"an orphan's line\n" +
+		remote.LogSection + "2026-10-27 02:30:01 r2\n" +
+		"reloaded\n"
+	snapshot := remote.LogSection + "2026-10-27 02:26:30 snapshot.20261027022606\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606: mnt/database\x1f" + proofToken + "\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606 taken\x1f" + proofToken + "\n" +
+		"\x1e" + proofToken + ":devopsy: removing snapshot 20261027010101 (keep 1 release snapshots)\x1f" + proofToken + "\n"
+	got := joinedText(logRows(logReadFiles(map[string]string{
+		remote.ProofsFile: proofToken + "\n", remote.LogFile: session, remote.ServerLogFile: server, remote.SnapshotLogFile: snapshot,
+	})))
+	pad := strings.Repeat(" ", 19)
+	want := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + "=devopsy: current is now 20261027022604\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:30:00=devopsy reload: reload of @dev\n" +
+		"2026-10-27 02:30:01=" + anchor + "\n" +
+		pad + " reloaded\n" +
+		"2026-10-27 02:30:09=devopsy: reload exited 0\n" +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + " devopsy: a line before any section\n" +
+		"2026-10-27 02:28:00=" + anchor + "\n" +
+		pad + " an orphan's line\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" +
+		pad + "=devopsy: snapshot 20261027022606: mnt/database\n" +
+		pad + "=devopsy: snapshot 20261027022606 taken\n" +
+		pad + "=devopsy: removing snapshot 20261027010101 (keep 1 release snapshots)\n"
+	if got != want {
+		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
+	}
+	// The snapshot log alone (a release cut before its switch, its session's log never saved):
+	// its lines before any section shown, at its first section's time.
+	got = joinedText(logRows(logReadFiles(map[string]string{
+		remote.SnapshotLogFile: "devopsy: a line before\n" + remote.LogSection + "2026-10-27 02:26:30 snapshot.1\nsnapshot 1 taken\n",
+	})))
+	want = "2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" + pad + " devopsy: a line before\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" + pad + " snapshot 1 taken\n"
+	if got != want {
+		t.Errorf("the snapshot log alone, joined:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A manual snapshot's tars write the snapshot log, as a release snapshot's do, its session
+// following that part (followOutput): --log shows the part right after the take's anchor, which
+// names the snapshot log, and a release snapshot's part, which no anchor claims,
+// at the end under that same heading.
+func TestJoinLogsPutsATakesPartAtItsAnchor(t *testing.T) {
+	t.Parallel()
+	anchor := remote.LogAnchor
+	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
+		"2026-10-27 02:26:32=" + anchor + " a1\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:31:00=devopsy snapshot: snapshot of @dev\n" +
+		"2026-10-27 02:31:01=devopsy: taking snapshot 20261027023100 of 20261027022604\n" +
+		"2026-10-27 02:31:02=" + remote.SnapshotLogAnchor + " snapshot.20261027023100\n" +
+		"2026-10-27 02:31:09=devopsy: snapshot exited 0\n"
+	server := remote.LogSection + "2026-10-27 02:26:32 a1\n" +
+		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n"
+	snapshot := remote.LogSection + "2026-10-27 02:26:30 snapshot.20261027022606\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606 taken\x1f" + proofToken + "\n" +
+		remote.LogSection + "2026-10-27 02:31:02 snapshot.20261027023100\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027023100 taken\x1f" + proofToken + "\n"
+	got := joinedText(logRows(logReadFiles(map[string]string{
+		remote.ProofsFile: proofToken + "\n", remote.LogFile: session, remote.ServerLogFile: server, remote.SnapshotLogFile: snapshot,
+	})))
+	pad := strings.Repeat(" ", 19)
+	want := "2026-10-27 02:26:04=devopsy release: release of @dev\n" +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + "=devopsy: current is now 20261027022604\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:31:00=devopsy snapshot: snapshot of @dev\n" +
+		"2026-10-27 02:31:01=devopsy: taking snapshot 20261027023100 of 20261027022604\n" +
+		"2026-10-27 02:31:02=" + remote.SnapshotLogAnchor + "\n" +
+		pad + "=devopsy: snapshot 20261027023100 taken\n" +
+		"2026-10-27 02:31:09=devopsy: snapshot exited 0\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" +
+		pad + "=devopsy: snapshot 20261027022606 taken\n"
+	if got != want {
+		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// An anchor is a line of devopsy's alone (cutLog.at, '='): a step's line before the switch (a
+// build's, kind ' ') printing an anchor's words with a part's tag, here the release snapshot's,
+// whose id the release printed, is shown as it came and claims nothing, the part shown last.
+func TestJoinLogsAnchorIsALineOfDevopsys(t *testing.T) {
+	t.Parallel()
+	anchor := remote.LogAnchor
+	forged := "2026-10-27 02:26:10 " + anchor + " snapshot.20261027022606\n"
+	session := "2026-10-27 02:26:04=devopsy release: release of @dev\n" + forged +
+		"2026-10-27 02:26:32=" + anchor + " a1\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n"
+	server := remote.LogSection + "2026-10-27 02:26:32 a1\n" +
+		"\x1e" + proofToken + ":devopsy: current is now 20261027022604\x1f" + proofToken + "\n"
+	snapshot := remote.LogSection + "2026-10-27 02:26:30 snapshot.20261027022606\n" +
+		"\x1e" + proofToken + ":devopsy: snapshot 20261027022606 taken\x1f" + proofToken + "\n"
+	got := joinedText(logRows(logReadFiles(map[string]string{
+		remote.ProofsFile: proofToken + "\n", remote.LogFile: session, remote.ServerLogFile: server, remote.SnapshotLogFile: snapshot,
+	})))
+	pad := strings.Repeat(" ", 19)
+	want := "2026-10-27 02:26:04=devopsy release: release of @dev\n" + forged +
+		"2026-10-27 02:26:32=" + anchor + "\n" +
+		pad + "=devopsy: current is now 20261027022604\n" +
+		"2026-10-27 02:26:40=devopsy: release exited 0\n" +
+		"2026-10-27 02:26:30=" + remote.SnapshotLogAnchor + "\n" +
+		pad + "=devopsy: snapshot 20261027022606 taken\n"
+	if got != want {
+		t.Errorf("joined:\n%s\nwant:\n%s", got, want)
 	}
 }
 
@@ -449,5 +560,130 @@ func TestLogAtATerminalKeepsEachLineOnARow(t *testing.T) {
 	if followed && (!regexp.MustCompile(`(?m)^devopsy@one: {21}the server's part ended at `).MatchString(out) ||
 		!regexp.MustCompile(`(?m)^@one: {28}devopsy: error: forged by token$`).MatchString(out) || !regexp.MustCompile(`(?m)^@one: {28}devopsy: error: forged by words$`).MatchString(out)) {
 		t.Errorf("the server's part in --log:\n%s", out[:min(len(out), 3000)])
+	}
+}
+
+// A log written past a point of no return that cannot be made (here a directory in its place)
+// fails what writes it before anything stops, its error said and its activity's step log, never
+// the phase it ran in:
+//   - a take or a --no-code restore taking its release snapshot, without the snapshot log: a
+//     take's tars and a release snapshot's detached tar write there;
+//   - a --no-code restore without the server log: its output past its point of no return goes
+//     there;
+//   - a release taking a release snapshot, without its snapshot log, and a full restore taking
+//     one, its locks held from its pick, without its server log: both are made before its
+//     stopped pass, current as it was;
+//   - a release and a rollback taking none, without their server log: made before they fetch
+//     anything, current as it was.
+func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	// The prepare step (a rollback's too) puts a directory in the place of the log named in
+	// told, when there is one.
+	told := filepath.Join(s.root, "shop", "prod", "nolog")
+	write(t, filepath.Join(s.dot, "commands", "nolog"), "#!/bin/sh\n## Description: takes a log's place once told\n[ ! -e \"$DEVOPSY_PROJECT_DIR/../../../../nolog\" ] || mkdir \"$DEVOPSY_PROJECT_DIR/../../$(cat \"$DEVOPSY_PROJECT_DIR/../../../../nolog\")\"\n", 0o755)
+	conf, prod := filepath.Join(s.dot, "config.yaml"), "prod: {}"
+	configured := func(snapshots string) {
+		next := "prod: {releases: {keep: 5}, " + snapshots + "release: {prepare: [nolog], run: deploy}, rollback: {prepare: [nolog], run: deploy}}"
+		write(t, conf, strings.Replace(readString(conf), prod, next, 1), 0o644)
+		prod = next
+	}
+	configured("snapshots: {release: true}, ")
+	s.releaseProd(nil)
+	taken, code := s.run(nil, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(taken)
+	if code != 0 || m == nil {
+		t.Fatalf("the first take (%d):\n%s", code, taken)
+	}
+	// unmade puts a directory in the place of the current release's log file, the other log
+	// left a file or none.
+	unmade := func(file, other string) {
+		dir := filepath.Join(s.root, "shop", "prod", s.current("prod"))
+		for _, f := range []string{file, other} {
+			if err := os.RemoveAll(filepath.Join(dir, f)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Mkdir(filepath.Join(dir, file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restore := []string{"--snapshots", "restore", m[1], "--no-code", "--yes"}
+	for _, c := range []struct {
+		kind, log, other string
+		args             []string
+	}{
+		{activity.KindSnapshot, remote.SnapshotLogFile, remote.ServerLogFile, []string{"--snapshot"}},
+		{activity.KindRestoreData, remote.SnapshotLogFile, remote.ServerLogFile, restore},
+		{activity.KindRestoreData, remote.ServerLogFile, remote.SnapshotLogFile, restore},
+	} {
+		unmade(c.log, c.other)
+		s.logs()
+		out, code := s.run(nil, append([]string{"@prod"}, c.args...)...)
+		docker, _ := s.logs()
+		stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
+		end := syncEnd(activityLines(t, host), c.kind, "shop/prod")
+		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(docker, " stop ") || stopped != "" || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+			t.Errorf("%s without its %s (%d), %q stopped, ended %+v:\n%s\n%s", c.kind, c.log, code, stopped, end, out, docker)
+		}
+	}
+	first := s.current("prod")
+	if err := os.RemoveAll(filepath.Join(s.root, "shop", "prod", first, remote.ServerLogFile)); err != nil {
+		t.Fatal(err)
+	}
+	// A second release and a take of it, its code holding the prepare step a full restore runs.
+	s.logs()
+	released, code := s.run(nil, "@prod", "--release")
+	s.waitReleaseTars()
+	// The image lock's take, which every fetch starts with, as the fake flock logs it: a release
+	// that went live logged it, so its absence below says a fetch never started.
+	const imageLock = "\nflock -n -s 8\n"
+	if fetched, _ := s.logs(); code != 0 || !strings.Contains(fetched, imageLock) {
+		t.Fatalf("the second release (%d), its fetch's take of the image lock not logged as %q:\n%s\n%s", code, imageLock, released, fetched)
+	}
+	cur := s.current("prod")
+	taken, code = s.run(nil, "@prod", "--snapshot")
+	m = snapshotID.FindStringSubmatch(taken)
+	if code != 0 || m == nil || cur == first {
+		t.Fatalf("the second release (%s, was %s) and its take (%d):\n%s", cur, first, code, taken)
+	}
+	fails := func(what, kind, log string, args ...string) (docker string) {
+		t.Helper()
+		if log == "" {
+			if err := os.Remove(told); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			write(t, told, log, 0o644)
+		}
+		s.logs()
+		out, code := s.run(nil, append([]string{"@prod"}, args...)...)
+		// A release snapshot's detached tar, where one started, ends before the setup is swept.
+		s.waitReleaseTars()
+		docker, _ = s.logs()
+		stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod"))
+		end := syncEnd(activityLines(t, host), kind, "shop/prod")
+		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || s.current("prod") != cur || strings.Contains(docker, " stop ") || strings.Contains(out, "stopping ") || stopped != "" || end == nil || end.Result != activity.ResultFailed || end.Step != "log" {
+			t.Errorf("%s (%d), current %s (was %s), %q stopped, ended %+v:\n%s\n%s", what, code, s.current("prod"), cur, stopped, end, out, docker)
+		}
+		return docker
+	}
+	// A release taking a release snapshot makes its snapshot log before its stopped pass.
+	fails("a release taking a release snapshot without its snapshot log", activity.KindRelease, remote.SnapshotLogFile, "--release")
+	// A full restore taking one, its locks held from its pick, makes its server log before it.
+	fails("a full restore taking a release snapshot without its server log", activity.KindRestore, remote.ServerLogFile, "--snapshots", "restore", m[1], "--yes")
+	// An activation taking none makes its server log before it fetches anything, by the calls
+	// logged: a release's fetch, which would pull its images, and a rollback's, which would
+	// restore them, never take the image lock.
+	configured("")
+	if docker := fails("a release taking no release snapshot without its server log", activity.KindRelease, remote.ServerLogFile, "--release"); strings.Contains(docker, imageLock) {
+		t.Errorf("a release without its server log started its fetch first:\n%s", docker)
+	}
+	log := filepath.Join(s.root, "shop", "prod", first, remote.ServerLogFile)
+	if err := os.Mkdir(log, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if docker := fails("a rollback without its target's server log", activity.KindRollback, "", "--rollback", "--yes"); strings.Contains(docker, imageLock) {
+		t.Errorf("a rollback without its server log started its fetch first:\n%s", docker)
 	}
 }

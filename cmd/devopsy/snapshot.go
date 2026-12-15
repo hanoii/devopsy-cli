@@ -460,7 +460,7 @@ func runSnapshotStep(cwd string, args []string) int {
 			return usage(nil, cli.WordsError(remote.SnapshotStepFlag, args, "tar", "<id>"))
 		}
 		// Past the stopped pass nothing interrupts it: a signal, a session
-		// gone (its writes go to the server's log).
+		// gone (its writes go to the snapshot log).
 		signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
 		if err := snapshotTar(cwd, p, args[1]); err != nil {
 			return failErr(err)
@@ -782,9 +782,9 @@ func snapshotStopped(cwd string, p snapshotPaths, id, rel, next string) int {
 }
 
 // releaseOwnFiles are a release's files a snapshot never takes: its logs and the tokens that prove
-// the server's (the session user's alone, never to leave the server in an export), and its tools
-// (images.ToolsFile), which a tar would carry as anyone's word.
-var releaseOwnFiles = []string{remote.LogFile, remote.ServerLogFile, remote.ProofsFile, images.ToolsFile}
+// the server's and the snapshot's (the session user's alone, never to leave the server in an
+// export), and its tools (images.ToolsFile), which a tar would carry as anyone's word.
+var releaseOwnFiles = append(slices.Clone(remote.LogFiles), images.ToolsFile)
 
 // writeSnapshotDir makes the snapshot's directory tmp but its tars.
 func writeSnapshotDir(cwd string, p snapshotPaths, d *snapshotData, tmp, id, rel, kind, how string) error {

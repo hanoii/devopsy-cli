@@ -39,8 +39,8 @@ func (m *marks) Proven(line string) {
 // Relayed passes on a line another server's devopsy proved, which is never this session's marker.
 func (m *marks) Relayed(line string) { m.next.Relayed(line) }
 
-// cutLog is a session's log up to its switch (SwitchMarker), where --log puts the server's own
-// log (followOutput): once cut, it records nothing more.
+// cutLog is a session's log up to its switch (SwitchMarker), where --log puts the part of the log
+// the marker names (followOutput): once cut, it records nothing more.
 type cutLog struct {
 	mu  sync.Mutex
 	w   report.Sink
@@ -72,15 +72,19 @@ func (c *cutLog) Relayed(line string) {
 	}
 }
 
-// at ends the log with the switch's anchor (LogAnchor and the part's tag), a line of devopsy's,
-// once.
-func (c *cutLog) at(tag string) {
+// at ends the log, once, with the switch's anchor, a line of devopsy's naming the log
+// SwitchMarker's rest names and the part's tag (switchedTo, AnchorLine): with no log it knows
+// named, the log ends with no anchor, and --log shows that part at the end under its own time.
+func (c *cutLog) at(rest string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.cut {
-		c.w.Proven(LogAnchor + tag)
-		c.cut = true
+	if c.cut {
+		return
 	}
+	if l, tag, ok := switchedTo(rest); ok {
+		c.w.Proven(l.AnchorLine(tag))
+	}
+	c.cut = true
 }
 
 // errorWatch passes a session's stderr on, setting seen once a line the session proved is an

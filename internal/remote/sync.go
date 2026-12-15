@@ -1269,9 +1269,7 @@ fi
 	if run {
 		// The run step goes on whatever happens to the session, after
 		// the copy: --log shows the copy's lines in their place.
-		s += `out="$base/releases/$id/` + ServerLogFile + `"
-trap '' PIPE
-` + followOutput
+		s += followOutput(`"$base/releases/$id"`, ServerLogFile)
 		s += "rs=0\n" + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || rs=$?\n"
 		s += "[ \"$rs\" = 0 ] || act_result " + activity.ResultLiveStepFailed + " run\n"
 		// What ran on the data, as after a release's run step; and an

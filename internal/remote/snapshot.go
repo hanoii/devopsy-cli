@@ -93,14 +93,17 @@ const syncLockHolders = "a sync or an export from ${env_on:-$base}"
 // watched as an activation is (WatchEnv), so before the end of its
 // stopped pass a session gone or a signal cancels it, the services
 // started again; past it, it finishes on its own, its output in the
-// current release's server log (followOutput, SwitchMarker), the
-// session following it.
+// current release's snapshot log (SnapshotLogFile, followOutput,
+// SwitchMarker), the session following it: its tars hold the snapshot
+// lock alone, which guards that log, never the server's, which a reload
+// meanwhile follows.
 //
 // In order: the first pass into the mirror under the snapshot lock
 // alone (the release lock dropped, so no release waits minutes); then
 // the release lock, the sync lock (fd 5: a push or an export from this
 // environment stops the same services) and the snapshot lock again, the
-// mark checked, the id, the stopped pass (devopsy stops every service
+// mark checked, the snapshot log made (its failure stops nothing), the
+// id, the stopped pass (devopsy stops every service
 // with data and its dependents, copies what changed, starts them, and
 // writes the snapshot's manifest and code); then the release and sync
 // locks go, and the tars are made under the snapshot lock alone.
@@ -161,7 +164,7 @@ cd "$base/current"
 	s += releaseLock(false, false) + syncLock("", "") + settleSync(projectName) + snapLock + refuse
 	s += `cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 act_set release "${cur#releases/}"
-id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
+` + logMadeOr(`"$base/$cur"`, SnapshotLogFile, refusedSaying("no snapshot taken")) + `id=$(devopsy ` + ReleaseIDFlag + ` "$snaps")
 act_set snapshot "$id"
 devopsy --say info "taking snapshot $id of ${cur#releases/}"
 ` + timerStart(SnapshotSinceEnv) + `export ` + SnapshotSinceEnv + `
@@ -180,10 +183,9 @@ devopsy --say info "taking snapshot $id of ${cur#releases/}"
 trap '' INT TERM HUP
 if [ -n "${watch_pid:-}" ] && ! mv "$ws_armed" "$ws_armed.off" 2>/dev/null && [ -e "$ws_armed.fired" ]; then exit 130; fi
 exec 9>&- 5>&-
-out="$base/$cur/` + ServerLogFile + `"
 fo_tag="snapshot.$id"
 act_ph=tar
-` + followOutput + call("tar", []string{`"$id"`}, false) + "\n"
+` + followOutput(`"$base/$cur"`, SnapshotLogFile) + call("tar", []string{`"$id"`}, false) + "\n"
 	return s
 }
 
@@ -327,6 +329,9 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	}
 	s += `[ -z "${` + ImagesAcceptEnv + `:-}" ] || export ` + ImagesAcceptEnv + `
 ` + startChecks(projectName, true, env, `{ act_checked $?; `+saidOutcome("nothing restored")+`; exit "$act_cx"; }`, "--restore", r.Snapshot, "--again", again)
+	// Its server log, which it writes past its point of no return (followOutput), made before
+	// anything stops, as the snapshot log its release snapshot writes is.
+	s += logMadeOr(`"$base/$cur"`, ServerLogFile, refusedSaying("nothing restored"))
 	// With release snapshots on, the data it replaces first, as a
 	// release's: what it stops stays down for the data step, and anything
 	// that ends this before it starts them again (rd_unsnap).
@@ -346,8 +351,7 @@ if [ -n "$rs_id" ]; then
   trap 'rd_sig=1' INT TERM HUP
   # A pass that failed under a signal was interrupted, not failed: cancelled.
   rd_failed() { if [ -n "$rd_sig" ]; then act_result cancelled; else act_result failed snapshot; fi; }
-  (umask 077; : >>"$base/$cur/` + ServerLogFile + `") || exit 1
-  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
+` + indent(logMadeOr(`"$base/$cur"`, SnapshotLogFile, refusedSaying("nothing restored")), "  ") + `  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
   ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }
@@ -357,11 +361,10 @@ if [ -n "$rs_id" ]; then
 	}
 	s += `if [ -n "${watch_pid:-}" ]; then
 ` + waitBeat(`{ act_result cancelled; `+unsnap+`devopsy --say error "the session ended: nothing restored"; exit 1; }`) + `fi
-trap '' INT TERM HUP PIPE
+trap '' INT TERM HUP
 # From here it goes on whatever happens to the session: the output to the
 # current release's server log, which the session follows.
-out="$base/$cur/` + ServerLogFile + `"
-` + followOutput + `[ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
+` + followOutput(`"$base/$cur"`, ServerLogFile) + `[ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
 ` + step("restore-data", `"$snap"`, `"$base/$cur"`, "no-code") + ` || {
   rd_status=$?
   set +e
