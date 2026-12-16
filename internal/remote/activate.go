@@ -627,6 +627,10 @@ func (a *activation) fetch() string {
 	// made before anything is fetched or stops (a release snapshot's stopped pass, the data
 	// step): a full disk or a bad mode fails here, the release not live, with nothing to undo.
 	s += logMadeOr(`"$rel"`, ServerLogFile, notLiveLog)
+	// The failed mark's spare, made with the log for a release no upload made (a restore's): a
+	// disk that cannot make it made no log either.
+	s += `: >>"$rel/` + FailedSpareFile + `" 2>/dev/null || true
+`
 	// fetch_release: the release's images under the shared lock,
 	// undone before the lock goes on a failure or a signal, so no
 	// removal comes in between: a new release's own images are
@@ -1094,15 +1098,10 @@ fi
 		// what the failed step started goes down too, never left running on
 		// the restored data.
 		forRestore(firstDown(a.project)))
-	// A mark that cannot be written (a disk with no free inode) leaves it cut off past its switch
-	// too: brought back unmarked, the failed release would be no longer pending, and a rollback
-	// could go to it.
+	// A mark that cannot be written even so (markFailed) goes back all the same, said: the
+	// release before runs again, and only a later rollback could take the failed one for good.
 	s += `if [ "$status" != 0 ]; then
-  touch "$rel/` + FailedFile + `" || {
-    devopsy --say error "$failed failed ($status) and the release could not be marked failed: nothing restarted, the release is left as one cut off past its switch" ` + sayRemedies(report.Hint("to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + ` || true
-    act_leave
-    exit "$status"
-  }
+  ` + markFailed + ` || devopsy --say warning "release $id could not be marked failed: a later rollback may make it current" ` + sayRemedies(report.Hint("to keep a rollback off it, remove it:", "devopsy @"+HintAddress(a.t)+" --releases remove $id")) + ` || true
 ` + failureReport(a.project) + restoreDown + `  if [ -n "$prev" ]; then
     # Killed in the restart, the mark names the release restarted, current.
     printf '%s\t` + ActivatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
@@ -1247,10 +1246,14 @@ const CheckStartAgain = 6
 // remove failed, takes it away. $rel and $id are set.
 var NotLive = notLive(`  ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
   nl_mark=", marked failed"
-  touch "$rel/`+FailedFile+`" || nl_mark=", not marked failed but never rolled back to"
+  `+markFailed+` || nl_mark=", not marked failed but never rolled back to"
 `, "release $id not made current: nothing live changed, and the release stays on the server$nl_mark",
 	`"release $id not made current ($1)" "nothing live changed, and the release stays on the server$nl_mark"`,
 	`"release $id not made current: $2 failed ($1)" "nothing live changed, and the release stays on the server$nl_mark"`)
+
+// markFailed is shell marking the release in $rel failed: its spare renamed (FailedSpareFile),
+// else the mark made; its status the mark's, the tool's words said where it fails.
+const markFailed = `{ mv -f "$rel/` + FailedSpareFile + `" "$rel/` + FailedFile + `" 2>/dev/null || touch "$rel/` + FailedFile + `"; }`
 
 // NotLiveSaid is not_live's second argument when what failed said its own error,
 // NotLiveChecked when that was a check (said too, the activity's result and the exit by its

@@ -1282,48 +1282,80 @@ func TestReleaseSteps(t *testing.T) {
 	}
 }
 
-// A release whose failed mark cannot be written (a disk with no free inode) still says devopsy's
-// error, before its switch (not_live) as past it (its run step failed): under set -e the mark's
-// write ended the shell, its own words the release's last, and the operator was never told
-// whether anything went live. Before its switch it stays pending, out of rollbacks and keep;
-// past it, it is left as one cut off, never brought back unmarked for a rollback to pick.
-func TestFailedMarkUnwrittenSaysTheError(t *testing.T) {
-	t.Parallel()
-	for name, c := range map[string]struct {
-		config string
-		env    func(t *testing.T) []string
-		check  func(out, before, now string) bool
-	}{
-		"before the switch": {"{release: {prepare: [nope], run: deploy}}", func(*testing.T) []string { return nil }, func(out, before, now string) bool {
-			return now == before && strings.Contains(out, "not made current") && !strings.Contains(out, ", marked failed")
-		}},
-		"past the switch": {"{}", func(t *testing.T) []string {
-			return []string{"FAKE_FAIL_ONCE=" + filepath.Join(t.TempDir(), "failed-once")}
-		}, func(out, before, now string) bool {
-			return now != before && strings.Contains(out, "could not be marked failed")
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := newSyncSetup(t)
-			s.releaseProd(nil)
-			before := s.current("prod")
-			write(t, filepath.Join(s.dot, "commands", "nope"), "#!/bin/sh\n## Description: fails\nexit 3\n", 0o755)
-			s.envConfig("prod", c.config)
-			bin := filepath.Join(t.TempDir(), "bin")
-			write(t, filepath.Join(bin, "touch"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedFile+"*) echo \"touch: cannot touch '$1': No space left on device\" >&2; exit 1 ;; esac\nexec /usr/bin/touch \"$@\"\n", 0o755)
-			var path string
-			for _, kv := range s.env {
-				if p, ok := strings.CutPrefix(kv, "PATH="); ok {
-					path = p
-				}
-			}
-			out, code := s.run(append([]string{"PATH=" + bin + ":" + path}, c.env(t)...), "@prod", "--release")
-			if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !c.check(out, before, s.current("prod")) {
-				t.Errorf("a release whose failed mark is not written (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
-			}
-		})
+// markFailing is the environment of a release whose failed mark cannot be made, as on a disk
+// with no free inode (touch fails on it), and, with spareToo, whose spare cannot be renamed
+// either (mv fails on it).
+func markFailing(t *testing.T, s *syncSetup, spareToo bool) []string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "touch"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedFile+"*) echo \"touch: cannot touch '$1': No space left on device\" >&2; exit 1 ;; esac\nexec /usr/bin/touch \"$@\"\n", 0o755)
+	if spareToo {
+		write(t, filepath.Join(bin, "mv"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedSpareFile+"*) echo \"mv: cannot move: Input/output error\" >&2; exit 1 ;; esac\nexec /bin/mv \"$@\"\n", 0o755)
 	}
+	for _, kv := range s.env {
+		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+			return []string{"PATH=" + bin + ":" + p}
+		}
+	}
+	return nil
+}
+
+// A release that fails on a disk with no free inode is still marked failed, by its spare made
+// at its fetch's start (markFailed): before its switch it says so with its error, under set +e
+// whatever fails first (not_live); past it, its run step failed, the release before is current
+// again and a later rollback never goes to the failed one. Where even the spare cannot be
+// renamed, it goes back all the same, the release before's services up and a restore's step's
+// taken down, warned that a later rollback may go to it: left current instead, a release
+// finishing the cut would make it a rollback's target all the same, its run step failed.
+func TestFailedMarkOnAFullDisk(t *testing.T) {
+	t.Parallel()
+	t.Run("before the switch", func(t *testing.T) {
+		t.Parallel()
+		s := newSyncSetup(t)
+		s.releaseProd(nil)
+		before := s.current("prod")
+		write(t, filepath.Join(s.dot, "commands", "nope"), "#!/bin/sh\n## Description: fails\nexit 3\n", 0o755)
+		s.envConfig("prod", "{release: {prepare: [nope], run: deploy}}")
+		out, code := s.run(markFailing(t, s, false), "@prod", "--release")
+		failed, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.FailedFile))
+		if code == 0 || s.current("prod") != before || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "not made current") || !strings.Contains(out, ", marked failed") || len(failed) != 1 {
+			t.Errorf("a release not made current on a full disk (%d), current %s (was %s), marks %v:\n%s", code, s.current("prod"), before, failed, out)
+		}
+	})
+	t.Run("past the switch", func(t *testing.T) {
+		t.Parallel()
+		s := newSyncSetup(t)
+		conf := filepath.Join(s.dot, "config.yaml")
+		write(t, conf, strings.Replace(readString(conf), "  release: deploy\n", "  release: deploy\n  rollback: deploy\n", 1), 0o644)
+		s.releaseProd(nil)
+		good := s.current("prod")
+		out, code := s.run(append(markFailing(t, s, false), "FAKE_FAIL_ONCE="+filepath.Join(t.TempDir(), "failed-once")), "@prod", "--release")
+		failed, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "releases", "*", remote.FailedFile))
+		if code == 0 || s.current("prod") != good || len(failed) != 1 || strings.Contains(out, "could not be marked failed") {
+			t.Fatalf("a release whose run step failed on a full disk (%d), current %s (was %s), marks %v:\n%s", code, s.current("prod"), good, failed, out)
+		}
+		s.releaseProd(nil)
+		if out, code := s.run(nil, "@prod", "--rollback", "--yes"); code != 0 || s.current("prod") != good {
+			t.Errorf("a rollback (%d) went to %s, want %s, the last release that stayed live:\n%s", code, s.current("prod"), good, out)
+		}
+	})
+	t.Run("past the switch with no spare", func(t *testing.T) {
+		t.Parallel()
+		s := newSyncSetup(t)
+		s.releaseProd(nil)
+		out, code := s.run(nil, "@prod", "--snapshot")
+		m := snapshotID.FindStringSubmatch(out)
+		if code != 0 || m == nil {
+			t.Fatalf("the take (%d):\n%s", code, out)
+		}
+		s.waitReleaseTars()
+		s.logs()
+		out, code = s.run(append(markFailing(t, s, true), "FAKE_FAIL_ONCE="+filepath.Join(t.TempDir(), "failed-once")), "@prod", "--snapshots", "restore", m[1], "--yes")
+		docker, _ := s.logs()
+		if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "could not be marked failed") || !strings.Contains(docker, " down --remove-orphans") || fileExists(filepath.Join(s.root, "shop", "prod", remote.ActivatingFile)) {
+			t.Errorf("a restore whose run step failed, its mark not made (%d), what the step started not taken down or left cut:\n%s\n%s", code, out, docker)
+		}
+	})
 }
 
 // A project command calling devopsy @target inherits the local project's
