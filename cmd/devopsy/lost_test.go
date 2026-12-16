@@ -600,8 +600,9 @@ func TestActivationLostWords(t *testing.T) {
 
 // A session whose script fails on a plain command with no error of devopsy's (a link that cannot
 // be made on a disk with no free inode, under set -e, the tool's own words the last) is said
-// failed by the operator's devopsy, with what that left: the command fails, so an error says so,
-// once, and the operator learns that nothing went live.
+// failed by the operator's devopsy, with what that left, a release's and a release's that syncs
+// (runSyncSession) alike: the command fails, so an error says so, once, and the operator learns
+// that nothing went live.
 func TestFailedWithNoErrorSaid(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -618,6 +619,11 @@ func TestFailedWithNoErrorSaid(t *testing.T) {
 	out, code := s.run([]string{"PATH=" + bin + ":" + path}, "@prod", "--release")
 	if code == 0 || s.current("prod") != before || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "nothing went live there") {
 		t.Errorf("a release whose script failed with no error of devopsy's (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
+	}
+	// A release that syncs runs through the sync's session (runSyncSession), which says it too.
+	out, code = s.run([]string{"PATH=" + bin + ":" + path}, "@dev", "--release")
+	if code == 0 || s.current("dev") != "" || strings.Count(out, "devopsy: error: ") != 1 {
+		t.Errorf("a release that syncs whose script failed with no error of devopsy's (%d), current %q:\n%s", code, s.current("dev"), out)
 	}
 }
 

@@ -1196,6 +1196,24 @@ func (e sessionEnd) failed(t *remote.Target, what string, code int) utterance {
 	return utterance{msg: failedSays(t, what, code, e.when, e.left), details: []string{"the lines above may say why"}, remedies: e.remedies}
 }
 
+// sayEnded says how a session of what on t that ended code, with no word of its own, ended: lost
+// (sshLost, by lost), or failed (by failed) where no error of devopsy's reached the operator
+// (erred) and outcome, when set, said nothing; an interrupt's end (remote.InterruptedExit) is the
+// interrupt's, said by its caller.
+func sayEnded(log *report.Logger, t *remote.Target, what string, code int, lost, failed sessionEnd, erred bool, outcome func(int) bool) {
+	switch {
+	case code == 0 || code == remote.InterruptedExit:
+	case code == sshLost:
+		lost.lost(t).say(log, report.ErrorLevel)
+	case erred:
+	case outcome != nil && outcome(code):
+	default:
+		// A failure no error of devopsy's said (a command that failed under the script's set -e,
+		// its own words the last): the command fails, so devopsy says so, with what it left.
+		failed.failed(t, what, code).say(log, report.ErrorLevel)
+	}
+}
+
 // failedSays is what is said of a session of what on t that exited code, a failure, with no
 // error of devopsy's reaching the operator (a command that failed in its script under set -e,
 // its own words the last): when places it (or empty), left is what that left there.
@@ -1352,23 +1370,16 @@ wait:
 		}
 		return 130
 	}
-	end := words.before
+	// Lost, it may have lost its answer on the way (at); a failure had its answer.
+	end, lost := words.before, words.before
 	if live() {
-		end = words.after
+		end, lost = words.after, words.after
 		if !switched.Load() && words.at.left != "" {
-			end = words.at
+			lost = words.at
 		}
 	}
-	switch {
-	case res.err != nil || res.code == 0:
-	case res.code == sshLost:
-		end.lost(t).say(log, report.ErrorLevel)
-	case erred.Load():
-	case words.outcome != nil && words.outcome(res.code):
-	default:
-		// A failure no error of devopsy's said (a command that failed under the script's set -e,
-		// its own words the last): the command fails, so devopsy says so, with what it left.
-		end.failed(t, words.what, res.code).say(log, report.ErrorLevel)
+	if res.err == nil {
+		sayEnded(log, t, words.what, res.code, lost, end, erred.Load() || interrupted, words.outcome)
 	}
 	if interrupted && !said {
 		words.hadGone.say(log, report.WarnLevel)

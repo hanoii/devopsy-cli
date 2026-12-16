@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -301,7 +302,15 @@ func sameHost(a, b string) bool {
 // marker, the push session on the parent's, then go or abort to the
 // holder. The holder's exit code is the result.
 func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog) int {
-	log := report.Default().Tee(rlog.Line)
+	// An error said here, this devopsy's or the server's proven one, is the session's end
+	// (sayEnded).
+	var erred atomic.Bool
+	log := report.Default().Tee(func(line string) {
+		rlog.Line(line)
+		if strings.HasPrefix(line, report.Head(report.ErrorLevel)) {
+			erred.Store(true)
+		}
+	})
 	partial := func() {
 		log.Say(report.WarnLevel, "@"+targetRef(job.child)+" may hold a partial copy now", nil, report.Hint("this shows whether it does:", "devopsy @"+targetRef(job.child)+" --status"), report.Fix("", "devopsy @"+remote.HintAddress(job.child)+" --sync"))
 	}
@@ -354,7 +363,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	defer stopSigs()
 	go func() {
 		code, err := remote.Call{Target: job.child, Script: script, Heartbeat: true, Stdin: r, Stdout: out, Stderr: errOut, Log: rlog, Beat: w, Marks: marks,
-			Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
+			ErrorSeen: &erred, Steered: true, Interrupted: taken, Silence: silence}.Run(holderCtx)
 		done <- result{code, err}
 	}()
 	// Interrupted before the marker, devopsy answers cancel (read as abort,
@@ -428,7 +437,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 		now, endPush := context.WithCancel(context.Background())
 		defer endPush()
 		pushed := make(chan int, 1)
-		go func() { pushed <- runPush(ctx, now, taken, job, base, hostKeys, rlog, silence) }()
+		go func() { pushed <- runPush(ctx, now, taken, job, base, hostKeys, rlog, silence, &erred) }()
 		var code int
 		interrupted := false
 		select {
@@ -537,18 +546,22 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 		log.Say(report.ErrorLevel, fmt.Sprintf("the copy into @%s had completed and it went on, but the push on @%s failed (%d): check its services", targetRef(job.child), targetRef(job.parent), pushFailed), nil, remote.SeeHint(targetRef(job.parent), "them", "--status"))
 		return 1
 	}
-	if res.code == sshLost {
-		switch {
-		case !marked && release:
-			log.Say(report.ErrorLevel, lostSays(job.child, "before the copy", "its data there is as it was"), nil, remote.SeeHint(targetRef(job.child), "whether the release went live", "--releases"))
-		case !marked:
-			log.Say(report.ErrorLevel, lostSays(job.child, "before the copy", "its data there is as it was, and "+staysDown), nil, remote.SeeHint(targetRef(job.child), "its state", "--status"))
-		case answered:
-			log.Say(report.ErrorLevel, lostSays(job.child, "after the copy", "the sync was past its copy there"), nil, remote.SeeHint(targetRef(job.child), "how it ends", "--log"))
-		default:
-			log.Say(report.ErrorLevel, lostSays(job.child, "during the copy", "what the copy wrote decides how the sync ends there"), nil, remote.SeeHint(targetRef(job.child), "how it ended", "--status"))
-		}
+	var end sessionEnd
+	switch {
+	case !marked && release:
+		end = sessionEnd{"before the copy", "its data there is as it was", []report.Remedy{remote.SeeHint(targetRef(job.child), "whether the release went live", "--releases")}}
+	case !marked:
+		end = sessionEnd{"before the copy", "its data there is as it was, and " + staysDown, []report.Remedy{remote.SeeHint(targetRef(job.child), "its state", "--status")}}
+	case answered:
+		end = sessionEnd{"after the copy", "the sync was past its copy there", []report.Remedy{remote.SeeHint(targetRef(job.child), "how it ends", "--log")}}
+	default:
+		end = sessionEnd{"during the copy", "what the copy wrote decides how the sync ends there", []report.Remedy{remote.SeeHint(targetRef(job.child), "how it ended", "--status")}}
 	}
+	what := "sync"
+	if release {
+		what = "release"
+	}
+	sayEnded(log, job.child, what, res.code, end, end, erred.Load(), nil)
 	return res.code
 }
 
@@ -587,8 +600,9 @@ const staysDown = "what it stopped may stay down until the next release, sync, i
 // child's host keys as the holder sent them (hostKeys): the parent's
 // server reaches the child's with that key alone, never the operator's
 // agent. Its session is open on the sync's clock (silence) while it runs. ctx cancelled, it
-// ends in order; now cancelled, at once; taken is the interrupts the sync took.
-func runPush(ctx, now context.Context, taken *remote.Interrupts, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence) int {
+// ends in order; now cancelled, at once; taken is the interrupts the sync took; erred is set once
+// an error of its server's reached the operator.
+func runPush(ctx, now context.Context, taken *remote.Interrupts, job *syncJob, base, hostKeys string, rlog *releaseLog, silence *report.Silence, erred *atomic.Bool) int {
 	p := job.parent
 	env := map[string]string{
 		remote.SyncToEnv:         job.to,
@@ -653,7 +667,7 @@ func runPush(ctx, now context.Context, taken *remote.Interrupts, job *syncJob, b
 	defer grace()
 	// The push relays the child's rows (childErr): its stream keeps their marks.
 	code, err := remote.Call{Target: p, Script: remote.PushScript(p, job.parentName, env), Heartbeat: true, Stdin: r, Log: rlog,
-		Relay: remote.RelayName(job.child.Address), Steered: true, Interrupted: taken, Silence: silence}.Run(session)
+		Relay: remote.RelayName(job.child.Address), ErrorSeen: erred, Steered: true, Interrupted: taken, Silence: silence}.Run(session)
 	if err != nil {
 		log.Fail(err)
 		return 1
