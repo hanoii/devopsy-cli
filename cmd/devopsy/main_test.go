@@ -1289,11 +1289,12 @@ func markFailing(t *testing.T, s *syncSetup, spareToo bool) []string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "bin")
 	write(t, filepath.Join(bin, "touch"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedFile+"*) echo \"touch: cannot touch '$1': No space left on device\" >&2; exit 1 ;; esac\nexec /usr/bin/touch \"$@\"\n", 0o755)
-	if spareToo {
-		write(t, filepath.Join(bin, "mv"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedSpareFile+"*) echo \"mv: cannot move: Input/output error\" >&2; exit 1 ;; esac\nexec /bin/mv \"$@\"\n", 0o755)
-	}
 	for _, kv := range s.env {
 		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+			// The mv found after this one (GNU's, for mv -T, on macOS too).
+			if spareToo {
+				write(t, filepath.Join(bin, "mv"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedSpareFile+"*) echo \"mv: cannot move: Input/output error\" >&2; exit 1 ;; esac\nPATH="+remote.Quote(p)+" exec mv \"$@\"\n", 0o755)
+			}
 			return []string{"PATH=" + bin + ":" + p}
 		}
 	}

@@ -1110,7 +1110,7 @@ fi
     printf '%s\t` + ActivatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
     make_current "$prev" || {
       printf '%s\n' "$act_mark" >"$base/` + ActivatingFile + `" || true
-      devopsy --say error "$failed failed ($status) and current could not go back to ${prev#releases/}: the release is left as one cut off past its switch" ` + sayRemedies(report.Hint("to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + ` || true
+      devopsy --say error "$failed failed ($status) and current could not go back to ${prev#releases/}: release $id is left as one cut off past its switch" ` + sayRemedies(report.Hint("once the error above this one is fixed, to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + ` || true
       act_leave
       exit "$status"
     }
