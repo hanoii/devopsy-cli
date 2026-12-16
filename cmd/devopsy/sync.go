@@ -561,7 +561,7 @@ func runSyncSession(job *syncJob, script string, release bool, rlog *releaseLog)
 	if release {
 		what = "release"
 	}
-	sayEnded(log, job.child, what, res.code, end, end, erred.Load(), nil)
+	sayEnded(log, job.child, what, res.code, end, end, erred.Load() || taken.Taken(), nil)
 	return res.code
 }
 

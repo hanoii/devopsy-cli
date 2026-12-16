@@ -629,7 +629,7 @@ func (a *activation) fetch() string {
 	s += logMadeOr(`"$rel"`, ServerLogFile, notLiveLog)
 	// The failed mark's spare, made with the log for a release no upload made (a restore's): a
 	// disk that cannot make it made no log either.
-	s += `: >>"$rel/` + FailedSpareFile + `" 2>/dev/null || true
+	s += `( : >>"$rel/` + FailedSpareFile + `" ) 2>/dev/null || true
 `
 	// fetch_release: the release's images under the shared lock,
 	// undone before the lock goes on a failure or a signal, so no
@@ -1103,9 +1103,17 @@ fi
 	s += `if [ "$status" != 0 ]; then
   ` + markFailed + ` || devopsy --say warning "release $id could not be marked failed: a later rollback may make it current" ` + sayRemedies(report.Hint("to keep a rollback off it, remove it:", "devopsy @"+HintAddress(a.t)+" --releases remove $id")) + ` || true
 ` + failureReport(a.project) + restoreDown + `  if [ -n "$prev" ]; then
-    # Killed in the restart, the mark names the release restarted, current.
+    # Killed in the restart, the mark names the release restarted, current. Where current cannot
+    # go back (a link on a disk with no free inode), the mark names this one again, rewritten in
+    # place, and it is left cut off past its switch, as when Docker does not answer.
+    act_mark=$(cat "$base/` + ActivatingFile + `" 2>/dev/null || true)
     printf '%s\t` + ActivatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
-    make_current "$prev"
+    make_current "$prev" || {
+      printf '%s\n' "$act_mark" >"$base/` + ActivatingFile + `" || true
+      devopsy --say error "$failed failed ($status) and current could not go back to ${prev#releases/}: the release is left as one cut off past its switch" ` + sayRemedies(report.Hint("to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + ` || true
+      act_leave
+      exit "$status"
+    }
     act_prev=${prev#releases/}
     # Its result once its restart ran: cut before, the sweep words it from the restart's mark.
     devopsy --say warning "$failed failed ($status), current is back to ${prev#releases/}"

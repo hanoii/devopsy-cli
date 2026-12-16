@@ -641,3 +641,30 @@ func TestLostAtItsBeatSaysEither(t *testing.T) {
 		t.Errorf("a release lost at its beat (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
 	}
 }
+
+// A 130 that is not the operator's interrupt is the server's cancel (its watcher took the session
+// for gone: an operator frozen past the quiet time, a one-way stall), which reaches the operator
+// where the login shell execs the script (bash): devopsy says how it ended, once, with the words of
+// a lost answer. Under dash ssh says 255 and the lost words come instead (skipped).
+func TestServersOwn130SaysHowItEnded(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("no bash for the login shell")
+	}
+	s := newSyncSetup(t)
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "sh"), "#!/bin/bash\nexec /bin/bash \"$@\"\n", 0o755)
+	var path string
+	for _, kv := range s.env {
+		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = p
+		}
+	}
+	out, code := s.run([]string{remote.HeartbeatEveryEnv + "=1", "FAKE_SILENT=1", "PATH=" + bin + ":" + path}, "@prod", "--release")
+	if code != 130 {
+		t.Skipf("the session ended %d, not the server's own 130 (a login shell that forks the script):\n%s", code, out)
+	}
+	if s.current("prod") != "" || strings.Count(out, "devopsy: error: ") != 1 {
+		t.Errorf("a release its server cancelled, its session taken for gone (%d, current %q), ended on no word of the operator's devopsy, which took no interrupt:\n%s", code, s.current("prod"), out)
+	}
+}

@@ -1198,11 +1198,15 @@ func (e sessionEnd) failed(t *remote.Target, what string, code int) utterance {
 
 // sayEnded says how a session of what on t that ended code, with no word of its own, ended: lost
 // (sshLost, by lost), or failed (by failed) where no error of devopsy's reached the operator
-// (erred) and outcome, when set, said nothing; an interrupt's end (remote.InterruptedExit) is the
-// interrupt's, said by its caller.
+// (erred, or the operator's own interrupt, which its caller says) and outcome, when set, said
+// nothing. A 130 not the operator's is the server's cancel (its watcher took the session for gone),
+// said by lost's pieces: its answer may never have reached the script.
 func sayEnded(log *report.Logger, t *remote.Target, what string, code int, lost, failed sessionEnd, erred bool, outcome func(int) bool) {
+	if code == remote.InterruptedExit {
+		failed = lost
+	}
 	switch {
-	case code == 0 || code == remote.InterruptedExit:
+	case code == 0:
 	case code == sshLost:
 		lost.lost(t).say(log, report.ErrorLevel)
 	case erred:
@@ -1379,7 +1383,7 @@ wait:
 		}
 	}
 	if res.err == nil {
-		sayEnded(log, t, words.what, res.code, lost, end, erred.Load() || interrupted, words.outcome)
+		sayEnded(log, t, words.what, res.code, lost, end, erred.Load() || interrupted || taken.Taken(), words.outcome)
 	}
 	if interrupted && !said {
 		words.hadGone.say(log, report.WarnLevel)
