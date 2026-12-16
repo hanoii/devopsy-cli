@@ -1239,10 +1239,11 @@ const CheckStartAgain = 6
 // nothing. A first one leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
 var NotLive = notLive(`  ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
-  touch "$rel/`+FailedFile+`"
-`, "release $id not made current: nothing live changed, and the release stays on the server, marked failed",
-	`"release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed"`,
-	`"release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed"`)
+  nl_mark=", marked failed"
+  touch "$rel/`+FailedFile+`" || nl_mark=", not marked failed but never rolled back to"
+`, "release $id not made current: nothing live changed, and the release stays on the server$nl_mark",
+	`"release $id not made current ($1)" "nothing live changed, and the release stays on the server$nl_mark"`,
+	`"release $id not made current: $2 failed ($1)" "nothing live changed, and the release stays on the server$nl_mark"`)
 
 // NotLiveSaid is not_live's second argument when what failed said its own error,
 // NotLiveChecked when that was a check (said too, the activity's result and the exit by its
@@ -1270,6 +1271,9 @@ var RollbackNotLive = notLive("", "nothing changed: current is still ${prev#rele
 // its step the third argument when what failed is none of the phase's (else the phase).
 func notLive(first, outcome, err, named string) string {
 	return `not_live() {
+  # The way out says its error whatever fails before it (a mark not written on a full disk):
+  # under set -e that write's failure would end the shell, its words the last.
+  set +e
   nl_x=$1
   case ${2:-} in
     ` + NotLiveChecked + `) act_checked "$1"; nl_x=$act_cx ;;

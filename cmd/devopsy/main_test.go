@@ -1148,7 +1148,7 @@ func TestReleaseSteps(t *testing.T) {
 	}
 	// A prepare step that fails, which says nothing of devopsy's: the error names it.
 	if out, code := run([]string{"FAIL_SECRETS=5"}, "@prod", "--release"); code != 5 || strings.Count(out, "devopsy: error: ") != 1 ||
-		!regexp.MustCompile(`\ndevopsy: error: release \d+ not made current: its prepare step 'devopsy secrets' failed \(5\)\ndevopsy: \| nothing live changed: the release stays on the server, marked failed\n$`).MatchString(out) {
+		!regexp.MustCompile(`\ndevopsy: error: release \d+ not made current: its prepare step 'devopsy secrets' failed \(5\)\ndevopsy: \| nothing live changed, and the release stays on the server, marked failed\n$`).MatchString(out) {
 		t.Errorf("a failed prepare step (%d):\n%s", code, out)
 	} else {
 		// Out of the way of the releases counted below.
