@@ -1224,8 +1224,9 @@ func releaseWords(t *remote.Target, kind string) liveWords {
 // TCP), never on a terminal: its stdin is a pipe devopsy keeps open
 // (remote.WatchEnv), which the server watches, and devopsy takes Ctrl-C
 // itself (ssh ignores it), the same at a terminal and in CI. The first
-// closes the pipe, which before the point of no return (the script's
-// SwitchMarker: a release's switch, a take's stopped pass) cancels it
+// closes the pipe, which before the point of no return (the disarm's
+// BeatMarker answered, else the script's SwitchMarker: a release's
+// switch, a take's stopped pass) cancels it
 // there, and devopsy waits for the session; past it nothing listens, it
 // goes on, which devopsy says (as soon as it knows, for one under way).
 // A second Ctrl-C ends the session.

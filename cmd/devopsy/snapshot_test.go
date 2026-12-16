@@ -297,6 +297,27 @@ func TestTakeFinishesWithItsSessionGone(t *testing.T) {
 	}
 }
 
+// A take whose connection is lost during its stopped pass, its server noticing only once the
+// pass ended, is cancelled there, as its operator says ("before the stopped pass ended": the
+// snapshot may not be taken): a take goes on past its stopped pass only once its operator
+// answered that the pass ended (waitBeat), so an operator who never heard it never says less
+// than what happened. Fails without the beat: the take disarmed its watcher on its own and
+// landed while its operator said it may not be taken.
+func TestTakeLostBeforeItsOperatorHeard(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	out, code := s.run([]string{"FAKE_SSH_CUT_AT=the services stopped"}, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != sshLost || m == nil || !strings.Contains(out, "before the stopped pass ended") {
+		t.Fatalf("a take lost during its stopped pass (%d):\n%s", code, out)
+	}
+	s.waitReleaseTars()
+	if fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", m[1])) {
+		t.Errorf("snapshot %s landed, while its operator, who never heard its stopped pass end, said it may not be taken:\n%s", m[1], out)
+	}
+}
+
 // A restore whose data may not fit where it goes (more to write than the
 // free space plus what it replaces, per filesystem) warns before
 // anything stops, and goes on: a warning only, sparse files counting
