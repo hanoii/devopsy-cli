@@ -180,11 +180,13 @@ devopsy --say info "taking snapshot $id of ${cur#releases/}"
 # answered the pass's end (waitBeat), so an operator who never heard it
 # never sees it land. A session gone first (the watcher's fired file) is
 # cancelled: the next snapshot here finishes or removes what it left. A
-# write to a session gone fails rather than ending the shell.
+# write to a session gone fails rather than ending the shell. The release
+# and sync locks go first: the services run again, and nothing from here
+# needs them, a session gone silent included.
 trap '' INT TERM HUP PIPE
-if [ -n "${watch_pid:-}" ]; then
-` + waitBeat(`{ act_result cancelled; exit 130; }`) + `fi
 exec 9>&- 5>&-
+if [ -n "${watch_pid:-}" ]; then
+` + waitBeat(`{ act_result cancelled; devopsy --say error "the session ended: snapshot $id not taken, its services started again, and the next snapshot here finishes or removes it" || true; exit 130; }`) + `fi
 fo_tag="snapshot.$id"
 act_ph=tar
 ` + followOutput(`"$base/$cur"`, SnapshotLogFile) + call("tar", []string{`"$id"`}, false) + "\n"

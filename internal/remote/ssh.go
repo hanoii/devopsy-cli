@@ -256,8 +256,10 @@ func (c Call) Run(ctx context.Context) (int, error) {
 	// the server's watcher disarms on it, so a live session goes on in a round trip.
 	if c.Beat != nil {
 		found = append(found, mark{BeatMarker, func(string) {
-			_, _ = c.Beat.Write([]byte{0})
-			if c.Live != nil {
+			// Past the point of no return only once the byte went out: one that could not be
+			// written (the pipe closed by a first Ctrl-C) never reaches the watcher, which then
+			// cancels.
+			if _, err := c.Beat.Write([]byte{0}); err == nil && c.Live != nil {
 				c.Live.Store(true)
 			}
 		}})

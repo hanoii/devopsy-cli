@@ -29,7 +29,7 @@ import (
 // succeeds, never both, so a SIGTERM never lands past a switch the
 // script went on with. A script that waits for a byte first (waitBeat:
 // a sync's holder past its lock wait, an activation before its switch, a
-// reload, a --no-code restore) renames it to <file>.next instead: disarm
+// reload, a --no-code restore, a take past its stopped pass) renames it to <file>.next instead: disarm
 // at the next zero byte (a beat, or
 // devopsy's answer to remote.BeatMarker; never once an answer came, an
 // abort), which a live session sends within a beat, so a session that

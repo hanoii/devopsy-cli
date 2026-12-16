@@ -468,7 +468,9 @@ func snapshotWords(t *remote.Target) liveWords {
 		goesOn:     goesOnSays(t, "snapshot", "past its stopped pass", logs),
 		cancelling: utterance{msg: "interrupted: the server cancels the snapshot of @" + targetRef(t) + " and starts its services again", details: []string{leavesNow}},
 		slow:       utterance{msg: "the server is cancelling it, first waiting for a lock if a release, a sync or another snapshot holds it", details: []string{leavesNow}},
-		lostAfter:  says(lostSays(t, "after the stopped pass", "the snapshot was past its stopped pass there"), logs),
+		// Past it once its beat's byte went out, which the server may still not get: then it
+		// cancels, and --snapshots tells.
+		lostAfter:  says(lostSays(t, "", "the snapshot was past its stopped pass"), logs, remote.SeeHint(targetRef(t), "whether it was taken", "--snapshots")),
 		lostBefore: says(lostSays(t, "before the stopped pass ended", "the snapshot may not be taken, and "+staysDown), remote.SeeHint(targetRef(t), "whether it was taken", "--snapshots")),
 		hadGone:    says("it was past its stopped pass already, and went on", logs),
 	}

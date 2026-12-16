@@ -26,6 +26,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // tarNames are the member names of the tar at path.
@@ -315,6 +316,152 @@ func TestTakeLostBeforeItsOperatorHeard(t *testing.T) {
 	s.waitReleaseTars()
 	if fileExists(filepath.Join(s.root, "shop", "prod", "snapshots", m[1])) {
 		t.Errorf("snapshot %s landed, while its operator, who never heard its stopped pass end, said it may not be taken:\n%s", m[1], out)
+	}
+}
+
+// A take past its stopped pass waits for its operator's beat holding the snapshot lock alone: the
+// release and sync locks guard nothing there (its services run again), and an operator gone
+// silent (a laptop asleep) would keep every release and sync of the environment waiting for the
+// watcher's quiet time, or waitBeat's own bound with no watcher. The real flock (Linux).
+func TestTakeBeatWaitHoldsNoReleaseLock(t *testing.T) {
+	t.Parallel()
+	flock, err := exec.LookPath("flock")
+	if err != nil {
+		t.Skip("no flock")
+	}
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	started := filepath.Join(t.TempDir(), "started")
+	t.Cleanup(func() { write(t, started+".go", "", 0o644) })
+	take, takeOut := s.start([]string{"FAKE_SLOW_TAR=" + started, "FAKE_REAL_FLOCK=" + flock}, nil, "@prod", "--snapshot")
+	t.Cleanup(func() { _ = syscall.Kill(-take.Process.Pid, syscall.SIGKILL); _ = take.Wait() })
+	waitFile(t, started, "the take's stopped pass", startWait, func() string { return takeOut.String() })
+	// The operator frozen during the stopped pass: no beat, no answer, its pipe still open.
+	if err := syscall.Kill(take.Process.Pid, syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
+	write(t, started+".go", "", 0o644)
+	base := filepath.Join(s.root, "shop", "prod")
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		if next, _ := filepath.Glob(filepath.Join(base, ".devopsy-watch.*.next")); len(next) > 0 {
+			break
+		}
+		if time.Since(start) > startWait {
+			t.Fatalf("the take never waited for its operator's beat:\n%s", readString(s.log))
+		}
+	}
+	// Free within a few seconds: the fake tar's timer (testfile.Waits) holds what it inherited
+	// for a second past its wait; the take would hold them for the watcher's quiet time.
+	for _, lock := range []string{".lock", ".devopsy-sync.lock"} {
+		for start := time.Now(); exec.Command(flock, "-n", filepath.Join(base, lock), "true").Run() != nil; time.Sleep(100 * time.Millisecond) {
+			if time.Since(start) > 5*time.Second {
+				t.Errorf("%s held while the take, past its stopped pass, waits for a silent operator", lock)
+				break
+			}
+		}
+	}
+}
+
+// A take cancelled by a first Ctrl-C while its beat's marker was on its way to the operator is
+// never said to go on: the operator answers the marker into a pipe the Ctrl-C closed, the byte
+// never goes out, and the watcher takes the pipe's end for a session gone and cancels it (Live
+// set only once the byte went out, remote.Call). The same holds for every session that answers
+// a beat. Here the marker is held on its way while the Ctrl-C comes.
+func TestTakeInterruptedBeforeItsBeatNeverGoesOn(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	tmp := t.TempDir()
+	hold := filepath.Join(tmp, "hold")
+	t.Cleanup(func() { write(t, hold+".go", "", 0o644) })
+	// The fake ssh, a watched session's stderr held at its BeatMarker line until hold.go exists.
+	wrapper := filepath.Join(tmp, "holdssh")
+	write(t, wrapper, `#!/bin/sh
+`+testfile.Waits+`case "$*" in *DEVOPSY_INTERNAL_WATCH=1*) ;; *) exec "$REVIEW_REAL_SSH" "$@" ;; esac
+fifo=$REVIEW_HOLD.fifo
+mkfifo "$fifo"
+exec 3<&0
+"$REVIEW_REAL_SSH" "$@" <&3 2>"$fifo" &
+pid=$!
+exec 3<&-
+while IFS= read -r l || [ -n "$l" ]; do
+  case $l in *devopsy-internal-beat*) : >"$REVIEW_HOLD"; waitFor "$REVIEW_HOLD.go" 20 ;; esac
+  printf '%s\n' "$l" >&2
+done <"$fifo"
+wait "$pid"
+`, 0o755)
+	take, takeOut := s.start([]string{"DEVOPSY_SSH_COMMAND=" + wrapper, "REVIEW_REAL_SSH=" + filepath.Join(filepath.Dir(s.log), "bin", "fakessh"), "REVIEW_HOLD=" + hold}, nil, "@prod", "--snapshot")
+	t.Cleanup(func() { _ = syscall.Kill(-take.Process.Pid, syscall.SIGKILL); _ = take.Wait() })
+	waitFile(t, hold, "the take's beat", startWait, func() string { return takeOut.String() })
+	_ = take.Process.Signal(syscall.SIGINT)
+	base := filepath.Join(s.root, "shop", "prod")
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		fired, _ := filepath.Glob(filepath.Join(base, ".devopsy-watch.*.fired"))
+		if len(fired) > 0 && strings.Contains(takeOut.String(), "the server cancels the snapshot") {
+			break
+		}
+		if time.Since(start) > startWait {
+			t.Fatalf("the Ctrl-C never cancelled the take:\n%s", takeOut)
+		}
+	}
+	write(t, hold+".go", "", 0o644)
+	_ = take.Wait()
+	out := takeOut.String()
+	m := snapshotID.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("the take named no snapshot:\n%s", out)
+	}
+	s.waitReleaseTars()
+	landed := fileExists(filepath.Join(base, "snapshots", m[1]))
+	if !landed && (strings.Contains(out, "goes on by itself") || strings.Contains(out, "and went on")) {
+		t.Errorf("snapshot %s cancelled on the server, while its operator said it goes on:\n%s", m[1], out)
+	}
+}
+
+// A take cancelled at its beat with its session alive (its watcher killed outright, waitBeat
+// giving up at its own bound) says so, as a reload's and a --no-code restore's do: it ended past
+// its stopped pass, its operator having answered the beat, and would otherwise exit 130 with no
+// word. The wait is waitBeat's bound, 20 s here, by design (TestWaitBeatWithoutWatcher).
+func TestTakeCancelledAtItsBeatsBoundSaysSo(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("the watcher is found through /proc")
+	}
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	started := filepath.Join(t.TempDir(), "started")
+	t.Cleanup(func() { write(t, started+".go", "", 0o644) })
+	// Held in its stopped pass (no mirror: its tars are written while stopped).
+	take, out := s.start([]string{remote.HeartbeatEveryEnv + "=1", "FAKE_SLOW_TAR=" + started}, nil, "@prod", "--snapshot")
+	waitFile(t, started, "the take's stopped pass", startWait, func() string { return out.String() + readString(s.log) })
+	// Its watcher, killed outright.
+	armed := filepath.Join(s.root, "shop", "prod", ".devopsy-watch.")
+	killed := 0
+	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, f := range procs {
+		line, _ := os.ReadFile(f)
+		if bytes.Contains(line, []byte(remote.WatchSessionFlag+"\x00")) && bytes.Contains(line, []byte("\x00"+armed)) {
+			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(f))); err == nil && syscall.Kill(pid, syscall.SIGKILL) == nil {
+				killed++
+			}
+		}
+	}
+	if killed != 1 {
+		_ = take.Process.Kill()
+		t.Fatalf("%d watchers of the take found and killed, want 1:\n%s", killed, out)
+	}
+	write(t, started+".go", "", 0o644)
+	done := make(chan struct{})
+	go func() { _ = take.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		_ = take.Process.Kill()
+		<-done
+		t.Fatalf("the take never ended:\n%s", out)
+	}
+	if code := take.ProcessState.ExitCode(); code != 0 && !strings.Contains(out.String(), "devopsy: error: ") {
+		t.Errorf("a take cancelled by its beat's own bound, its session alive, ended %d with no error said:\n%s", code, out)
 	}
 }
 
