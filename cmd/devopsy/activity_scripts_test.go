@@ -1721,7 +1721,7 @@ func TestActivityOfTakesCancelled(t *testing.T) {
 	}
 	write(t, hold+".go", "", 0o644)
 	_ = cmd.Wait()
-	if code := cmd.ProcessState.ExitCode(); code != 130 || strings.Contains(said.String(), " taken (") {
+	if code := cmd.ProcessState.ExitCode(); code != 1 || strings.Contains(said.String(), " taken (") {
 		t.Errorf("a take whose watcher fired before its disarm (%d):\n%s", code, said.String())
 	}
 	e := end(before)
@@ -1729,8 +1729,9 @@ func TestActivityOfTakesCancelled(t *testing.T) {
 		t.Errorf("a take whose watcher fired before its disarm ends %+v, not cancelled alone", e)
 	}
 	before = len(activityLines(t, host))
-	if out, code := s.run(nil, "@prod", "--snapshot"); code != 0 || e == nil || len(notesOf(activityLines(t, host)[before:], activity.KindSnapshotFinished, "shop/prod")) != 1 {
-		t.Errorf("the take after (%d) finished nothing:\n%s", code, out)
+	// The cancelled take's leftover is dropped by the next, never finished.
+	if out, code := s.run(nil, "@prod", "--snapshot"); code != 0 || e == nil || len(notesOf(activityLines(t, host)[before:], activity.KindSnapshotDropped, "shop/prod")) != 1 || len(notesOf(activityLines(t, host)[before:], activity.KindSnapshotFinished, "shop/prod")) != 0 {
+		t.Errorf("the take after (%d) did not drop the cancelled one's leftover alone:\n%s", code, out)
 	}
 }
 

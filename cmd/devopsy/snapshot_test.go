@@ -319,17 +319,19 @@ func TestTakeLostBeforeItsOperatorHeard(t *testing.T) {
 	}
 }
 
-// A take past its stopped pass waits for its operator's beat holding the snapshot lock alone: the
-// release and sync locks guard nothing there (its services run again), and an operator gone
-// silent (a laptop asleep) would keep every release and sync of the environment waiting for the
-// watcher's quiet time, or waitBeat's own bound with no watcher. The real flock (Linux).
-func TestTakeBeatWaitHoldsNoReleaseLock(t *testing.T) {
+// A take waits for its operator's beat holding the release and sync locks, as every beat's wait
+// does: from there to its tars it needs the release it was taken in (its snapshot log, which
+// followOutput makes there, and its shell's directory), and a release that went through while
+// the operator was silent for less than the quiet time could prune that release (keep: 1), the
+// take then ending on the shell's own words. The release waits instead. The real flock (Linux).
+func TestTakeWaitingForItsBeatKeepsItsRelease(t *testing.T) {
 	t.Parallel()
 	flock, err := exec.LookPath("flock")
 	if err != nil {
 		t.Skip("no flock")
 	}
 	s := newSyncSetup(t)
+	s.envConfig("prod", "{releases: {keep: 1}}")
 	s.releaseProd(nil)
 	started := filepath.Join(t.TempDir(), "started")
 	t.Cleanup(func() { write(t, started+".go", "", 0o644) })
@@ -350,15 +352,30 @@ func TestTakeBeatWaitHoldsNoReleaseLock(t *testing.T) {
 			t.Fatalf("the take never waited for its operator's beat:\n%s", readString(s.log))
 		}
 	}
-	// Free within a few seconds: the fake tar's timer (testfile.Waits) holds what it inherited
-	// for a second past its wait; the take would hold them for the watcher's quiet time.
-	for _, lock := range []string{".lock", ".devopsy-sync.lock"} {
-		for start := time.Now(); exec.Command(flock, "-n", filepath.Join(base, lock), "true").Run() != nil; time.Sleep(100 * time.Millisecond) {
-			if time.Since(start) > 5*time.Second {
-				t.Errorf("%s held while the take, past its stopped pass, waits for a silent operator", lock)
-				break
-			}
-		}
+	// A release meanwhile, which prunes the release the take was taken in. Waited for well
+	// under the watcher's quiet time: one that waits for the take's locks goes on after it.
+	release, releaseOut := s.start([]string{"FAKE_REAL_FLOCK=" + flock}, nil, "@prod", "--release")
+	released := make(chan struct{})
+	go func() { _ = release.Wait(); close(released) }()
+	select {
+	case <-released:
+	case <-time.After(15 * time.Second):
+	}
+	// The operator back: its next beat reaches the watcher, and the take goes on.
+	if err := syscall.Kill(take.Process.Pid, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	_ = take.Wait()
+	<-released
+	s.waitReleaseTars()
+	out := takeOut.String()
+	m := snapshotID.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("the take named no snapshot:\n%s", out)
+	}
+	if code := take.ProcessState.ExitCode(); code != 0 || !fileExists(filepath.Join(base, "snapshots", m[1])) {
+		t.Errorf("a take whose operator answered its beat ended %d, snapshot %s in place: %v, after a release pruned its release while it waited:\n%s\nthe release:\n%s",
+			code, m[1], fileExists(filepath.Join(base, "snapshots", m[1])), out, releaseOut)
 	}
 }
 
@@ -460,8 +477,29 @@ func TestTakeCancelledAtItsBeatsBoundSaysSo(t *testing.T) {
 		<-done
 		t.Fatalf("the take never ended:\n%s", out)
 	}
-	if code := take.ProcessState.ExitCode(); code != 0 && !strings.Contains(out.String(), "devopsy: error: ") {
-		t.Errorf("a take cancelled by its beat's own bound, its session alive, ended %d with no error said:\n%s", code, out)
+	if code := take.ProcessState.ExitCode(); code != 1 || !strings.Contains(out.String(), "devopsy: error: the session ended: snapshot ") {
+		t.Errorf("a take cancelled by its beat's own bound, its session alive, never interrupted, ended %d (want 1, as a reload's or a restore's), or with no error said:\n%s", code, out)
+	}
+}
+
+// A take whose session was lost before its operator heard its stopped pass end is cancelled, its
+// manifest dropped, and the next take removes what it left rather than finish it: its operator,
+// told it may not be taken, who takes it again, never gets both, the first counting toward keep.
+func TestTakeCancelledAtItsBeatNeverLands(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	out, code := s.run([]string{"FAKE_SSH_CUT_AT=the services stopped"}, "@prod", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != sshLost || m == nil {
+		t.Fatalf("a take lost during its stopped pass (%d):\n%s", code, out)
+	}
+	s.waitReleaseTars()
+	again, code := s.run(nil, "@prod", "--snapshot")
+	// The next take may get the same id within its second: what counts is one snapshot.
+	taken, _ := filepath.Glob(filepath.Join(s.root, "shop", "prod", "snapshots", "[0-9]*"))
+	if code != 0 || len(taken) != 1 {
+		t.Errorf("snapshot %s, cancelled at its beat, landed or stayed with the next take (%d), snapshots %v:\n%s\nthen:\n%s", m[1], code, taken, out, again)
 	}
 }
 
