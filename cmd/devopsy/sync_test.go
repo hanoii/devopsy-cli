@@ -3659,8 +3659,8 @@ func TestReleaseInterrupt(t *testing.T) {
 	fake := remote.Quote(strings.TrimPrefix(s.env[0], "DEVOPSY_SSH_COMMAND="))
 	write(t, wrapper, "#!/bin/sh\n[ \"$1\" != -G ] || exec "+fake+" \"$@\"\nexec "+fake+" -o ControlPath="+remote.Quote(filepath.Join(t.TempDir(), "cm"))+" \"$@\"\n", 0o755)
 	out, code, _ := interrupt(syscall.SIGHUP, "FAKE_SSH_MUX=1 DEVOPSY_SSH_COMMAND="+wrapper+" FAKE_SLOW_RUN", "@slow", "--release", "--yes")
-	if code != 130 {
-		t.Errorf("SIGHUP during the run step, the operator's ControlPath first: %d, want 130, the interrupt's\n%s", code, out)
+	if code != 130 || strings.Contains(out, "devopsy: error: ") {
+		t.Errorf("SIGHUP during the run step, the operator's ControlPath first: %d, want 130, the interrupt's, and no error (never a failure said)\n%s", code, out)
 	}
 	// The step goes on by itself there: it ends, its words in the release's log, before the
 	// test's directories go.

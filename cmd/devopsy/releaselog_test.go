@@ -687,3 +687,65 @@ func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 		t.Errorf("a rollback without its server log started its fetch first:\n%s", docker)
 	}
 }
+
+// A part a log gets after a line cut short (a step killed mid-line, here once on a NUL, which a
+// shell's command substitution drops) starts on a line of its own,
+// its section line read as one (logSection): written on the cut line's tail, the part would merge
+// into the one before. Each writer of a part checked: a take's (followOutput, which the server
+// log's parts share) and a release snapshot's detached tar's, here a --no-code restore's.
+func TestLogPartAfterACutLine(t *testing.T) {
+	t.Parallel()
+	if exec.Command("/bin/sh", "-c", "PATH=/usr/bin:/bin tail --version").Run() != nil {
+		t.Skip("no GNU tail: followOutput writes no log")
+	}
+	s := newSyncSetup(t)
+	s.envConfig("prod", "{snapshots: {release: true}}")
+	s.releaseProd(nil)
+	log := filepath.Join(s.root, "shop", "prod", s.current("prod"), remote.SnapshotLogFile)
+	take := func() string {
+		t.Helper()
+		out, code := s.run(nil, "@prod", "--snapshot")
+		m := snapshotID.FindStringSubmatch(out)
+		if code != 0 || m == nil {
+			t.Fatalf("take (%d):\n%s", code, out)
+		}
+		return m[1]
+	}
+	cut := func(text string) {
+		t.Helper()
+		f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The part tagged tag of the snapshot log, read as --log reads it.
+	part := func(tag string) bool {
+		for _, p := range logPartsOf([]byte(readString(log)), nil, "") {
+			if p.tag == tag {
+				return true
+			}
+		}
+		return false
+	}
+	first := take()
+
+	cut("a line cut before the take")
+	if id := take(); !part("snapshot." + id) {
+		t.Errorf("the take's part, after a cut line, has no section line of its own:\n%s", readString(log))
+	}
+
+	cut("a line cut before the restore, on a NUL\x00")
+	out, code := s.run(nil, "@prod", "--snapshots", "restore", first, "--no-code", "--yes")
+	s.waitReleaseTars()
+	rs := releaseSnapshots(snapshotPaths{snaps: filepath.Join(s.root, "shop", "prod", "snapshots")})
+	if code != 0 || len(rs) != 1 {
+		t.Fatalf("a --no-code restore (%d), release snapshots %v:\n%s", code, rs, out)
+	}
+	if !part("snapshot." + rs[0].id) {
+		t.Errorf("release snapshot %s's part, after a cut line, has no section line of its own:\n%s", rs[0].id, readString(log))
+	}
+}

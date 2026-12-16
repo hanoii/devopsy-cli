@@ -20,12 +20,14 @@ var reloadingIn = regexp.MustCompile(regexp.QuoteMeta(report.Prefix+remote.Reloa
 func reloadWords(t *remote.Target) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
+		what:       "reload",
 		goesOn:     goesOnSays(t, "reload", "past its checks", logs),
 		cancelling: says("interrupted: cancelling the reload on @" + targetRef(t)),
 		cancelled:  says("interrupted: the reload on @" + targetRef(t) + " is cancelled: nothing reloaded"),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another holds it", details: []string{leavesNow}},
-		lostAfter:  says(lostSays(t, "after the reload's checks", "the reload was under way there"), logs),
-		lostBefore: says(lostSays(t, "before the reload's checks passed", "nothing changed there"), remote.SeeHint(targetRef(t), "its state", "--status")),
+		after:      sessionEnd{"after the reload's checks", "the reload was under way there", []report.Remedy{logs}},
+		before:     sessionEnd{"before the reload's checks passed", "nothing changed there", []report.Remedy{remote.SeeHint(targetRef(t), "its state", "--status")}},
+		at:         sessionEnd{"as the reload's checks passed", "the reload went on there or was cancelled", []report.Remedy{logs, remote.SeeHint(targetRef(t), "its state", "--status")}},
 		hadGone:    says("it was past its checks already, and went on", logs),
 	}
 }

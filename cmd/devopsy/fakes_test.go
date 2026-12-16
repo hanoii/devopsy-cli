@@ -775,6 +775,27 @@ case "$s" in *"--import "*) if [ -n "${FAKE_SSH_LOST_RUNNING:-}" ]; then
   echo "Read from remote host one: Operation timed out" >&2
   exit 255
 fi ;; esac
+# FAKE_SSH_CUT_AT: a watched session's connection lost once a line holding this text came: the
+# operator hears nothing more and sends nothing more from before that line (its stdin held open,
+# its relay killed outright, as devopsy runs its ssh with TERM ignored), and its
+# ssh's 255 comes once the script printed its next marker, as its server notices the drop only
+# then (its stdin's end): what the script did in between reaches nobody.
+case "$s" in *DEVOPSY_INTERNAL_WATCH=1*) if [ -n "${FAKE_SSH_CUT_AT:-}" ]; then
+  fifo=$SSH_LOG.cut.$$; mkfifo "$fifo" "$fifo.in"
+  sshd sh -c "$s" <"$fifo.in" >"$fifo" 2>&1 &
+  exec 4>"$fifo.in"
+  cat <&3 >&4 &
+  relay=$!
+  cut=
+  while IFS= read -r l; do
+    if [ -z "$cut" ]; then case $l in *"$FAKE_SSH_CUT_AT"*) cut=1; kill -9 $relay 2>/dev/null ;; esac; printf '%s\n' "$l" >&2
+    else case $l in *devopsy-internal-*) break ;; esac; fi
+  done <"$fifo"
+  kill -9 $relay 2>/dev/null
+  rm -f "$fifo" "$fifo.in"
+  echo "Read from remote host one: Operation timed out" >&2
+  exit 255
+fi ;; esac
 # FAKE_SSH_LOST: any session whose script holds this text lost on the
 # way, as ssh says it (its 255).
 if [ -n "${FAKE_SSH_LOST:-}" ]; then case "$s" in *"$FAKE_SSH_LOST"*) echo "Read from remote host one: Operation timed out" >&2; exit 255 ;; esac; fi

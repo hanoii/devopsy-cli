@@ -1157,17 +1157,76 @@ func acceptImage(services []string, value string) []string {
 	return services
 }
 
-// liveWords are what liveSession says of what it runs: a release, a
-// snapshot's take.
+// liveWords are what liveSession says of what it runs (what: a release, a rollback, a restore,
+// a snapshot, a reload).
 type liveWords struct {
+	what string
 	// goesOn is said once interrupted past the point of no return,
 	// cancelling when interrupted before it, slow when the server takes
-	// a while to cancel, lostAfter and lostBefore when the connection is
-	// lost, hadGone when it had passed that point already; cancelled, when set, once the
-	// cancel is done (a cancel whose server says its end itself has none).
-	goesOn, cancelling, slow, lostAfter, lostBefore, hadGone, cancelled utterance
-	// erred, when set, is set once an error of the server's reached the operator.
-	erred *atomic.Bool
+	// a while to cancel, hadGone when it had passed that point already; cancelled, when set,
+	// once the cancel is done (a cancel whose server says its end itself has none).
+	goesOn, cancelling, slow, hadGone, cancelled utterance
+	// after and before are what a session that ended with no word of its own left, past its
+	// point of no return or before it: lost (lostSays), or failed with no error of devopsy's
+	// (failedSays). at, when set, is for one that answered its beat but never printed its
+	// switch's marker (remote.Call.Switched): the answer may never have reached the script,
+	// which then cancelled.
+	after, before, at sessionEnd
+	// outcome, when set, says how a failed session ended where no error of the server's reached
+	// the operator, from what the server shows after it (a restore's mark), and whether it said
+	// one; else the failure is said by after or before.
+	outcome func(code int) bool
+}
+
+// sessionEnd is what a session that ended with no word of its own left: when it ended, what that
+// left there, true however it ended, and what shows more.
+type sessionEnd struct {
+	when, left string
+	remedies   []report.Remedy
+}
+
+// lost is what is said of a session lost (lostSays).
+func (e sessionEnd) lost(t *remote.Target) utterance {
+	return says(lostSays(t, e.when, e.left), e.remedies...)
+}
+
+// failed is the ending said of a session of what that failed (code) with no error of
+// devopsy's said (failedSays).
+func (e sessionEnd) failed(t *remote.Target, what string, code int) utterance {
+	return utterance{msg: failedSays(t, what, code, e.when, e.left), details: []string{"the lines above may say why"}, remedies: e.remedies}
+}
+
+// sayEnded says how a session of what on t that ended code, with no word of its own, ended: lost
+// (sshLost, by lost), or failed (by failed) where no error of devopsy's reached the operator
+// (erred, or the operator's own interrupt, which its caller says) and outcome, when set, said
+// nothing. A 130 not the operator's is the server's cancel (its watcher took the session for gone),
+// said by lost's pieces: its answer may never have reached the script.
+func sayEnded(log *report.Logger, t *remote.Target, what string, code int, lost, failed sessionEnd, erred bool, outcome func(int) bool) {
+	if code == remote.InterruptedExit {
+		failed = lost
+	}
+	switch {
+	case code == 0:
+	case code == sshLost:
+		lost.lost(t).say(log, report.ErrorLevel)
+	case erred:
+	case outcome != nil && outcome(code):
+	default:
+		// A failure no error of devopsy's said (a command that failed under the script's set -e,
+		// its own words the last): the command fails, so devopsy says so, with what it left.
+		failed.failed(t, what, code).say(log, report.ErrorLevel)
+	}
+}
+
+// failedSays is what is said of a session of what on t that exited code, a failure, with no
+// error of devopsy's reaching the operator (a command that failed in its script under set -e,
+// its own words the last): when places it (or empty), left is what that left there.
+func failedSays(t *remote.Target, what string, code int, when, left string) string {
+	s := fmt.Sprintf("the %s on @%s failed (%d)", what, targetRef(t), code)
+	if when != "" {
+		s += " " + when
+	}
+	return s + ", and the server's devopsy said no error: " + left
 }
 
 // utterance is one line to say: its message, details and remedies.
@@ -1208,14 +1267,16 @@ const leavesNow = "Ctrl-C again leaves now"
 func releaseWords(t *remote.Target, kind string) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
+		what:       kind,
 		goesOn:     goesOnSays(t, kind, "past the switch", logs),
 		cancelling: says("interrupted: cancelling the " + kind + " on @" + targetRef(t)),
 		cancelled:  says("interrupted: the " + kind + " on @" + targetRef(t) + " is cancelled, and nothing live changed there"),
 		slow:       utterance{msg: "the server is cancelling it, first waiting for the release lock if another release holds it", details: []string{leavesNow}},
 		// Killed there, it never ends: --status names it (cut).
-		lostAfter:  says(lostSays(t, "at or after the switch", "the "+kind+" was at or past its switch there"), logs, remote.SeeHint(targetRef(t), "whether it was cut off", "--status")),
-		lostBefore: says(lostSays(t, "before the switch", "nothing went live there"), remote.SeeHint(targetRef(t), "its releases", "--releases")),
-		hadGone:    says("it had switched already, and went on", logs),
+		after:   sessionEnd{"at or after the switch", "the " + kind + " was at or past its switch there", []report.Remedy{logs, remote.SeeHint(targetRef(t), "whether it was cut off", "--status")}},
+		before:  sessionEnd{"before the switch", "nothing went live there", []report.Remedy{remote.SeeHint(targetRef(t), "its releases", "--releases")}},
+		at:      sessionEnd{"at the switch", "the " + kind + " went on to its switch there or was cancelled", []report.Remedy{remote.SeeHint(targetRef(t), "whether it went live", "--releases"), logs}},
+		hadGone: says("it had switched already, and went on", logs),
 	}
 }
 
@@ -1224,8 +1285,9 @@ func releaseWords(t *remote.Target, kind string) liveWords {
 // TCP), never on a terminal: its stdin is a pipe devopsy keeps open
 // (remote.WatchEnv), which the server watches, and devopsy takes Ctrl-C
 // itself (ssh ignores it), the same at a terminal and in CI. The first
-// closes the pipe, which before the point of no return (the script's
-// SwitchMarker: a release's switch, a take's stopped pass) cancels it
+// closes the pipe, which before the point of no return (the disarm's
+// BeatMarker answered, else the script's SwitchMarker: a release's
+// switch, a take's stopped pass) cancels it
 // there, and devopsy waits for the session; past it nothing listens, it
 // goes on, which devopsy says (as soon as it knows, for one under way).
 // A second Ctrl-C ends the session.
@@ -1257,11 +1319,11 @@ func liveSession(t *remote.Target, script string, rlog *releaseLog, log *report.
 	// switch's marker seen; between the two the script goes on on its
 	// own, its switch under way (review round 9: a session lost there
 	// said nothing went live).
-	var past atomic.Bool
+	var past, switched, erred atomic.Bool
 	live := past.Load
 	go func() {
 		code, err := remote.Call{Target: t, Script: remote.WatchEnv + "=1\n" + script, Heartbeat: true, Stdin: r, Log: rlog,
-			Beat: w, Live: &past, ErrorSeen: words.erred, Steered: true, Interrupted: taken, Silence: silence}.Run(ctx)
+			Beat: w, Live: &past, Switched: &switched, ErrorSeen: &erred, Steered: true, Interrupted: taken, Silence: silence}.Run(ctx)
 		done <- result{code, err}
 	}()
 	var res result
@@ -1312,12 +1374,16 @@ wait:
 		}
 		return 130
 	}
-	if res.err == nil && res.code == sshLost {
-		if live() {
-			words.lostAfter.say(log, report.ErrorLevel)
-		} else {
-			words.lostBefore.say(log, report.ErrorLevel)
+	// Lost, it may have lost its answer on the way (at); a failure had its answer.
+	end, lost := words.before, words.before
+	if live() {
+		end, lost = words.after, words.after
+		if !switched.Load() && words.at.left != "" {
+			lost = words.at
 		}
+	}
+	if res.err == nil {
+		sayEnded(log, t, words.what, res.code, lost, end, erred.Load() || interrupted || taken.Taken(), words.outcome)
 	}
 	if interrupted && !said {
 		words.hadGone.say(log, report.WarnLevel)

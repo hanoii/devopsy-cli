@@ -627,6 +627,10 @@ func (a *activation) fetch() string {
 	// made before anything is fetched or stops (a release snapshot's stopped pass, the data
 	// step): a full disk or a bad mode fails here, the release not live, with nothing to undo.
 	s += logMadeOr(`"$rel"`, ServerLogFile, notLiveLog)
+	// The failed mark's spare, made with the log for a release no upload made (a restore's): a
+	// disk that cannot make it made no log either.
+	s += `( : >>"$rel/` + FailedSpareFile + `" ) 2>/dev/null || true
+`
 	// fetch_release: the release's images under the shared lock,
 	// undone before the lock goes on a failure or a signal, so no
 	// removal comes in between: a new release's own images are
@@ -722,7 +726,7 @@ func (a *activation) fetch() string {
     set +e
     if [ -n "$ws_gone" ]; then
       ` + proofsKept(`"$1"`) + `      exec >>"$1/` + ServerLogFile + `" 2>&1
-      echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') cancel.$$"
+      ` + sectionLine(`"$1/`+ServerLogFile+`"`, "cancel.$$") + `
       devopsy --say warning "the session is gone: undoing the fetch"
     fi
     [ -z "$fetch_sig" ] || devopsy --say error "the images' fetch was interrupted"
@@ -1094,12 +1098,22 @@ fi
 		// what the failed step started goes down too, never left running on
 		// the restored data.
 		forRestore(firstDown(a.project)))
+	// A mark that cannot be written even so (markFailed) goes back all the same, said: the
+	// release before runs again, and only a later rollback could take the failed one for good.
 	s += `if [ "$status" != 0 ]; then
-  touch "$rel/` + FailedFile + `"
+  ` + markFailed + ` || devopsy --say warning "release $id could not be marked failed: a later rollback may make it current" ` + sayRemedies(report.Hint("to keep a rollback off it, remove it:", "devopsy @"+HintAddress(a.t)+" --releases remove $id")) + ` || true
 ` + failureReport(a.project) + restoreDown + `  if [ -n "$prev" ]; then
-    # Killed in the restart, the mark names the release restarted, current.
+    # Killed in the restart, the mark names the release restarted, current. Where current cannot
+    # go back (a link on a disk with no free inode), the mark names this one again, rewritten in
+    # place, and it is left cut off past its switch, as when Docker does not answer.
+    act_mark=$(cat "$base/` + ActivatingFile + `" 2>/dev/null || true)
     printf '%s\t` + ActivatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
-    make_current "$prev"
+    make_current "$prev" || {
+      printf '%s\n' "$act_mark" >"$base/` + ActivatingFile + `" || true
+      devopsy --say error "$failed failed ($status) and current could not go back to ${prev#releases/}: release $id is left as one cut off past its switch" ` + sayRemedies(report.Hint("once the error above this one is fixed, to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + ` || true
+      act_leave
+      exit "$status"
+    }
     act_prev=${prev#releases/}
     # Its result once its restart ran: cut before, the sweep words it from the restart's mark.
     devopsy --say warning "$failed failed ($status), current is back to ${prev#releases/}"
@@ -1239,10 +1253,15 @@ const CheckStartAgain = 6
 // nothing. A first one leaves its environment's directory too: --destroy, or --releases
 // remove failed, takes it away. $rel and $id are set.
 var NotLive = notLive(`  ! command -v not_live_hook >/dev/null 2>&1 || not_live_hook
-  touch "$rel/`+FailedFile+`"
-`, "release $id not made current: nothing live changed, and the release stays on the server, marked failed",
-	`"release $id not made current ($1)" "nothing live changed: the release stays on the server, marked failed"`,
-	`"release $id not made current: $2 failed ($1)" "nothing live changed: the release stays on the server, marked failed"`)
+  nl_mark=", marked failed"
+  `+markFailed+` || nl_mark=", not marked failed but never rolled back to"
+`, "release $id not made current: nothing live changed, and the release stays on the server$nl_mark",
+	`"release $id not made current ($1)" "nothing live changed, and the release stays on the server$nl_mark"`,
+	`"release $id not made current: $2 failed ($1)" "nothing live changed, and the release stays on the server$nl_mark"`)
+
+// markFailed is shell marking the release in $rel failed: its spare renamed (FailedSpareFile),
+// else the mark made; its status the mark's, the tool's words said where it fails.
+const markFailed = `{ mv -f "$rel/` + FailedSpareFile + `" "$rel/` + FailedFile + `" 2>/dev/null || touch "$rel/` + FailedFile + `"; }`
 
 // NotLiveSaid is not_live's second argument when what failed said its own error,
 // NotLiveChecked when that was a check (said too, the activity's result and the exit by its
@@ -1270,6 +1289,9 @@ var RollbackNotLive = notLive("", "nothing changed: current is still ${prev#rele
 // its step the third argument when what failed is none of the phase's (else the phase).
 func notLive(first, outcome, err, named string) string {
 	return `not_live() {
+  # The way out says its error whatever fails before it (a mark not written on a full disk):
+  # under set -e that write's failure would end the shell, its words the last.
+  set +e
   nl_x=$1
   case ${2:-} in
     ` + NotLiveChecked + `) act_checked "$1"; nl_x=$act_cx ;;
@@ -1419,7 +1441,7 @@ trap '' PIPE
 if tail --version >/dev/null 2>&1; then
   ` + logMade(`"$out"`) + `
   ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
-  echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true
+  ` + sectionLine(`"$out"`, "$fo_tag") + `
   if [ -z "${sync_gone:-}" ]; then
     fo_off=$(wc -c <"$out")
     fo_wait=50
@@ -1614,7 +1636,8 @@ fi
 // which its shell takes out before it runs anything.
 func releaseTarDetached(projectName, dir string) string {
 	log := dir + "/" + SnapshotLogFile
-	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+	return sectionLine(log, "snapshot.$rs_id") + `
+rs_tar="cd \"\$base/current\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
 ` + proofsKept(dir) + `if command -v setsid >/dev/null 2>&1; then
   base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 else
@@ -1742,6 +1765,15 @@ const NoExit255 = `on_exit() {
 }
 trap 'on_exit $?' EXIT
 `
+
+// sectionLine is shell appending a LogSection line, its time and tag (shell words), to the log
+// file (a shell word), on a line of its own: a line the part before left unended (a step killed
+// mid-line) would otherwise hold it on its tail, and --log would read no section there, the part
+// merged into the one before. The last byte is counted by wc, never read by the shell, which
+// drops a NUL. A write that fails loses only the heading: never the script's end.
+func sectionLine(file, tag string) string {
+	return `{ [ ! -s ` + file + ` ] || [ "$(tail -c 1 ` + file + ` | wc -l)" -gt 0 ] || echo; echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') ` + tag + `"; } >>` + file + ` || true`
+}
 
 // LogSection starts each activation's part of ServerLogFile, before its
 // time (UTC, logTime's layout), where --log puts it among the session's

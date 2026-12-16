@@ -61,10 +61,14 @@ type Call struct {
 	// then on may change something, and an interrupt before it changed nothing.
 	GateOpened *atomic.Bool
 	// Live is set once the session is past its point of no return: devopsy answered its
-	// BeatMarker (an activation's or a --no-code restore's disarm, past which the script goes
-	// on on its own, before its switch), or, logged, it printed SwitchMarker (its release went
+	// BeatMarker (an activation's, a reload's, a --no-code restore's or a take's disarm, past
+	// which the script goes on on its own, before its switch), or, logged, it printed SwitchMarker (its release went
 	// live, whatever the release log's cap kept).
 	Live *atomic.Bool
+	// Switched, logged, is set once it printed SwitchMarker: past its point of no return for
+	// sure, where Live set by an answer alone may be an answer lost on its way, the script then
+	// cancelling.
+	Switched *atomic.Bool
 	// ErrorSeen is set once an error the server's devopsy proved on the session's stderr reached
 	// the operator, past the switch's marker too.
 	ErrorSeen *atomic.Bool
@@ -250,14 +254,19 @@ func (c Call) Run(ctx context.Context) (int, error) {
 			if c.Live != nil {
 				c.Live.Store(true)
 			}
+			if c.Switched != nil {
+				c.Switched.Store(true)
+			}
 		}})
 	}
 	// A session whose script asks for a byte (BeatMarker, Beat) gets one at once on its stdin:
 	// the server's watcher disarms on it, so a live session goes on in a round trip.
 	if c.Beat != nil {
 		found = append(found, mark{BeatMarker, func(string) {
-			_, _ = c.Beat.Write([]byte{0})
-			if c.Live != nil {
+			// Past the point of no return only once the byte went out: one that could not be
+			// written (the pipe closed by a first Ctrl-C) never reaches the watcher, which then
+			// cancels.
+			if _, err := c.Beat.Write([]byte{0}); err == nil && c.Live != nil {
 				c.Live.Store(true)
 			}
 		}})
@@ -524,7 +533,8 @@ var gatedRead = `gated_read() {
 // BeatMarker is the line a script prints on stderr when its watcher waits
 // for the session's next byte before it disarms (<armed>.next, waitBeat):
 // past a sync holder's lock wait, right before an activation's switch,
-// and before a reload's or a --no-code restore's point of no return.
+// and before a reload's, a --no-code restore's or a take's point of no
+// return (a take's past its stopped pass).
 // Why: a
 // live session and one that died silently look the same until a byte
 // comes, and the next heartbeat would take up to a beat; devopsy answers
@@ -544,7 +554,7 @@ const BeatMarker = "devopsy-internal-beat"
 func waitBeat(gone string) string {
 	return `if [ -n "${` + HeartbeatEnv + `:-}" ]; then
   if mv "$ws_armed" "$ws_armed.next" 2>/dev/null; then
-    ` + framedLines(BeatMarker) + `
+    ` + framedLines(BeatMarker) + ` || true
     ws_n=$(( ${` + HeartbeatEnv + `} * ` + strconv.Itoa(HolderQuietBeats+2) + ` * 5 ))
     while [ -e "$ws_armed.next" ] && [ "$ws_n" -gt 0 ]; do sleep 0.2; ws_n=$((ws_n - 1)); done
     ! mv "$ws_armed.next" "$ws_armed.fired" 2>/dev/null || ws_own=1

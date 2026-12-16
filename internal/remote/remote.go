@@ -68,6 +68,10 @@ const (
 	ImagesFile = images.ListFile
 	// FailedFile marks a release that never went live or whose run failed.
 	FailedFile = "devopsy-failed"
+	// FailedSpareFile is an empty file an upload makes, or an activation at its fetch's start, which marking
+	// the release failed renames to FailedFile (markFailed): a rename needs no new inode, so a
+	// disk that filled meanwhile still takes the mark.
+	FailedSpareFile = "devopsy-failed.spare"
 	// FetchingFile marks a new release while it fetches its images: one
 	// left behind was interrupted without a signal (a CI session that
 	// dropped), and img recover finishes what its script would have.

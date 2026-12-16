@@ -39,6 +39,8 @@ rel="$base/releases/$id"
 [ ! -e "$rel" ] || { devopsy --say error "release $id exists already on $base"; exit 1; }
 rm -rf "$rel.tmp"
 mkdir -p "$rel.tmp"
+# The failed mark's spare (markFailed), made while the upload has room.
+: >"$rel.tmp/` + FailedSpareFile + `"
 # -m: extraction time, not archive times (clock skew warnings; builds use
 # content, not times). Guarded: a session gone silently would leave tar
 # waiting, the release lock held, until TCP gives up. A failure takes the

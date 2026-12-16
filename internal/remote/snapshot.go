@@ -176,12 +176,17 @@ devopsy --say info "taking snapshot $id of ${cur#releases/}"
   `+killedLine("sb", "during the stopped pass of snapshot $id", "its services started again, and the next snapshot here finishes or removes it", "")+`fi
 [ "$sb" = 0 ] || exit "$sb"`, 1) + `
 # Past the stopped pass the snapshot is consistent in the mirror: it
-# finishes on its own, whatever happens to the session, unless its
-# watcher took the session for gone first (its fired file, the disarm
-# failing): its cancelled is the end, and the next snapshot here finishes
-# or removes what it left.
-trap '' INT TERM HUP
-if [ -n "${watch_pid:-}" ] && ! mv "$ws_armed" "$ws_armed.off" 2>/dev/null && [ -e "$ws_armed.fired" ]; then exit 130; fi
+# finishes on its own, whatever happens to the session, once the session
+# answered the pass's end (waitBeat), so an operator who never heard it
+# never sees it land. A session gone first (the watcher's fired file) is
+# cancelled, its manifest dropped: the next snapshot here removes what it
+# left, never finishing it. A
+# write to a session gone fails rather than ending the shell. The release
+# and sync locks are held through the wait, as every beat's: a release
+# meanwhile could prune the release this take is in, its log's place.
+trap '' INT TERM HUP PIPE
+if [ -n "${watch_pid:-}" ]; then
+` + waitBeat(`{ act_result cancelled; rm -f "$snaps/$id.tmp/`+SnapshotManifest+`"; devopsy --say error "the session ended: snapshot $id was not taken, and the services it stopped were started again" "the next snapshot taken here removes what it left on disk" || true; exit 1; }`) + `fi
 exec 9>&- 5>&-
 fo_tag="snapshot.$id"
 act_ph=tar
