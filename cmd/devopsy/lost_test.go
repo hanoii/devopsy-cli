@@ -586,14 +586,52 @@ func TestActivationLostWords(t *testing.T) {
 	}
 	for _, kind := range []string{"release", "rollback"} {
 		w := releaseWords(tg, kind)
-		if !strings.Contains(text(w.lostAfter), "--status") {
-			t.Errorf("a %s's session lost past its switch does not name --status: %+v", kind, w.lostAfter)
+		if !strings.Contains(text(w.after.lost(tg)), "--status") {
+			t.Errorf("a %s's session lost past its switch does not name --status: %+v", kind, w.after)
 		}
 	}
 	w := restoreWords(tg, false)
-	for _, u := range []utterance{w.goesOn, w.lostAfter, w.hadGone} {
+	for _, u := range []utterance{w.goesOn, w.after.lost(tg), w.hadGone} {
 		if strings.Contains(text(u), "past its switch") {
 			t.Errorf("a full restore past its point of no return, writing its data before its switch, says past its switch: %+v", u)
 		}
+	}
+}
+
+// A session whose script fails on a plain command with no error of devopsy's (a link that cannot
+// be made on a disk with no free inode, under set -e, the tool's own words the last) is said
+// failed by the operator's devopsy, with what that left: the command fails, so an error says so,
+// once, and the operator learns that nothing went live.
+func TestFailedWithNoErrorSaid(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	before := s.current("prod")
+	bin := filepath.Join(t.TempDir(), "bin")
+	write(t, filepath.Join(bin, "ln"), "#!/bin/sh\ncase \"$*\" in *-sfn*"+remote.InheritFile+"*) echo \"ln: failed to create symbolic link: No space left on device\" >&2; exit 1 ;; esac\nexec /bin/ln \"$@\"\n", 0o755)
+	var path string
+	for _, kv := range s.env {
+		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = p
+		}
+	}
+	out, code := s.run([]string{"PATH=" + bin + ":" + path}, "@prod", "--release")
+	if code == 0 || s.current("prod") != before || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "nothing went live there") {
+		t.Errorf("a release whose script failed with no error of devopsy's (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
+	}
+}
+
+// A session lost once its operator answered its beat, its switch's marker never printed, may have
+// lost the answer on its way, the script then cancelling: its words say either, never that it
+// went live, and name where to see which.
+func TestLostAtItsBeatSaysEither(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	before := s.current("prod")
+	out, code := s.run([]string{remote.HeartbeatEveryEnv + "=1", "FAKE_SSH_CUT_AT=" + remote.BeatMarker}, "@prod", "--release")
+	s.waitReleaseTars()
+	if code != sshLost || s.current("prod") != before || !strings.Contains(out, "went on to its switch there or was cancelled") || !strings.Contains(out, "--releases") {
+		t.Errorf("a release lost at its beat (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
 	}
 }

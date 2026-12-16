@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -36,10 +35,11 @@ func restoreWords(t *remote.Target, noCode bool) liveWords {
 	w := releaseWords(t, "restore")
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	w.goesOn = goesOnSays(t, "restore", "while it writes the data", logs)
-	w.lostAfter.msg = lostSays(t, "past its point of no return", "the restore was writing the data there, or about to")
+	w.after.when, w.after.left = "past its point of no return", "the restore was writing the data there, or about to"
 	w.hadGone = says("it was writing the data already, and went on", logs)
+	w.at = sessionEnd{"as the restore was about to write the data", "the restore went on there or was cancelled", []report.Remedy{logs, remote.SeeHint(targetRef(t), "its state", "--status")}}
 	if noCode {
-		w.lostBefore = says(lostSays(t, "before the restore wrote anything", "its data there is as it was, and "+staysDown), remote.SeeHint(targetRef(t), "its state", "--status"))
+		w.before = sessionEnd{"before the restore wrote anything", "its data there is as it was, and " + staysDown, []report.Remedy{remote.SeeHint(targetRef(t), "its state", "--status")}}
 	}
 	return w
 }
@@ -182,41 +182,42 @@ func runRestore(t *remote.Target, projectName string, args []string) int {
 	log := report.Default().Tee(rlog.Line)
 	log.Info(fmt.Sprintf("restoring @%s (%s:%s) from snapshot %s", targetRef(t), t.Host, t.Path, id))
 	opts := &remote.RestoreOptions{Snapshot: id, WithEnv: withEnv, By: remote.Whoami()}
-	// An error of the server's that reached the operator is the restore's one.
-	var erred atomic.Bool
+	// An error of the server's that reached the operator is the restore's one; else its mark
+	// says how it ended.
+	outcome := func(code int) bool { return restoreOutcome(t, id, code, log) }
 	if noCode {
 		words := restoreWords(t, true)
-		words.erred = &erred
+		words.outcome = outcome
 		code = liveSession(t, looked+imagesAccept(accept)+remote.RestoreDataScript(t, projectName, opts), rlog, log, words)
-		restoreOutcome(t, id, code, erred.Load(), log)
 		rlog.save(t, "restore", code, "", restoringUnder, true)
 		return code
 	}
 	full := restoreWords(t, false)
-	full.erred = &erred
+	full.outcome = outcome
 	code = liveSession(t, looked+remote.RestoreScript(t, projectName, opts), rlog, log, full)
-	restoreOutcome(t, id, code, erred.Load(), log)
 	rlog.save(t, "restore", code, "", restoringAs, false)
 	return code
 }
 
-// restoreOutcome ends a failed restore of snapshot id on t (code its session's) saying what
-// it left when its mark is there and no error of the server's reached the operator (erred),
-// and where its ways out are: the server's own lines, its error and ways out among them, may
-// not have reached the operator (its output goes through a file on the disk a restore may
-// have filled), and its mark is what decides. One that did reach is the restore's one error.
-func restoreOutcome(t *remote.Target, id string, code int, erred bool, log *report.Logger) {
-	if code == 0 || code == 130 || erred {
-		return
+// restoreOutcome ends a failed restore of snapshot id on t (code its session's), no error of the
+// server's having reached the operator, saying what it left when its mark is there, and where its
+// ways out are, and whether it said so: the server's own lines, its error and ways out among them,
+// may not have reached the operator (its output goes through a file on the disk a restore may
+// have filled), and its mark is what decides.
+func restoreOutcome(t *remote.Target, id string, code int, log *report.Logger) bool {
+	if code == 130 {
+		return false
 	}
 	var out bytes.Buffer
 	if c, err := (remote.Call{Target: t, Script: remote.CurrentExistsScript(t, nil), Stdin: bytes.NewReader(nil), Stdout: &out}).Run(context.Background()); err != nil || c != 0 {
-		return
+		return false
 	}
 	if mark := remote.ParseCurrent(out.String()).Mark; mark != nil && mark.IsRestore() && mark.From == id {
 		log.Say(report.ErrorLevel, "the restore of snapshot "+id+" did not complete: what it stopped stays down, and @"+targetRef(t)+" is marked until a restore completes", nil,
 			remote.SeeHint(targetRef(t), "what finishes it", "--status"))
+		return true
 	}
+	return false
 }
 
 // snap is a snapshot as --snapshots lists it.
@@ -465,13 +466,14 @@ func runSnapshot(t *remote.Target, projectName string, args []string) int {
 func snapshotWords(t *remote.Target) liveWords {
 	logs := remote.SeeHint(targetRef(t), "how it ends", "--log")
 	return liveWords{
+		what:       "snapshot",
 		goesOn:     goesOnSays(t, "snapshot", "past its stopped pass", logs),
 		cancelling: utterance{msg: "interrupted: the server cancels the snapshot of @" + targetRef(t) + " and starts its services again", details: []string{leavesNow}},
 		slow:       utterance{msg: "the server is cancelling it, first waiting for a lock if a release, a sync or another snapshot holds it", details: []string{leavesNow}},
 		// Past it once its beat's byte went out, which the server may still not get: then it
 		// cancels, and --snapshots tells.
-		lostAfter:  says(lostSays(t, "", "the snapshot was past its stopped pass"), logs, remote.SeeHint(targetRef(t), "whether it was taken", "--snapshots")),
-		lostBefore: says(lostSays(t, "before the stopped pass ended", "the snapshot may not be taken, and "+staysDown), remote.SeeHint(targetRef(t), "whether it was taken", "--snapshots")),
-		hadGone:    says("it was past its stopped pass already, and went on", logs),
+		after:   sessionEnd{"", "the snapshot was past its stopped pass", []report.Remedy{logs, remote.SeeHint(targetRef(t), "whether it was taken", "--snapshots")}},
+		before:  sessionEnd{"before the stopped pass ended", "the snapshot may not be taken, and " + staysDown, []report.Remedy{remote.SeeHint(targetRef(t), "whether it was taken", "--snapshots")}},
+		hadGone: says("it was past its stopped pass already, and went on", logs),
 	}
 }

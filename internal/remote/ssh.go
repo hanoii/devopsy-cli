@@ -65,6 +65,10 @@ type Call struct {
 	// which the script goes on on its own, before its switch), or, logged, it printed SwitchMarker (its release went
 	// live, whatever the release log's cap kept).
 	Live *atomic.Bool
+	// Switched, logged, is set once it printed SwitchMarker: past its point of no return for
+	// sure, where Live set by an answer alone may be an answer lost on its way, the script then
+	// cancelling.
+	Switched *atomic.Bool
 	// ErrorSeen is set once an error the server's devopsy proved on the session's stderr reached
 	// the operator, past the switch's marker too.
 	ErrorSeen *atomic.Bool
@@ -249,6 +253,9 @@ func (c Call) Run(ctx context.Context) (int, error) {
 			lg.at(tag)
 			if c.Live != nil {
 				c.Live.Store(true)
+			}
+			if c.Switched != nil {
+				c.Switched.Store(true)
 			}
 		}})
 	}
