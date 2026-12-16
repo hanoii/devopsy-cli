@@ -226,7 +226,9 @@ devopsy @vm1 --vars-project set SHARED_KEY        # the project's .env on vm1
 ```
 
 `--vars set` says where each value came from (an environment variable,
-`.devopsy/.env` or stdin) and which values are empty, a prompt's included.
+`.devopsy/.env` or stdin), which values are empty, a prompt's included,
+and where an environment variable won over another value in
+`.devopsy/.env`.
 
 `--vars` lists the environment's own file. `--vars get` prints on stdout
 the value the environment gets, wherever it is defined (inherited, the

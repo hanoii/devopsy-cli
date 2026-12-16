@@ -178,7 +178,7 @@ func runVars(t *remote.Target, flag string, args []string, values *cli.Env) int 
 		}
 		var lines strings.Builder
 		var empty []string
-		from := map[string]string{}
+		from := map[string]valueSource{}
 		for _, k := range args {
 			v, f, err := varValue(k, len(args) == 1, show, !t.User, values)
 			if err != nil {
@@ -212,15 +212,51 @@ func unique(keys []string) []string {
 	})
 }
 
-// varValue finds the value to set for k, and where it came from in words, "" for the
-// prompt's: values (with the project's .env when project), else a prompt at a terminal,
-// hidden unless show, else stdin when it is the only key.
-func varValue(k string, only, show, project bool, values *cli.Env) (string, string, error) {
+// valueSource is where --vars set took a value: an environment variable (over, the file it
+// wins over when that file has another value), a file (.devopsy/.env), stdin, or the prompt
+// (none of them).
+type valueSource struct {
+	env, stdin bool
+	file, over string
+}
+
+// words are s as a set's detail names it, for one value or several.
+func (s valueSource) words(several bool) string {
+	switch {
+	case s.stdin:
+		return "stdin"
+	case s.file != "":
+		return s.file
+	case !s.env:
+		return ""
+	}
+	w, theirs := "an environment variable", "the one"
+	if several {
+		w, theirs = "environment variables", "the ones"
+	}
+	if s.over != "" {
+		w += ", not " + theirs + " in " + s.over
+	}
+	return w
+}
+
+// varValue finds the value to set for k, and where it came from: values (with the project's
+// .env when project), else a prompt at a terminal, hidden unless show, else stdin when it is
+// the only key.
+func varValue(k string, only, show, project bool, values *cli.Env) (string, valueSource, error) {
+	// A file as a set names it: .devopsy/.env.
+	named := func(path string) string { return filepath.Join(filepath.Base(filepath.Dir(path)), filepath.Base(path)) }
 	if v, ok := values.Lookup(k); ok {
-		if d, _ := values.Source(k); d.Kind == cli.EnvFile {
-			return v, filepath.Join(filepath.Base(filepath.Dir(d.Source)), filepath.Base(d.Source)), nil
+		defs := values.Defs(k)
+		if len(defs) > 0 && defs[0].Kind == cli.EnvFile {
+			return v, valueSource{file: named(defs[0].Source)}, nil
 		}
-		return v, "an environment variable", nil
+		src := valueSource{env: true}
+		// The file it wins over, when the file would have given another value.
+		if i := slices.IndexFunc(defs, func(d cli.EnvDef) bool { return d.Kind == cli.EnvFile }); i >= 0 && defs[i].Value != v {
+			src.over = named(defs[i].Source)
+		}
+		return v, src, nil
 	}
 	if atTerminal() {
 		// A hidden prompt says so: typing that shows nothing reads as a hang.
@@ -234,37 +270,37 @@ func varValue(k string, only, show, project bool, values *cli.Env) (string, stri
 			if err == io.EOF && line != "" {
 				err = nil
 			}
-			return strings.TrimSuffix(line, "\n"), "", err
+			return strings.TrimSuffix(line, "\n"), valueSource{}, err
 		}
 		b, err := term.ReadPassword(int(os.Stdin.Fd()))
 		report.Default().EndPrompt()
-		return string(b), "", err
+		return string(b), valueSource{}, err
 	}
 	if only {
 		b, err := io.ReadAll(os.Stdin)
-		return strings.TrimSuffix(string(b), "\n"), "stdin", err
+		return strings.TrimSuffix(string(b), "\n"), valueSource{stdin: true}, err
 	}
 	msg := k + " is not an environment variable"
 	if project {
 		msg = k + " is neither an environment variable nor in " + cli.ProjectDirName + "/.env"
 	}
-	return "", "", &report.Failure{Msg: msg, Details: []string{"stdin can only give one value"}}
+	return "", valueSource{}, &report.Failure{Msg: msg, Details: []string{"stdin can only give one value"}}
 }
 
-// sourceDetails are a set's details saying where keys' values came from (from, varValue's
-// words) and which are empty, keys from one place on one line, each line naming its keys
-// unless it covers them all; for values typed at the prompt, only which are empty: Enter
-// alone at a hidden prompt saves one.
-func sourceDetails(keys []string, from map[string]string, empty []string) []string {
+// sourceDetails are a set's details saying where keys' values came from (from, varValue's)
+// and which are empty, keys from one place on one line, each line naming its keys unless it
+// covers them all; for values typed at the prompt, only which are empty: Enter alone at a
+// hidden prompt saves one.
+func sourceDetails(keys []string, from map[string]valueSource, empty []string) []string {
 	type group struct {
-		from  string
+		from  valueSource
 		empty bool
 		keys  []string
 	}
 	var groups []*group
 	for _, k := range keys {
 		e := slices.Contains(empty, k)
-		if from[k] == "" && !e {
+		if from[k] == (valueSource{}) && !e {
 			continue
 		}
 		if i := slices.IndexFunc(groups, func(g *group) bool { return g.from == from[k] && g.empty == e }); i >= 0 {
@@ -284,8 +320,8 @@ func sourceDetails(keys []string, from map[string]string, empty []string) []stri
 		case len(g.keys) > 1:
 			d = "the values"
 		}
-		if g.from != "" {
-			d += " from " + g.from
+		if w := g.from.words(len(g.keys) > 1); w != "" {
+			d += " from " + w
 		}
 		if len(groups) > 1 || len(g.keys) < len(keys) {
 			d = strings.Join(g.keys, ", ") + ": " + d

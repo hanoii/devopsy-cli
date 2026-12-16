@@ -891,9 +891,13 @@ func TestRemoteVars(t *testing.T) {
 		t.Fatalf("get unset (%d):\n%s", code, out)
 	}
 	// The caller's environment wins over the project's .env, an empty value included, and the
-	// set says which keys came from where and which are empty.
-	if out, code := runEnv([]string{"REG_USER=", "REG_PASSWORD=shell"}, "", "@prod", "--vars", "set", "REG_USER", "REG_PASSWORD", "SITE_NAME"); code != 0 ||
-		!strings.Contains(out, "devopsy: REG_USER, REG_PASSWORD, SITE_NAME saved on @prod\ndevopsy: | REG_USER: an empty value from an environment variable\ndevopsy: | REG_PASSWORD: the value from an environment variable\ndevopsy: | SITE_NAME: the value from .devopsy/.env\n") {
+	// set says which keys came from where, which are empty, and which won over another value
+	// in the file (SITE_NAME's same value is no other).
+	if out, code := runEnv([]string{"REG_USER=", "REG_PASSWORD=shell", "SITE_NAME=shop", "TOKEN=t1", "OTHER=t2"}, "", "@prod", "--vars", "set", "REG_USER", "REG_PASSWORD", "SITE_NAME", "TOKEN", "OTHER"); code != 0 ||
+		!strings.Contains(out, "devopsy: REG_USER, REG_PASSWORD, SITE_NAME, TOKEN, OTHER saved on @prod\n"+
+			"devopsy: | REG_USER: an empty value from an environment variable, not the one in .devopsy/.env\n"+
+			"devopsy: | REG_PASSWORD: the value from an environment variable, not the one in .devopsy/.env\n"+
+			"devopsy: | SITE_NAME, TOKEN, OTHER: the values from environment variables\n") {
 		t.Fatalf("set from the caller's environment (%d):\n%s", code, out)
 	}
 	if got, _ := os.ReadFile(filepath.Join(server, "shared", ".env")); !strings.Contains(string(got), "REG_USER=''\nREG_PASSWORD='shell'\n") {
