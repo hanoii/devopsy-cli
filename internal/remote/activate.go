@@ -1094,8 +1094,15 @@ fi
 		// what the failed step started goes down too, never left running on
 		// the restored data.
 		forRestore(firstDown(a.project)))
+	// A mark that cannot be written (a disk with no free inode) leaves it cut off past its switch
+	// too: brought back unmarked, the failed release would be no longer pending, and a rollback
+	// could go to it.
 	s += `if [ "$status" != 0 ]; then
-  touch "$rel/` + FailedFile + `"
+  touch "$rel/` + FailedFile + `" || {
+    devopsy --say error "$failed failed ($status) and the release could not be marked failed: nothing restarted, the release is left as one cut off past its switch" ` + sayRemedies(report.Hint("to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + ` || true
+    act_leave
+    exit "$status"
+  }
 ` + failureReport(a.project) + restoreDown + `  if [ -n "$prev" ]; then
     # Killed in the restart, the mark names the release restarted, current.
     printf '%s\t` + ActivatingRestart + `\t%s\t\n' "${prev#releases/}" "$id" >"$base/` + ActivatingFile + `" || true
@@ -1423,7 +1430,7 @@ trap '' PIPE
 if tail --version >/dev/null 2>&1; then
   ` + logMade(`"$out"`) + `
   ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
-  ` + sectionLine(`"$out"`, "$fo_tag") + ` || true
+  ` + sectionLine(`"$out"`, "$fo_tag") + `
   if [ -z "${sync_gone:-}" ]; then
     fo_off=$(wc -c <"$out")
     fo_wait=50
@@ -1618,7 +1625,7 @@ fi
 // which its shell takes out before it runs anything.
 func releaseTarDetached(projectName, dir string) string {
 	log := dir + "/" + SnapshotLogFile
-	return sectionLine(log, "snapshot.$rs_id") + ` || true
+	return sectionLine(log, "snapshot.$rs_id") + `
 rs_tar="cd \"\$base/current\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
 ` + proofsKept(dir) + `if command -v setsid >/dev/null 2>&1; then
   base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
@@ -1751,9 +1758,10 @@ trap 'on_exit $?' EXIT
 // sectionLine is shell appending a LogSection line, its time and tag (shell words), to the log
 // file (a shell word), on a line of its own: a line the part before left unended (a step killed
 // mid-line) would otherwise hold it on its tail, and --log would read no section there, the part
-// merged into the one before.
+// merged into the one before. The last byte is counted by wc, never read by the shell, which
+// drops a NUL. A write that fails loses only the heading: never the script's end.
 func sectionLine(file, tag string) string {
-	return `{ [ ! -s ` + file + ` ] || [ -z "$(tail -c 1 ` + file + `)" ] || echo; echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') ` + tag + `"; } >>` + file
+	return `{ [ ! -s ` + file + ` ] || [ "$(tail -c 1 ` + file + ` | wc -l)" -gt 0 ] || echo; echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') ` + tag + `"; } >>` + file + ` || true`
 }
 
 // LogSection starts each activation's part of ServerLogFile, before its

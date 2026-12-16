@@ -688,7 +688,8 @@ func TestUnmadeLogFailsBeforeAnythingStops(t *testing.T) {
 	}
 }
 
-// A part a log gets after a line cut short (a step killed mid-line) starts on a line of its own,
+// A part a log gets after a line cut short (a step killed mid-line, here once on a NUL, which a
+// shell's command substitution drops) starts on a line of its own,
 // its section line read as one (logSection): written on the cut line's tail, the part would merge
 // into the one before. Each writer of a part checked: a take's (followOutput, which the server
 // log's parts share) and a release snapshot's detached tar's, here a --no-code restore's.
@@ -737,7 +738,7 @@ func TestLogPartAfterACutLine(t *testing.T) {
 		t.Errorf("the take's part, after a cut line, has no section line of its own:\n%s", readString(log))
 	}
 
-	cut("a line cut before the restore")
+	cut("a line cut before the restore, on a NUL\x00")
 	out, code := s.run(nil, "@prod", "--snapshots", "restore", first, "--no-code", "--yes")
 	s.waitReleaseTars()
 	rs := releaseSnapshots(snapshotPaths{snaps: filepath.Join(s.root, "shop", "prod", "snapshots")})
@@ -746,31 +747,5 @@ func TestLogPartAfterACutLine(t *testing.T) {
 	}
 	if !part("snapshot." + rs[0].id) {
 		t.Errorf("release snapshot %s's part, after a cut line, has no section line of its own:\n%s", rs[0].id, readString(log))
-	}
-}
-
-// A release that does not go live says so, devopsy's error and its exit, even where its failed
-// mark cannot be written (a disk with no free inode, as when its log could not be made either):
-// the mark's write ended the shell under set -e, its own words the release's last, and the
-// operator never told whether anything went live. The release stays out of rollbacks and keep
-// unmarked too, still pending.
-func TestNotLiveSaysWithoutItsMark(t *testing.T) {
-	t.Parallel()
-	s := newSyncSetup(t)
-	s.releaseProd(nil)
-	before := s.current("prod")
-	write(t, filepath.Join(s.dot, "commands", "nope"), "#!/bin/sh\n## Description: fails\nexit 3\n", 0o755)
-	s.envConfig("prod", "{release: {prepare: [nope], run: deploy}}")
-	bin := filepath.Join(t.TempDir(), "bin")
-	write(t, filepath.Join(bin, "touch"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedFile+"*) echo \"touch: cannot touch '$1': No space left on device\" >&2; exit 1 ;; esac\nexec /usr/bin/touch \"$@\"\n", 0o755)
-	var path string
-	for _, kv := range s.env {
-		if p, ok := strings.CutPrefix(kv, "PATH="); ok {
-			path = p
-		}
-	}
-	out, code := s.run([]string{"PATH=" + bin + ":" + path}, "@prod", "--release")
-	if code != 3 || s.current("prod") != before || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, "not made current") || strings.Contains(out, ", marked failed") {
-		t.Errorf("a release not made current, its mark not written (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
 	}
 }

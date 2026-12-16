@@ -1282,6 +1282,50 @@ func TestReleaseSteps(t *testing.T) {
 	}
 }
 
+// A release whose failed mark cannot be written (a disk with no free inode) still says devopsy's
+// error, before its switch (not_live) as past it (its run step failed): under set -e the mark's
+// write ended the shell, its own words the release's last, and the operator was never told
+// whether anything went live. Before its switch it stays pending, out of rollbacks and keep;
+// past it, it is left as one cut off, never brought back unmarked for a rollback to pick.
+func TestFailedMarkUnwrittenSaysTheError(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		config string
+		env    func(t *testing.T) []string
+		check  func(out, before, now string) bool
+	}{
+		"before the switch": {"{release: {prepare: [nope], run: deploy}}", func(*testing.T) []string { return nil }, func(out, before, now string) bool {
+			return now == before && strings.Contains(out, "not made current") && !strings.Contains(out, ", marked failed")
+		}},
+		"past the switch": {"{}", func(t *testing.T) []string {
+			return []string{"FAKE_FAIL_ONCE=" + filepath.Join(t.TempDir(), "failed-once")}
+		}, func(out, before, now string) bool {
+			return now != before && strings.Contains(out, "could not be marked failed")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSyncSetup(t)
+			s.releaseProd(nil)
+			before := s.current("prod")
+			write(t, filepath.Join(s.dot, "commands", "nope"), "#!/bin/sh\n## Description: fails\nexit 3\n", 0o755)
+			s.envConfig("prod", c.config)
+			bin := filepath.Join(t.TempDir(), "bin")
+			write(t, filepath.Join(bin, "touch"), "#!/bin/sh\ncase \"$*\" in *"+remote.FailedFile+"*) echo \"touch: cannot touch '$1': No space left on device\" >&2; exit 1 ;; esac\nexec /usr/bin/touch \"$@\"\n", 0o755)
+			var path string
+			for _, kv := range s.env {
+				if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+					path = p
+				}
+			}
+			out, code := s.run(append([]string{"PATH=" + bin + ":" + path}, c.env(t)...), "@prod", "--release")
+			if code == 0 || strings.Count(out, "devopsy: error: ") != 1 || !c.check(out, before, s.current("prod")) {
+				t.Errorf("a release whose failed mark is not written (%d), current %s (was %s):\n%s", code, s.current("prod"), before, out)
+			}
+		})
+	}
+}
+
 // A project command calling devopsy @target inherits the local project's
 // COMPOSE_PROJECT_NAME, and a shell may export one: the target's own
 // name always wins.
