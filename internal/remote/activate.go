@@ -722,7 +722,7 @@ func (a *activation) fetch() string {
     set +e
     if [ -n "$ws_gone" ]; then
       ` + proofsKept(`"$1"`) + `      exec >>"$1/` + ServerLogFile + `" 2>&1
-      echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') cancel.$$"
+      ` + sectionLine(`"$1/`+ServerLogFile+`"`, "cancel.$$") + `
       devopsy --say warning "the session is gone: undoing the fetch"
     fi
     [ -z "$fetch_sig" ] || devopsy --say error "the images' fetch was interrupted"
@@ -1419,7 +1419,7 @@ trap '' PIPE
 if tail --version >/dev/null 2>&1; then
   ` + logMade(`"$out"`) + `
   ` + proofsKept(`"${out%/*}"`) + `  fo_tag="${fo_tag:-$(date -u '+%Y%m%d%H%M%S').$$}"
-  echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') $fo_tag" >>"$out" || true
+  ` + sectionLine(`"$out"`, "$fo_tag") + ` || true
   if [ -z "${sync_gone:-}" ]; then
     fo_off=$(wc -c <"$out")
     fo_wait=50
@@ -1614,7 +1614,8 @@ fi
 // which its shell takes out before it runs anything.
 func releaseTarDetached(projectName, dir string) string {
 	log := dir + "/" + SnapshotLogFile
-	return `rs_tar="cd \"\$base/current\" && echo \"` + LogSection + `\$(date -u '+%Y-%m-%d %H:%M:%S') snapshot.\$rs_id\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+	return sectionLine(log, "snapshot.$rs_id") + ` || true
+rs_tar="cd \"\$base/current\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
 ` + proofsKept(dir) + `if command -v setsid >/dev/null 2>&1; then
   base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 else
@@ -1742,6 +1743,14 @@ const NoExit255 = `on_exit() {
 }
 trap 'on_exit $?' EXIT
 `
+
+// sectionLine is shell appending a LogSection line, its time and tag (shell words), to the log
+// file (a shell word), on a line of its own: a line the part before left unended (a step killed
+// mid-line) would otherwise hold it on its tail, and --log would read no section there, the part
+// merged into the one before.
+func sectionLine(file, tag string) string {
+	return `{ [ ! -s ` + file + ` ] || [ -z "$(tail -c 1 ` + file + `)" ] || echo; echo "` + LogSection + `$(date -u '+%Y-%m-%d %H:%M:%S') ` + tag + `"; } >>` + file
+}
 
 // LogSection starts each activation's part of ServerLogFile, before its
 // time (UTC, logTime's layout), where --log puts it among the session's

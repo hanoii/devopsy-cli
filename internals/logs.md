@@ -34,3 +34,4 @@ Three logs per release, never overlapping, none rewritten, pruned with it. Code:
 - The snapshot log's parts no anchor claims (a release snapshot's) follow the server's at the end, under the snapshot log's anchor as a heading.
 - Every list of a release's logs, and each fact of one (its anchor, its words, how a part of it ends), comes from `remote.ReleaseLogs`.
 - A `LogSection` line is one only when its time parses (`logSection`); any other is a line of the log: any program writes into the server's log past the switch, and a heading is shown as devopsy's own.
+- Every `LogSection` line is written through `remote.sectionLine`, on a line of its own when the log does not end with a newline: a part cut mid-line (a step killed) would hold the next part's heading on its tail, and `--log` would merge the two.
