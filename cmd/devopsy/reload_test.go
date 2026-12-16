@@ -226,8 +226,8 @@ func TestVarsApply(t *testing.T) {
 		t.Errorf("a plain value:\n%s", out)
 	}
 	// A value it already had: nothing changed, so nothing applies it (the head has no
-	// detail nor hint of its own).
-	head := "devopsy: SITE_NAME already had that value on @prod, so nothing changed\n"
+	// detail nor hint past where the value came from).
+	head := "devopsy: SITE_NAME already had that value on @prod, so nothing changed\ndevopsy: | the value from an environment variable\n"
 	if out := vars([]string{"SITE_NAME=shop"}, "@prod", "--vars", "set", "SITE_NAME"); !strings.HasPrefix(out, head) || strings.HasPrefix(out[len(head):], "devopsy: | ") {
 		t.Errorf("a value it already had:\n%s", out)
 	}
@@ -260,7 +260,7 @@ func TestVarsApply(t *testing.T) {
 
 	// The project's file: prod and dev, each checked.
 	vars(nil, "@dev", "--release")
-	if out := vars([]string{"X=1"}, "@prod", "--vars-project", "set", "X"); !strings.Contains(out, "devopsy: X saved in project shop on devopsy@one\ndevopsy: | dev and prod: running containers keep their old values until a reload recreates them\n") {
+	if out := vars([]string{"X=1"}, "@prod", "--vars-project", "set", "X"); !strings.Contains(out, "devopsy: X saved in project shop on devopsy@one\ndevopsy: | the value from an environment variable\ndevopsy: | dev and prod: running containers keep their old values until a reload recreates them\n") {
 		t.Errorf("the project's file:\n%s", out)
 	}
 	// dev's lock held (the loop's first try fails): not checked, never waited for.
@@ -782,7 +782,7 @@ func TestUnchangedOrUnknownEditsSayWhatFails(t *testing.T) {
 	tg := &remote.Target{Name: "prod", Host: "vm1", Address: "vm1:prod", Path: "shop/prod"}
 	level := &remote.Level{Name: "project", Dir: "shop", Link: "project.env"}
 	missing := (&cli.Missing{Names: []string{"X"}}).Lines()
-	sayApplied(tg, level, "X was not set in "+varsScope(tg, level)+", so nothing changed", cli.Edit{File: "project.env", Known: true, Unchanged: true}, []remote.Applied{
+	sayApplied(tg, level, "X was not set in "+varsScope(tg, level)+", so nothing changed", nil, cli.Edit{File: "project.env", Known: true, Unchanged: true}, []remote.Applied{
 		{Dir: "dev", Word: "0"},
 		{Dir: "qa", Word: "busy"},
 		{Dir: "prod", Word: "4", Lines: missing},
@@ -793,7 +793,7 @@ func TestUnchangedOrUnknownEditsSayWhatFails(t *testing.T) {
 		t.Errorf("a level's edit that changed nothing:\n%s", got)
 	}
 	said.Reset()
-	sayApplied(tg, nil, "inherited into "+varsScope(tg, nil), cli.Edit{File: ".env"}, []remote.Applied{{Word: "4", Lines: missing}})
+	sayApplied(tg, nil, "inherited into "+varsScope(tg, nil), nil, cli.Edit{File: ".env"}, []remote.Applied{{Word: "4", Lines: missing}})
 	if got := said.String(); !strings.HasPrefix(got, "devopsy: warning: inherited into @vm1:prod, and its next reload or release will fail\n") || !strings.Contains(got, "set X:\n") {
 		t.Errorf("--inherit:\n%s", got)
 	}
@@ -812,7 +812,7 @@ func TestLevelFixOffersEachCommandOnce(t *testing.T) {
 	tg := &remote.Target{Name: "prod", Host: "vm1", Address: "vm1:prod", Path: "shop/prod"}
 	level := &remote.Level{Name: "project", Dir: "shop", Link: "project.env"}
 	edit := cli.Edit{File: "project.env", Known: true, Gone: map[string]bool{"X": true}}
-	sayApplied(tg, level, "X removed from "+varsScope(tg, level), edit, []remote.Applied{
+	sayApplied(tg, level, "X removed from "+varsScope(tg, level), nil, edit, []remote.Applied{
 		{Dir: "dev", Word: "4", Lines: (&cli.Missing{Names: []string{"X"}}).Lines()},
 		{Dir: "prod", Word: "4", Lines: (&cli.Missing{Names: []string{"X"}, Empty: map[string]string{"X": remote.TargetEnvFile}}).Lines()},
 	})

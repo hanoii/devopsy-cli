@@ -830,13 +830,14 @@ func TestRemoteVars(t *testing.T) {
 	project := filepath.Join(tmp, "src", "app")
 	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", "config.yaml"), "project: app\nsecrets: [REG_PASSWORD, TOK*]\nenvironments:\n  prod: {}\n", 0o644)
-	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@server\nREG_USER=deploy\nREG_PASSWORD='p@ss word'\n", 0o644)
+	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@server\nREG_USER=deploy\nREG_PASSWORD='p@ss word'\nSITE_NAME=shop\n", 0o644)
 	env := []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
-	run := func(stdin string, args ...string) (string, int) {
+	// runEnv runs devopsy with extra in its environment as well, run without.
+	runEnv := func(extra []string, stdin string, args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = project
-		cmd.Env = append([]string{"DEVOPSY_HOME=" + t.TempDir()}, env...)
+		cmd.Env = slices.Concat([]string{"DEVOPSY_HOME=" + t.TempDir()}, env, extra)
 		cmd.Stdin = strings.NewReader(stdin)
 		out, err := cmd.CombinedOutput()
 		code := 0
@@ -845,12 +846,16 @@ func TestRemoteVars(t *testing.T) {
 		}
 		return string(out), code
 	}
+	run := func(stdin string, args ...string) (string, int) {
+		t.Helper()
+		return runEnv(nil, stdin, args...)
+	}
 
-	// From the project's .env, then from stdin.
-	if out, code := run("", "@prod", "--vars", "set", "REG_USER", "REG_PASSWORD"); code != 0 || !strings.Contains(out, "devopsy: REG_USER, REG_PASSWORD saved on @prod\n") || strings.Contains(out, server) {
+	// From the project's .env, then from stdin, each set saying where its values came from.
+	if out, code := run("", "@prod", "--vars", "set", "REG_USER", "REG_PASSWORD"); code != 0 || !strings.Contains(out, "devopsy: REG_USER, REG_PASSWORD saved on @prod\ndevopsy: | the values from .devopsy/.env\n") || strings.Contains(out, server) {
 		t.Fatalf("set (%d):\n%s", code, out)
 	}
-	if out, code := run("from-stdin\n", "@prod", "--vars", "set", "TOKEN"); code != 0 {
+	if out, code := run("from-stdin\n", "@prod", "--vars", "set", "TOKEN"); code != 0 || !strings.Contains(out, "devopsy: TOKEN saved on @prod\ndevopsy: | the value from stdin\n") {
 		t.Fatalf("set from stdin (%d):\n%s", code, out)
 	}
 	got, _ := os.ReadFile(filepath.Join(server, "shared", ".env"))
@@ -884,6 +889,15 @@ func TestRemoteVars(t *testing.T) {
 	}
 	if out, code := run("", "@prod", "--vars", "get", "TOKEN"); code == 0 || !strings.Contains(out, "TOKEN is not set") {
 		t.Fatalf("get unset (%d):\n%s", code, out)
+	}
+	// The caller's environment wins over the project's .env, an empty value included, and the
+	// set says which keys came from where and which are empty.
+	if out, code := runEnv([]string{"REG_USER=", "REG_PASSWORD=shell"}, "", "@prod", "--vars", "set", "REG_USER", "REG_PASSWORD", "SITE_NAME"); code != 0 ||
+		!strings.Contains(out, "devopsy: REG_USER, REG_PASSWORD, SITE_NAME saved on @prod\ndevopsy: | REG_USER: an empty value from an environment variable\ndevopsy: | REG_PASSWORD: the value from an environment variable\ndevopsy: | SITE_NAME: the value from .devopsy/.env\n") {
+		t.Fatalf("set from the caller's environment (%d):\n%s", code, out)
+	}
+	if got, _ := os.ReadFile(filepath.Join(server, "shared", ".env")); !strings.Contains(string(got), "REG_USER=''\nREG_PASSWORD='shell'\n") {
+		t.Fatalf(".env after the caller's values: %q", got)
 	}
 
 	// --help anywhere after --vars only explains; --show is for the list
@@ -922,7 +936,7 @@ func TestRemoteVars(t *testing.T) {
 		t.Errorf("--vars set DEVOPSY_UID (%d):\n%s", code, out)
 	}
 	// Several keys and no value anywhere: refuse rather than guess.
-	if out, code := run("x", "@prod", "--vars", "set", "X1", "X2"); code == 0 || !strings.Contains(out, "X1 is not set") {
+	if out, code := run("x", "@prod", "--vars", "set", "X1", "X2"); code != 1 || !strings.Contains(out, "devopsy: error: X1 is neither an environment variable nor in .devopsy/.env\ndevopsy: | stdin can only give one value\n") {
 		t.Fatalf("missing values (%d):\n%s", code, out)
 	}
 
@@ -931,7 +945,7 @@ func TestRemoteVars(t *testing.T) {
 	box := filepath.Join(tmp, "box", "live")
 	write(t, filepath.Join(home, "config.yaml"), "aliases:\n  box: {project: box, to: \"devopsy@server:live\"}\n", 0o644)
 	env = append(env, "DEVOPSY_HOME="+home)
-	if out, code := run("other\n", "@box", "--vars", "set", "REG_USER"); code != 0 {
+	if out, code := run("other\n", "@box", "--vars", "set", "REG_USER"); code != 0 || !strings.Contains(out, "devopsy: | the value from stdin\n") {
 		t.Fatalf("user-level set (%d):\n%s", code, out)
 	}
 	if got, _ := os.ReadFile(filepath.Join(box, "shared", ".env")); string(got) != "REG_USER='other'\n" {
@@ -2830,7 +2844,8 @@ func TestSSHKeysShownEscaped(t *testing.T) {
 }
 
 // --vars set's prompt at a terminal names the value it asks for, and says when what is typed
-// stays hidden, which otherwise reads as a hang.
+// stays hidden, which otherwise reads as a hang; Enter alone saves an empty value, which the
+// set says.
 func TestVarsSetPromptSaysHidden(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -2839,6 +2854,9 @@ func TestVarsSetPromptSaysHidden(t *testing.T) {
 	}
 	if out, code := atTerminalRun(t, s, "info\n", "@prod", "--vars", "set", "--show", "LOG_LEVEL"); !strings.Contains(out, "devopsy: value of LOG_LEVEL: ") || strings.Contains(out, "hidden") {
 		t.Errorf("a shown value's prompt (%d):\n%s", code, out)
+	}
+	if out, code := atTerminalRun(t, s, "\n", "@prod", "--vars", "set", "GREETING"); code != 0 || !strings.Contains(out, "devopsy: GREETING saved on @prod\ndevopsy: | an empty value\n") {
+		t.Errorf("an empty value at the prompt (%d):\n%s", code, out)
 	}
 }
 

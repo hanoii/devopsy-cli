@@ -257,11 +257,11 @@ func runRemote(cwd string, args []string, verbose int) int {
 	case "--vars", "--vars-project", "--vars-instance":
 		// A user-level target belongs to no project: its values never come
 		// from the .env of whatever project devopsy runs in.
-		lookup := os.LookupEnv
-		if !t.User && projectEnv != nil {
-			lookup = projectEnv
+		values := env
+		if t.User {
+			values = cli.NewEnv(os.Environ())
 		}
-		return runVars(t, args[0], args[1:], lookup)
+		return runVars(t, args[0], args[1:], values)
 
 	case "--releases":
 		return runReleases(t, projectName, args[1:])

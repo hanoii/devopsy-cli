@@ -27,10 +27,10 @@ import (
 // flag --vars-project or --vars-instance, the project's or the instance's
 // .env on that server. Values
 // never travel in arguments: set sends them on SSH's stdin, and they come
-// from lookup (the caller's environment, plus the project's .env for project
+// from values (the caller's environment, plus the project's .env for project
 // targets), a prompt (hidden unless --show), or stdin. --show can go anywhere
 // after --vars, as --help can (cli.HelpAsked): names never start with "-".
-func runVars(t *remote.Target, flag string, args []string, lookup func(string) (string, bool)) int {
+func runVars(t *remote.Target, flag string, args []string, values *cli.Env) int {
 	show := false
 	var words []string
 	for _, a := range args {
@@ -69,7 +69,7 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 	}
 	for _, k := range args {
 		if !remote.VarNameRe.MatchString(k) {
-			u := cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from your environment, a prompt or stdin"}}
+			u := cli.UsageError{Flag: flag + " " + action, Word: k, Details: []string{"it takes variables' names: values never go in arguments, set reads them from environment variables, .devopsy/.env, a prompt or stdin"}}
 			if action == "set" {
 				u.Remedies = valuesInArgs(t, flag, args, show)
 			}
@@ -178,24 +178,26 @@ func runVars(t *remote.Target, flag string, args []string, lookup func(string) (
 		}
 		var lines strings.Builder
 		var empty []string
+		from := map[string]string{}
 		for _, k := range args {
-			v, err := varValue(k, len(args) == 1, show, lookup)
+			v, f, err := varValue(k, len(args) == 1, show, !t.User, values)
 			if err != nil {
 				return failErr(err)
 			}
 			if v == "" {
 				empty = append(empty, k)
 			}
+			from[k] = f
 			lines.WriteString(cli.DotenvLine(k, v) + "\n")
 		}
-		return editVars(t, level, remote.VarsSetScript(t, level, args), lines.String(), "set", args, empty)
+		return editVars(t, level, remote.VarsSetScript(t, level, args), lines.String(), "set", args, empty, sourceDetails(args, from, empty))
 
 	case "unset":
 		if len(args) == 0 {
 			return usage(t, cli.UsageError{Flag: flag + " unset", Needs: "<KEY>..."})
 		}
 		args = unique(args)
-		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil)
+		return editVars(t, level, remote.VarsUnsetScript(t, level, args), strings.Join(args, "\n")+"\n", "unset", args, nil, nil)
 	}
 	return usage(t, cli.UsageError{Flag: flag, Word: action})
 }
@@ -210,11 +212,15 @@ func unique(keys []string) []string {
 	})
 }
 
-// varValue finds the value to set for k: lookup, else a prompt at a terminal,
+// varValue finds the value to set for k, and where it came from in words, "" for the
+// prompt's: values (with the project's .env when project), else a prompt at a terminal,
 // hidden unless show, else stdin when it is the only key.
-func varValue(k string, only, show bool, lookup func(string) (string, bool)) (string, error) {
-	if v, ok := lookup(k); ok {
-		return v, nil
+func varValue(k string, only, show, project bool, values *cli.Env) (string, string, error) {
+	if v, ok := values.Lookup(k); ok {
+		if d, _ := values.Source(k); d.Kind == cli.EnvFile {
+			return v, filepath.Join(filepath.Base(filepath.Dir(d.Source)), filepath.Base(d.Source)), nil
+		}
+		return v, "an environment variable", nil
 	}
 	if atTerminal() {
 		// A hidden prompt says so: typing that shows nothing reads as a hang.
@@ -228,22 +234,71 @@ func varValue(k string, only, show bool, lookup func(string) (string, bool)) (st
 			if err == io.EOF && line != "" {
 				err = nil
 			}
-			return strings.TrimSuffix(line, "\n"), err
+			return strings.TrimSuffix(line, "\n"), "", err
 		}
 		b, err := term.ReadPassword(int(os.Stdin.Fd()))
 		report.Default().EndPrompt()
-		return string(b), err
+		return string(b), "", err
 	}
 	if only {
 		b, err := io.ReadAll(os.Stdin)
-		return strings.TrimSuffix(string(b), "\n"), err
+		return strings.TrimSuffix(string(b), "\n"), "stdin", err
 	}
-	return "", fmt.Errorf("%s is not set in your environment or the project's .env, and stdin can only give one value", k)
+	msg := k + " is not an environment variable"
+	if project {
+		msg = k + " is neither an environment variable nor in " + cli.ProjectDirName + "/.env"
+	}
+	return "", "", &report.Failure{Msg: msg, Details: []string{"stdin can only give one value"}}
+}
+
+// sourceDetails are a set's details saying where keys' values came from (from, varValue's
+// words) and which are empty, keys from one place on one line, each line naming its keys
+// unless it covers them all; for values typed at the prompt, only which are empty: Enter
+// alone at a hidden prompt saves one.
+func sourceDetails(keys []string, from map[string]string, empty []string) []string {
+	type group struct {
+		from  string
+		empty bool
+		keys  []string
+	}
+	var groups []*group
+	for _, k := range keys {
+		e := slices.Contains(empty, k)
+		if from[k] == "" && !e {
+			continue
+		}
+		if i := slices.IndexFunc(groups, func(g *group) bool { return g.from == from[k] && g.empty == e }); i >= 0 {
+			groups[i].keys = append(groups[i].keys, k)
+			continue
+		}
+		groups = append(groups, &group{from: from[k], empty: e, keys: []string{k}})
+	}
+	details := make([]string, 0, len(groups))
+	for _, g := range groups {
+		d := "the value"
+		switch {
+		case g.empty && len(g.keys) > 1:
+			d = "empty values"
+		case g.empty:
+			d = "an empty value"
+		case len(g.keys) > 1:
+			d = "the values"
+		}
+		if g.from != "" {
+			d += " from " + g.from
+		}
+		if len(groups) > 1 || len(g.keys) < len(keys) {
+			d = strings.Join(g.keys, ", ") + ": " + d
+		}
+		details = append(details, d)
+	}
+	return details
 }
 
 // editVars runs a --vars edit of keys and says what it did and what applies it; empty are
-// the keys a set gives an empty value.
-func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty []string) int {
+// the keys a set gives an empty value, from the set's details saying where values came from
+// (sourceDetails).
+func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string, keys, empty, from []string) int {
 	var out bytes.Buffer
 	// Gated: the values go once the server holds the release lock.
 	if _, err := gatedSession(t, script, strings.NewReader(remote.GatedInput(stdin)), &out,
@@ -265,7 +320,7 @@ func editVars(t *remote.Target, level *remote.Level, script, stdin, verb string,
 			edit.Gone[k] = true
 		}
 	}
-	sayApplied(t, level, said, edit, applied)
+	sayApplied(t, level, said, from, edit, applied)
 	// What overrides a value stays said when it was the value already; what an unset
 	// leaves, only where it removed something.
 	sayLevels(t, level, verb, slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return outcomes[k] == "absent" }), ownFile(file), remote.ParseVarsTraces(out.String()))
@@ -342,12 +397,12 @@ func varsScope(t *remote.Target, level *remote.Level) string {
 	return "project " + level.Dir + " on " + t.Host
 }
 
-// sayApplied says said, and what applies a change of t's variables, from what the
-// server's check found in each environment (remote.ParseVarsApplied): the environment's
-// own, or with level each one under it, environments with the same outcome on one
-// detail. edit is what the change did (cli.Edit): one that changed nothing needs nothing
+// sayApplied says said with its first details lead, and what applies a change of t's
+// variables, from what the server's check found in each environment
+// (remote.ParseVarsApplied): the environment's own, or with level each one under it,
+// environments with the same outcome on one detail. edit is what the change did (cli.Edit): one that changed nothing needs nothing
 // to apply it, so only what compose misses is said then.
-func sayApplied(t *remote.Target, level *remote.Level, said string, edit cli.Edit, applied []remote.Applied) {
+func sayApplied(t *remote.Target, level *remote.Level, said string, lead []string, edit cli.Edit, applied []remote.Applied) {
 	if level == nil {
 		a := remote.Applied{}
 		if len(applied) > 0 {
@@ -355,15 +410,15 @@ func sayApplied(t *remote.Target, level *remote.Level, said string, edit cli.Edi
 		}
 		o := outcomeOf(t, a, edit)
 		if o.missing == nil {
-			report.Say(report.InfoLevel, said, o.details, o.hints...)
+			report.Say(report.InfoLevel, said, slices.Concat(lead, o.details), o.hints...)
 			return
 		}
-		report.Say(report.WarnLevel, said+willFail("its next reload or release", *o.missing), o.details, varsFix(t, nil, *o.missing)...)
+		report.Say(report.WarnLevel, said+willFail("its next reload or release", *o.missing), slices.Concat(lead, o.details), varsFix(t, nil, *o.missing)...)
 		return
 	}
 	if len(applied) == 0 {
 		o := outcomeOf(t, remote.Applied{Word: "none"}, edit)
-		report.Info(said, o.details...)
+		report.Info(said, slices.Concat(lead, o.details)...)
 		return
 	}
 	type group struct {
@@ -388,7 +443,7 @@ func sayApplied(t *remote.Target, level *remote.Level, said string, edit cli.Edi
 			groups = append(groups, &group{envs: []string{a.Dir}, details: o.details})
 		}
 	}
-	var details []string
+	details := slices.Clone(lead)
 	for _, g := range groups {
 		details = append(details, report.JoinAnd(g.envs)+": "+g.details[0])
 		details = append(details, g.details[1:]...)

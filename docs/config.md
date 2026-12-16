@@ -217,13 +217,16 @@ can be set by hand: `--vars set` and a config's `env:` refuse them.
 
 ```sh
 devopsy @vm1:prod --vars                       # KEY=value, secrets as *** (--show: all)
-devopsy @vm1:prod --vars set DB_PASSWORD       # from your environment or .env, else a prompt or stdin
+devopsy @vm1:prod --vars set DB_PASSWORD       # an environment variable, else .devopsy/.env, a prompt or stdin
 devopsy @vm1:prod --vars set --show LOG_LEVEL  # a visible prompt
 devopsy @vm1:prod --vars get DB_PASSWORD       # whatever defines it, saying where
 devopsy @vm1:prod --vars unset API_KEY
 devopsy @vm1:b/prod --vars-instance set SITE_ID   # the instance's .env
 devopsy @vm1 --vars-project set SHARED_KEY        # the project's .env on vm1
 ```
+
+`--vars set` says where each value came from (an environment variable,
+`.devopsy/.env` or stdin) and which values are empty, a prompt's included.
 
 `--vars` lists the environment's own file. `--vars get` prints on stdout
 the value the environment gets, wherever it is defined (inherited, the

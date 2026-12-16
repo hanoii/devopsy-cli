@@ -73,6 +73,16 @@ func (e *Env) trace(k string) []EnvDef {
 	return append(out, e.defs[k]...)
 }
 
+// Source is the definition k's value comes from (the caller's environment or a file's line),
+// false when nothing defines it.
+func (e *Env) Source(k string) (EnvDef, bool) {
+	defs := e.trace(k)
+	if len(defs) == 0 {
+		return EnvDef{}, false
+	}
+	return defs[0], true
+}
+
 // NewEnv builds an Env from os.Environ-style entries.
 func NewEnv(environ []string) *Env {
 	e := &Env{values: map[string]string{}, marked: map[string]bool{}, origin: map[string]string{},

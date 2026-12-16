@@ -128,6 +128,7 @@ A release uploads the project as a new directory, then one activation session sw
 - `--vars get` gives what the environment's commands get, whatever defines it, and says where from; `--vars-instance get` and `--vars-project get` give their file's value; the list stays the file `set` and `unset` edit, counting what reaches the environment from elsewhere.
 - No flag edits `inherit.env`, the parent's, replaced whole on every sync and `--inherit`; the child's `shared/.env` is where an override goes.
 - A `set` warns, never prompts or refuses: overriding is what levels are for, and CI sets without a terminal.
+- A `set` says where each value came from on its outcome's details (`sourceDetails`, an environment variable, `.devopsy/.env` or stdin) and which values are empty, a prompt's included, and never refuses an empty one: an exported variable wins over `.devopsy/.env` silently otherwise.
 - Over a value it overrides now, the warning names it, with the `unset` that brings it back.
 - For each environment its file reaches, the warning names every nearer file that hides it, with no list of unsets, and, when an inherited value hides it, the `--vars set` there (unless the environment's own file sets it already) and how the inherited value goes (the parent's `inherit:`, its release, then `--inherit`).
 - A level's flag (`--vars`, `--vars-instance`, `--vars-project`) comes from `cli.VarsFlag` wherever a command names it.

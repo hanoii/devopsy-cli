@@ -188,7 +188,7 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 	var hint bytes.Buffer
 	if code, err := (remote.Call{Target: t, Script: remote.VarsHintScript(t), Stdin: bytes.NewReader(nil), Stdout: &hint}).Run(context.Background()); err == nil && code == 0 {
 		_, applied := remote.ParseVarsApplied(hint.String())
-		sayApplied(t, nil, "inherited into "+varsScope(t, nil), cli.Edit{File: ".env"}, applied)
+		sayApplied(t, nil, "inherited into "+varsScope(t, nil), nil, cli.Edit{File: ".env"}, applied)
 	}
 	return 0
 }
