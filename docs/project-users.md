@@ -832,10 +832,11 @@ server's shutdown gives the project
 ([Shutdown](servers.md#shutdown)). Without it, the label is refused,
 and the project stops with those at 0, never waited for. With it, the
 shutdown waits for the project's stop as for the deploy user's, its
-`stop_grace_period` included, before the lower priorities stop. After
-a shutdown, the start takes the project's release lock too, as the
-project user ([Shutdown](servers.md#shutdown)); where it cannot, it
-starts the project container by container.
+`stop_grace_period` included, before the lower priorities stop. The
+shutdown does not wait for a project user's release under way, which
+it cuts, so after a shutdown the start leaves a project user's project
+down where `--status` shows an operation cut
+([Shutdown](servers.md#shutdown)).
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in

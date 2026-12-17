@@ -54,13 +54,17 @@ type shutdownStep struct {
 	given func(user string) *int
 	log   *report.Logger
 	line  func(activity.Line)
-	// bound is the run's, wait the start's per group, every how often it looks.
-	bound, wait, every time.Duration
-	// envs reads the environments a start locks by compose name, the project users' of users
-	// among them (startEnvs); nil for none. holdAs holds a project user's environment's lock
-	// (doorHoldAs when nil).
-	envs   func(users []string) map[string]startEnv
-	holdAs func(ctx context.Context, env startEnv, w boundedWait, log *report.Logger, h *envHold)
+	// bound is the run's, wait the start's per group, every how often it looks, lockWait the
+	// stop's for the operations under way.
+	bound, wait, every, lockWait time.Duration
+	// gate is the shutdown's gate (setup.ShutdownGate).
+	gate string
+	// bases are the deploy user's environments' directories by compose name (ownBases); nil
+	// for none.
+	bases func() (map[string]string, error)
+	// cutAs reads, as a project user, what a cut left in its environment of a compose name
+	// (doorCuts.cut).
+	cutAs func(ctx context.Context, user, name string) (string, error)
 }
 
 // runShutdownStep implements the hidden ShutdownStepFlag stop|start, run as the deploy user by
@@ -77,7 +81,8 @@ func runShutdownStep(args []string) int {
 	s := shutdownStep{
 		docker: execDocker{}, record: setup.ShutdownRecordPath(remote.UserConfigFile()), bootLink: h.path(setup.BootUnitLink),
 		given: givenPriorities(), log: report.Default(), line: func(l activity.Line) { activityLog().Append(l) },
-		bound: shutdownStopBound, wait: shutdownGroupWait, every: time.Second, envs: startEnvs,
+		bound: shutdownStopBound, wait: shutdownGroupWait, every: time.Second, lockWait: shutdownLockWait,
+		gate: h.path(setup.ShutdownGate), bases: ownBases, cutAs: (&doorCuts{}).cut,
 	}
 	if args[0] == "start" {
 		s.bound = shutdownStartBound
@@ -104,7 +109,10 @@ func givenPriorities() func(user string) *int {
 
 // stop stops the projects running, group by group, the highest priority first, each project by
 // its compose order, after recording what it will stop: a record that does not write stops
-// nothing, and none is written with nothing to keep. It stops nothing where no start would
+// nothing, and none is written with nothing to keep. Before it reads anything it closes the
+// shutdown's gate, then waits for the operations under way in the deploy user's environments
+// (holdOwn), holding their locks to its end: one still under way then owns its environment,
+// left out of the record. It stops nothing where no start would
 // follow it (the boot unit not enabled) or Docker is not this host's or does not answer.
 func (s shutdownStep) stop(ctx context.Context) {
 	l := activityLine(activity.KindShutdown, activity.PhaseEnd)
@@ -125,6 +133,13 @@ func (s shutdownStep) stop(ctx context.Context) {
 		refuse("Docker does not answer as this server's")
 		return
 	}
+	// The gate first: nothing begins from here to the start after the boot. A gate that does
+	// not close keeps nothing from stopping.
+	if err := closeGate(s.gate); err != nil {
+		s.log.Warn("the shutdown's gate did not close: "+s.log.Words(err), "a release or another change may begin before the start after the boot")
+	}
+	release, busy := s.holdOwn(ctx)
+	defer release()
 	running, err := s.docker.containers(ctx, nil)
 	if err != nil {
 		refuse(s.log.Words(err))
@@ -137,7 +152,7 @@ func (s shutdownStep) stop(ctx context.Context) {
 			return
 		}
 	}
-	recorded := shutdown.Record(running, earlier)
+	recorded := shutdown.Record(without(slices.Clone(running), busy), without(earlier, busy))
 	if err := s.writeRecord(recorded); err != nil {
 		refuse("the shutdown's record was not written: " + s.log.Words(err))
 		return
@@ -150,7 +165,7 @@ func (s shutdownStep) stop(ctx context.Context) {
 			return
 		}
 		more := false
-		for _, id := range shutdown.Record(now, nil) {
+		for _, id := range shutdown.Record(without(now, busy), nil) {
 			if !slices.Contains(recorded, id) {
 				recorded, more = append(recorded, id), true
 			}
@@ -195,14 +210,25 @@ func (s shutdownStep) stop(ctx context.Context) {
 // With no record it does nothing, and an empty one it removes; with Docker not answering, or
 // cut (a shutdown, Docker's stop), it keeps the record whole, for the next start of Docker or
 // that shutdown's stop, which merges it. Each run that found a record writes its line.
-// Right after its plan, it asks for the release lock of every environment it will act on
-// (holdEnvs), each awaited to its bound, and holds them all to its end: each project starts once
-// it holds its own, what still runs then left as it is. A project whose lock was held when first
-// asked for, an operation then cut there, stays down and in the record: that operation ran on
-// what the shutdown stopped. Where an operation was cut before it (cutKind), or nothing could be
-// known of that (a project user's environment the start cannot hold), a project starts container
-// by container, so compose starts none of the services the operation stopped as a dependency.
+// It opens the shutdown's gate as it ends, but where it keeps the record whole: until then no
+// operation begins, so it takes no lock. Where an operation was cut (cutKind), a compose start
+// would start what that operation stopped, as a dependency: at the start after a shutdown (the
+// gate closed), a deploy user's project there starts container by container, the cut being from
+// before the shutdown, which waited for what ran; a project user's, whose operations the stop
+// did not wait for, and any project there at a later start (a record left, the gate open, an
+// operation since on what the record holds), stays down and leaves the record, to the cut's own
+// settling.
 func (s shutdownStep) start(ctx context.Context) {
+	closed := gateClosed(s.gate)
+	keepGate := false
+	defer func() {
+		if keepGate {
+			return
+		}
+		if err := openGate(s.gate); err != nil {
+			s.log.Warn("the shutdown's gate did not open: "+s.log.Words(err), "releases and other changes on this server wait for it, then fail")
+		}
+	}()
 	ids, there := s.readRecord()
 	if !there {
 		return
@@ -221,6 +247,7 @@ func (s shutdownStep) start(ctx context.Context) {
 	bounded, cancel := context.WithTimeout(ctx, s.bound)
 	defer cancel()
 	if d := s.docker.info(bounded); !dockerHere(d) {
+		keepGate = true
 		s.log.Info("nothing started again after the server's shutdown: Docker does not answer as this server's", setup.BootUnit+" tries again at Docker's next start")
 		end(activity.ResultRefused)
 		return
@@ -233,66 +260,38 @@ func (s shutdownStep) start(ctx context.Context) {
 	}
 	groups, loose := shutdown.Plan(recorded, s.given, func(c shutdown.Container) bool { return !c.Running })
 	slices.Reverse(groups)
-	var envs map[string]startEnv
-	if s.envs != nil {
-		var users []string
-		for _, g := range groups {
-			for _, p := range g.Projects {
-				if p.User != "" && !slices.Contains(users, p.User) {
-					users = append(users, p.User)
-				}
-			}
+	var bases map[string]string
+	if s.bases != nil {
+		if bases, err = s.bases(); err != nil {
+			s.log.Warn("the deploy user's environments were not all read: "+s.log.Words(err), "a project whose environment was not read starts as if no operation was cut there")
 		}
-		envs = s.envs(users)
 	}
-	until, _ := bounded.Deadline()
-	holds := s.holdEnvs(ctx, groups, envs, until)
-	defer releaseHolds(holds)
-	outer := ctx
+	settle := "--status of that environment says how to settle the cut"
 	r := s.each(bounded, groups, "start", nil, func(ctx context.Context, p shutdown.Project) error {
 		ids, services := p.IDs, p.Services
-		if h := holds[p.Name]; h != nil {
-			// A hold's wait is bounded by the start's own: only a signal ends it sooner.
-			if err := h.wait(outer); err != nil {
-				return err
+		cut := ""
+		if p.User == "" {
+			if base := bases[p.Name]; base != "" {
+				cut = cutKind(base)
 			}
-			if h.err != nil {
-				return h.err
-			}
-			// Under the lock: what still is down, whatever held it before changed.
-			cs, err := s.docker.containers(ctx, p.IDs)
+		} else if s.cutAs != nil {
+			kind, err := s.cutAs(ctx, p.User, p.Name)
 			if err != nil {
-				return err
+				// Nothing known of a cut there: kept down, and in the record, for a later start.
+				return stillDown{ids, report.Wrapf(nil, "whether an operation was cut there is not known: %w", err)}
 			}
-			if ids, services = downOf(cs); len(ids) == 0 {
-				return errNothingDown
+			cut = kind
+		}
+		switch {
+		case cut != "" && (p.User != "" || !closed):
+			// Left to the cut's own settling, out of the record.
+			return stillDown{nil, &report.Failure{Msg: cutKindWords(cut), Details: []string{settle}}}
+		case cut != "":
+			if err := s.docker.run(ctx, append([]string{"start"}, ids...)...); err != nil {
+				return stillDown{ids, err}
 			}
-			settle := "--status of that environment says how to settle the cut"
-			if h.cut != "" && h.waited {
-				return stillDown{ids, &report.Failure{Msg: cutKindWords(h.cut) + " while the start waited for its release lock", Details: []string{settle}}}
-			}
-			var why []string
-			var hints []report.Remedy
-			unknown := ", so whether an operation was cut there is not known"
-			switch {
-			case h.cut != "":
-				why = []string{cutKindWords(h.cut) + ": compose would also have started the services it left stopped", settle}
-			case h.noEnv:
-				why = []string{"no environment of " + p.User + "'s was found for " + p.Name + unknown}
-			case h.unheld != nil:
-				why = []string{p.Name + "'s release lock could not be taken as " + p.User + unknown}
-				if !errors.Is(h.unheld, errHoldUnheld) {
-					why = append(why, s.log.Words(h.unheld))
-				}
-				hints = append(hints, report.Offer(report.Hint, "if this server's project users were set up before this version, this writes the sudo rule the lock is taken through:", remote.ServerCommand(sessionServer(), "--project-users setup")))
-			}
-			if len(why) > 0 {
-				if err := s.docker.run(ctx, append([]string{"start"}, ids...)...); err != nil {
-					return stillDown{ids, err}
-				}
-				s.log.Say(report.InfoLevel, p.Name+": started container by container", why, hints...)
-				return nil
-			}
+			s.log.Info(p.Name+": started container by container", cutKindWords(cut)+": compose would also have started the services it left stopped", settle)
+			return nil
 		}
 		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, services...)...)
 		if err != nil && ctx.Err() == nil {
@@ -317,6 +316,7 @@ func (s shutdownStep) start(ctx context.Context) {
 	l.SetChanged(started)
 	l.SetDown(left)
 	if ctx.Err() != nil {
+		keepGate = true
 		s.log.Info("the start after the server's shutdown was cut", "the shutdown's record stays whole, and "+setup.BootUnit+" tries again at Docker's next start")
 		end(activity.ResultCut)
 		return
@@ -334,10 +334,6 @@ func (s shutdownStep) start(ctx context.Context) {
 	end(activity.ResultOK)
 }
 
-// errNothingDown is a project with nothing left to start once its lock is held: what held it
-// started it.
-var errNothingDown = errors.New("nothing down")
-
 // stillDown is a start's failure err (nil for none) with the ids it left down.
 type stillDown struct {
 	ids []string
@@ -351,20 +347,6 @@ func (d stillDown) Error() string {
 	return d.err.Error()
 }
 func (d stillDown) Unwrap() error { return d.err }
-
-// downOf is the ids and services of cs that do not run.
-func downOf(cs []shutdown.Container) (ids, services []string) {
-	for _, c := range cs {
-		if !c.Running {
-			ids = append(ids, c.ID)
-			if sv := c.Labels["com.docker.compose.service"]; sv != "" && !slices.Contains(services, sv) {
-				services = append(services, sv)
-			}
-		}
-	}
-	slices.Sort(services)
-	return ids, services
-}
 
 // waitBudget is how long a start's waits between groups may take together: its bound but two
 // groups' waits, so the last groups (the proxy, a tunnel) always get a try.
@@ -426,9 +408,6 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb st
 					defer waited.Done()
 				}
 				if err := act(ctx, p); err != nil {
-					if errors.Is(err, errNothingDown) {
-						return
-					}
 					ids := p.IDs
 					var d stillDown
 					if errors.As(err, &d) {

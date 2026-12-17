@@ -253,8 +253,11 @@ func DestroysName(path string) string { return strings.ReplaceAll(path, "/", "."
 // shared or exclusive), creating $base first with create; without it, a
 // $base gone meanwhile fails. A lock taken on a .lock that --destroy
 // removed while it waited is no lock (whoever opens
-// the path next locks another file), so it opens the path again. Held
-// exclusively, heldAlone follows; shared, staleHolders alone.
+// the path next locks another file), so it opens the path again. A lock
+// taken while the shutdown's gate is closed is let go, the gate waited for
+// (ShutdownGateFlag), and taken again: nothing begins between a shutdown
+// and the start after it. Held exclusively, heldAlone follows; shared,
+// staleHolders alone.
 func releaseLock(shared, create bool) string {
 	mk := `[ -d "$base" ] || { devopsy --say error "$base is gone"; exit 1; }`
 	if create {
@@ -266,7 +269,7 @@ func releaseLock(shared, create bool) string {
 	if shared {
 		held = staleHolders
 	}
-	return lockOn(lockFile, `"$base/.lock"`, mk, "the release running on ${env_on:-$base}", shared) + held
+	return lockOn(lockFile, `"$base/.lock"`, mk, "the release running on ${env_on:-$base}", shared, true) + held
 }
 
 // lockOn takes the lock of file (a shell word) on fd 9, an environment's (activity.LockRelease:
@@ -276,15 +279,24 @@ func releaseLock(shared, create bool) string {
 // A lock taken on a file removed while it waited is no lock (whoever opens the path next locks
 // another file), so it opens the path again. /dev/fd names the open file on Linux, not on macOS
 // (where -ef is always false): checked on the file just opened, compared after the wait only
-// where it can, so the loop never spins.
-func lockOn(open, file, mk, held string, shared bool) string {
+// where it can, so the loop never spins. gated, a lock taken while the shutdown's gate is closed
+// (gateClosed) is let go, the gate waited for (ShutdownGateFlag), and taken again: only a
+// release lock is gated.
+func lockOn(open, file, mk, held string, shared, gated bool) string {
+	then := "  break\n"
+	if gated {
+		then = `  if ! ` + gateClosed + `; then break; fi
+  exec 9>&-
+  devopsy ` + ShutdownGateFlag + ` || exit $?
+`
+	}
 	return `while :; do
   ` + mk + `
   exec 9` + open + file + `
   if [ /dev/fd/9 -ef ` + file + ` ]; then rl_check=1; else rl_check=; fi
   ` + lockWait(9, activity.LockRelease, shared, held) + `
-  if [ -z "$rl_check" ] || [ /dev/fd/9 -ef ` + file + ` ]; then break; fi
-done
+  if [ -n "$rl_check" ] && ! [ /dev/fd/9 -ef ` + file + ` ]; then continue; fi
+` + then + `done
 `
 }
 

@@ -748,34 +748,39 @@ record lists and is down, the lowest priority first. It starts each
 project's services with `docker compose start`, which starts their
 dependencies first, a one-off such as a migration included. When compose
 does not start a project (for example a dependency is unhealthy), it
-starts the project container by container, as Docker would have. Before
-it starts anything, it takes the release lock of every environment it
-will start, a project user's included, and holds them until it ends: a
-release or a sync begun meanwhile waits until then. A project whose lock
-is busy starts once the lock is free, and only what is still down then;
-one whose lock stays busy for the whole start stays down, and stays in
-the record. In an environment where `--status` shows an operation cut (a
-sync, an import, a restore, a release or a rollback), it starts the
-project container by container: compose would also start the services
-that operation stopped, as dependencies of the ones it starts.
-`--status` says how to settle the cut. If that operation began after the
-server started, while the lock was busy, the project stays down and in
-the record instead. The next priority starts once this one's starts
-ended and none of what they started is still `starting` by its
-healthcheck, or 2 minutes after this one began, whichever comes first; a
-start still under way then is waited for at the end, and the waits
-together leave time to try the last priorities. The service ends within
-14 minutes and keeps in the record only what it could not start, or
-removes the record when nothing is left. A restart of Docker while the
-service runs cuts it, and Docker's next start runs the service again.
-With no record, the service does nothing.
+starts the project container by container, as Docker would have. In an
+environment where `--status` shows an operation cut (a sync, an import,
+a restore, a release or a rollback), it never starts the project through
+compose, which would also start the services that operation stopped, as
+dependencies of the ones it starts. After a shutdown, it starts a
+project of the deploy user's there container by container, and leaves a
+project user's down; at any later start, it leaves the project down. A
+project left down leaves the record, and `--status` says how to settle
+the cut. The next priority starts once this one's starts ended and none
+of what they started is still `starting` by its healthcheck, or 2
+minutes after this one began, whichever comes first; a start still under
+way then is waited for at the end, and the waits together leave time to
+try the last priorities. The service ends within 14 minutes and keeps in
+the record only what it could not start, or removes the record when
+nothing is left. A restart of Docker while the service runs cuts it, and
+Docker's next start runs the service again. With no record, the service
+does nothing.
+
+From the shutdown until `devopsy-boot.service` ends, no release, sync or
+other change of an environment begins on the server, a project user's
+included: one that tries waits, saying so, for at most 15 minutes.
+Before it stops anything, the shutdown waits up to a minute for those
+under way in the deploy user's environments; one still under way then is
+cut by the shutdown, and its environment's containers are left out of
+the record.
 
 Each run writes a line to the activity log, `shutdown` or `boot`
 ([Activity](activity.md)). A record left with no start under way
-(something the start could not start, or Docker did not start) is
-`W0017` in `--server-info` ([Codes](codes.md)). Run `--server-setup`
-to start `devopsy-boot.service` again, which starts what the record
-lists.
+(something the start could not start, or Docker did not start), or a
+shutdown's hold on new changes that no start ended, is `W0017` in
+`--server-info` ([Codes](codes.md)). Run `--server-setup` to start
+`devopsy-boot.service` again, which starts what the record lists and
+ends the hold.
 
 A forced reboot, a crash or a power cut runs no stop: the containers
 come back by their restart policy, as without the ordered shutdown. A

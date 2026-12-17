@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"io"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -154,7 +152,8 @@ func shutdownSetup(t *testing.T, f *fakeShutdownDocker) (*shutdownStep, *lockedB
 			defer mu.Unlock()
 			lines = append(lines, l)
 		},
-		bound: time.Minute, wait: time.Minute, every: 10 * time.Millisecond,
+		bound: time.Minute, wait: time.Minute, every: 10 * time.Millisecond, lockWait: time.Minute,
+		gate: filepath.Join(dir, "closed"),
 	}, &out, &lines
 }
 
@@ -304,117 +303,124 @@ func TestShutdownStartsBackwards(t *testing.T) {
 	}
 }
 
-// A start takes the release lock of each of the deploy user's environments it starts, waiting
-// for it at most its group's wait, said, and holds it while it starts the project: one still held
-// then (a release under way) stays down and in the record, started neither by compose nor
-// container by container. One an operation cut left its files in (a mark, a sync's record or
-// files, a cut activation) starts container by container, as Docker's policy would have, so
-// compose starts nothing its services depend on that the operation stopped. A project user's
-// environment, whose lock is not the deploy user's, starts through compose.
-func TestShutdownStartTakesTheReleaseLocks(t *testing.T) {
-	t.Parallel()
-	f := shutdownServer()
-	s, out, _ := shutdownSetup(t, f)
-	s.stop(context.Background())
-	root := t.TempDir()
-	env := func(name string, leftover string) string {
+// cutEnvs makes an environment's directory under root for each compose name, with what an
+// operation cut there left (a file's name, "" for none), and gives them as a step's bases.
+func cutEnvs(t *testing.T, root string, envs map[string]string) map[string]string {
+	t.Helper()
+	bases := map[string]string{}
+	for name, leftover := range envs {
 		dir := filepath.Join(root, name)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if leftover != "" {
-			if err := testfile.Write(filepath.Join(dir, leftover), []byte("x\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			write(t, filepath.Join(dir, leftover), "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", 0o600)
 		}
-		return dir
+		bases[name] = dir
 	}
-	bases := map[string]string{
-		"app-prod": env("app", ""), "traefik-prod": env("traefik", ""), "whoami-prod": env("whoami", remote.SyncStateFile),
-		"cloudflared-prod": env("cloudflared", remote.ActivatingFile), "shared-prod": env("shared", remote.SyncIncompleteFile),
-		"shop-prod": env("shop", ""),
-	}
-	var mu sync.Mutex
-	envs := ownEnvs(bases)
-	s.envs = func(users []string) map[string]startEnv {
-		m := envs(users)
-		// shop-prod is devopsy-shop's, held as that user; blog-prod's user answers for no environment.
-		if slices.Contains(users, "devopsy-shop") {
-			m["shop-prod"] = startEnv{base: bases["shop-prod"], user: "devopsy-shop"}
-		}
-		return m
-	}
-	var heldAs []string
-	s.holdAs = func(ctx context.Context, env startEnv, w boundedWait, log *report.Logger, h *envHold) {
-		mu.Lock()
-		heldAs = append(heldAs, env.user)
-		mu.Unlock()
-		l, waited, err := takeLockIn(ctx, filepath.Join(env.base, ".lock"), syscall.LOCK_EX, w, log)
-		if err != nil {
-			h.err = err
-			return
-		}
-		h.release, h.cut, h.waited = func() { l.Close() }, cutKind(env.base), waited
-	}
-	held, err := pathlock.Take(filepath.Join(bases["app-prod"], ".lock"), "app", syscall.LOCK_EX, nil)
+	return bases
+}
+
+// The stop closes the gate before anything, then waits for the operations under way in the
+// deploy user's environments, holding their locks while it stops: one still under way past its
+// wait owns its environment, whose containers stop and stay out of the record.
+func TestShutdownStopWaitsForTheChangesUnderWay(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	bases := cutEnvs(t, t.TempDir(), map[string]string{"app-prod": "", "traefik-prod": ""})
+	s.bases = func() (map[string]string, error) { return bases, nil }
+	s.lockWait = 300 * time.Millisecond
+	release, err := pathlock.Take(filepath.Join(bases["app-prod"], ".lock"), "app", syscall.LOCK_EX, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer held.Close()
-	free := map[string]bool{}
+	defer release.Close()
+	var mu sync.Mutex
+	free := false
 	f.during = func(what string) {
-		if p := strings.Fields(what); len(p) > 3 && p[0] == "compose" && p[3] == "start" && bases[p[2]] != "" {
-			if lockFree(t, bases[p[2]]) {
-				mu.Lock()
-				free[p[2]] = true
-				mu.Unlock()
-			}
+		if strings.HasPrefix(what, "compose -p traefik-prod stop") && lockFree(t, bases["traefik-prod"]) {
+			mu.Lock()
+			free = true
+			mu.Unlock()
 		}
 	}
-	// The lock app-prod's release holds outlasts the start's bound.
-	f.events, s.wait, s.bound = nil, 300*time.Millisecond, 2*time.Second
-	s.start(context.Background())
-	if slices.ContainsFunc(f.events, func(e string) bool {
-		return strings.Contains(e, "app-prod start") || strings.Contains(e, " a1") || strings.Contains(e, " ad")
-	}) {
-		t.Errorf("app-prod started while a release held its lock: %v", f.events)
+	s.stop(context.Background())
+	if !gateClosed(s.gate) {
+		t.Errorf("the gate open after the stop")
+	}
+	if !strings.Contains(out.String(), "waiting for the releases and other changes under way") {
+		t.Errorf("the wait not said:\n%s", out.String())
 	}
 	data, _ := os.ReadFile(s.record)
-	if got := shutdown.ParseRecord(data); !slices.Contains(got, "a1") || !slices.Contains(got, "ad") {
-		t.Errorf("the record: %v, want app-prod's containers kept", got)
+	got := shutdown.ParseRecord(data)
+	if slices.Contains(got, "a1") || !slices.Contains(got, "7f") {
+		t.Errorf("the record %v: want app-prod's left out, its release under way, and traefik-prod's in", got)
 	}
-	if !strings.Contains(out.String(), "waiting for app-prod's release lock") {
-		t.Errorf("the lock's wait not said: %q", out.String())
+	if f.at("begin compose -p app-prod stop") < 0 {
+		t.Errorf("app-prod not stopped: %v", f.events)
 	}
-	for _, e := range []string{"begin start e1", "begin start cf", "begin start db", "begin compose -p traefik-prod start -- traefik", "begin compose -p shop-prod start -- web", "begin start b1"} {
+	if free {
+		t.Errorf("traefik-prod stopped without its release lock held")
+	}
+}
+
+// Where an operation was cut, a compose start would start what it stopped. At the start after a
+// shutdown (the gate closed), a deploy user's project there starts container by container, the
+// cut from before the shutdown; a project user's, whose operations the stop did not wait for,
+// stays down and leaves the record, as does one whose cut nothing tells (kept in the record).
+// At a later start (the gate open: a record left, an operation since), a cut keeps any project
+// down and out of the record. The start opens the gate.
+func TestShutdownStartWhereAnOperationWasCut(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	bases := cutEnvs(t, t.TempDir(), map[string]string{
+		"app-prod": "", "traefik-prod": "", "whoami-prod": remote.SyncStartedFile, "shared-prod": remote.SyncIncompleteFile,
+	})
+	s.bases = func() (map[string]string, error) { return bases, nil }
+	s.cutAs = func(_ context.Context, user, name string) (string, error) {
+		if user == "devopsy-shop" && name == "shop-prod" {
+			return cutSync, nil
+		}
+		return "", errNoEnvironment
+	}
+	s.stop(context.Background())
+	f.events = nil
+	s.start(context.Background())
+	if gateClosed(s.gate) {
+		t.Errorf("the gate still closed after the start")
+	}
+	for _, e := range []string{"begin start e1", "begin start db", "begin compose -p traefik-prod start -- traefik", "begin compose -p app-prod start -- app database"} {
 		if f.at(e) < 0 {
 			t.Errorf("no %q: %v", e, f.events)
 		}
 	}
-	for _, p := range []string{"whoami-prod", "cloudflared-prod", "shared-prod"} {
-		if f.at("begin compose -p "+p+" start -- "+strings.TrimSuffix(p, "-prod")) >= 0 || slices.ContainsFunc(f.events, func(e string) bool { return strings.HasPrefix(e, "begin compose -p "+p+" start") }) {
-			t.Errorf("%s, left by a cut operation, started through compose: %v", p, f.events)
+	for _, p := range []string{"whoami-prod", "shared-prod", "shop-prod", "blog-prod"} {
+		if slices.ContainsFunc(f.events, func(e string) bool { return strings.HasPrefix(e, "begin compose -p "+p+" ") }) {
+			t.Errorf("%s started through compose: %v", p, f.events)
 		}
 	}
-	if free["traefik-prod"] || free["shop-prod"] {
-		t.Errorf("a project started without its release lock held: %v", free)
+	if f.at("begin start 5b") >= 0 || f.at("begin start b1") >= 0 {
+		t.Errorf("a project user's project started where a cut was, or nothing told: %v", f.events)
 	}
-	if !slices.Equal(heldAs, []string{"devopsy-shop"}) {
-		t.Errorf("held as %v, want devopsy-shop's environment held as that user", heldAs)
+	data, _ := os.ReadFile(s.record)
+	if got := shutdown.ParseRecord(data); !slices.Equal(got, []string{"b1"}) {
+		t.Errorf("the record %v, want only blog-prod's, whose cut nothing told\n%s", got, out.String())
 	}
-	if !lockFree(t, bases["traefik-prod"]) {
-		t.Errorf("traefik-prod's release lock still held after the start")
-	}
-}
 
-// ownEnvs is a start's envs of the deploy user's environments bases, by compose name.
-func ownEnvs(bases map[string]string) func([]string) map[string]startEnv {
-	return func([]string) map[string]startEnv {
-		m := map[string]startEnv{}
-		for name, base := range bases {
-			m[name] = startEnv{base: base}
-		}
-		return m
+	// A later start, the gate open: what the record keeps, its environment cut since, stays down.
+	if err := testfile.Write(s.record, []byte("e1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.cs[6].Running = false
+	f.events = nil
+	s.start(context.Background())
+	if len(f.events) != 0 {
+		t.Errorf("a later start acted where a cut was: %v", f.events)
+	}
+	if _, err := os.Stat(s.record); !os.IsNotExist(err) {
+		t.Errorf("the record kept whoami-prod, left to its cut's settling: %v", err)
 	}
 }
 
@@ -452,8 +458,8 @@ func TestShutdownStartKeepsTheRecord(t *testing.T) {
 	s.stop(context.Background())
 	f.notHere = true
 	s.start(context.Background())
-	if _, err := os.Stat(s.record); err != nil {
-		t.Errorf("Docker not answering: the record went, %v", err)
+	if _, err := os.Stat(s.record); err != nil || !gateClosed(s.gate) {
+		t.Errorf("Docker not answering: the record went (%v), or the gate opened (%v)", err, !gateClosed(s.gate))
 	}
 	f.notHere = false
 	f.hold = map[string]chan struct{}{"compose -p app-prod start -- app database": make(chan struct{})}
@@ -466,79 +472,86 @@ func TestShutdownStartKeepsTheRecord(t *testing.T) {
 		cancel()
 	}()
 	s.start(ctx)
-	if _, err := os.Stat(s.record); err != nil {
-		t.Errorf("a start cut: the record went, %v", err)
+	if _, err := os.Stat(s.record); err != nil || !gateClosed(s.gate) {
+		t.Errorf("a start cut: the record went (%v), or the gate opened (%v)", err, !gateClosed(s.gate))
 	}
-}
-
-// The hold as a project user (--door-hold), through the binary as sudo runs it, since its
-// doorEnvironment clears the process's environment: it holds the environment's release lock
-// until its stdin closes, saying "held" and what a cut left there; while another holds the lock
-// it says "busy", and past its wait it exits doorHoldBusy, holding nothing.
-func TestRunDoorHold(t *testing.T) {
-	t.Parallel()
-	base := t.TempDir()
-	write(t, filepath.Join(base, remote.SyncIncompleteFile), "x\n", 0o600)
-	hold := func(wait string) (*exec.Cmd, io.WriteCloser, *bufio.Reader) {
-		t.Helper()
-		c := exec.Command(binary, doorHoldFlag, base, wait)
-		c.Env = []string{"PATH=/usr/bin:/bin"}
-		in, err := c.StdinPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		out, err := c.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-		return c, in, bufio.NewReader(out)
-	}
-	c, in, out := hold("1m")
-	if line, err := out.ReadString('\n'); line != "held sync\n" {
-		t.Errorf("the hold said %q (%v), want held and the sync's mark", line, err)
-	}
-	if lockFree(t, base) {
-		t.Errorf("the release lock is free while the hold holds it")
-	}
-	in.Close()
-	if err := c.Wait(); err != nil {
-		t.Errorf("the hold, its stdin closed: %v", err)
-	}
-	if !lockFree(t, base) {
-		t.Errorf("the release lock still held once the hold ended")
-	}
-	held, err := pathlock.Take(filepath.Join(base, ".lock"), "test", syscall.LOCK_EX, nil)
-	if err != nil {
+	// With no record, the start opens the gate a stop closed.
+	if err := os.Remove(s.record); err != nil {
 		t.Fatal(err)
 	}
-	defer held.Close()
-	c, in, out = hold("1s")
-	defer in.Close()
-	if line, err := out.ReadString('\n'); line != "busy\n" {
-		t.Errorf("the hold of a held lock said %q (%v), want busy", line, err)
-	}
-	if err := c.Wait(); exitCode(err) != doorHoldBusy {
-		t.Errorf("the hold past its wait: %v, want exit %d", err, doorHoldBusy)
+	s.start(context.Background())
+	if gateClosed(s.gate) {
+		t.Errorf("a start with no record left the gate closed")
 	}
 }
 
-// Every file --status reads as what a cut operation left (remote.CutLines) is one the start
-// reads too (cutKind): a file only one of them knows would have the start bring up, through
-// compose, what that operation stopped.
-func TestShutdownCutKindReadsWhatStatusReads(t *testing.T) {
+// What a cut left, as --status reads it (remote.CutLines, run by sweepState): a sync's mark or
+// files, a stop record's services, a cut activation's mark on the release current, never one
+// cut before its switch.
+func TestShutdownCutKind(t *testing.T) {
 	t.Parallel()
-	ms := regexp.MustCompile(`\$base/(\.devopsy[A-Za-z0-9._-]*)`).FindAllStringSubmatch(remote.CutLines("false", "false"), -1)
-	if len(ms) == 0 {
-		t.Fatal("CutLines reads no file of an environment's")
-	}
-	for _, m := range ms {
+	for _, c := range []struct{ file, text, want string }{
+		{remote.SyncIncompleteFile, "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", cutSync},
+		{remote.SyncStartedFile, "x\n", cutSync},
+		{remote.SyncTakenFile, "x\n", cutSync},
+		{remote.SyncStateFile, "stop db op1\n", cutStops},
+		{remote.ActivatingFile, "r1\tx\n", cutRelease},
+		{remote.ActivatingFile, "r2\tx\n", ""},
+		{"", "", ""},
+	} {
 		base := t.TempDir()
-		write(t, filepath.Join(base, m[1]), "x\n", 0o600)
-		if cutKind(base) == "" {
-			t.Errorf("%s, which --status reads as a cut's, is no cut to the start", m[1])
+		if err := os.MkdirAll(filepath.Join(base, "releases", "r1", remote.CodeDir), 0o755); err != nil {
+			t.Fatal(err)
 		}
+		if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
+			t.Fatal(err)
+		}
+		if c.file != "" {
+			write(t, filepath.Join(base, c.file), c.text, 0o600)
+		}
+		if got := cutKind(base); got != c.want {
+			t.Errorf("%s %q: %q, want %q", c.file, c.text, got, c.want)
+		}
+	}
+}
+
+// A script's wait for the shutdown's gate (ShutdownGateFlag), through the binary: said while the
+// gate is closed, ended once it opens.
+func TestShutdownGateWaitEndsWhenItOpens(t *testing.T) {
+	t.Parallel()
+	host := t.TempDir()
+	gate := filepath.Join(host, setup.ShutdownGate)
+	write(t, gate, "", 0o644)
+	cmd := exec.Command(binary, remote.ShutdownGateFlag)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + host, remote.HostRootEnv + "=" + host}
+	var out lockedBuffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	for deadline := time.Now().Add(startWait); !strings.Contains(out.String(), "waiting for this server's start after its shutdown"); {
+		select {
+		case err := <-ended:
+			t.Fatalf("the wait ended (%v) with the gate closed:\n%s", err, out.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the wait not said:\n%s", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Errorf("the wait, the gate open: %v\n%s", err, out.String())
+		}
+	case <-time.After(startWait):
+		cmd.Process.Kill()
+		t.Errorf("the wait did not end once the gate opened:\n%s", out.String())
 	}
 }

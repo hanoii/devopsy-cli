@@ -2,6 +2,8 @@ package setup
 
 import (
 	"fmt"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -37,6 +39,17 @@ var ShutdownLinks = [][2]string{{ShutdownUnitLink, ShutdownUnitPath}, {BootUnitL
 // ids, one a line, which the start after Docker's starts again and then removes.
 const ShutdownRecordFile = "shutdown-stopped"
 
+// The shutdown's gate: its directory, the deploy user's (0755), which the setup makes as root,
+// and the gate itself, closed while the file is there. The stop closes it before it stops
+// anything, the start after it opens it as it ends, and no script takes an environment's
+// release lock while it is closed (internals/server-setup.md, Shutdown): a file only the deploy
+// user writes and every user reads, so no project user can close it.
+const (
+	ShutdownGateDir     = activity.Dir + "/shutdown"
+	ShutdownGate        = ShutdownGateDir + "/closed"
+	ShutdownGateDirMode = 0o755
+)
+
 // ShutdownRecordPath is ShutdownRecordFile beside configFile's directory, "" with none.
 func ShutdownRecordPath(configFile string) string {
 	if configFile == "" {
@@ -47,11 +60,18 @@ func ShutdownRecordPath(configFile string) string {
 
 // ShutdownFact is the ordered shutdown's state besides its files: Inactive, the stop's unit
 // there and not active, so no shutdown runs its stop; Left, the record of a stop that no start
-// took, none under way, by its path.
+// took, none under way, by its path; Closed, the gate closed with no start under way, so no
+// release or other change begins; GateDir, the gate's directory not the deploy user's with its
+// mode.
 type ShutdownFact struct {
 	Inactive bool   `json:"inactive,omitempty"`
 	Left     string `json:"left,omitempty"`
+	Closed   bool   `json:"closed,omitempty"`
+	GateDir  bool   `json:"gateDir,omitempty"`
 }
+
+// Waiting says whether what the last stop left waits for a start: its record or its gate.
+func (f *ShutdownFact) Waiting() bool { return f != nil && (f.Left != "" || f.Closed) }
 
 // ShutdownInstalled says whether f holds either unit's file: --upgrade keeps an ordered
 // shutdown in step, and leaves its first install to --server-setup.

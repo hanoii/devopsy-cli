@@ -185,7 +185,7 @@ func (f Facts) change(s Step) (changes, known bool) {
 		return f.Firewall != nil && f.Firewall.State.Changes(), true
 	case StepShutdown:
 		changes, known := f.FileChanges(ItemShutdown)
-		return changes || f.Shutdown != nil && (f.Shutdown.Inactive || f.Shutdown.Left != ""), known
+		return changes || f.Shutdown != nil && (f.Shutdown.Inactive || f.Shutdown.Waiting() || f.Shutdown.GateDir), known
 	}
 	return false, true
 }

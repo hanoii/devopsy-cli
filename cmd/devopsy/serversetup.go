@@ -438,9 +438,15 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownUnit+" is not active, so the next shutdown does not stop the projects in order")
 	}
 	// A stop's record no start took: the code first, as it is.
-	if sd := f.Shutdown; sd != nil && sd.Left != "" {
-		e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: []string{report.ShutdownLeft.Msg(),
-			"the containers it stopped are listed in " + sd.Left + ", for " + setup.BootUnit + " to start once the setup starts it again"}}
+	if sd := f.Shutdown; sd.Waiting() {
+		lines := []string{report.ShutdownLeft.Msg()}
+		if sd.Left != "" {
+			lines = append(lines, "the containers it stopped are listed in "+sd.Left+", for "+setup.BootUnit+" to start once the setup starts it again")
+		}
+		if sd.Closed {
+			lines = append(lines, "no release or other change begins on this server until "+setup.BootUnit+" ends")
+		}
+		e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: lines}
 		if fix != nil {
 			e.Remedies = []report.Remedy{*fix}
 		}

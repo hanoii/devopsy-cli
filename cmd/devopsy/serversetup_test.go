@@ -3724,6 +3724,9 @@ func TestServerSetupShutdownUnits(t *testing.T) {
 			t.Errorf("%s: %q, %v", l[0], to, err)
 		}
 	}
+	if fi, err := os.Stat(filepath.Join(host, setup.ShutdownGateDir)); err != nil || fi.Mode().Perm() != setup.ShutdownGateDirMode || !ownedByMe(filepath.Join(host, setup.ShutdownGateDir)) {
+		t.Errorf("the gate's directory not the deploy user's with its mode: %v", err)
+	}
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "nothing to change") {
 		t.Errorf("not in sync once installed (%d):\n%s", code, out)
 	}
@@ -3749,5 +3752,20 @@ func TestServerSetupShutdownUnits(t *testing.T) {
 	}
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || readString(filepath.Join(host, "boot-started")) != "start\n" {
 		t.Errorf("the boot's unit not started for the record (%d):\n%s", code, out)
+	}
+	// A gate a stop closed with no start under way, no record left: said, and the boot's unit
+	// started to open it.
+	if err := os.Remove(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(host, "boot-started")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(host, setup.ShutdownGate), "", 0o644)
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, report.ShutdownLeft.Msg()) || !strings.Contains(out, "no release or other change begins") {
+		t.Errorf("a gate left closed not said:\n%s", out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || readString(filepath.Join(host, "boot-started")) != "start\n" {
+		t.Errorf("the boot's unit not started for the gate (%d):\n%s", code, out)
 	}
 }

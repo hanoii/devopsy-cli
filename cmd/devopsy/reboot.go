@@ -22,6 +22,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
 // rebootBackBound is how long --reboot waits for the server to come back, rebootTryEvery how
@@ -325,7 +326,15 @@ func runRebootStep(args []string) int {
 		}
 		return 0
 	}
-	fmt.Println(remote.RebootBoot, bootID, hostname, os.Getpid())
+	fmt.Println(remote.RebootBoot, bootID, hostname)
+	// The shutdown's gate holds every new operation off from here to the start after the boot,
+	// so the hold lets go: the shutdown's stop would wait for its locks. A reboot not asked
+	// opens it again.
+	gate := h.path(setup.ShutdownGate)
+	gated := exists(h.path(setup.ShutdownGateDir)) && closeGate(gate) == nil
+	if gated {
+		hold.release()
+	}
 	// What the run says goes into its error, so stdout keeps the act's lines alone.
 	var said bytes.Buffer
 	run := rebootAsk(h, logind)
@@ -347,6 +356,11 @@ func runRebootStep(args []string) int {
 			// What the reboot said, else its exit.
 			why := cmp.Or(report.OnOneLine(said.String()), report.OnOneLine(err.Error()))
 			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
+		}
+		if gated {
+			if err := openGate(gate); err != nil {
+				report.Warn("the shutdown's gate did not open: "+report.Default().Words(err), "releases and other changes on this server wait for it, then fail")
+			}
 		}
 		fmt.Println(remote.RebootFailed)
 		return 1

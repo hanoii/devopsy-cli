@@ -69,6 +69,11 @@ func runDoorRead(args []string) int {
 			return 1
 		}
 		return 0
+	case "cut":
+		// The start after a shutdown's: what an operation cut in this user's environment left
+		// there (cutKind), "" for nothing.
+		os.Stdout.WriteString(cutKind(path) + "\n")
+		return 0
 	case "isdir":
 		if fi, err := os.Stat(path); err == nil && fi.IsDir() {
 			return 0

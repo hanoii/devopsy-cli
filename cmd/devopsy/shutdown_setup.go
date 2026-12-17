@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -47,8 +48,13 @@ func shutdownFacts(h setupHost, stop, start string) ([]setup.FileFact, *setup.Sh
 	if exists(h.path(setup.ShutdownUnitPath)) {
 		fact.Inactive = unitShow(setup.ShutdownUnit, "ActiveState") != "active"
 	}
-	if record := setup.ShutdownRecordPath(remote.UserConfigFile()); record != "" && exists(record) && unitShow(setup.BootUnit, "ActiveState") != "activating" {
+	starting := unitShow(setup.BootUnit, "ActiveState") == "activating"
+	if record := setup.ShutdownRecordPath(remote.UserConfigFile()); record != "" && exists(record) && !starting {
 		fact.Left = record
+	}
+	fact.Closed = gateClosed(h.path(setup.ShutdownGate)) && !starting
+	if fi, err := os.Stat(h.path(setup.ShutdownGateDir)); err != nil || !fi.IsDir() || fi.Mode().Perm() != setup.ShutdownGateDirMode || !ownedByMe(h.path(setup.ShutdownGateDir)) {
+		fact.GateDir = true
 	}
 	return files, &fact
 }
@@ -59,17 +65,21 @@ func shutdownFacts(h setupHost, stop, start string) ([]setup.FileFact, *setup.Sh
 // did, and returns whether it changed anything.
 func applyShutdown(h setupHost, f setup.Facts, rd setupRead, level string) (bool, error) {
 	boot := ""
-	if f.Shutdown != nil && f.Shutdown.Left != "" {
+	if f.Shutdown.Waiting() {
 		boot = "1"
 	}
 	var out bytes.Buffer
 	say := func(l string) bool {
 		return hasLine(l, remote.SetupPut) || hasLine(l, remote.ShutdownLinked) || l == remote.ShutdownStarted || l == remote.ShutdownQueued
 	}
-	run := hostRun{Write: true, PID: true, Script: remote.ShutdownInstall, Args: []string{h.root, rd.shutdownStop, rd.shutdownStart, boot, level}}
+	run := hostRun{Write: true, PID: true, Script: remote.ShutdownInstall, Args: []string{h.root, rd.shutdownStop, rd.shutdownStart, boot, level, strconv.Itoa(os.Getuid())}}
 	_, err := run.runSaid(&out, say, nil, func(err error) error { return fmt.Errorf("the ordered shutdown's run as root: %w", err) })
 	o := out.String()
-	installed := hasLine(o, remote.SetupPut) || hasLine(o, remote.ShutdownLinked)
+	gate := hasLine(o, remote.SetupPut+" "+setup.ShutdownGateDir)
+	installed := hasLine(o, remote.SetupPut+" "+setup.ShutdownUnitPath) || hasLine(o, remote.SetupPut+" "+setup.BootUnitPath) || hasLine(o, remote.ShutdownLinked)
+	if gate && !installed {
+		report.Info("put "+setup.ShutdownGateDir, "it keeps releases and other changes from beginning between a shutdown and the start after it")
+	}
 	if installed {
 		report.Info("installed the ordered shutdown", "at a shutdown the projects stop by their priority before Docker stops, and start again after Docker starts")
 	}
@@ -79,5 +89,5 @@ func applyShutdown(h setupHost, f setup.Facts, rd setupRead, level string) (bool
 	if hasLine(o, remote.ShutdownQueued) {
 		report.Info("started "+setup.BootUnit+", which starts again what the last shutdown stopped", "it goes on after this setup ends, for up to "+boundWords(shutdownStartBound))
 	}
-	return installed || hasLine(o, remote.ShutdownStarted) || hasLine(o, remote.ShutdownQueued), err
+	return installed || gate || hasLine(o, remote.ShutdownStarted) || hasLine(o, remote.ShutdownQueued), err
 }

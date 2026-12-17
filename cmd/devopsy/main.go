@@ -67,16 +67,13 @@ func run() int {
 	if len(args) > 0 && args[0] == authorizedKeysFlag {
 		return runAuthorizedKeys(args[1:])
 	}
-	if len(args) > 0 && (args[0] == doorFlag || args[0] == doorReadFlag || args[0] == doorHoldFlag) {
+	if len(args) > 0 && (args[0] == doorFlag || args[0] == doorReadFlag) {
 		report.SetDefault(report.New(errOut, color, 0))
 		if args[0] == doorFlag {
 			return runDoor(args[1:])
 		}
 		// Wherever the deploy user was is not this user's to read.
 		_ = os.Chdir("/")
-		if args[0] == doorHoldFlag {
-			return runDoorHold(args[1:])
-		}
 		return runDoorRead(args[1:])
 	}
 	// sudo matches a rule's arguments as one string, wildcards across words, so its
@@ -225,6 +222,8 @@ func run() int {
 			return runRebootStep(args[1:])
 		case remote.ShutdownStepFlag:
 			return runShutdownStep(args[1:])
+		case remote.ShutdownGateFlag:
+			return runShutdownGate(args[1:])
 		case remote.ServerReadyFlag:
 			return runServerReady(args[1:])
 		case remote.SyncKeyFlag:
