@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -134,5 +136,38 @@ func TestShutdownStopKeepsAnEarlierRecordTheGateHeld(t *testing.T) {
 	if f.at("begin start a1 ad") < 0 {
 		data, _ := os.ReadFile(s.record)
 		t.Errorf("app-prod, running before both shutdowns, its cut from before the first, never started: the record %v, %v\n%s", shutdown.ParseRecord(data), f.events, out.String())
+	}
+}
+
+// Review round 6 (Opus), a bug: the stop marks the gate (markGate) whenever it closed it, the
+// mark saying its record holds only what ran with every operation ended, though it waits only
+// for the environments it read: where the deploy user's environments were not all read (a
+// directory that does not read, a disk not mounted), it says one not read is not waited for,
+// and marks the gate all the same. An operation under way there (a sync into it, waiting on its
+// push before it stops the database) is cut by the shutdown after the record took its database
+// as running; at the start, the environments read whole, the marked gate takes that cut for one
+// from before the shutdown and starts the database by id on half a copy.
+//
+// Here app-prod is not read at the stop, a sync into it is cut during the shutdown, and the
+// start reads every environment: ad, the database, must not start.
+func TestShutdownGateNotMarkedOverEnvironmentsNotRead(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	bases := cutEnvs(t, t.TempDir(), map[string]string{"app-prod": "", "traefik-prod": ""})
+	s.bases = func() (map[string]string, error) {
+		return map[string]string{"traefik-prod": bases["traefik-prod"]}, errors.New(bases["app-prod"] + ": permission denied")
+	}
+	s.stop(context.Background())
+	// The sync into app-prod, under way and not waited for, is cut by the shutdown.
+	write(t, filepath.Join(bases["app-prod"], remote.SyncIncompleteFile), "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", 0o600)
+	s.bases = func() (map[string]string, error) { return bases, nil }
+	f.events = nil
+	s.start(context.Background())
+	if slices.ContainsFunc(f.events, func(e string) bool {
+		w := strings.Fields(e)
+		return len(w) > 2 && w[0] == "begin" && w[1] == "start" && slices.Contains(w[2:], "ad")
+	}) {
+		t.Errorf("app-prod's database started by id on the half copy of a sync the stop did not wait for, the gate marked: %v\n%s", f.events, out.String())
 	}
 }
