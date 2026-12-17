@@ -87,3 +87,26 @@ func TestReview3MythosABlobNameEndingInNUL(t *testing.T) {
 		review3Reads(t, line)
 	}
 }
+
+// Review round 3 (Mythos), a bug: a key whose blob names its type by OpenSSH's short name is a
+// key to every sshd before 10.0 and none to devopsy. Up to OpenSSH 9.9 sshkey_type_from_name,
+// which reads the name inside a blob, also matched a key's short name in any case where it is
+// no certificate (ED25519, RSA, DSA, ED25519-SK), so string("ED25519") and the key's 32 bytes
+// is that ed25519 key: OpenSSH 8.9p1 (Ubuntu 22.04), 9.2p1 (Debian 12) and 9.6p1 (Ubuntu
+// 24.04) each let the key in by the lines below in a login tried for this review, and their
+// ssh-keygen -lf prints its fingerprint; 10.0p2 (Debian 13) reads none, so no oracle runs here.
+// An ECDSA key's short name is read by none of them. blobKind and the awk's keyname know the
+// full names alone, so on such a server the line is read as no key: listed by no key, removed
+// by nothing, counted by no guard. keyTypes' own rule is the other way, a name some sshd reads
+// as a key read here still (DSA, XMSS).
+func TestReview3MythosABlobNamedShort(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		"ssh-ed25519 " + review3Renamed(t, testEd, "ED25519") + " laptop",
+		"restrict ssh-ed25519 " + review3Renamed(t, testEd, "ed25519") + " ci",
+		"ssh-rsa " + review3Renamed(t, testRSA, "RSA") + " laptop",
+		"rsa-sha2-256 " + review3Renamed(t, testRSA, "rsa") + " laptop",
+	} {
+		review3Reads(t, line)
+	}
+}
