@@ -7,17 +7,29 @@ import (
 	"testing"
 )
 
-// GitConfigOff is the environment that keeps git's global and system config out of a test's git,
-// the test's own and the devopsy it runs: a developer's commit.gpgsign,
-// status.showUntrackedFiles or core.excludesFile would otherwise change a result.
-var GitConfigOff = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+// GitConfigOff is the environment that keeps the developer's git config out of a test's git,
+// the test's own and the devopsy it runs: the global and system files, and the global ignore
+// git reads by default whatever config file it reads ($XDG_CONFIG_HOME/git/ignore), set through
+// git's own environment config rather than XDG_CONFIG_HOME, which devopsy reads for its own
+// config. A developer's commit.gpgsign, status.showUntrackedFiles or ignored files would
+// otherwise change a result.
+var GitConfigOff = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+	"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.excludesFile", "GIT_CONFIG_VALUE_0=/dev/null"}
 
 // GitIdentity is a commit's author and committer, for a git whose config has none.
 var GitIdentity = []string{"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
 
-// GitEnv is environ with git's config off (GitConfigOff) and a commit's identity (GitIdentity).
+// GitEnv is environ without its GIT_* variables, with git's config off (GitConfigOff) and a
+// commit's identity (GitIdentity): a git hook that runs the tests (a pre-commit, a pre-push)
+// sets GIT_DIR and GIT_INDEX_FILE, which would send a test's git to the developer's repository.
 func GitEnv(environ []string) []string {
-	return append(append(append([]string{}, environ...), GitConfigOff...), GitIdentity...)
+	var env []string
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "GIT_") {
+			env = append(env, kv)
+		}
+	}
+	return append(append(env, GitConfigOff...), GitIdentity...)
 }
 
 // Git runs git with args in dir, under GitEnv of the test's environment, and is its stdout,
