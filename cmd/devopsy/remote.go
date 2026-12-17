@@ -997,7 +997,8 @@ func commitless(t *remote.Target, repo gitrepo.Repo) error {
 		why = root + " is not committed yet in the repository it is in"
 		fixes = []report.Remedy{report.Fix("commit the project's files")}
 	}
-	fixes = append(fixes, report.Fix("to name the commit yourself, set "+remote.TargetCommitLine+" in "+t.Name+"'s env, in "+cmp.Or(t.File, "the project's config")))
+	// The environment's key as the config writes it: a pattern's for an environment it matched.
+	fixes = append(fixes, report.Fix("to name the commit yourself, set "+remote.TargetCommitLine+" in "+cmp.Or(t.Pattern, t.Name)+"'s env, in "+cmp.Or(t.File, "the project's config")))
 	return &report.Failure{Msg: "the compose files read " + remote.TargetCommitLine + ", and this release has no commit: nothing changed",
 		Details: []string{why, "without a commit, its images get the same tag every release"}, Remedies: fixes}
 }
