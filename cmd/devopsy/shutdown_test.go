@@ -357,8 +357,13 @@ func TestShutdownStopWaitsForTheChangesUnderWay(t *testing.T) {
 	if slices.Contains(got, "a1") || !slices.Contains(got, "7f") {
 		t.Errorf("the record %v: want app-prod's left out, its release under way, and traefik-prod's in", got)
 	}
-	if f.at("begin compose -p app-prod stop") < 0 {
-		t.Errorf("app-prod not stopped: %v", f.events)
+	// Left running, Docker's policy brings it back: stopped, it would be stopped by hand,
+	// with no record to start it.
+	if f.at("begin compose -p app-prod stop") >= 0 {
+		t.Errorf("app-prod stopped, its release under way: %v", f.events)
+	}
+	if !gateMarked(s.gate) {
+		t.Errorf("the gate not marked once the record was written")
 	}
 	if free {
 		t.Errorf("traefik-prod stopped without its release lock held")
@@ -509,7 +514,7 @@ func TestShutdownCutKind(t *testing.T) {
 		if c.file != "" {
 			write(t, filepath.Join(base, c.file), c.text, 0o600)
 		}
-		if got := cutKind(base); got != c.want {
+		if got, err := cutKind(base); err != nil || got != c.want {
 			t.Errorf("%s %q: %q, want %q", c.file, c.text, got, c.want)
 		}
 	}

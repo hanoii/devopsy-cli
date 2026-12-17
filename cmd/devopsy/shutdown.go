@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -135,10 +136,18 @@ func (s shutdownStep) stop(ctx context.Context) {
 	}
 	// The gate first: nothing begins from here to the start after the boot. A gate that does
 	// not close keeps nothing from stopping.
-	if err := closeGate(s.gate); err != nil {
-		s.log.Warn("the shutdown's hold on new changes did not begin: "+s.log.Words(err), "a release or another change may begin before "+setup.BootUnit+" ends")
+	_, err := closeForShutdown(s.gate, s.bootLink)
+	gated := err == nil
+	if err != nil {
+		s.log.Warn("the shutdown's hold on new changes did not begin: "+s.log.Words(err), "a release or another change may begin before "+setup.BootUnit+" has started the deploy user's projects")
 	}
-	release, busy := s.holdOwn(ctx)
+	var bases map[string]string
+	if s.bases != nil {
+		if bases, err = s.bases(); err != nil {
+			s.log.Warn("the deploy user's environments were not all read: "+s.log.Words(err), "a release or another change under way in an environment not read is not waited for")
+		}
+	}
+	release, busy := s.holdOwn(ctx, bases)
 	defer release()
 	running, err := s.docker.containers(ctx, nil)
 	if err != nil {
@@ -152,10 +161,22 @@ func (s shutdownStep) stop(ctx context.Context) {
 			return
 		}
 	}
-	recorded := shutdown.Record(without(slices.Clone(running), busy), without(earlier, busy))
+	// What an earlier start kept down, in an environment an operation was cut in since (a sync
+	// into it, begun once that start opened the gate), is left to the cut's settling: the start
+	// after the boot would start it by id, a database on half a copy. Read under the locks held.
+	earlier = s.settledEarlier(without(earlier, busy), bases)
+	running = without(running, busy)
+	recorded := shutdown.Record(slices.Clone(running), earlier)
 	if err := s.writeRecord(recorded); err != nil {
 		refuse("the shutdown's record was not written: " + s.log.Words(err))
 		return
+	}
+	// The record is now the shutdown's own, every operation ended or left running: the start
+	// may take a cut there for one from before the shutdown.
+	if gated {
+		if err := markGate(s.gate); err != nil {
+			s.log.Warn("the shutdown's record was not marked as this shutdown's: "+s.log.Words(err), "a project where an operation was cut stays down after the boot")
+		}
 	}
 	// Before each group, what started since the last read joins the record: a release's up
 	// recreating a container, which the group's own stop would then stop by hand.
@@ -176,6 +197,7 @@ func (s shutdownStep) stop(ctx context.Context) {
 			}
 		}
 	}
+	// A busy environment's projects are left running (holdOwn), out of the plan as of the record.
 	groups, loose := shutdown.Plan(running, s.given, func(shutdown.Container) bool { return true })
 	r := s.each(ctx, groups, "stop", since, func(ctx context.Context, p shutdown.Project) error {
 		return s.docker.run(ctx, "compose", "-p", p.Name, "stop")
@@ -210,23 +232,30 @@ func (s shutdownStep) stop(ctx context.Context) {
 // With no record it does nothing, and an empty one it removes; with Docker not answering, or
 // cut (a shutdown, Docker's stop), it keeps the record whole, for the next start of Docker or
 // that shutdown's stop, which merges it. Each run that found a record writes its line.
-// It opens the shutdown's gate as it ends, but where it keeps the record whole: until then no
-// operation begins, so it takes no lock. Where an operation was cut (cutKind), a compose start
-// would start what that operation stopped, as a dependency: at the start after a shutdown (the
-// gate closed), a deploy user's project there starts container by container, the cut being from
-// before the shutdown, which waited for what ran; a project user's, whose operations the stop
-// did not wait for, and any project there at a later start (a record left, the gate open, an
-// operation since on what the record holds), stays down and leaves the record, to the cut's own
-// settling.
+// It opens the shutdown's gate once the deploy user's projects and the loose containers started,
+// or as it ends, but where it keeps the record whole: until then no operation begins, so it
+// waits for no lock. Where an operation was cut (envCut), a compose start would start what that
+// operation stopped, as a dependency: under a gate its stop marked (gateMarked), the record its
+// own, a deploy user's project there starts container by container, the cut being from before
+// the shutdown, which waited for what ran; a project user's, whose operations the stop did not
+// wait for, and any project there under a gate not so marked (a record left, an operation since
+// on what it holds), stays down and leaves the record, to the cut's own settling. One where an
+// operation runs (its lock held), or whose cut was not read, stays down and in the record.
 func (s shutdownStep) start(ctx context.Context) {
-	closed := gateClosed(s.gate)
-	keepGate := false
-	defer func() {
-		if keepGate {
+	trusted := gateMarked(s.gate)
+	keepGate, opened := false, false
+	open := func() {
+		if opened {
 			return
 		}
+		opened = true
 		if err := openGate(s.gate); err != nil {
 			holdNotEnded(s.log, err)
+		}
+	}
+	defer func() {
+		if !keepGate {
+			open()
 		}
 	}()
 	ids, there := s.readRecord()
@@ -261,30 +290,32 @@ func (s shutdownStep) start(ctx context.Context) {
 	groups, loose := shutdown.Plan(recorded, s.given, func(c shutdown.Container) bool { return !c.Running })
 	slices.Reverse(groups)
 	var bases map[string]string
+	var basesErr error
 	if s.bases != nil {
-		if bases, err = s.bases(); err != nil {
-			s.log.Warn("the deploy user's environments were not all read: "+s.log.Words(err), "a project whose environment was not read starts as if no operation was cut there")
-		}
+		bases, basesErr = s.bases()
 	}
 	settle := "--status of that environment says how to settle the cut"
 	r := s.each(bounded, groups, "start", nil, func(ctx context.Context, p shutdown.Project) error {
 		ids, services := p.IDs, p.Services
-		cut := ""
-		if p.User == "" {
-			if base := bases[p.Name]; base != "" {
-				cut = cutKind(base)
-			}
-		} else if s.cutAs != nil {
-			kind, err := s.cutAs(ctx, p.User, p.Name)
-			if err != nil {
-				// Nothing known of a cut there: kept down, and in the record, for a later start.
-				return stillDown{ids, &report.Failure{Msg: "whether an operation was cut there could not be read",
-					Details: []string{s.log.Words(err), "it stays in the shutdown's record, and the next start tries it again"}}}
-			}
-			cut = kind
+		var cut string
+		var err error
+		switch base := bases[p.Name]; {
+		case p.User != "" && s.cutAs != nil:
+			cut, err = s.cutAs(ctx, p.User, p.Name)
+		case p.User != "":
+		case base != "":
+			cut, err = envCut(base)
+		case basesErr != nil:
+			// Not found among environments not all read: whether it is one is not known.
+			err = basesErr
 		}
 		switch {
-		case cut != "" && (p.User != "" || !closed):
+		case err != nil:
+			return keptDown(ids, "whether an operation was cut there could not be read", s.log.Words(err))
+		case cut == cutBusy:
+			// What an operation under way wrote reads as a cut: kept for a start after it.
+			return keptDown(ids, "a release or another change is under way there")
+		case cut != "" && (p.User != "" || !trusted):
 			// Left to the cut's own settling, out of the record.
 			return stillDown{nil, &report.Failure{Msg: cutKindWords(cut), Details: []string{settle}}}
 		case cut != "":
@@ -294,7 +325,7 @@ func (s shutdownStep) start(ctx context.Context) {
 			s.log.Info(p.Name+": started container by container", cutKindWords(cut)+": compose would also have started the services it left stopped", settle)
 			return nil
 		}
-		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, services...)...)
+		err = s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, services...)...)
 		if err != nil && ctx.Err() == nil {
 			// Compose refuses a project whose dependency fails its healthcheck, and leaves the
 			// rest down: its containers started one by one, as Docker's policy would have.
@@ -312,6 +343,13 @@ func (s shutdownStep) start(ctx context.Context) {
 		} else {
 			r.did(shortIDs(loose)...)
 		}
+	}
+	// The gate opens once the deploy user's projects and the loose containers started: a
+	// project user's start still under way (a dependency's health compose waits on) holds off
+	// no release but, at most, that user's own.
+	r.own.Wait()
+	if ctx.Err() == nil {
+		open()
 	}
 	started, left, kept := r.wait()
 	l.SetChanged(started)
@@ -333,6 +371,45 @@ func (s shutdownStep) start(ctx context.Context) {
 		return
 	}
 	end(activity.ResultOK)
+}
+
+// keptDown is a project the start leaves down, why in msg and details, and in the record, for
+// the next start: nothing known says it is safe to start now.
+func keptDown(ids []string, msg string, details ...string) stillDown {
+	return stillDown{ids, &report.Failure{Msg: msg, Details: append(details, "it stays in the shutdown's record, and the next start tries it again")}}
+}
+
+// settledEarlier is earlier, an earlier record's containers, but those of a deploy user's
+// environment (bases) where an operation was cut, or whose cut was not read, each said: they
+// were down at the stop, kept by a start that opened the gate, and an operation run since on
+// that environment left it as only its settling may start. Read under the stop's locks.
+func (s shutdownStep) settledEarlier(earlier []shutdown.Container, bases map[string]string) []shutdown.Container {
+	gone := map[string][]string{}
+	for _, c := range earlier {
+		base := bases[c.Project()]
+		if c.User() != "" || base == "" {
+			continue
+		}
+		if _, read := gone[c.Project()]; read {
+			continue
+		}
+		cut, err := cutKind(base)
+		switch {
+		case err != nil:
+			gone[c.Project()] = []string{"whether an operation was cut there could not be read", s.log.Words(err), "they stay down after the boot",
+				"--status of that environment says whether an operation was cut, and how to settle the cut"}
+		case cut != "":
+			gone[c.Project()] = []string{cutKindWords(cut), "they stay down after the boot until the cut is settled", "--status of that environment says how to settle the cut"}
+		default:
+			gone[c.Project()] = nil
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(gone)) {
+		if why := gone[name]; why != nil {
+			s.log.Warn(name+": containers an earlier start left down are out of the shutdown's record: "+why[0], why[1:]...)
+		}
+	}
+	return slices.DeleteFunc(earlier, func(c shutdown.Container) bool { return gone[c.Project()] != nil && c.User() == "" })
 }
 
 // stillDown is a start's failure err (nil for none) with the ids it left down.
@@ -359,6 +436,8 @@ type progress struct {
 	mu               sync.Mutex
 	done, left, kept []string
 	all              sync.WaitGroup
+	// own counts the deploy user's projects, the start's gate opening once they ended.
+	own sync.WaitGroup
 }
 
 func (r *progress) did(names ...string) {
@@ -400,11 +479,17 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb st
 		group := newSharedBound(s.wait)
 		for _, p := range g.Projects {
 			r.all.Add(1)
+			if p.User == "" {
+				r.own.Add(1)
+			}
 			if p.Waited {
 				waited.Add(1)
 			}
 			go func() {
 				defer r.all.Done()
+				if p.User == "" {
+					defer r.own.Done()
+				}
 				if p.Waited {
 					defer waited.Done()
 				}

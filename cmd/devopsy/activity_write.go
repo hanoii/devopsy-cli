@@ -639,10 +639,20 @@ func takesLines(base, id string) bool {
 // sweepState is what --status reads of a cut in base (remote.SweepState, run through sh, base
 // in its environment), parsed as --status parses it: one reading for both.
 func sweepState(base string) envState {
+	st, _ := readSweepState(base)
+	return st
+}
+
+// readSweepState is sweepState with the read's error, for a caller that must not take a state
+// not read for one with nothing cut.
+func readSweepState(base string) (envState, error) {
 	cmd := exec.Command("sh", "-c", remote.SweepState)
 	cmd.Env = append(os.Environ(), "base="+base)
-	out, _ := cmd.Output()
-	return parseStatus(string(out))
+	out, err := cmd.Output()
+	if err != nil {
+		return envState{}, fmt.Errorf("%s was not read: %w", base, err)
+	}
+	return parseStatus(string(out)), nil
 }
 
 // ownMark says whether the environment's data left incomplete is the operation start's own, by

@@ -40,7 +40,7 @@ func TestShutdownBusyEnvironmentNotLeftDownForGood(t *testing.T) {
 	}
 	s.stop(context.Background())
 	upload.Close()
-	if kind := cutKind(bases["app-prod"]); kind != "" {
+	if kind, _ := cutKind(bases["app-prod"]); kind != "" {
 		t.Fatalf("app-prod reads as cut (%q): the upload changed nothing live", kind)
 	}
 	s.start(context.Background())

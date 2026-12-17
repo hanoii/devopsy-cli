@@ -752,15 +752,20 @@ service starts the project container by container, as Docker would have.
 
 Where `--status` shows an operation cut in a project's environment (a
 sync, an import, a restore, a release or a rollback), the service never
-starts the project through compose, which would also start the services
-that operation stopped, as dependencies of the ones it starts. At the
-start after a shutdown, it starts the deploy user's project container by
-container and leaves a project user's down. At a start with no shutdown
-before it (Docker restarted, or `--server-setup` run for a record left),
-an operation may have run since, and it leaves either project down. A
-project left down leaves the record, and `--status` says how to settle
-the cut. A project user's project whose cut cannot be read stays down
-and in the record, for the next start to try again.
+starts the project through compose: compose would also start the
+services that operation stopped, as dependencies of the ones it starts.
+At the start after a shutdown, the service starts the deploy user's
+project container by container and leaves a project user's project down.
+At a start with no shutdown before it (Docker restarted, or
+`--server-setup` run for a record left), an operation may have run
+since, and the service leaves the project down, the deploy user's too. A
+project left down this way is taken out of the record, and `--status`
+says how to settle the cut. A project stays down and in the record, for
+the next start to try again, when a release or another change is under
+way in its environment, or when the service cannot read whether an
+operation was cut there. A shutdown leaves out of its record the
+containers an earlier start left down in an environment where an
+operation was cut since: they stay down until the cut is settled.
 
 The next priority starts once this one's starts ended and none of what
 they started is still `starting` by its healthcheck, or 2 minutes after
@@ -773,13 +778,15 @@ next start runs the service again. With no record, the service does
 nothing.
 
 A shutdown puts a hold on new changes: from the shutdown until
-`devopsy-boot.service` ends, no release, sync or other change of an
-environment begins on the server, a project user's included. One that
-tries says it is waiting, for at most 15 minutes, then fails. Before the
-shutdown stops anything, it waits up to a minute for the changes under
-way in the deploy user's environments. It cuts one still under way then
-and leaves that environment's containers out of the record, so the start
-leaves them down.
+`devopsy-boot.service` has started the deploy user's projects, no
+release, sync or other change of an environment begins on the server, a
+project user's included. A change that tries to begin says it is
+waiting, waits at most 15 minutes, then fails. Before the shutdown stops
+anything, it waits up to a minute for the changes under way in the
+deploy user's environments. An environment still busy after that minute
+is left running and out of the record: the system kills its containers
+at the end of the shutdown, which cuts the change under way, and Docker
+starts them again after the boot by their restart policy.
 
 Each run writes a line to the activity log, `shutdown` or `boot`
 ([Activity](activity.md)). A record left with no start under way

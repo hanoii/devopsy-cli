@@ -437,6 +437,9 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 	if sd := f.Shutdown; sd != nil && sd.Inactive {
 		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownUnit+" is not active, so the next shutdown does not stop the projects in order")
 	}
+	if sd := f.Shutdown; sd != nil && sd.GateDir {
+		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownGateDir+" is missing, or is not the deploy user's directory with mode 755, so a shutdown's hold on new changes cannot begin")
+	}
 	// A stop's record no start took: the code first, as it is.
 	if sd := f.Shutdown; sd.Waiting() {
 		lines := []string{report.ShutdownLeft.Msg()}

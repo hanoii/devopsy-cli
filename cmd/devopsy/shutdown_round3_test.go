@@ -57,7 +57,7 @@ case "$*" in
 esac
 `, 0o755)
 	gate := filepath.Join(tmp, "host", setup.ShutdownGate)
-	write(t, gate, "", 0o644)
+	write(t, gate, gateMark, 0o644)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*startWait)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, remote.ShutdownStepFlag, "start")

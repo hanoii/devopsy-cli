@@ -48,7 +48,9 @@ func shutdownFacts(h setupHost, stop, start string) ([]setup.FileFact, *setup.Sh
 	if exists(h.path(setup.ShutdownUnitPath)) {
 		fact.Inactive = unitShow(setup.ShutdownUnit, "ActiveState") != "active"
 	}
-	starting := unitShow(setup.BootUnit, "ActiveState") == "activating"
+	// The boot unit runs once Docker started: while Docker starts, its start is queued, no
+	// W0017 yet.
+	starting := unitShow(setup.BootUnit, "ActiveState") == "activating" || unitShow("docker.service", "ActiveState") == "activating"
 	if record := setup.ShutdownRecordPath(remote.UserConfigFile()); record != "" && exists(record) && !starting {
 		fact.Left = record
 	}
@@ -78,7 +80,7 @@ func applyShutdown(h setupHost, f setup.Facts, rd setupRead, level string) (bool
 	gate := hasLine(o, remote.SetupPut+" "+setup.ShutdownGateDir)
 	installed := hasLine(o, remote.SetupPut+" "+setup.ShutdownUnitPath) || hasLine(o, remote.SetupPut+" "+setup.BootUnitPath) || hasLine(o, remote.ShutdownLinked)
 	if gate && !installed {
-		report.Info("put "+setup.ShutdownGateDir, "a shutdown's hold on new changes is a file there: no release or other change begins until "+setup.BootUnit+" ends")
+		report.Info("put "+setup.ShutdownGateDir, "a shutdown's hold on new changes is a file there: from a shutdown, no release or other change begins until "+setup.BootUnit+" has started the deploy user's projects")
 	}
 	if installed {
 		report.Info("installed the ordered shutdown", "at a shutdown the projects stop by their priority before Docker stops, and start again after Docker starts")

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -33,8 +33,45 @@ const shutdownLockWait = time.Minute
 // Docker's own start before it.
 const gateWait = shutdownStartBound + time.Minute
 
-// closeGate closes the gate at path, synced, so it outlasts the reboot.
+// closeGate closes the gate at path, synced, so it outlasts the reboot, and unmarked: the record
+// beside it is not yet the shutdown's own.
 func closeGate(path string) error { return setup.WriteFile(path, nil, 0o644) }
+
+// gateMark is what a closed gate holds once the stop that closed it wrote its record
+// (markGate): the record then holds only what ran under it, every operation ended.
+const gateMark = "recorded\n"
+
+// markGate marks the gate at path closed over its stop's own record.
+func markGate(path string) error { return setup.WriteFile(path, []byte(gateMark), 0o644) }
+
+// gateMarked says whether the gate at path is closed and marked (markGate): a record found then
+// is its stop's own, and a cut it holds is from before the shutdown. A gate closed by anything
+// else (--reboot, a stop that refused once it closed it) is closed over a record that may be
+// older, an operation run since on what it holds.
+func gateMarked(path string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && string(data) == gateMark
+}
+
+// errNoStart is a gate not closed where no start follows the shutdown to open it again.
+var errNoStart = errors.New(setup.BootUnit + " is not enabled, so nothing would start the containers again")
+
+// closeForShutdown closes the gate at path for a shutdown, unmarked, where a start follows to
+// open it again (bootLink there), and errNoStart where none does: a gate nothing opens holds
+// every change off for good. wasOpen says whether it was open before, the one case its caller
+// opens it again where no shutdown follows: a gate found closed is a start's still under way.
+func closeForShutdown(path, bootLink string) (wasOpen bool, err error) {
+	if _, err := os.Stat(bootLink); err != nil {
+		return false, errNoStart
+	}
+	wasOpen = !gateClosed(path)
+	return wasOpen, closeGate(path)
+}
+
+// shutdownSetupFix is the fix that starts again what a shutdown stopped, which ends its hold.
+func shutdownSetupFix() report.Remedy {
+	return report.Offer(report.Fix, "start again what the shutdown stopped, which ends the shutdown's hold on new changes:", remote.ServerCommand(sessionServer(), "--server-setup"))
+}
 
 // openGate opens the gate at path; an open one stays open.
 func openGate(path string) error {
@@ -48,8 +85,7 @@ func openGate(path string) error {
 // fails, until a setup starts the boot unit again.
 func holdNotEnded(log *report.Logger, err error) {
 	log.Say(report.WarnLevel, "the shutdown's hold on new changes did not end: "+log.Words(err),
-		[]string{"releases and other changes on this server wait for its end, then fail"},
-		report.Offer(report.Fix, "start again what the shutdown stopped, which ends the shutdown's hold on new changes:", remote.ServerCommand(sessionServer(), "--server-setup")))
+		[]string{"releases and other changes on this server wait for its end, then fail"}, shutdownSetupFix())
 }
 
 // gateClosed says whether the gate at path is closed: anything there but nothing at all.
@@ -76,8 +112,7 @@ func runShutdownGate(args []string) int {
 		if asProjectUserStep() {
 			log.Say(report.ErrorLevel, report.ShutdownLeft.Msg(), []string{log.Words(err), report.ShutdownLeft.ForAdmin()})
 		} else {
-			log.SayCode(report.ErrorLevel, report.ShutdownLeft, []string{log.Words(err)},
-				report.Offer(report.Fix, "start again what the shutdown stopped, which ends the shutdown's hold on new changes:", remote.ServerCommand(sessionServer(), "--server-setup")))
+			log.SayCode(report.ErrorLevel, report.ShutdownLeft, []string{log.Words(err)}, shutdownSetupFix())
 		}
 		return remote.LockGaveUpExit
 	}
@@ -101,54 +136,39 @@ func ownBases() (map[string]string, error) {
 	return out, err
 }
 
-// holdOwn takes the release lock of each of the deploy user's environments, waiting at most
-// s.lockWait for the operations under way there, and returns what lets go of them and the
-// compose names of those still busy then: what runs there owns them, and the reboot cuts it.
-func (s shutdownStep) holdOwn(ctx context.Context) (release func(), busy []string) {
-	if s.bases == nil {
-		return func() {}, nil
-	}
-	bases, err := s.bases()
-	if err != nil {
-		s.log.Warn("the deploy user's environments were not all read: "+s.log.Words(err), "a release or another change under way in an environment not read is not waited for")
-	}
+// holdOwn takes the release lock of each of the deploy user's environments (bases, by compose
+// name), waiting at most s.lockWait for the operations under way there, and returns what lets
+// go of them and the compose names of those still busy then: the stop leaves those running,
+// and out of its record, the operation's own marks keeping down what it stopped.
+func (s shutdownStep) holdOwn(ctx context.Context, bases map[string]string) (release func(), busy []string) {
 	held := map[string]*os.File{}
 	release = func() {
 		for _, f := range held {
 			pathlock.Release(f)
 		}
 	}
-	names := slices.Sorted(func(yield func(string) bool) {
-		for name := range bases {
-			if !yield(name) {
-				return
-			}
-		}
-	})
+	names := slices.Sorted(maps.Keys(bases))
 	try := func() (bool, error) {
 		busy = busy[:0]
 		for _, name := range names {
 			if held[name] != nil {
 				continue
 			}
-			f, err := os.OpenFile(filepath.Join(bases[name], ".lock"), os.O_CREATE|os.O_WRONLY|syscall.O_CLOEXEC, 0o644)
-			if err != nil {
-				// An environment going away (--destroy) holds nothing to wait for.
-				continue
-			}
-			if ok, err := tryFlock(f, syscall.LOCK_EX); err != nil || !ok {
-				f.Close()
+			f, taken, err := tryLock(filepath.Join(bases[name], ".lock"), os.O_CREATE|os.O_WRONLY)
+			switch {
+			case taken:
 				busy = append(busy, name)
-				continue
+			case err == nil:
+				held[name] = f
 			}
-			held[name] = f
+			// An environment going away (--destroy) holds nothing to wait for.
 		}
 		return len(busy) == 0, nil
 	}
 	w := boundedWait{what: "the releases and other changes under way", bound: s.lockWait, every: s.every}
 	if err := w.wait(ctx, s.log, try); err != nil && len(busy) > 0 {
-		s.log.Warn(s.log.Words(err), "left out of the shutdown's record, so the start after the boot leaves them down: "+strings.Join(busy, ", "),
-			"the shutdown cuts the change under way in each, and --status of each says how to settle the cut")
+		s.log.Warn(s.log.Words(err), "left running, out of the shutdown's record: "+strings.Join(busy, ", "),
+			"the system kills their containers at the end of the shutdown, which cuts the change under way in each, and Docker starts the containers again after the boot by their restart policy")
 	}
 	return release, slices.Clone(busy)
 }
@@ -158,11 +178,13 @@ func without(cs []shutdown.Container, names []string) []shutdown.Container {
 	return slices.DeleteFunc(cs, func(c shutdown.Container) bool { return slices.Contains(names, c.Project()) })
 }
 
-// The cut kinds (cutKind), each its words (cutKindWords).
+// The cut kinds (cutKind), each its words (cutKindWords), and cutBusy, an operation under way
+// (envCut).
 const (
 	cutSync    = "sync"
 	cutStops   = "stops"
 	cutRelease = "release"
+	cutBusy    = "busy"
 )
 
 // cutKind says what an operation cut in the environment at base left there, read as --status
@@ -170,17 +192,36 @@ const (
 // stop record keeps down (cutStops), a cut activation's mark on the current release
 // (cutRelease); "" for nothing. A compose start there would start what the operation stopped, as
 // a dependency of what runs.
-func cutKind(base string) string {
-	st := sweepState(base)
+func cutKind(base string) (string, error) {
+	st, err := readSweepState(base)
 	switch {
-	case st.mark != nil || st.partial != "" || st.filesID != "" || st.wiping:
-		return cutSync
+	case err != nil:
+		return "", err
+	case st.mark != nil || st.partial != "" || st.filesID != "":
+		return cutSync, nil
 	case st.left != "" || len(st.leftMake) > 0:
-		return cutStops
+		return cutStops, nil
 	case st.cut != nil:
-		return cutRelease
+		return cutRelease, nil
 	}
-	return ""
+	return "", nil
+}
+
+// envCut is cutKind of the environment at base, read holding its release lock, never waiting:
+// cutBusy where an operation holds it, since what one under way wrote reads as a cut. With no
+// lock there, no operation ever ran.
+func envCut(base string) (string, error) {
+	l, busy, err := tryLock(filepath.Join(base, ".lock"), os.O_RDONLY)
+	switch {
+	case busy:
+		return cutBusy, nil
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return "", err
+	default:
+		defer pathlock.Release(l)
+	}
+	return cutKind(base)
 }
 
 // cutKindWords is what a cut kind says of an environment; any kind it does not know (a project

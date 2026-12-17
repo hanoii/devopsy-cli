@@ -58,7 +58,7 @@ esac
 `, 0o755)
 	// The deploy user's shop-admin/prod has a sync's mark, the project user's shop/admin/prod none.
 	write(t, filepath.Join(own, remote.SyncIncompleteFile), "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", 0o600)
-	write(t, filepath.Join(tmp, "host", setup.ShutdownGate), "", 0o644)
+	write(t, filepath.Join(tmp, "host", setup.ShutdownGate), gateMark, 0o644)
 	// sudo -n -u <user> <devopsy> <flag> ...: the reads run as the test's own user, on the project
 	// user's tree as it is.
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nshift 3\nexec \"$@\"\n", 0o755)

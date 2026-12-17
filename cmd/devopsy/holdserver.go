@@ -15,14 +15,44 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
-// serverHold is what a change of the whole server holds (holdServer), let go by release.
-type serverHold []*os.File
+// serverHold is what a change of the whole server holds (holdServer): the setup's apply lock,
+// with holdHow.Setup, and the environments' release locks.
+type serverHold struct {
+	setup *os.File
+	envs  []*os.File
+}
 
 // release lets go of every lock h holds.
-func (h serverHold) release() {
-	for _, l := range h {
+func (h *serverHold) release() {
+	h.releaseEnvs()
+	if h.setup != nil {
+		pathlock.Release(h.setup)
+		h.setup = nil
+	}
+}
+
+// releaseEnvs lets go of the environments' locks alone, the setup's kept: the shutdown's stop
+// waits for those, and an apply must still never run into it.
+func (h *serverHold) releaseEnvs() {
+	for _, l := range h.envs {
 		pathlock.Release(l)
 	}
+	h.envs = nil
+}
+
+// tryLock opens path with flags and takes its flock exclusively, never waiting: the file held,
+// else nil, with busy when another holds it.
+func tryLock(path string, flags int) (f *os.File, busy bool, err error) {
+	f, err = os.OpenFile(path, flags|syscall.O_CLOEXEC, 0o644)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := tryFlock(f, syscall.LOCK_EX)
+	if err != nil || !ok {
+		f.Close()
+		return nil, err == nil, err
+	}
+	return f, false, nil
 }
 
 // holdHow is how holdServer takes its locks.
@@ -43,10 +73,10 @@ type holdHow struct {
 // them all, the caller's words following it; a busy or failed hold lets go of what it took, and
 // a look lets go of them at once, its caller only asking whether it could. Releases wait for
 // their lock (lockWait), so the instant a look holds delays none.
-func holdServer(root string, how holdHow) (serverHold, string, error) {
-	var hold serverHold
+func holdServer(root string, how holdHow) (*serverHold, string, error) {
+	hold := &serverHold{}
 	// What was taken before a busy or failed lock is let go: the caller gets nothing to hold.
-	refuse := func(busy string, err error) (serverHold, string, error) {
+	refuse := func(busy string, err error) (*serverHold, string, error) {
 		hold.release()
 		return nil, busy, err
 	}
@@ -54,16 +84,16 @@ func holdServer(root string, how holdHow) (serverHold, string, error) {
 	if how.Look {
 		flags = os.O_RDONLY
 	}
-	take := func(path string) (bool, error) {
-		l, err := os.OpenFile(path, flags, 0o644)
+	take := func(path string, into **os.File) (bool, error) {
+		l, busy, err := tryLock(path, flags)
 		if how.Look && errors.Is(err, fs.ErrNotExist) {
 			return true, nil
 		}
-		if err != nil {
+		if err != nil || busy {
 			return false, err
 		}
-		hold = append(hold, l)
-		return tryFlock(l, syscall.LOCK_EX)
+		*into = l
+		return true, nil
 	}
 	if how.Setup {
 		// For a look, no record's home or no lock there is no apply running: an apply makes them.
@@ -75,7 +105,7 @@ func holdServer(root string, how holdHow) (serverHold, string, error) {
 					return refuse("", err)
 				}
 			}
-			ok, err := take(lock)
+			ok, err := take(lock, &hold.setup)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return refuse("", err)
 			}
@@ -89,7 +119,11 @@ func holdServer(root string, how holdHow) (serverHold, string, error) {
 		return refuse("", err)
 	}
 	for _, base := range bases {
-		ok, err := take(filepath.Join(base, ".lock"))
+		var l *os.File
+		ok, err := take(filepath.Join(base, ".lock"), &l)
+		if l != nil {
+			hold.envs = append(hold.envs, l)
+		}
 		if err != nil {
 			return refuse("", err)
 		}
@@ -99,7 +133,6 @@ func holdServer(root string, how holdHow) (serverHold, string, error) {
 	}
 	if how.Look {
 		hold.release()
-		hold = nil
 	}
 	return hold, "", nil
 }
