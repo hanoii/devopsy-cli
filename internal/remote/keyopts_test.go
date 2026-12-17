@@ -72,7 +72,7 @@ func TestNoWayIn(t *testing.T) {
 		t.Errorf("an expiry judged with no clock: %s", why)
 	}
 	// What a refusal names: the option sshd does not know, the expiry that passed.
-	if why := (AuthorizedKey{Type: "ssh-ed25519", Options: `restricted,command="a,b"`}).NoWayIn(now); !strings.Contains(why, "no option restricted") {
+	if why := (AuthorizedKey{Type: "ssh-ed25519", Options: `restricted,command="a,b"`}).NoWayIn(now); !strings.Contains(why, "restricted is not an option") {
 		t.Errorf("a mistyped option: %s", why)
 	}
 	if why := (AuthorizedKey{Type: "ssh-ed25519", Options: `expiry-time="20200101"`}).NoWayIn(now); !strings.Contains(why, "20200101000000") {

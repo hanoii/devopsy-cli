@@ -175,16 +175,16 @@ func parseOptions(opts string) (keyOptions, string) {
 				o.expiries = append(o.expiries, e)
 			case "environment":
 				if len(envs) > keyEnvMax {
-					return o, "it has more than " + strconv.Itoa(keyEnvMax) + " environment= options"
+					return o, "environment= appears more than " + strconv.Itoa(keyEnvMax) + " times"
 				}
 				name, _, ok := strings.Cut(v, "=")
 				if !ok || name == "" || strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != "" {
-					return o, "environment=" + strconv.Quote(v) + " names no variable"
+					return o, "environment=" + strconv.Quote(v) + " is not a variable sshd reads"
 				}
 				envs[name] = true
 			case "permitopen", "permitlisten":
 				if permits[name] > keyPermitMax {
-					return o, "it has more than " + strconv.Itoa(keyPermitMax) + " " + name + "= options"
+					return o, name + "= appears more than " + strconv.Itoa(keyPermitMax) + " times"
 				}
 				permits[name]++
 				if !permitValue(v, name == "permitlisten") {
@@ -204,7 +204,7 @@ func parseOptions(opts string) (keyOptions, string) {
 			if ends := unquoted(word, func(c byte) bool { return c == ',' }); len(ends) > 0 {
 				word = word[:ends[0]]
 			}
-			return o, "sshd knows no option " + word
+			return o, word + " is not an option sshd knows"
 		}
 		p++
 	}

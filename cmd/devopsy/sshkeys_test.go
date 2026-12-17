@@ -78,7 +78,7 @@ func TestSSHKeysReadAsSSHDReads(t *testing.T) {
 	}
 	// Each line of the id goes, and is named.
 	write(t, authorized, "ssh-ed25519 "+keep+" admin\nsee ssh-ed25519 junk\n# note\nsee ssh-ed25519 junk\n", 0o600)
-	if out, code := run("", "@prod", "--ssh-keys", "remove", junk); code != 0 || readString(authorized) != "ssh-ed25519 "+keep+" admin\n# note\n" || !strings.Contains(out, "removed lines 2, 4 of ") {
+	if out, code := run("", "@prod", "--ssh-keys", "remove", junk); code != 0 || readString(authorized) != "ssh-ed25519 "+keep+" admin\n# note\n" || !strings.Contains(out, "removed lines 2 and 4 of ") {
 		t.Errorf("remove the lines of an id (%d):\n%s\n%s", code, out, readString(authorized))
 	}
 }
@@ -253,7 +253,7 @@ func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 		t.Fatalf("the premise: ssh-keygen prints the certificate under %s", certFP)
 	}
 	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || strings.Count(out, " lets no one in\n") != 4 || !strings.Contains(out, "ed25519-cert-v01@openssh.com") || !strings.Contains(out, certFP+" in devopsy@server's authorized keys lets no one in") ||
-		!strings.Contains(out, "no option restricted") || !strings.Contains(out, "expiry-time passed") {
+		!strings.Contains(out, "restricted is not an option") || !strings.Contains(out, "passed by the server's clock") {
 		t.Errorf("the listing, the certificate under %s (%d):\n%s", certFP, code, out)
 	}
 	if out, code := run("", "@prod", "--ssh-keys", "remove", keepFP); code == 0 || !strings.Contains(readString(authorized), keep) {

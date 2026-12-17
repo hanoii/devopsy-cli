@@ -151,7 +151,7 @@ func (k AuthorizedKey) NoWayIn(now Clock) string {
 	case kind == "":
 		return "sshd reads no key of type " + k.Type
 	case strings.Contains(kind, "cert"):
-		return "it is a certificate, and sshd accepts one only from a client, checked against the key of a cert-authority line"
+		return "it is a certificate, which sshd accepts only from a client and checks against a cert-authority line's key"
 	case kind == "dsa", kind == "xmss":
 		return "it is an " + k.Type + " key, which OpenSSH 10's sshd no longer reads"
 	}
@@ -161,7 +161,7 @@ func (k AuthorizedKey) NoWayIn(now Clock) string {
 	}
 	for _, e := range o.expiries {
 		if e.passed(now) {
-			return "its expiry-time passed (" + e.token() + ", the server's time)"
+			return "its expiry-time, " + e.token() + ", passed by the server's clock"
 		}
 	}
 	return ""
@@ -816,7 +816,8 @@ func keysAsked(vars ...string) string {
 		reads[i] = "IFS= read -r " + v
 	}
 	return `if ! { ` + strings.Join(reads, " && ") + `; }; then
-  ` + echoLine(report.ErrorLevel, "what devopsy sent was cut short: nothing changed") + `
+  ` + echoLine(report.ErrorLevel, "what devopsy sent was cut short") + `
+  ` + echoLine(report.InfoLevel, "nothing changed") + `
   exit 1
 fi
 `
@@ -877,7 +878,7 @@ func KeysAddScript(user, server string) string {
 ` + keysAsked("kr_blobs", "line") + tokensCheck + `[ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "${kr_blobs%%:*}" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
 ` + awkCheck + keysClockIn(`"$kr_blobs"`) + `if awk '` + keysAskedAwk + `END { for (b in expired) x = 1; exit !x }' "$f.in"; then
   rm -f "$f.in"
-  ` + echoLine(report.ErrorLevel, "the key's expiry-time has passed: sshd would let no one in by it") + `
+  ` + echoDetailed(report.ErrorLevel, "sshd would let no one in by the key", []string{"its expiry-time passed by the server's clock"}) + `
   exit 1
 fi
 if [ -f "$f" ] && awk '` + keyBlobAwk + keysAskedAwk + `(keyblob($0) in gone) { found = 1 } END { exit !found }' "$f.in" "$f"; then

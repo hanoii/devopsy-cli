@@ -944,17 +944,17 @@ too.
 - `--ssh-keys` lists the keys: fingerprint, type, comment, options. It
   reads each line as sshd does, and warns about:
   - a line that is neither blank, a comment nor a key as ssh-keygen
-    writes it, with the id that removes the line. Such a line is either
-    a key in a form ssh-keygen does not write, which devopsy does not
-    list, and does not count when it refuses to remove the last key, or
-    a line another sshd may read a key in. In a project user's keys
-    such a line lets no one in: sshd gets them from devopsy, which
-    leaves it out.
+    writes it, with the id that removes the line. Such a line either
+    holds a key in a form ssh-keygen does not write, or is one another
+    sshd may read a key in. devopsy does not list a key in such a form,
+    nor count it when it refuses to remove the last key. In a project
+    user's keys such a line lets no one in: sshd gets those keys from
+    devopsy, which leaves the line out.
   - a key sshd lets no one in by, saying why: a certificate, an ssh-dss
-    key, a line whose options sshd refuses (an option it does not know,
-    a value not in quotes), or one whose `expiry-time` passed by the
-    server's clock. A certificate shows under the fingerprint of the
-    key it certifies, as ssh-keygen prints it.
+    key, a key whose line has options sshd refuses (an option sshd does
+    not know, a value not in quotes), or a key whose `expiry-time`
+    passed by the server's clock. A certificate shows under the
+    fingerprint of the key it certifies, as ssh-keygen prints it.
   - `~/.ssh/authorized_keys2` when it holds keys, since sshd reads that
     file too: move the keys into `authorized_keys`.
 - `--ssh-keys add <file>` authorizes a public key, `add -` one pasted on
@@ -970,13 +970,13 @@ too.
   without a pty included, so a leaked CI key with no `command=` is the
   deploy user, Docker included.
 - `--ssh-keys remove <fingerprint or comment>` removes a key, every line
-  of it, its certificate's included. It refuses
-  the last key sshd lets anyone in by, whose removal would lock everyone
-  out, the keys the listing warns about not counted, and a key that
-  another line holds in a form ssh-keygen does not write, until that
-  line is removed. `--ssh-keys remove <id>` removes a line the listing
-  warned about, by the id the warning gives, and every copy of it,
-  naming each line it removed.
+  of it, its certificate's included. It refuses to remove the last key
+  sshd lets anyone in by, which would lock everyone out, and the keys
+  the listing warns about do not count as one. It also refuses a key
+  that another line holds in a form ssh-keygen does not write, until
+  that line is removed. `--ssh-keys remove <id>` removes a line the
+  listing warns about, by the id the warning gives, and every copy of
+  that line, and names each line it removed.
 - `--ssh-keys --for <project>`, with any of the above, edits a project
   user's keys instead, on a server with project users (below), logged in
   as the deploy user: they are kept in its config directory, out of the

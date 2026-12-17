@@ -93,7 +93,7 @@ func (o keyEditor) list() ([]remote.AuthorizedKey, []remote.OddLine, remote.Cloc
 	}
 	keys, odd, now, ok := remote.ReadKeys(buf.String())
 	if !ok {
-		return nil, nil, now, 0, errors.New("the server's listing of its keys is not one devopsy reads")
+		return nil, nil, now, 0, errors.New("the server's listing of its keys is not in a form devopsy reads")
 	}
 	return keys, odd, now, 0, nil
 }
@@ -110,11 +110,11 @@ func (o keyEditor) removeCommand(word string) string {
 // linesOf names lines ns of these keys, as whose and on (whose) say.
 func (o keyEditor) linesOf(ns ...string) string {
 	whose, on := o.whose()
-	lines := "line "
+	lines := "line " + strings.Join(ns, "")
 	if len(ns) > 1 {
-		lines = "lines "
+		lines = "lines " + strings.Join(ns[:len(ns)-1], ", ") + " and " + ns[len(ns)-1]
 	}
-	return lines + strings.Join(ns, ", ") + " of " + whose + "'s authorized keys" + on
+	return lines + " of " + whose + "'s authorized keys" + on
 }
 
 // lineOf is linesOf for line n alone.
@@ -133,22 +133,21 @@ func (o keyEditor) oddWarning(l remote.OddLine) {
 		} else {
 			remove = report.Hint("to remove the line, after checking it on the server:", o.removeCommand(l.ID))
 		}
-		report.Say(report.WarnLevel, o.lineOf(l.N)+" is not a key as devopsy reads it", []string{why}, remove)
+		report.Say(report.WarnLevel, o.lineOf(l.N)+" holds no key devopsy reads", []string{why}, remove)
 		return
 	}
 	fp, _ := l.Key.Fingerprint()
-	why, keep := "sshd lets that key in", "to keep the key, first add it from a public key file ssh-keygen wrote"
+	details, keep := []string{"sshd lets that key in", "devopsy does not list the key, count it as a way in or remove it by its fingerprint"}, "to keep the key, first add it from a public key file ssh-keygen wrote"
 	if o.user != "" {
-		why, keep = o.droppedLine(), "to let the key in, add it from a public key file ssh-keygen wrote"
+		details, keep = []string{o.droppedLine(), "devopsy does not list the key, nor remove it by its fingerprint"}, "to let the key in, add it from a public key file ssh-keygen wrote"
 	}
-	report.Say(report.WarnLevel, o.lineOf(l.N)+" holds "+fp+" in a form ssh-keygen does not write", []string{why, "devopsy does not list the key, count it as a way in or remove it by its fingerprint"},
-		report.Hint(keep), remove)
+	report.Say(report.WarnLevel, o.lineOf(l.N)+" holds "+fp+" in a form ssh-keygen does not write", details, report.Hint(keep), remove)
 }
 
 // droppedLine says why a project user's odd line lets no one in: sshd reads that user's keys
 // from --authorized-keys, which prints only keys as ssh-keygen writes them.
 func (o keyEditor) droppedLine() string {
-	return "it lets no one in: sshd reads " + o.user + "'s keys through --authorized-keys, which leaves such a line out"
+	return "it lets no one in: sshd reads " + o.user + "'s keys through --authorized-keys, which leaves this line out"
 }
 
 // noWayWarning is the warning about a key of these keys sshd lets no one in by, why it does not
@@ -187,10 +186,10 @@ func (o keyEditor) unaddable(k remote.AuthorizedKey, file string, restricted boo
 		return f
 	case !k.LetsIn():
 		return &report.Failure{Msg: file + " holds an " + k.Type + " key", Details: []string{"OpenSSH 10's sshd no longer reads " + k.Type + " keys"},
-			Remedies: []report.Remedy{report.Fix("add an ed25519, ecdsa or rsa key"), report.Hint("--ssh-keys-generate makes an ed25519 key")}}
+			Remedies: []report.Remedy{report.Fix("add an ed25519, ecdsa or rsa key"), report.Hint("to make an ed25519 key, use --ssh-keys-generate")}}
 	}
-	return &report.Failure{Msg: "sshd would let no one in by " + fp + "'s line from " + file, Details: []string{why},
-		Remedies: []report.Remedy{report.Fix("correct the options in " + file + ", then add it again")}}
+	return &report.Failure{Msg: fp + " from " + file + " would let no one in", Details: []string{why},
+		Remedies: []report.Remedy{report.Fix("correct the options in " + file + ", then add the key again")}}
 }
 
 // add authorizes k, restricted (remote.RestrictedOptions, its file's options kept) or as it is,
