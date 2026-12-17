@@ -25,7 +25,7 @@ var featureFlags = []string{
 	"activity-read", "activity-write", "check-images", "check-mounts", "check-names", "check-start", "deploy-user-check", "destroy-data", "end-project-user", "env-trace", "export", "forward-serve", "free-uids", "gc-step", "images",
 	"import", "missing-vars", "mnt-owners", "mnt-ready", "prepare-release", "project-users-step", "reboot-step",
 	"release-id", "release-inherit", "release-settings", "release-steps", "run-step",
-	"say", "server-facts", "server-ready", "server-setup-step",
+	"say", "server-facts", "server-ready", "server-setup-step", "shutdown-gate",
 	"snapshot-step", "status-facts", "stdin-guard", "sync-key", "sync-push",
 	"sync-services", "upgrade", "util-image", "watch-session",
 }
