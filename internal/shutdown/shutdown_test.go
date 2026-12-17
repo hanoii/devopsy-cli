@@ -60,13 +60,13 @@ func TestPlan(t *testing.T) {
 		c("small", "small-prod", "a", PriorityLabel+"=-2147483648"),
 	}, func(u string) *int { return given[u] }, func(Container) bool { return true })
 	want := []Group{
-		{2147483647, []Project{{"big-prod", []string{"a"}, []string{"big"}, true}}},
-		{200, []Project{{"cloudflared-prod", []string{"cloudflared"}, []string{"cf"}, true}}},
-		{100, []Project{{"shop-prod", []string{"web"}, []string{"s1"}, true}, {"traefik-prod", []string{"dockerproxy", "traefik"}, []string{"t1", "t2"}, true}}},
-		{7, []Project{{"two-prod", []string{"a", "b"}, []string{"two1", "two2"}, true}}},
-		{0, []Project{{"app-prod", []string{"app", "database"}, []string{"a1", "a2"}, true}, {"blog-prod", []string{"web"}, []string{"b1"}, false}}},
-		{-10, []Project{{"shared-prod", []string{"db"}, []string{"db"}, true}}},
-		{-2147483648, []Project{{"small-prod", []string{"a"}, []string{"small"}, true}}},
+		{2147483647, []Project{{"big-prod", "", []string{"a"}, []string{"big"}, true}}},
+		{200, []Project{{"cloudflared-prod", "", []string{"cloudflared"}, []string{"cf"}, true}}},
+		{100, []Project{{"shop-prod", "devopsy-shop", []string{"web"}, []string{"s1"}, true}, {"traefik-prod", "", []string{"dockerproxy", "traefik"}, []string{"t1", "t2"}, true}}},
+		{7, []Project{{"two-prod", "", []string{"a", "b"}, []string{"two1", "two2"}, true}}},
+		{0, []Project{{"app-prod", "", []string{"app", "database"}, []string{"a1", "a2"}, true}, {"blog-prod", "devopsy-blog", []string{"web"}, []string{"b1"}, false}}},
+		{-10, []Project{{"shared-prod", "", []string{"db"}, []string{"db"}, true}}},
+		{-2147483648, []Project{{"small-prod", "", []string{"a"}, []string{"small"}, true}}},
 	}
 	if !reflect.DeepEqual(groups, want) {
 		t.Errorf("groups:\n got %+v\nwant %+v", groups, want)
@@ -91,8 +91,8 @@ func TestPlanActsOnSome(t *testing.T) {
 		up(c("bare", "", "")),
 	}, func(string) *int { return nil }, func(c Container) bool { return !c.Running })
 	want := []Group{
-		{100, []Project{{"traefik-prod", []string{"dockerproxy"}, []string{"t2"}, true}}},
-		{0, []Project{{"app-prod", []string{"app"}, []string{"a1"}, true}}},
+		{100, []Project{{"traefik-prod", "", []string{"dockerproxy"}, []string{"t2"}, true}}},
+		{0, []Project{{"app-prod", "", []string{"app"}, []string{"a1"}, true}}},
 	}
 	if !reflect.DeepEqual(groups, want) || len(loose) != 0 {
 		t.Errorf("groups:\n got %+v %v\nwant %+v", groups, loose, want)

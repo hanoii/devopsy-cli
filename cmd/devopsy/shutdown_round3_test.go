@@ -50,10 +50,14 @@ func TestShutdownStartLocksTheEnvironmentsOfTheReleaseRoot(t *testing.T) {
 	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\n"+testfile.Waits+`echo "$*" >>`+log+`
 case "$*" in
   'info --format {{json .}}') echo '{"Name":"'"$(hostname)"'","SecurityOptions":["name=seccomp,profile=builtin"]}' ;;
-  'inspect --type container --format '*' a1 b2 c3')
-    echo '`+container("a1", "app-prod", "app")+`'
-    echo '`+container("b2", "shop-prod", "web")+`'
-    echo '`+container("c3", "blog-eu-prod", "web")+`' ;;
+  'inspect --type container --format '*)
+    for id in "$@"; do
+      case "$id" in
+        a1) echo '`+container("a1", "app-prod", "app")+`' ;;
+        b2) echo '`+container("b2", "shop-prod", "web")+`' ;;
+        c3) echo '`+container("c3", "blog-eu-prod", "web")+`' ;;
+      esac
+    done ;;
   # Held until the test looked at the environment's lock.
   'compose -p app-prod start -- app') : >`+state+`/app.began; waitFor `+state+`/app.go ;;
   'compose -p blog-eu-prod start -- web'|'start b2') ;;
@@ -157,7 +161,7 @@ func TestShutdownStartLeavesDownWhatACutSinceTheShutdownLeft(t *testing.T) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s.bases = func() map[string]string { return map[string]string{"app-prod": base} }
+	s.envs = ownEnvs(map[string]string{"app-prod": base})
 	// A sync into app/prod begun after the boot, its services down: it holds the release lock.
 	sync, err := pathlock.Take(filepath.Join(base, ".lock"), "app", syscall.LOCK_EX, nil)
 	if err != nil {
@@ -192,20 +196,9 @@ func TestShutdownStartLeavesDownWhatACutSinceTheShutdownLeft(t *testing.T) {
 	}
 }
 
-// Review round 3 (Mythos), a bug: a project whose release lock is held past the start's wait
-// stays in the record, on the rule that the lock's holder starts its services itself. A release
-// does (an operator's or CI's right after a reboot, which holds the lock for minutes while it
-// fetches or builds): its up starts the containers the shutdown stopped, the unchanged ones
-// (a database) under the very ids the record keeps. Nothing then takes them out of the record:
-// --server-info says W0017 though everything runs, and the record goes on listing them as what
-// the shutdown stopped, until Docker's next start or --server-setup. A service among them that
-// someone stops meanwhile, by hand or a sync that is then cut (its mark there to keep it down),
-// is started again at that next start of Docker, and a shutdown before it merges it into its
-// own record (an earlier record's containers that do not run): what round 2 found of a start
-// that failed part of its record, back through the lock.
-//
-// What the holder of a project's lock brought back is Docker's policy's again: stopped by hand
-// since, the next start of Docker leaves it down.
+// A project whose lock a release holds when the start asks for it starts once the release lets
+// go, read again then: what the release brought back is left as it is, and leaves the record, so
+// nothing stopped by hand since comes back at the next start of Docker.
 func TestShutdownRecordForgetsWhatItsLocksHolderBroughtBack(t *testing.T) {
 	t.Parallel()
 	f := &fakeShutdownDocker{cs: []*shutdown.Container{
@@ -218,37 +211,47 @@ func TestShutdownRecordForgetsWhatItsLocksHolderBroughtBack(t *testing.T) {
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s.bases = func() map[string]string { return map[string]string{"app-prod": base} }
-	// A release of app/prod right after the boot: it holds the lock past the start's wait.
+	s.envs = ownEnvs(map[string]string{"app-prod": base})
+	// A release of app/prod right after the boot holds the lock.
 	release, err := pathlock.Take(filepath.Join(base, ".lock"), "app", syscall.LOCK_EX, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release.Close()
-	s.wait = 200 * time.Millisecond
-	s.start(context.Background())
-	if f.cs[0].Running || f.cs[1].Running {
-		t.Fatalf("app-prod started while a release held its lock: %v\n%s", f.events, out.String())
+	done := make(chan struct{})
+	go func() { s.start(context.Background()); close(done) }()
+	deadline := time.Now().Add(startWait)
+	for !strings.Contains(out.String(), "waiting for app-prod's release lock") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the start did not wait for the lock: %q", out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	// The release's up starts both, the same containers, and it ends.
 	ctx := context.Background()
 	if err := f.run(ctx, "start", "a1", "ad"); err != nil {
 		t.Fatal(err)
 	}
+	f.mu.Lock()
+	f.events = nil
+	f.mu.Unlock()
 	release.Close()
+	<-done
+	f.mu.Lock()
+	events := slices.Clone(f.events)
+	f.mu.Unlock()
+	if len(events) != 0 {
+		t.Errorf("the start acted on what the release brought back: %v\n%s", events, out.String())
+	}
+	if _, err := os.Stat(s.record); !os.IsNotExist(err) {
+		t.Errorf("the record left after the release brought everything back: %v\n%s", err, out.String())
+	}
 	// Days later the database is stopped by hand, then Docker starts again (its upgrade).
 	if err := f.run(ctx, "stop", "ad"); err != nil {
 		t.Fatal(err)
 	}
-	f.mu.Lock()
-	f.events = nil
-	f.mu.Unlock()
-	s.wait = time.Minute
 	s.start(ctx)
-	f.mu.Lock()
-	events, running := slices.Clone(f.events), f.cs[1].Running
-	f.mu.Unlock()
-	if running {
-		t.Errorf("the database, back with the release and stopped by hand since, started again at Docker's next start: %v\n%s", events, out.String())
+	if f.cs[1].Running {
+		t.Errorf("the database, back with the release and stopped by hand since, started again at Docker's next start")
 	}
 }

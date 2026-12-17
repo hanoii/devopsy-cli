@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -57,9 +56,11 @@ type shutdownStep struct {
 	line  func(activity.Line)
 	// bound is the run's, wait the start's per group, every how often it looks.
 	bound, wait, every time.Duration
-	// bases reads the deploy user's environments, their directories by compose name, which a
-	// start takes the release lock of; nil for none.
-	bases func() map[string]string
+	// envs reads the environments a start locks by compose name, the project users' of users
+	// among them (startEnvs); nil for none. holdAs holds a project user's environment's lock
+	// (doorHoldAs when nil).
+	envs   func(users []string) map[string]startEnv
+	holdAs func(ctx context.Context, env startEnv, w boundedWait, log *report.Logger, h *envHold)
 }
 
 // runShutdownStep implements the hidden ShutdownStepFlag stop|start, run as the deploy user by
@@ -76,7 +77,7 @@ func runShutdownStep(args []string) int {
 	s := shutdownStep{
 		docker: execDocker{}, record: setup.ShutdownRecordPath(remote.UserConfigFile()), bootLink: h.path(setup.BootUnitLink),
 		given: givenPriorities(), log: report.Default(), line: func(l activity.Line) { activityLog().Append(l) },
-		bound: shutdownStopBound, wait: shutdownGroupWait, every: time.Second, bases: deployBases,
+		bound: shutdownStopBound, wait: shutdownGroupWait, every: time.Second, envs: startEnvs,
 	}
 	if args[0] == "start" {
 		s.bound = shutdownStartBound
@@ -99,46 +100,6 @@ func givenPriorities() func(user string) *int {
 		return func(string) *int { return nil }
 	}
 	return func(user string) *int { return d.Users[user].ShutdownPriority }
-}
-
-// deployBases are the deploy user's environments, their directories by compose name: those that
-// read, one that does not said, its project then started without its release lock.
-func deployBases() map[string]string {
-	log := report.Default()
-	out := map[string]string{}
-	r, err := remote.ReleaseSettings()
-	if err == nil {
-		var bases []string
-		bases, err = deployEnvBases(r.Root)
-		for _, base := range bases {
-			if rel, err := filepath.Rel(r.Root, base); err == nil {
-				out[composeNameOf(filepath.ToSlash(rel))] = base
-			}
-		}
-	}
-	if err != nil {
-		log.Warn("the deploy user's environments were not all read: "+log.Words(err), "a project whose environment was not read starts without its release lock")
-	}
-	return out
-}
-
-// cutLeftovers says what an operation cut in the environment at base left there (a sync's mark
-// or files, services a stop record keeps down, a cut activation's mark), "" for nothing: a
-// compose start there would start what the operation stopped, its services depending on it.
-func cutLeftovers(base string) string {
-	there := func(name string) bool {
-		fi, err := os.Stat(filepath.Join(base, name))
-		return err == nil && fi.Size() > 0
-	}
-	switch {
-	case there(remote.SyncIncompleteFile) || there(remote.SyncWipingFile) || there(remote.SyncStartedFile) || there(remote.SyncTakenFile):
-		return "a sync, an import or a restore was cut there"
-	case there(remote.SyncStateFile):
-		return "an operation was cut there"
-	case there(remote.ActivatingFile):
-		return "a release, a rollback or a restore was cut there"
-	}
-	return ""
 }
 
 // stop stops the projects running, group by group, the highest priority first, each project by
@@ -234,9 +195,13 @@ func (s shutdownStep) stop(ctx context.Context) {
 // With no record it does nothing, and an empty one it removes; with Docker not answering, or
 // cut (a shutdown, Docker's stop), it keeps the record whole, for the next start of Docker or
 // that shutdown's stop, which merges it. Each run that found a record writes its line.
-// A project of the deploy user's environments starts under its release lock, waited for at most
-// s.wait, one still held then left down; where an operation was cut (cutLeftovers) it starts
-// container by container, so compose starts none of its stopped services as a dependency.
+// Right after its plan, it asks for the release lock of every environment it will act on
+// (holdEnvs), each awaited to its bound, and holds them all to its end: each project starts once
+// it holds its own, what still runs then left as it is. A project whose lock was held when first
+// asked for, an operation then cut there, stays down and in the record: that operation ran on
+// what the shutdown stopped. Where an operation was cut before it (cutKind), or nothing could be
+// known of that (a project user's environment the start cannot hold), a project starts container
+// by container, so compose starts none of the services the operation stopped as a dependency.
 func (s shutdownStep) start(ctx context.Context) {
 	ids, there := s.readRecord()
 	if !there {
@@ -268,37 +233,67 @@ func (s shutdownStep) start(ctx context.Context) {
 	}
 	groups, loose := shutdown.Plan(recorded, s.given, func(c shutdown.Container) bool { return !c.Running })
 	slices.Reverse(groups)
-	var bases map[string]string
-	if s.bases != nil {
-		bases = s.bases()
+	var envs map[string]startEnv
+	if s.envs != nil {
+		var users []string
+		for _, g := range groups {
+			for _, p := range g.Projects {
+				if p.User != "" && !slices.Contains(users, p.User) {
+					users = append(users, p.User)
+				}
+			}
+		}
+		envs = s.envs(users)
 	}
+	until, _ := bounded.Deadline()
+	holds := s.holdEnvs(ctx, groups, envs, until)
+	defer releaseHolds(holds)
+	outer := ctx
 	r := s.each(bounded, groups, "start", nil, func(ctx context.Context, p shutdown.Project) error {
-		if base, ok := bases[p.Name]; ok {
-			w := boundedWait{what: p.Name + "'s release lock", held: "a release or another change", bound: s.wait}
-			lock, err := takeLock(ctx, filepath.Join(base, ".lock"), syscall.LOCK_EX, w, s.log)
+		ids, services := p.IDs, p.Services
+		if h := holds[p.Name]; h != nil {
+			// A hold's wait is bounded by the start's own: only a signal ends it sooner.
+			if err := h.wait(outer); err != nil {
+				return err
+			}
+			if h.err != nil {
+				return h.err
+			}
+			// Under the lock: what still is down, whatever held it before changed.
+			cs, err := s.docker.containers(ctx, p.IDs)
 			if err != nil {
 				return err
 			}
-			defer lock.Close()
-			if left := cutLeftovers(base); left != "" {
-				if err := s.docker.run(ctx, append([]string{"start"}, p.IDs...)...); err != nil {
-					return err
+			if ids, services = downOf(cs); len(ids) == 0 {
+				return errNothingDown
+			}
+			if h.cut != "" && h.waited {
+				return stillDown{ids, errors.New(cutKindWords(h.cut) + " while the start waited for its release lock")}
+			}
+			why := ""
+			if h.cut != "" {
+				why = cutKindWords(h.cut) + ": compose would also have started the services it left stopped"
+			} else if h.unheld != nil {
+				why = h.unheld.Error() + ", so what a cut left there is not known"
+			}
+			if why != "" {
+				if err := s.docker.run(ctx, append([]string{"start"}, ids...)...); err != nil {
+					return stillDown{ids, err}
 				}
-				s.log.Info(p.Name+": started container by container", left+": compose would also have started the services it left stopped",
-					"they stay down until "+p.Name+"'s next release or sync")
+				s.log.Info(p.Name+": started container by container", why)
 				return nil
 			}
 		}
-		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, p.Services...)...)
+		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, services...)...)
 		if err != nil && ctx.Err() == nil {
 			// Compose refuses a project whose dependency fails its healthcheck, and leaves the
 			// rest down: its containers started one by one, as Docker's policy would have.
-			if again := s.docker.run(ctx, append([]string{"start"}, p.IDs...)...); again == nil {
+			if again := s.docker.run(ctx, append([]string{"start"}, ids...)...); again == nil {
 				s.log.Info(p.Name+": started container by container", "compose did not start it: "+s.log.Words(err))
 				return nil
 			}
 		}
-		return err
+		return stillDown{ids, err}
 	})
 	if len(loose) > 0 {
 		if err := s.docker.run(bounded, append([]string{"start"}, loose...)...); err != nil {
@@ -327,6 +322,38 @@ func (s shutdownStep) start(ctx context.Context) {
 		return
 	}
 	end(activity.ResultOK)
+}
+
+// errNothingDown is a project with nothing left to start once its lock is held: what held it
+// started it.
+var errNothingDown = errors.New("nothing down")
+
+// stillDown is a start's failure err (nil for none) with the ids it left down.
+type stillDown struct {
+	ids []string
+	err error
+}
+
+func (d stillDown) Error() string {
+	if d.err == nil {
+		return ""
+	}
+	return d.err.Error()
+}
+func (d stillDown) Unwrap() error { return d.err }
+
+// downOf is the ids and services of cs that do not run.
+func downOf(cs []shutdown.Container) (ids, services []string) {
+	for _, c := range cs {
+		if !c.Running {
+			ids = append(ids, c.ID)
+			if sv := c.Labels["com.docker.compose.service"]; sv != "" && !slices.Contains(services, sv) {
+				services = append(services, sv)
+			}
+		}
+	}
+	slices.Sort(services)
+	return ids, services
 }
 
 // waitBudget is how long a start's waits between groups may take together: its bound but two
@@ -389,15 +416,30 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb st
 					defer waited.Done()
 				}
 				if err := act(ctx, p); err != nil {
+					if errors.Is(err, errNothingDown) {
+						return
+					}
+					ids := p.IDs
+					var d stillDown
+					if errors.As(err, &d) {
+						ids, err = d.ids, d.err
+					}
+					if err == nil {
+						r.did(p.Name)
+						return
+					}
 					s.log.Warn(p.Name + " did not " + verb + ": " + s.log.Words(err))
-					r.failed(p.IDs, p.Name)
+					r.failed(ids, p.Name)
 					return
 				}
 				r.did(p.Name)
 			}()
 		}
 		if verb == "start" {
-			s.settle(ctx, g, &waited, group.within(budget.within(0)), i < len(groups)-1)
+			// With the waits' budget spent, the next group begins at once, saying nothing.
+			if time.Until(budget.deadline) > 0 {
+				s.settle(ctx, g, &waited, group.within(budget.within(0)), i < len(groups)-1)
+			}
 		} else {
 			waited.Wait()
 		}
@@ -440,7 +482,11 @@ func (s shutdownStep) settle(ctx context.Context, g shutdown.Group, waited *sync
 	}
 	w := boundedWait{what: strings.Join(names, ", ") + " to start", bound: bound, every: s.every}
 	if err := w.wait(ctx, s.log, settled); err != nil {
-		s.log.Info("going on to the next priority: " + s.log.Words(err))
+		next := "going on to the next priority: "
+		if !health {
+			next = "going on without waiting longer: "
+		}
+		s.log.Info(next + s.log.Words(err))
 	}
 }
 

@@ -107,7 +107,10 @@ func doorSudoers(deploy, devopsy string) string {
 		"%" + DoorGroup + " ALL=(" + deploy + " : " + DoorRunGroup + ") NOPASSWD: DEVOPSY_DOOR\n" +
 		"Cmnd_Alias DEVOPSY_DOOR_READ = " + devopsy + " --door-read *\n" +
 		"Defaults!DEVOPSY_DOOR_READ env_reset, !env_keep, !setenv\n" +
-		deploy + " ALL=(%" + DoorGroup + ") NOPASSWD: DEVOPSY_DOOR_READ\n"
+		deploy + " ALL=(%" + DoorGroup + ") NOPASSWD: DEVOPSY_DOOR_READ\n" +
+		"Cmnd_Alias DEVOPSY_DOOR_HOLD = " + devopsy + " --door-hold *\n" +
+		"Defaults!DEVOPSY_DOOR_HOLD env_reset, !env_keep, !setenv\n" +
+		deploy + " ALL=(%" + DoorGroup + ") NOPASSWD: DEVOPSY_DOOR_HOLD\n"
 }
 
 // DoorPiece is one of what --project-users setup puts on the host for the door

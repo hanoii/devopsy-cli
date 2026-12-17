@@ -61,13 +61,13 @@ func (c Container) Loose() bool { return c.Project() == "" || c.Labels[oneOffLab
 // killed at a shutdown unless its policy is no, so the step starts each of those again.
 func (c Container) Kept() bool { return c.Restart != "" && c.Restart != "no" }
 
-// Project is one compose project in a group: its name, the services of its containers the step
-// acts on (a start starts those alone), the ids of those containers, and whether the group
-// waits for it.
+// Project is one compose project in a group: its name, its project user ("" for the deploy
+// user's), the services of its containers the step acts on (a start starts those alone), the ids
+// of those containers, and whether the group waits for it.
 type Project struct {
-	Name     string
-	Services []string
-	IDs      []string
+	Name, User string
+	Services   []string
+	IDs        []string
 	// Waited is false only for a project user's the admin gave no priority: its
 	// stop_grace_period and its healthchecks are its own, and would hold the others.
 	Waited bool
@@ -141,7 +141,7 @@ func Plan(cs []Container, given func(user string) *int, act func(Container) bool
 		}
 		slices.Sort(services)
 		slices.Sort(p.ids)
-		byPriority[priority] = append(byPriority[priority], Project{Name: name, Services: services, IDs: p.ids, Waited: waited})
+		byPriority[priority] = append(byPriority[priority], Project{Name: name, User: p.user, Services: services, IDs: p.ids, Waited: waited})
 	}
 	for n, ps := range byPriority {
 		slices.SortFunc(ps, func(a, b Project) int { return strings.Compare(a.Name, b.Name) })
