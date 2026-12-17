@@ -244,7 +244,7 @@ func TestContextHashErrors(t *testing.T) {
 	// Outside a repository: refused for what the hash reads, git never run.
 	outside := &gitRepo{t: t, root: t.TempDir()}
 	outside.write(map[string]string{".devopsy/compose.yaml": "services:\n  a:\n    build: ..\n", "Dockerfile": "FROM busybox\n"})
-	if _, err := outside.hashErr("", "PATH="+t.TempDir()); err == nil || !strings.Contains(err.Error(), "hashes the files git tracks, and "+filepath.Join(outside.root, ".devopsy")+" is in no git repository") {
+	if _, err := outside.hashErr("", "PATH="+t.TempDir()); err == nil || !strings.Contains(err.Error(), "hashes the files git tracks, and "+outside.root+" is in no git repository") {
 		t.Errorf("outside a repository: err = %v", err)
 	}
 }
