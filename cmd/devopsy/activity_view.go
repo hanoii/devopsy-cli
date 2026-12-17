@@ -539,7 +539,9 @@ func activityOps(es []activity.Entry) []*activityOp {
 				op.notes = append(op.notes, *e)
 				continue
 			}
-			if op := oneLine[[2]string{e.Line.Op, e.Line.Env}]; op != nil && !openOnly(e.Line) {
+			// A one-line end owns only the notes of its own process: an op may be a whole host
+			// shell, each command typed there a process of its own.
+			if op := oneLine[[2]string{e.Line.Op, e.Line.Env}]; op != nil && op.end.Line.Pid == e.Line.Pid && !openOnly(e.Line) {
 				op.notes = append(op.notes, *e)
 				continue
 			}

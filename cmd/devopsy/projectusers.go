@@ -851,7 +851,7 @@ func finishRemoval(d *remote.Door, project, who string, end func(who string) err
 func endRemoval(d *remote.Door, project, who string, end func(who string) error) error {
 	// It ends before anything else may fail: what it left running must not outlive a removal
 	// that stopped halfway.
-	if err := endProjectUser(who, end); err != nil {
+	if err := endProjectUser(who, 0, end); err != nil {
 		return report.Wrapf([]report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")},
 			"removed %s's keys, but %w", who, err)
 	}

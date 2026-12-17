@@ -100,7 +100,7 @@ func TestActivityWriteKeyLines(t *testing.T) {
 }
 
 // A project user's end is a note once it went through (project-user-ended), by its project,
-// whoever asked it, and none for an end that failed. The user is no Unix user here: its end
+// whoever asked it, its pid the script's that ran it, and none for an end that failed. The user is no Unix user here: its end
 // has no process to end, and goes through.
 func TestActivityOfAProjectUsersEnd(t *testing.T) {
 	t.Parallel()
@@ -116,7 +116,8 @@ func TestActivityOfAProjectUsersEnd(t *testing.T) {
 		t.Fatalf("the end: exit %d\n%s", code, out)
 	}
 	ls := activityLines(t, host)
-	if len(ls) != 1 || ls[0].Kind != activity.KindProjectUserEnded || ls[0].Phase != activity.PhaseNote || ls[0].For != "shop" || ls[0].Env != "" {
+	// Its pid the script's that ran it (here the test), whose key's line it hangs under.
+	if len(ls) != 1 || ls[0].Kind != activity.KindProjectUserEnded || ls[0].Phase != activity.PhaseNote || ls[0].For != "shop" || ls[0].Env != "" || ls[0].Pid != os.Getpid() {
 		t.Fatalf("the end's note: %+v", ls)
 	}
 	// The door's directory a file: the sync keys' lock not taken, the end fails, no note.

@@ -38,7 +38,7 @@ the kind, its result, how long it took, who ran it and its words. Its
 notes on its environment (the upload, the switch, a role, a mark
 written or cleared) follow it, indented, with no environment of their
 own; `--json` gives each line's. An operation of one line (a `--vars`
-edit, a key's) takes the notes its command wrote after it, such as the
+edit, a key's) takes the notes its own command wrote after it, such as the
 `project-user-ended` of the key that ended them. A `lock-gave-up`
 follows only an operation still open where it was written, and is
 otherwise a row of its own. An

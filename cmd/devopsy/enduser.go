@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,7 +30,10 @@ import (
 // none. A key's removal (remote.EndProjectUserFlag) and --project-users remove both end a
 // user this way. Once its end went through, it is a note of the activity log
 // (project-user-ended), whoever called it, before anything is said of it.
-func endProjectUser(who string, end func(string) error) error {
+//
+// Its note is pid's, the script's whose key's removal asked it (its line's), else this
+// process' with 0: a one-line end owns only the notes of its own process.
+func endProjectUser(who string, pid int, end func(string) error) error {
 	file := remote.DoorSyncKeysFile(who)
 	var ended error
 	err := lockedKeys(file, func([]string) ([]string, error) {
@@ -46,6 +50,7 @@ func endProjectUser(who string, end func(string) error) error {
 		return fmt.Errorf("its processes could not be ended: %w", ended)
 	}
 	l := activityLine(activity.KindProjectUserEnded, activity.PhaseNote)
+	l.Pid = cmp.Or(pid, l.Pid)
 	setFor(&l, door.ProjectOfUser(who))
 	activityLog().Append(l)
 	return nil
@@ -84,7 +89,8 @@ func endProjectUserWith(args []string, end func(string) error) int {
 	if _, err := user.Lookup(args[0]); err == nil && !inDoorGroup(args[0]) {
 		return fail(args[0] + " is no project user here: it is not in " + remote.DoorGroup)
 	}
-	if err := endProjectUser(args[0], end); err != nil {
+	// A key's script runs it as its child: the script's pid is the one its key's line has.
+	if err := endProjectUser(args[0], os.Getppid(), end); err != nil {
 		return failErr(fmt.Errorf("the key is removed, but %s: %w", args[0], err))
 	}
 	if err := finishPendingRemoval(args[0]); err != nil {
