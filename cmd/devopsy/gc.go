@@ -173,7 +173,7 @@ type gcOneOff struct {
 }
 
 func (c gcOneOff) words(now time.Time) string {
-	return fmt.Sprintf("%s (%s), exited %s ago, %s", c.Name, c.Project, duration(now.Sub(c.Finished)), humanBytes(c.Size))
+	return fmt.Sprintf("%s (%s), exited %s ago, %s", c.Name, c.Project, duration(now.Sub(c.Finished)), report.Bytes(c.Size))
 }
 
 // gcBuilder is a builder's build cache unused for the age, by its Name: the daemon's own (no
@@ -195,7 +195,7 @@ func (b gcBuilder) who() string {
 }
 
 func (b gcBuilder) words(age time.Duration) string {
-	return fmt.Sprintf("%s: %s unused for %s, %s of them no image shares", b.who(), plural(b.Records, "record"), duration(age), humanBytes(b.Size))
+	return fmt.Sprintf("%s: %s unused for %s, %s of them no image shares", b.who(), plural(b.Records, "record"), duration(age), report.Bytes(b.Size))
 }
 
 // gcSnapshot is a release snapshot whose release is gone, of the environment Env
@@ -209,7 +209,7 @@ type gcSnapshot struct {
 }
 
 func (s gcSnapshot) words() string {
-	return fmt.Sprintf("%s %s, its release %s gone, %s", s.Env, s.ID, s.Release, humanBytes(s.Size))
+	return fmt.Sprintf("%s %s, its release %s gone, %s", s.Env, s.ID, s.Release, report.Bytes(s.Size))
 }
 
 // gcLeft is a name a project's record of names left holds (images.Retried) that its retry
@@ -223,7 +223,7 @@ type gcLeft struct {
 func (l gcLeft) words() string {
 	s := l.Ref + ", left by release " + l.Release + " of " + l.Name
 	if l.Last {
-		return s + ", " + humanBytes(l.Size)
+		return s + ", " + report.Bytes(l.Size)
 	}
 	return s + ", a name only (the image has others)"
 }
@@ -239,7 +239,7 @@ type gcTag struct {
 
 func (t gcTag) words() string {
 	if t.Last {
-		return t.Ref + ", an old util image, " + humanBytes(t.Size)
+		return t.Ref + ", an old util image, " + report.Bytes(t.Size)
 	}
 	return t.Ref + ", an old util image, a name only (the image has others)"
 }
@@ -306,7 +306,7 @@ func (p gcPlan) entries() []remote.StatusEntry {
 		total += u.Size
 	}
 	if n := len(p.Dangling.Images); n > 0 {
-		lines = append(lines, fmt.Sprintf("%s no container uses, %s", plural(n, "dangling image"), humanBytes(p.Dangling.size())))
+		lines = append(lines, fmt.Sprintf("%s no container uses, %s", plural(n, "dangling image"), report.Bytes(p.Dangling.size())))
 		total += p.Dangling.size()
 	}
 	add("images", lines...)
@@ -323,7 +323,7 @@ func (p gcPlan) entries() []remote.StatusEntry {
 		es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: "not read", Lines: []string{u + ": nothing of it removed"}})
 	}
 	if p.count() > 0 {
-		add("total", "up to "+humanBytes(total))
+		add("total", "up to "+report.Bytes(total))
 	}
 	return es
 }
@@ -1161,7 +1161,7 @@ func (g *gcScope) remove(p gcPlan) int {
 		}
 		for _, line := range strings.Split(string(out), "\n") {
 			if v, ok := strings.CutPrefix(line, "Total:"); ok {
-				log.Info(b.who() + ": " + humanBytes(parseDockerSize(v)) + " removed, as Docker counts it")
+				log.Info(b.who() + ": " + report.Bytes(parseDockerSize(v)) + " removed, as Docker counts it")
 			}
 		}
 		return nil
@@ -1285,7 +1285,7 @@ func (g *gcScope) removeDangling(d gcDangling) bool {
 		return now.Images, err
 	})
 	if len(gone) > 0 {
-		report.Info(fmt.Sprintf("removed %s, %s", plural(len(gone), "dangling image"), humanBytes(gcDangling{Images: gone}.size())))
+		report.Info(fmt.Sprintf("removed %s, %s", plural(len(gone), "dangling image"), report.Bytes(gcDangling{Images: gone}.size())))
 	}
 	return ok
 }

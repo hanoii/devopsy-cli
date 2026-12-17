@@ -8,15 +8,6 @@ import (
 	"time"
 )
 
-func TestHumanBytes(t *testing.T) {
-	t.Parallel()
-	for n, want := range map[int64]string{0: "0 B", 999: "999 B", 1000: "1.0 kB", 1536000: "1.5 MB", 2_500_000_000: "2.5 GB", 3_000_000_000_000: "3000.0 GB"} {
-		if got := humanBytes(n); got != want {
-			t.Errorf("humanBytes(%d) = %q, want %q", n, got, want)
-		}
-	}
-}
-
 func TestUploadProgress(t *testing.T) {
 	t.Parallel()
 	var out bytes.Buffer

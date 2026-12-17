@@ -464,7 +464,7 @@ func (x *userDestroy) print(f destroyFound, m destroyMark) int {
 		line("under them", []string{plural(len(f.containers), "container"), plural(len(f.volumes), "volume"), plural(len(f.networks), "network")})
 	}
 	if len(f.refs) > 0 {
-		line("images", []string{plural(len(f.refs), "name") + ", " + humanBytes(f.images)})
+		line("images", []string{plural(len(f.refs), "name") + ", " + report.Bytes(f.images)})
 	}
 	line("door's space", f.dirs)
 	for _, p := range []string{tree, home} {
@@ -473,7 +473,7 @@ func (x *userDestroy) print(f destroyFound, m destroyMark) int {
 		}
 		size := "its size unread"
 		if n, ok := sizes[p]; ok {
-			size = humanBytes(n)
+			size = report.Bytes(n)
 		}
 		what := "tree"
 		if p == home {

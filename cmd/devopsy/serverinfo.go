@@ -605,10 +605,10 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 	var hw []string
 	hw = append(hw, plural(info.CPUs, "CPU"))
 	if info.MemTotal > 0 {
-		hw = append(hw, fmt.Sprintf("%s memory (%s available)", humanBytes(info.MemTotal), humanBytes(info.MemAvailable)))
+		hw = append(hw, fmt.Sprintf("%s memory (%s available)", report.Bytes(info.MemTotal), report.Bytes(info.MemAvailable)))
 	}
 	if info.SwapTotal > 0 {
-		hw = append(hw, humanBytes(info.SwapTotal)+" swap")
+		hw = append(hw, report.Bytes(info.SwapTotal)+" swap")
 	} else {
 		hw = append(hw, "no swap")
 	}
@@ -651,20 +651,20 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 	// (kdump's) or counts (Kexec HandOver's).
 	var kept []string
 	if info.KHOScratch > 0 {
-		kept = append(kept, humanBytes(info.KHOScratch)+" for Kexec HandOver")
+		kept = append(kept, report.Bytes(info.KHOScratch)+" for Kexec HandOver")
 	}
 	if info.CrashKernel > 0 {
-		kept = append(kept, humanBytes(info.CrashKernel)+" for kdump")
+		kept = append(kept, report.Bytes(info.CrashKernel)+" for kdump")
 	}
 	if len(kept) > 0 {
 		more("kernel keeps " + strings.Join(kept, ", "))
 	}
 	if info.KHOScratch > 0 {
-		forAdmin(report.KexecHandOver, []string{"it keeps " + humanBytes(info.KHOScratch) + ": the kernel's own allocations can run out with memory free (an initramfs out of memory, a deadlocked kernel)"},
+		forAdmin(report.KexecHandOver, []string{"it keeps " + report.Bytes(info.KHOScratch) + ": the kernel's own allocations can run out with memory free (an initramfs out of memory, a deadlocked kernel)"},
 			stepsFix("kho=off on the kernel's command line, then a reboot", howto.KexecHandOver))
 	}
 	if info.CrashKernel > 0 {
-		note("kdump keeps "+humanBytes(info.CrashKernel)+" of memory for its crash kernel, which nothing else may use",
+		note("kdump keeps "+report.Bytes(info.CrashKernel)+" of memory for its crash kernel, which nothing else may use",
 			stepsHint("without crash dumps: crashkernel= taken off the kernel's command line and kdump's service disabled, then a reboot", howto.Kdump))
 	}
 	if info.RebootRequired {
@@ -1517,11 +1517,11 @@ func judgeDisk(disk remote.Disk, snapshotRoot, ref string) diskUse {
 	if total := disk.Used + disk.Free; total > 0 {
 		pct = (disk.Used*100 + total - 1) / total
 	}
-	u.cells = []string{mount, disk.Type, humanBytes(disk.Free) + " free of " + humanBytes(disk.Size), fmt.Sprintf("%d%% used", pct)}
+	u.cells = []string{mount, disk.Type, report.Bytes(disk.Free) + " free of " + report.Bytes(disk.Size), fmt.Sprintf("%d%% used", pct)}
 	if (pct < diskUsedWarn && disk.Free >= diskFreeWarn) || os.Getenv(diskWarnEnv) == "off" {
 		return u
 	}
-	u.warn = fmt.Sprintf("%s is %d%% full, %s free: builds, pulls, uploads, logs and databases fail once it is full", mount, pct, humanBytes(disk.Free))
+	u.warn = fmt.Sprintf("%s is %d%% full, %s free: builds, pulls, uploads, logs and databases fail once it is full", mount, pct, report.Bytes(disk.Free))
 	has := func(what string) bool {
 		return slices.ContainsFunc(disk.Paths, func(p string) bool { return strings.HasPrefix(p, what+"=") })
 	}

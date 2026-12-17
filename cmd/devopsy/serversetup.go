@@ -171,7 +171,7 @@ func askRoot(f setup.Facts, ask setupAsker) (string, error) {
 
 // candidateWords is a volume the release root could be on, as the hint and the question say it.
 func candidateWords(c setup.Candidate) string {
-	return fmt.Sprintf("%s (%s on %s, %s, %s free)", c.MountPoint, c.FSType, c.Source, humanBytes(c.Size), humanBytes(c.Free))
+	return fmt.Sprintf("%s (%s on %s, %s, %s free)", c.MountPoint, c.FSType, c.Source, report.Bytes(c.Size), report.Bytes(c.Free))
 }
 
 // planSetup is what --server-setup asks and what its apply is then given: each changed part
