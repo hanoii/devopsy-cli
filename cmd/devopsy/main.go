@@ -45,6 +45,9 @@ func run() int {
 	// The session's token, out of the environment before anything reads it or starts anything
 	// (remote.ProofEnv): this devopsy's own lines are proven with it, and nothing it runs gets it.
 	takeProof()
+	// Whether this devopsy runs under another, before any project file loads: it then writes no
+	// line of what it execs or reads (activity_exec.go).
+	takeNested()
 	takeCheckCodes()
 	takeLoadKind()
 	color := styleFor(os.Stderr).on

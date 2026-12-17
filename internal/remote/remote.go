@@ -306,12 +306,13 @@ fi
 `
 }
 
-// RunScript runs args in the current release, or in a plain directory.
+// RunScript runs args in the current release, or in a plain directory: the operator's typed
+// words, through the one call with no nested marker (typedCall), so they write their line.
 func RunScript(t *Target, projectName string, args []string) string {
 	// The operator's own arguments, through "$@": never read as the
 	// script's needs (Needs), since a server's devopsy that lacks one
 	// says so itself.
-	return "set -eu\n" + enter(t, false) + "set -- " + quoteAll(args) + "\n" + devopsyCall(projectName, nil, true) + `"$@"` + "\n"
+	return "set -eu\n" + enter(t, false) + "set -- " + quoteAll(args) + "\n" + typedCall(projectName, nil) + `"$@"` + "\n"
 }
 
 // ShellScript opens the user's login shell where commands run: the current

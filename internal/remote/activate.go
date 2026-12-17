@@ -1637,7 +1637,7 @@ fi
 func releaseTarDetached(projectName, dir string) string {
 	log := dir + "/" + SnapshotLogFile
 	return sectionLine(log, "snapshot.$rs_id") + `
-rs_tar="cd \"\$base/current\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
+rs_tar="cd \"\$base/current\" && rs_p=\$rs_proof && unset rs_proof && ` + ProofEnv + `=\$rs_p ` + nestedAssign + `COMPOSE_PROJECT_NAME=` + Quote(projectName) + ` exec nice devopsy ` + quoteAll([]string{SnapshotStepFlag, "release-tar"}) + ` \"\$rs_id\" $$"
 ` + proofsKept(dir) + `if command -v setsid >/dev/null 2>&1; then
   base="$base" rs_id="$rs_id" rs_proof="${` + ProofVar + `:-}" setsid sh -c "$rs_tar" </dev/null >>` + log + ` 2>&1 ` + bgClosed(6) + ` &
 else

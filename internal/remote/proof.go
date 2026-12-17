@@ -47,9 +47,15 @@ func proofHead(tty bool) string {
 	}
 	// Its variable unset first: a shell keeps the export of a name its environment had across an
 	// assignment.
-	return "unset " + ProofVar + "\n" + token + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
-`
+	return "unset " + ProofVar + "\n" + token + headDevopsy
 }
+
+// headDevopsy is the head's devopsy function, the one text proofHead, ProofTaken and ProofRead
+// define it by: each devopsy a script calls by name gets the session's token and the nested
+// marker (NestedEnv) for that call alone, so devopsy's own calls write no line of what they
+// exec or read (devopsyCommand marks the calls that pass the function by).
+const headDevopsy = `devopsy() { ` + NestedEnv + `=1 ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
+`
 
 // ProofTaken starts a script a devopsy runs itself with a token it made (a sync child's request,
 // a root run), in the script's environment as ProofEnv: taken into the head's variable and out of
@@ -68,10 +74,9 @@ func ProofRead() string {
 }
 
 // proofKept is the end of ProofTaken and ProofRead: the token in the head's variable kept only
-// as 32 hex digits, with the head's dv_frames and devopsy function.
+// as 32 hex digits, with the head's dv_frames and devopsy function (headDevopsy).
 func proofKept() string {
-	return tokenKept("") + frameFunction + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
-`
+	return tokenKept("") + frameFunction + headDevopsy
 }
 
 // tokenKept is the one check of a token a script holds: the head's variable kept only as 32 hex

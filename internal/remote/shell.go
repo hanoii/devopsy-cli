@@ -141,7 +141,26 @@ func mutedDevopsyCall(projectName string, args []string) string {
 	return devopsyCommand("", projectName, args, false) + " 2>/dev/null"
 }
 
+// devopsyCommand is a call of devopsy past the head's function, by command or exec, env the
+// call's own assignments before it, marked nested (NestedEnv) as the function's calls are:
+// devopsy's own calls write no line of what they exec or read. The one call without the marker
+// runs the operator's typed words (typedCall).
 func devopsyCommand(env, projectName string, args []string, exec bool) string {
+	return devopsyWith(env+nestedAssign, projectName, args, exec)
+}
+
+// nestedAssign is the nested marker's assignment for one call (NestedEnv).
+const nestedAssign = NestedEnv + "=1 "
+
+// typedCall is the call that runs the operator's typed words on a server (RunScript): exec'd
+// with the session's token and no nested marker, so what was typed at a target writes its line.
+func typedCall(projectName string, args []string) string {
+	return devopsyWith(proofAssign, projectName, args, true)
+}
+
+// devopsyWith is a call of devopsy with env's assignments, then DEVOPSY_VERBOSE and the
+// project's name where they apply.
+func devopsyWith(env, projectName string, args []string, exec bool) string {
 	if Verbose {
 		env += "DEVOPSY_VERBOSE=1 "
 	}

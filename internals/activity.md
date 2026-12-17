@@ -127,6 +127,16 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - `--inherit` writes one line, an end with no start or record (`--activity-write line`), naming the keys it wrote (`changed`): `ok` right after its one `mv` under the lock, the keys read from the file before it, and `act_pre_end` then writing none; before the `mv`, `act_pre_end`'s by its result. A sync's and a first release's inherit write is theirs and writes none.
 - The role is found free by `--prepare-release` (`taken`), the only place that knows no holder was there, which prints it on stdout (`pr_role`), and noted right after the switch: a release that stops before it takes nothing.
 
+## What devopsy runs
+
+- A devopsy that runs under another is nested (`DEVOPSY_INTERNAL_NESTED`, `remote.NestedEnv`) and writes no line of what it execs or reads: a script's own compose calls, a step's, a hook's and a project command's inner calls are devopsy's own, never typed.
+- `takeNested` reads the marker first thing in `run()` from the process environment alone, then sets it in devopsy's own environment, so everything it starts or execs is nested with no site doing anything; no project file changes it, since the caller's environment wins over a `.env`, a target's variables and the `env` capability's output.
+- `runStep` and `runInPlace` hand on the nesting they found, not the one set (`handNested`): a typed `--run-step` or `--release-steps` runs the operator's words, which write their lines, where a script's call of them is marked.
+- A script's devopsy calls carry the marker per call: the head's `devopsy` function is one constant (`remote.headDevopsy`, in `proofHead`, `ProofTaken` and `ProofRead`) that holds it, and `devopsyCommand` writes it before every `command devopsy` and `exec devopsy` it builds, but `typedCall`, `RunScript`'s call of the operator's typed words.
+- A call written by hand past both carries the marker's assignment (`nestedAssign`, `releaseTarDetached`'s) or loads no project (`--activity-write`, `--release-settings`, `--watch-session`): `TestScriptsMarkTheirDevopsyCalls` scans every script for any other, since a call missing it writes a script's own words as typed ones on every release.
+- Every session's head unsets the marker (`sessionExports`): a session opened from inside a nested context is first level on its server, and what is typed in a `--shell-host` shell writes.
+- The marker passes `cleanEnvKeys`, so a sync's child devopsy, started with a reduced environment, stays nested.
+
 ## Reading
 
 - `--activity` reads through the server's hidden `--activity-read <age>` (a feature, so an older server refuses with the gate's words), which prints the lines as they are; the operator's devopsy filters an environment's and lays them out.

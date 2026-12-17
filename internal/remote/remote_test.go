@@ -582,6 +582,8 @@ func allScripts() map[string]string {
 		"restore data":    RestoreDataScript(tg, "app-prod", &RestoreOptions{Snapshot: "20261025120000"}),
 		"activity":        ActivityScript(tg, "7d", false),
 		"activity follow": ActivityScript(tg, "7d", true),
+		"forward":         ForwardScript(tg, "app", "db", 5432),
+		"root user shell": RootUserShellScript(),
 	}
 }
 
@@ -652,6 +654,50 @@ func TestScriptsDevopsyCalls(t *testing.T) {
 				t.Errorf("%s: the devopsy function called in the background, which holds the session's stderr while it runs:\n%s", name, line)
 			}
 		}
+	}
+}
+
+// TestScriptsMarkTheirDevopsyCalls keeps every devopsy a script starts nested (NestedEnv), so
+// the server's activity log takes a script's own compose calls and reads for no command typed:
+// a call by name goes through the head's devopsy function, one text in every head
+// (headDevopsy), which holds the marker; every call past it (command, exec, exec nice, a
+// bounded one) has the marker's assignment in front, or is one that loads no project
+// (--activity-write, --release-settings, --watch-session); and the one call without it is
+// RunScript's of the operator's typed words (typedCall). A call added by hand with neither
+// fails here.
+func TestScriptsMarkTheirDevopsyCalls(t *testing.T) {
+	t.Parallel()
+	for name, head := range map[string]string{"head": proofHead(false), "tty head": proofHead(true), "taken": ProofTaken(), "read": ProofRead()} {
+		if strings.Count(head, "devopsy() {") != 1 || !strings.Contains(head, headDevopsy) || !strings.Contains(headDevopsy, nestedAssign) {
+			t.Errorf("%s: its devopsy function is not the one that carries the marker:\n%s", name, head)
+		}
+	}
+	unmarked := []string{ActivityWriteFlag, "--release-settings", WatchSessionFlag}
+	call := regexp.MustCompile(`((?:[A-Za-z_][A-Za-z0-9_]*=\S* )*)(?:command |exec (?:nice )?|nice |timeout (?:-s \S+ )?\S+ )devopsy\b *'?([^\s'")]*)`)
+	typed := typedCall("app", nil)
+	scripts := allScripts()
+	scripts["head"] = proofHead(false)
+	// A release snapshot's detached tar, a script of its own in a quoted line.
+	scripts["release tar"] = releaseTarDetached("app", `"$1"`)
+	for name, s := range scripts {
+		for _, line := range strings.Split(s, "\n") {
+			if strings.Contains(line, "devopsy() {") {
+				continue
+			}
+			for _, m := range call.FindAllStringSubmatch(line, -1) {
+				first := m[2]
+				switch {
+				case strings.Contains(m[1], nestedAssign):
+				case slices.Contains(unmarked, first):
+				case name == "run" && strings.Contains(line, typed):
+				default:
+					t.Errorf("%s: a devopsy call with no nested marker:\n%s", name, line)
+				}
+			}
+		}
+	}
+	if !strings.Contains(scripts["run"], typed) || strings.Contains(typed, nestedAssign) {
+		t.Errorf("RunScript's call is not typedCall's, unmarked:\n%s", scripts["run"])
 	}
 }
 
