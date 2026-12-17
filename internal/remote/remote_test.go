@@ -241,7 +241,9 @@ func TestNewRecord(t *testing.T) {
 		t.Helper()
 		return NewRecord(gitrepo.At(dir, append(testfile.GitEnv(os.Environ()), environ...)), ModeBuild, lookup)
 	}
-	head := func(t *testing.T, dir string) string { return strings.TrimSpace(testfile.Git(t, dir, "rev-parse", "HEAD")) }
+	head := func(t *testing.T, dir string) string {
+		return strings.TrimSpace(testfile.Git(t, dir, "rev-parse", "HEAD"))
+	}
 	commit := func(t *testing.T, dir string, args ...string) {
 		testfile.Git(t, dir, append([]string{"add"}, args...)...)
 		testfile.Git(t, dir, "commit", "-qm", "c")
