@@ -4,19 +4,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -57,7 +61,8 @@ func runActivityWrite(args []string) int {
 }
 
 // activityArgs reads --activity-write's options after its words (words of them): each
-// --<name> <value>, an exit code where they do not read (-1 else).
+// --<name> <value>, or --<name> alone for one of activityBools (its value "1"), an exit code
+// where they do not read (-1 else).
 func activityArgs(word string, args []string, words int, names ...string) ([]string, map[string]string, int) {
 	bad := func(w string) int {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " " + word, Word: w, Usage: activityWriteUsage})
@@ -68,6 +73,11 @@ func activityArgs(word string, args []string, words int, names ...string) ([]str
 	opts := map[string]string{}
 	for i := words; i < len(args); i += 2 {
 		name, ok := cutFlag(args[i], names)
+		if ok && slices.Contains(activityBools, name) {
+			opts[name] = "1"
+			i--
+			continue
+		}
 		if !ok || i+1 >= len(args) {
 			return nil, nil, bad(args[i])
 		}
@@ -75,6 +85,10 @@ func activityArgs(word string, args []string, words int, names ...string) ([]str
 	}
 	return args[:words], opts, -1
 }
+
+// activityBools are the writer's options that take no value: a read's values shown unmasked,
+// a key's lines on stdin.
+var activityBools = []string{"shown", "key-line"}
 
 // cutFlag is arg's name without its dashes when it is one of names.
 func cutFlag(arg string, names []string) (string, bool) {
@@ -199,11 +213,23 @@ func validResult(r string) bool {
 // script's): an upload's, its fields from the release's record in <dir>; a switch's; a failed
 // prune's; a role's; services left down; a sync's mark written; what a destroy cut off left moved
 // aside removed; a level left with no environment removed or emptied (its env the level's,
-// <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages).
+// <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages); a
+// lock wait given up (--lock <name> [--held <words>] [--asked <what>], gaveUpLine).
 func activityNote(args []string) int {
-	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed")
+	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed", "lock", "held", "asked")
 	if code >= 0 {
 		return code
+	}
+	if words[0] == activity.KindLockGaveUp {
+		l, ok := gaveUpLine(opts["env"], opts["lock"], opts["held"], opts["asked"])
+		if !ok {
+			return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note " + words[0], Word: opts["lock"], Usage: activityWriteUsage})
+		}
+		if pid := activityPid(opts["pid"]); pid != 0 {
+			l.Pid = pid
+		}
+		activityLog().Append(l)
+		return 0
 	}
 	switch words[0] {
 	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked,
@@ -233,40 +259,161 @@ func activityNote(args []string) int {
 }
 
 // activityOneLine is --activity-write line <kind> --env <env> --pid <pid> [--result <result>]
-// [--exit <code>] [--parent <address>] [--changed <names>]: a line alone, its phase the
-// registry's: an operation's one line, an end with no start and no record, for an operation that
-// cannot be cut halfway (an --inherit's write, one mv under the lock), with its result; or a line
-// of what devopsy ran that a script writes (scriptLines: a --shell-host's), with none, through
-// the counter.
+// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>] [--what <what>
+// --child <address> --shown] [--key-line --for <project>]: a line alone, its phase the
+// registry's: an operation's one line (oneLines), an end with no start and no record, for an
+// operation that cannot be cut halfway (an --inherit's write, a --vars edit, a key's edit, one mv
+// under the lock), with its result; or a line of what devopsy ran or read that a script writes
+// (scriptLines: a --shell-host's, a read of the variables files or of a parent's for its
+// child), with none, through the counter. A --vars edit's and an --inherit's names are
+// variables' names, a name that is none dropped, and a read's what one a script reads
+// (scriptReads), else none. A key's edit (keyLines) takes --key-line: the authorized_keys lines
+// on its stdin, one line written for each key sshd reads there (ParseAuthorizedKeys, an odd
+// line's key included), its fingerprint, comment and restrict derived from the line (keyFields), never the session's word for them, and one for each odd
+// line that holds no key, by its id, a project user's by its project (setFor).
 func activityOneLine(args []string) int {
-	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed")
+	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown", "key-line", "for")
 	if code >= 0 {
 		return code
 	}
 	k, ok := activity.KindOf(words[0])
+	keys := slices.Contains(keyLines, k.Name)
 	switch {
-	case ok && k.Name == activity.KindInherit && validResult(opts["result"]):
+	case ok && keys != (opts["key-line"] != ""):
+		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line " + words[0], Word: "--key-line", Usage: activityWriteUsage})
+	case ok && slices.Contains(oneLines, k.Name) && validResult(opts["result"]):
 	case ok && slices.Contains(scriptLines, k.Name) && opts["result"] == "":
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(k.Name, k.Phase)
 	l.Env, l.Result = opts["env"], opts["result"]
-	setSides(&l, opts["parent"], "")
-	l.SetChanged(strings.Fields(opts["changed"]))
+	setSides(&l, opts["parent"], opts["child"])
+	if slices.Contains(varLines, k.Name) {
+		l.SetChanged(varNames(opts["changed"]))
+		l.SetSame(varNames(opts["same"]))
+	}
+	if k.Name == activity.KindRead {
+		if slices.Contains(scriptReads, opts["what"]) {
+			l.What = opts["what"]
+		}
+		l.Shown = opts["shown"] != ""
+	}
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}
 	if e, err := strconv.Atoi(opts["exit"]); err == nil && opts["result"] != "" && opts["result"] != activity.ResultOK {
 		l.Exit = &e
 	}
-	activityLog().AppendCounted(l)
+	g := activityLog()
+	if !keys {
+		g.AppendCounted(l)
+		return 0
+	}
+	setFor(&l, opts["for"])
+	// Read whole, as the listing reads a file: sshd reads a line of any length.
+	data, _ := io.ReadAll(os.Stdin)
+	read, odd := remote.ParseAuthorizedKeys(string(data))
+	var ids []string
+	for _, o := range odd {
+		if o.Key != nil {
+			read = append(read, *o.Key)
+		} else {
+			ids = append(ids, o.ID)
+		}
+	}
+	for _, key := range read {
+		kl := l
+		keyFields(&kl, key)
+		g.AppendCounted(kl)
+	}
+	for _, id := range ids {
+		kl := l
+		kl.KeysLine = id
+		g.AppendCounted(kl)
+	}
 	return 0
 }
 
-// scriptLines are the kinds of what devopsy ran that a script writes, as one line with no
-// result: a --shell-host's, the one way in that runs no devopsy after it.
-var scriptLines = []string{activity.KindShellHost}
+// oneLines are the operations of one line a script writes (activityOneLine): an --inherit's
+// write and a --vars edit (varLines), a key authorized or removed (keyLines).
+var (
+	varLines = []string{activity.KindInherit, activity.KindVarsSet, activity.KindVarsUnset}
+	keyLines = []string{activity.KindSSHKeyAdded, activity.KindSSHKeyRemoved}
+	oneLines = slices.Concat(varLines, keyLines)
+)
+
+// keyFields fills l's key from k, as the server wrote it: its fingerprint (as ssh-keygen -l
+// prints it), its comment cut to activity.MaxComment bytes on a character's edge, whether its
+// options hold restrict; no other option, since a command= or a from= is a value.
+func keyFields(l *activity.Line, k remote.AuthorizedKey) {
+	l.Key, _ = k.Fingerprint()
+	l.Comment, l.Restricted = cutText(k.Comment, activity.MaxComment), k.Restricted()
+}
+
+// cutText is s cut to n bytes at most, on a character's edge.
+func cutText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// gaveUpLine is a lock-gave-up note on env, a script's (activityNote) or Go's (noteGaveUp): the
+// lock by its name, false for one that is none (activity.Locks), the wait's words for what held
+// it cut to activity.MaxHeld, what asked only where it reads as a kind, a flag or a verb
+// (askedWord), never an argument.
+func gaveUpLine(env, lock, held, asked string) (activity.Line, bool) {
+	if !slices.Contains(activity.Locks, lock) {
+		return activity.Line{}, false
+	}
+	l := activityLine(activity.KindLockGaveUp, activity.PhaseNote)
+	l.Env, l.Lock, l.Held = env, lock, cutText(held, activity.MaxHeld)
+	if askedWord.MatchString(asked) {
+		l.Asked = asked
+	}
+	return l, true
+}
+
+// askedWord is what a lock-gave-up's asked keeps: an operation's kind, a compose verb or one of
+// devopsy's flags, by name.
+var askedWord = regexp.MustCompile(`^(--)?[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+// setFor fills l's for, the project a project user is of, only where it reads as a project's
+// name (remote.ValidName), and its project's id where the server keeps one (readProjectID):
+// a fact read here, never made.
+func setFor(l *activity.Line, project string) {
+	if !remote.ValidName(project) {
+		return
+	}
+	l.For = project
+	if id, ok, err := readProjectID(door.ProjectIDFileOf(remote.DoorDir(), project)); err == nil && ok {
+		l.Project = id
+	}
+}
+
+// varNames are the variables' names in s, space-separated, a word that is none dropped.
+func varNames(s string) []string {
+	var names []string
+	for _, n := range strings.Fields(s) {
+		if remote.VarNameRe.MatchString(n) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
+// scriptLines are the kinds of what devopsy ran or read that a script writes, as one line with
+// no result: a --shell-host's, the one way in that runs no devopsy after it, and a read a
+// script makes itself (scriptReads).
+var scriptLines = []string{activity.KindShellHost, activity.KindRead}
+
+// scriptReads are the reads a script writes: the variables files (--vars list and get), a
+// parent's variables for its child's inherit.
+var scriptReads = []string{activity.ReadVars, activity.ReadInherit}
 
 // activitySweep is --activity-write sweep <base> [--self <record>], run by whatever takes an
 // environment's release lock exclusively, once it holds it, on its base (sweepHeld), its own
@@ -673,6 +820,8 @@ const (
 // phase, which a failure carries as its step, and whether it changed anything yet. One with no
 // record (startOp wrote nothing) ends nothing.
 type goOp struct {
+	// kind is its kind, in openKinds until its end.
+	kind    string
 	record  string
 	f       *os.File
 	phase   string
@@ -689,8 +838,9 @@ type goOp struct {
 // once its caller catches signals (interruptible), so none kills it between its record and its
 // start.
 func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
-	op := &goOp{}
+	op := &goOp{kind: kind}
 	opStopper = activity.RecordID(kind, os.Getpid())
+	openKinds = append(openKinds, kind)
 	if !cli.InRelease(projectDir) {
 		return op
 	}
@@ -780,6 +930,7 @@ func under(root, path string) (string, bool) {
 // end ends op with result, its step, the exit where it is not ok, the services it left down;
 // at most once.
 func (op *goOp) end(result, step string, exit int, down []string) {
+	op.close()
 	if op.f == nil {
 		return
 	}

@@ -22,7 +22,7 @@ import (
 // a short digest, space separated) and the record JSON, tab separated.
 // First, the project's ImagesLeftFile, each line after left.
 func ReleasesScript(t *Target) string {
-	return "set -eu\n" + basePrelude(t) + fmt.Sprintf(`if `+plainDir+`; then
+	return "set -eu\n" + basePrelude(t, "--releases") + fmt.Sprintf(`if `+plainDir+`; then
   devopsy --say error "$base is a plain devopsy directory, without releases"
   exit 1
 fi
@@ -267,7 +267,7 @@ func ReleasesRemoveScript(t *Target, projectName string, ids []string, goneOK bo
 	if goneOK {
 		flag = "--gone-ok "
 	}
-	return "set -eu\n" + basePrelude(t) + `if [ ! -d "$base/releases" ]; then
+	return "set -eu\n" + basePrelude(t, activity.KindReleasesRemove) + `if [ ! -d "$base/releases" ]; then
   devopsy --say error "$base has no releases"
   exit 1
 fi

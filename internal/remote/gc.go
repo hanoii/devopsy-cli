@@ -8,5 +8,5 @@ const GCStepFlag = "--gc-step"
 // GCScript runs GCStepFlag word on the server, after the prelude's checks, refusing a project
 // user (askedAsProjectUser): what --gc removes is server-wide, the deploy user's.
 func GCScript(t *Target, word string) string {
-	return "set -eu\n" + serverPrelude(t) + askedAsProjectUser + devopsyCall("", []string{GCStepFlag, word}, true) + "\n"
+	return "set -eu\n" + serverPrelude(t, "--gc") + askedAsProjectUser + devopsyCall("", []string{GCStepFlag, word}, true) + "\n"
 }

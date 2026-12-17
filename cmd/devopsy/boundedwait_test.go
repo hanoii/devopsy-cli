@@ -166,11 +166,18 @@ func TestImagesLock(t *testing.T) {
 	if _, err := (imagesLock{root: root, how: syscall.LOCK_EX, now: true, docker: answers}).take(context.Background(), log); !errors.Is(err, errImagesBusy) || said.Len() != 0 {
 		t.Errorf("now, held: %v\n%s", err, said.String())
 	}
-	// Exclusive, waiting: said, and ended by its bound.
+	// Exclusive, waiting: said, and ended by its bound, its holders named as the scripts'
+	// image_holders names them (imageHolders): a live holder's file, a dead one's skipped.
+	holders := filepath.Join(root, remote.ImagesHolders)
+	write(t, filepath.Join(holders, strconv.Itoa(os.Getpid())), remote.HolderLine(time.Now().Add(-90*time.Second), "shop-prod", "fetching"), 0o600)
+	write(t, filepath.Join(holders, "999999999"), remote.HolderLine(time.Now(), "gone", "fetching"), 0o600)
 	_, err = imagesLock{root: root, how: syscall.LOCK_EX, bound: 300 * time.Millisecond, docker: answers}.take(context.Background(), log)
-	if err == nil || err.Error() != "the server's images still held by a release, a claim or a removal after 300ms" ||
-		!strings.Contains(said.String(), "devopsy: waiting for the server's images, held by a release, a claim or a removal, up to 300ms\n") {
+	if err == nil || !regexp.MustCompile(`^the server's images still held by shop-prod \(fetching, 1m3[01]s\) after 300ms$`).MatchString(err.Error()) ||
+		!regexp.MustCompile(`devopsy: waiting for the server's images, held by shop-prod \(fetching, 1m3[01]s\), up to 300ms\n`).MatchString(said.String()) {
 		t.Errorf("waited for: %v\n%s", err, said.String())
+	}
+	if got := imageHolders(t.TempDir(), time.Now()); got != "another release" {
+		t.Errorf("no holder's file: %q", got)
 	}
 	// A wait its bound ended is told apart, through a removal's wrapping, from a take that
 	// never waits finding the lock busy: --gc stops its snapshots after the first.

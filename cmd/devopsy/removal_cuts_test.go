@@ -114,10 +114,10 @@ func (c *removalCut) cutAfter(n int) {
 	}
 }
 
-// script runs a keys script, as --ssh-keys runs it for the deploy user.
+// script runs a keys script, as --ssh-keys runs it for the deploy user, behind a head.
 func (c *removalCut) script(body, stdin string) string {
 	c.t.Helper()
-	cmd := exec.Command("sh", "-c", body)
+	cmd := exec.Command("sh", "-c", remote.ProofTaken()+body)
 	cmd.Env = []string{"HOME=" + c.home, "DEVOPSY_HOME=" + c.home, "PATH=" + c.bin + ":/usr/bin:/bin"}
 	cmd.Stdin = strings.NewReader(stdin)
 	out, _ := cmd.CombinedOutput()
@@ -188,7 +188,7 @@ func TestRemovalCuts(t *testing.T) {
 		},
 		"a listing of its keys": func(c *removalCut) string { return c.script(remote.KeysReadScript(who, ""), "") },
 		"a key's removal": func(c *removalCut) string {
-			return c.script(remote.KeysRemoveScript(who, ""), "AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd\n")
+			return c.script(remote.KeysRemoveScript(who, ""), "AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd\n\n")
 		},
 	}
 	for n := 1; n <= len(userRemovalSteps); n++ {

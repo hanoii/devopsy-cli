@@ -252,6 +252,11 @@ files affect it:
 - An `unset` says where the key's value now comes from, if it still has
   one.
 
+Each edit writes a line in the server's activity log
+([Activity](activity.md)), naming the keys it changed and those it left
+as they were, never a value; a server whose devopsy is too old to write
+it refuses the edit before anything changes, its fix `--upgrade`.
+
 Each server has its own instance and project `.env`, so two servers of one
 project have separate files. `--vars-instance` and `--vars-project` edit
 them through any environment on that server, or through the server alone

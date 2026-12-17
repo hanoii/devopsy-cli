@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/howto"
@@ -595,7 +596,7 @@ func takeProjectID(record, passwd, group string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return 0, err
 	}
-	lock, err := takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", bound: time.Minute}, report.Default())
+	lock, err := takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", lock: activity.LockProjectUsers, bound: time.Minute}, report.Default())
 	if err != nil {
 		return 0, err
 	}
@@ -850,7 +851,7 @@ func finishRemoval(d *remote.Door, project, who string, end func(who string) err
 func endRemoval(d *remote.Door, project, who string, end func(who string) error) error {
 	// It ends before anything else may fail: what it left running must not outlive a removal
 	// that stopped halfway.
-	if err := endProjectUser(who, end); err != nil {
+	if err := endProjectUser(who, 0, end); err != nil {
 		return report.Wrapf([]report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")},
 			"removed %s's keys, but %w", who, err)
 	}

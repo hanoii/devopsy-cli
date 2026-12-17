@@ -255,7 +255,10 @@ what `config.yaml` sets.
   `Permission denied (publickey)` means the key is missing there (or,
   from a shell without the user's SSH agent, was never offered):
   `devopsy @<server> --ssh-keys add <key>.pub`, from a machine already
-  let in. `devopsy @<server> --shell-host` is a shell on the server, the
+  let in. `devopsy @<server> --ssh-keys` lists the keys and warns of a
+  line sshd lets no one in by or devopsy does not edit, `remove
+  <fingerprint or comment>` removes a key and `remove <id>` a line by
+  the id its warning gives. `devopsy @<server> --shell-host` is a shell on the server, the
   way in when a project is broken; `--root` logs in as root, with a key
   in root's `authorized_keys`. devopsy never forwards the SSH agent,
   whatever `~/.ssh/config` says; `devopsy --ssh-option ForwardAgent=yes
@@ -318,10 +321,12 @@ what `config.yaml` sets.
 - `devopsy @<server> --activity` lists what devopsy did on the server from
   its activity log (releases, rollbacks, restores, reloads, `--server-setup`
   and `--upgrade`, and what was typed on a target: compose's words, project
-  commands, shells, forwards, reads of the variables), an operation a row
+  commands, shells, forwards, reads of the variables; `--vars` edits, by
+  key and never a value; SSH keys added and removed, by fingerprint; lock
+  waits that gave up), an operation a row
   with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--follow` then each
   line as it is written, `--json` the lines as they are; an environment's
-  address lists its lines alone. A project user's is refused.
+  address lists its lines and its project's and instance's. A project user's is refused.
 - What a server keeps that nothing of devopsy removes (old exited one-off
   containers, unused build cache, release snapshots of releases gone,
   names a project's record left, old util images, dangling images) goes with

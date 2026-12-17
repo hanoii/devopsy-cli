@@ -21,7 +21,7 @@ const (
 // RebootScript runs RebootStepFlag word on the server, after the prelude's checks, refusing a
 // project user (askedAsProjectUser): a reboot is server-wide, the deploy user's.
 func RebootScript(t *Target, word string) string {
-	return "set -eu\n" + serverPrelude(t) + askedAsProjectUser + devopsyCall("", []string{RebootStepFlag, word}, true) + "\n"
+	return "set -eu\n" + serverPrelude(t, "--reboot") + askedAsProjectUser + devopsyCall("", []string{RebootStepFlag, word}, true) + "\n"
 }
 
 // BootIDScript prints the server's boot id, which changes with every boot.

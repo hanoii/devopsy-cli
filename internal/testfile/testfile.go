@@ -126,6 +126,18 @@ func Flock(dir string) error {
 	return Write(p, []byte(flockPerl), 0o755)
 }
 
+// Sha256Sum writes dir/sha256sum where /usr/bin and /bin have none (macOS's
+// is shasum): GNU coreutils' sha256sum, as a server's script runs it (a
+// line's id). Nothing where the system has one.
+func Sha256Sum(dir string) error {
+	for _, d := range []string{"/usr/bin", "/bin"} {
+		if _, err := os.Stat(filepath.Join(d, "sha256sum")); err == nil {
+			return nil
+		}
+	}
+	return Write(filepath.Join(dir, "sha256sum"), []byte("#!/bin/sh\nexec shasum -a 256 \"$@\"\n"), 0o755)
+}
+
 // flockPerl is Flock's flock. Its lock is the descriptor's open file, which
 // outlives perl's exit while the caller holds the descriptor.
 const flockPerl = `#!/usr/bin/perl

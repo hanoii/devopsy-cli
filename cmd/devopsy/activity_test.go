@@ -681,7 +681,11 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 // holds (written after the record was listed) is no row; an end whose start was not read,
 // and a note with no operation (an upload whose release stopped before its start), rows of
 // their own; a line of what devopsy ran, a read and a count not yet written rows of their own,
-// never under an operation of their op and environment.
+// never under an operation of their op and environment. A one-line end (its kind's phase in the
+// registry) owns the notes of its op and environment after it, the nearest of several, never one
+// before it nor one an operation with a start owns (an inherit inside a release); an end whose
+// start was not read, or of a kind not known, owns nothing. A lock given up hangs only under an
+// operation open around it, else is a row of its own.
 func TestActivityViewPairs(t *testing.T) {
 	t.Parallel()
 	line := func(op, kind, phase, env string, pid int, more string) string {
@@ -706,6 +710,29 @@ func TestActivityViewPairs(t *testing.T) {
 		open("running", line("7.g", "reload", "start", "shop/prod", 70, ``)),
 		// Its end written after its record was listed: the end stands.
 		open("running", line("3.c", "reload", "start", "shop/prod", 30, ``)),
+		// A key's removal that settled an earlier one's end first, then ended its user, twice:
+		// each end's note its script's pid.
+		line("8.h", "project-user-ended", "note", "", 80, ``),
+		line("8.h", "ssh-key-removed", "end", "", 80, `,"result":"ok"`),
+		line("8.h", "project-user-ended", "note", "", 80, ``),
+		line("8.h", "ssh-key-removed", "end", "", 80, `,"result":"ok"`),
+		line("8.h", "project-user-ended", "note", "", 80, ``),
+		// An inherit inside a release: the release's notes stay its own.
+		line("9.i", "release", "start", "shop/qa", 90, ``),
+		line("9.i", "inherit", "end", "shop/qa", 90, `,"result":"ok"`),
+		line("9.i", "switch", "note", "shop/qa", 90, ``),
+		line("9.i", "lock-gave-up", "note", "shop/qa", 90, `,"lock":"images"`),
+		line("9.i", "release", "end", "shop/qa", 90, `,"result":"ok"`),
+		// Its wait given up after its end, and a --vars set's before and after its line.
+		line("9.i", "lock-gave-up", "note", "shop/qa", 91, `,"lock":"start"`),
+		line("10.j", "lock-gave-up", "note", "shop/qa", 100, `,"lock":"release"`),
+		line("10.j", "vars-set", "end", "shop/qa", 100, `,"result":"busy"`),
+		line("10.j", "lock-gave-up", "note", "shop/qa", 100, `,"lock":"release"`),
+		// An end whose start was not read, and one of a kind not known: they own nothing.
+		line("11.k", "release", "end", "shop/x", 110, `,"result":"ok"`),
+		line("11.k", "switch", "note", "shop/x", 110, ``),
+		line("12.l", "future-kind", "end", "shop/x", 120, `,"result":"ok"`),
+		line("12.l", "switch", "note", "shop/x", 120, ``),
 		// A count not yet written.
 		`{"pending":` + line("", "compose", "exec", "shop/prod", 0, `,"verb":"exec","count":3`) + `,"state":"so-far"}`,
 	}, "\n"))
@@ -728,10 +755,40 @@ func TestActivityViewPairs(t *testing.T) {
 		"shop/prod compose exec",
 		"shop/prod read note",
 		"shop/prod reload running",
+		"(server) project-user-ended note",
+		"(server) ssh-key-removed ok  +project-user-ended",
+		"(server) ssh-key-removed ok  +project-user-ended",
+		"shop/qa release ok  +switch +lock-gave-up",
+		"shop/qa inherit ok",
+		"shop/qa lock-gave-up note",
+		"shop/qa lock-gave-up note",
+		"shop/qa vars-set busy",
+		"shop/qa lock-gave-up note",
+		"shop/x release ok",
+		"shop/x switch note",
+		"shop/x future-kind ok",
+		"shop/x switch note",
 		"shop/prod compose so-far",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// --activity @prod takes the environment's lines and its levels' (a --vars-project or
+// --vars-instance edit, a level removed), never another environment's or level's.
+func TestActivityEnvLinesTakeLevels(t *testing.T) {
+	t.Parallel()
+	var raw []string
+	for _, env := range []string{"shop/eu/prod", "shop/", "shop/eu/", "shop/us/", "shop/eu/prodx", "shopx/", "shop/eu/prod/", ""} {
+		raw = append(raw, `{"t":"2026-12-01T14:00:00.000Z","kind":"vars-set","phase":"end","result":"ok","env":"`+env+`"}`)
+	}
+	var got []string
+	for _, e := range envLines(activityEntries(strings.Join(raw, "\n")), "shop/eu/prod") {
+		got = append(got, e.Line.Env)
+	}
+	if want := []string{"shop/eu/prod", "shop/", "shop/eu/"}; !slices.Equal(got, want) {
+		t.Errorf("%q, want %q", got, want)
 	}
 }
 
@@ -977,5 +1034,45 @@ func TestActivityBackOnceTheRestartRan(t *testing.T) {
 	ops := opsSummary(t, activityLines(t, host), before)
 	if strings.Contains(mark, "\trestart\t") && strings.Contains(strings.Join(ops, "\n"), " end rolled-back ") {
 		t.Errorf("its restart's mark kept (%q: --status says the restart was cut off), its end says the release before is live again: %q\n%s", mark, ops, out)
+	}
+}
+
+// A one-line end owns only the notes of its own process, its op and environment its own: a
+// --shell-host shell is one op, each command typed there a process, so a project user's end
+// that a later command made, and an upload whose release stopped before its start, stay rows
+// of their own, while the end a key's removal asked, written for its script's pid, hangs under
+// it.
+func TestActivityOneLineEndOwnsItsProcessNotes(t *testing.T) {
+	t.Parallel()
+	line := func(op, kind, phase, env string, pid int, more string) string {
+		return fmt.Sprintf(`{"t":"2026-12-01T14:00:00.000Z","op":%q,"kind":%q,"phase":%q,"env":%q,"pid":%d%s}`, op, kind, phase, env, pid, more)
+	}
+	es := activityEntries(strings.Join([]string{
+		// One host shell's op: a key of project a's user removed, its end.
+		line("8.h", "ssh-key-removed", "end", "", 80, `,"result":"ok","for":"a"`),
+		line("8.h", "project-user-ended", "note", "", 80, `,"for":"a"`),
+		// An hour later in that shell, project b's user ended by another command.
+		line("8.h", "project-user-ended", "note", "", 95, `,"for":"b"`),
+		// The same shell sets a variable of prod, then a release of prod stops before its start.
+		line("8.h", "vars-set", "end", "shop/prod", 100, `,"result":"ok","changed":["A"]`),
+		line("8.h", "upload", "note", "shop/prod", 110, `,"release":"r9"`),
+	}, "\n"))
+	var got []string
+	for _, op := range activityOps(es) {
+		c := op.cells(time.UTC)
+		row := c[1] + " " + c[2] + " " + c[3]
+		for _, n := range op.notes {
+			row += " +" + n.Line.Kind + "(" + n.Line.For + n.Line.Release + ")"
+		}
+		got = append(got, strings.TrimSpace(row))
+	}
+	want := []string{
+		"(server) ssh-key-removed ok +project-user-ended(a)",
+		"(server) project-user-ended note",
+		"shop/prod vars-set ok",
+		"shop/prod upload note",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

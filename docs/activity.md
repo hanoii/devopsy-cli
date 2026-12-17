@@ -14,7 +14,7 @@ release snapshot's tars, a snapshot's removal, export and import, a
 it ends, with notes between them (the upload, the switch, a role taken,
 a pruning that failed, a mark written or cleared, services started
 again, what a destroy, a `--purge` or a pruning removed, a fetch cut
-off recovered); `--inherit`, one line;
+off recovered); `--inherit` and a `--vars` edit, one line each;
 and `--server-setup` and `--upgrade`, a line each when their apply
 ends. What is typed at a target or in a host shell writes a line as it
 runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
@@ -26,7 +26,7 @@ a `--destroy` in place, and the reads of an environment's variables.
 ```sh
 devopsy @vm1: --activity               # the last day
 devopsy @vm1: --activity --since 7d    # the last week, the rotated files included
-devopsy @prod --activity               # the lines of that environment alone
+devopsy @prod --activity               # that environment's lines, its project's and instance's
 devopsy @vm1: --activity --follow      # then each line as it is written, until Ctrl-C
 devopsy @vm1: --activity --json        # the lines as the log holds them
 ```
@@ -37,7 +37,11 @@ the operator's zone, the environment (`(server)` for the server's own),
 the kind, its result, how long it took, who ran it and its words. Its
 notes on its environment (the upload, the switch, a role, a mark
 written or cleared) follow it, indented, with no environment of their
-own; `--json` gives each line's. An
+own; `--json` gives each line's. An operation of one line (a `--vars`
+edit, a key's) takes the notes its own command wrote after it, such as the
+`project-user-ended` of the key that ended them. A `lock-gave-up`
+follows only an operation still open where it was written, and is
+otherwise a row of its own. An
 operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. An
@@ -82,7 +86,7 @@ Its keys come in this order, each where it has a value:
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; a project's or an instance's level, `<project>/` or `<project>/<instance>/`, for a line of that level; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
-| `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's |
+| `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's; on a parent's read for its child, the child |
 | `mark` | on a `marked` or `cleared` note, and on a `cut` end at `stopped` whose services the data's mark keeps down, why the data is marked: `copy` (a copy cut), `settled` (a sync cut off before it decided), `finish` (a complete copy whose finish failed), `import` or `restore` (one that did not complete) |
 | `took` | on an end but a `cut` one, the milliseconds since its start |
 | `v`, `was` | the server's devopsy, on a start and on the setup's lines, and the one before it on an upgrade |
@@ -91,14 +95,19 @@ Its keys come in this order, each where it has a value:
 | `prev` | on an end that went `rolled-back` or `rolled-back-down`, the release current again, and on a cut at its `restart`, the release restarted |
 | `down` | on a `left-down` note and the end after it, the services that did not start again |
 | `changed` | what it changed, by name, at most 20, the rest counted in `more`; on a compose line, its services when it names more than one |
+| `same`, `same_more` | on a `--vars` edit's line, the keys asked that it left as they were: a set's already so, an unset's not there; at most 20, the rest counted in `same_more` |
 | `verb` | on a compose line, compose's command, where compose's own list of commands has it |
 | `command` | on a project command's line, its name, and on a capability's, its name and action |
 | `redirected` | on a compose line, compose's flags before its command that pointed it at another project or files (`-p`, `--project-name`, `-f`, `--file`, `--project-directory`, `--workdir`, `--env-file`), by name |
 | `interactive` | on a `--shell` line, a shell with no command |
 | `tty` | on an `exec` line, whether its stdin was a terminal |
 | `port` | on a forward's line, the service's port |
-| `what` | on a read, what it read: `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
-| `shown` | on a read, values shown unmasked: `--show`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false` |
+| `what` | on a read, what it read: `vars` (`--vars` and `--vars get`, the environment's or a level's files), `inherit` (a parent's variables, read for its child's `--inherit`, sync or first release), `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
+| `shown` | on a read, values shown unmasked: `--show`, `--vars get`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false`; for `--vars`, what the operator's devopsy says it will print |
+| `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
+| `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
+| `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
+| `for`, `project` | on a project user's lines, its project by name, and that project's id where the server keeps one |
 | `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
@@ -111,8 +120,8 @@ Its keys come in this order, each where it has a value:
 set them. `user` is the login. sshd's log names the key that logged in
 from the same address and port.
 
-A line longer than 4 KiB has its words cut, then its `changed` list
-counted instead.
+A line longer than 4 KiB has its words cut, then its `same` list
+counted instead, then its `changed` list.
 
 An end's `result` is one of:
 
@@ -138,10 +147,11 @@ and one `end`, whoever is left to write it:
 the operation itself on any exit; the session's watcher, `cancelled`,
 when the session drops before the switch; or, for one killed outright,
 the next command that locks the environment, `cut`. A refusal before the
-lock (another release running, a wait for it given up) writes nothing:
-a release that stops there has its upload's note alone; its holder's wait
-given up ends it `busy`; the wait of its inherited variables' write,
-before it, writes nothing (exit 75). In the rare case
+lock (another release running, a wait for it given up) writes no
+operation: a release that stops there has its upload's note and, for a
+wait given up, its `lock-gave-up` note alone; its holder's wait given
+up ends it `busy`; the wait of its inherited variables' write, before
+it, writes its note alone (exit 75). In the rare case
 of a writer killed while it writes the end, the operation keeps its
 `start` and no end, which the view says.
 
@@ -189,6 +199,32 @@ not start again is noted `left-down` and its end is
 off is ended `cut` by its own script, in its write (`data`) where its
 mark is there, else with what it stopped left down or before it stopped
 anything.
+
+A `--vars set` or `unset` (and `--vars-instance`, `--vars-project`) is
+one line, `vars-set` or `vars-unset`, written as its file is in place,
+`ok` with the keys it changed and those it left as they were, never a
+value; whatever fails after it (the hints, the session gone) leaves it
+`ok`. Before that it ends `cancelled` when its session went before its
+values came, else `failed`, nothing changed. A refusal before its lock
+writes no line, and a wait for its lock given up (exit 75) its
+`lock-gave-up` note, then its line `busy`, as an `--inherit`'s does.
+
+A wait for a lock that gave up (`waiting for ..., up to 10 minutes`,
+then `... did not end`) is a `lock-gave-up` note, written before the
+error: which lock, what held it in the wait's words, and what asked
+for it (the operation's kind, devopsy's own flag or the compose word).
+The view shows it under the operation still open around it, and as a
+row of its own where none is (a `--vars set` or a typed `up` that
+waited for a release, a setup waiting for another). A wait that
+Ctrl-C or the session's end cut short writes none.
+
+A key's edit (`--ssh-keys add`, `remove`, `--for`) writes a line for
+each key it added or removed, on the server, once the keys file is in
+place; its refusals (no key, there already, not there, the last key)
+write none. Removing a project user's key ends that user's processes,
+a `project-user-ended` note once they ended: where the end fails, the
+key's line stays and no note comes until the next edit or listing of
+those keys ends them.
 
 A `--snapshot` is a `snapshot`, its `release` and `snapshot` set once it
 holds its locks. Before its stopped pass ends, a signal or its session
@@ -281,6 +317,12 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `reset` | as a `--reset` starts and ends, on the child | `the reset from <parent> started`, `started over from <parent>'s data`, or how it ended |
 | `push` | as a sync's copy starts and ends on the parent, for a `--sync`, a `--reset` or a release that syncs | `the copy to <child> started`, `data copied to <child>`, or how it ended |
 | `inherit` | one line, as `--inherit` ends | `inherited from <parent>: <keys>`, or that it inherited nothing, or how it ended |
+| `vars-set` | one line, as a `--vars set` (`--vars-instance`, `--vars-project`) ends, on the file's environment, or its level's `env` (`<project>/`, `<project>/<instance>/`) | `variables set: <keys>`, with `; <keys> left as it was`, `nothing changed`, or how it ended |
+| `vars-unset` | one line, as a `--vars unset` ends, on the same | `variables removed: <keys>`, with `; <keys> not there`, `nothing changed`, or how it ended |
+| `ssh-key-added` | one line, as `--ssh-keys add` (or `--ssh-keys-generate` on a server) authorizes a key, on the server, `for` a project user's | `key <fingerprint> (<comment>) authorized`, `for project <project>'s user`, `, restricted` |
+| `ssh-key-removed` | one line for each line of the keys file `--ssh-keys remove` dropped | `key <fingerprint> (<comment>) removed`, as above, or `line <id> removed` for a line that holds no key |
+| `lock-gave-up` | a note, where a wait for a lock gave up, before its error | `<asked> gave up waiting for the <lock> lock (<held>)` |
+| `project-user-ended` | a note, once a project user's processes were ended, after a key of its removed or by `--project-users remove` | `the processes of project <project>'s user ended` |
 | `marked` | a note, when an environment's data is marked as not complete | `marked: <why>`, for example `the copy from <parent> did not complete` |
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |
 | `started-again` | a note, when services an earlier operation left down (cut off, or unable to start or make them) are started or made again | `<services> started again, left down by an earlier operation`, or `left stopped by snapshot <id>, cut off` |
@@ -309,7 +351,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `shell-host` | `exec`, a `--shell-host`, on its environment or on the server | `a shell opened on the host, in the environment`, or `in the release root` |
 | `forward` | `exec`, a `--forward` | `a forward opened to <service>'s port <port>` |
 | `destroy-in-place` | `exec`, a `--destroy` or `--destroy-data` typed in a release, before anything goes | `a destroy in place started, of this environment's containers, volumes, built images and data` |
-| `read` | a note of its own, an environment's variables read (`what`) | `the environment's variables printed`, `the variables' definitions printed`, `the variables' definitions printed by --debug env`, `the release's imported values printed by --debug labels`, `the imported values of the host's projects printed by --debug imports`, `the env capability's variables printed` or `compose's resolved config printed`, with `, values shown` |
+| `read` | a note of its own, an environment's variables read (`what`) | `the variables files read` (`the level's variables file read`), `the variables read for <child>'s inherit`, `the environment's variables printed`, `the variables' definitions printed`, `the variables' definitions printed by --debug env`, `the release's imported values printed by --debug labels`, `the imported values of the host's projects printed by --debug imports`, `the env capability's variables printed` or `compose's resolved config printed`, with `, values shown` |
 | `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
@@ -327,6 +369,15 @@ server, right before it runs: compose's words but those that only read
 the like), a project command, a
 capability, `--shell`, a forward, a read of the variables. A
 `--shell-host` writes its line as its shell opens.
+
+`--vars` and `--vars get` (and `--vars-instance`, `--vars-project`)
+write a read before the server sends the files, on the environment or
+the level, with `shown` for a `get` and a `--show`. A child's
+`--inherit`, sync or first release reads its parent's variables, a read
+on the parent naming the child. A `--shell-host`'s line, these reads,
+and a key's lines ([Keys on a server](servers.md#keys-on-a-server)) are
+written only by a server's devopsy recent enough to write them, and
+never refuse what they log on an older one.
 
 What devopsy runs on its own writes nothing of its own: a release's,
 a restore's or a sync's compose calls, its steps' words, and what a

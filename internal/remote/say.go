@@ -85,5 +85,10 @@ func FailLevel(level report.Level) string {
 // each line report lays out is shell text in double quotes, so its $f
 // expands, framed with the session's proof (framedLines).
 func echoLine(lv report.Level, msg string, remedies ...report.Remedy) string {
-	return framedLines(report.Lines(lv, msg, nil, remedies)...)
+	return echoDetailed(lv, msg, nil, remedies...)
+}
+
+// echoDetailed is echoLine with details under msg.
+func echoDetailed(lv report.Level, msg string, details []string, remedies ...report.Remedy) string {
+	return framedLines(report.Lines(lv, msg, details, remedies)...)
 }

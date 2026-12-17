@@ -33,7 +33,7 @@ func TestNothingSaysAround(t *testing.T) {
 		{"internal/cli/help.go", "`devopsy: docker compose for projects"},
 		// A script's own lines, framed by the script (framedLines), for a run without the
 		// server's devopsy.
-		{"internal/remote/say.go", "framedLines(report.Lines(lv, msg, nil, remedies)...)"},
+		{"internal/remote/say.go", "framedLines(report.Lines(lv, msg, details, remedies)...)"},
 	}
 	for _, f := range sources.Go(t, false) {
 		if strings.HasPrefix(f.Path, "internal/report/") {

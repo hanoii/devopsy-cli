@@ -37,8 +37,8 @@ func ReloadScript(t *Target, projectName string) string {
 	noCurrent := sayRemedies(report.Fix("release it first:", "devopsy @"+HintAddress(t)+" --release"))
 	// Nothing current: said before the lock, which refuses a missing
 	// $base as one removed while it waited.
-	return "set -eu\n" + basePrelude(t) + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release: nothing to reload" ` + noCurrent + `; exit 1; }
-` + strings.TrimPrefix(prelude(t, false), "set -eu\n"+basePrelude(t)) + "exec 1>&2\n" + NoExit255 + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release: nothing to reload" ` + noCurrent + `; exit 1; }
+	return "set -eu\n" + basePrelude(t, activity.KindReload) + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release: nothing to reload" ` + noCurrent + `; exit 1; }
+` + strings.TrimPrefix(prelude(t, activity.KindReload, false), "set -eu\n"+basePrelude(t, activity.KindReload)) + "exec 1>&2\n" + NoExit255 + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release: nothing to reload" ` + noCurrent + `; exit 1; }
 cur=$(readlink "$base/current"); cur=${cur%/` + CodeDir + `}
 rel="$base/$cur"
 ` + activityHelpers(activity.KindReload, t.Path) + `act_start --release "${cur#releases/}"

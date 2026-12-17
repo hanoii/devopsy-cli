@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 	"github.com/klauspost/compress/zstd"
 )
@@ -79,6 +81,25 @@ func TestMain(m *testing.M) {
 			_, err = f.WriteString(who + "\n")
 			return err
 		}))
+	}
+	// A wait in Go that never gets what it waits for, on the lock named in DEVOPSY_TEST_GAVE_UP
+	// ("-" for none), its bound a millisecond, its context cancelled first with
+	// DEVOPSY_TEST_GAVE_UP_CANCEL: an interrupt (TestGoWaitGaveUpNote).
+	if lock := os.Getenv("DEVOPSY_TEST_GAVE_UP"); lock != "" {
+		ctx, cancel := context.WithCancel(context.Background())
+		if os.Getenv("DEVOPSY_TEST_GAVE_UP_CANCEL") != "" {
+			cancel()
+		}
+		w := boundedWait{what: "another edit", lock: strings.TrimPrefix(lock, "-"), bound: time.Millisecond, every: 50 * time.Millisecond}
+		// The claims' wait of a caller that knows its environment (claimsStoreOn), given as
+		// <project>/<instance>/<env>.
+		if on := strings.Split(os.Getenv("DEVOPSY_TEST_GAVE_UP_ON"), "/"); len(on) == 3 {
+			w.env = claimsWait(w.lock, uids.Owner{Project: on[0], Instance: on[1], Env: on[2]}).env
+		}
+		err := w.wait(ctx, report.Default(), func() (bool, error) { return false, nil })
+		cancel()
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	// A claim's guard ended with a signal already waiting (TestDoorClaimEndKeepsALateSignal).
 	if space := os.Getenv("DEVOPSY_TEST_CLAIM_END"); space != "" {
@@ -1969,10 +1990,11 @@ source "$1"; words=(${(z)2}); [[ $2 == *' ' ]] && words+=(''); CURRENT=${#words}
 	}
 }
 
-// --ssh-keys edits the deploy user's authorized_keys on the server (here: HOME
-// under tmp, the fake ssh running the scripts in the test).
-func TestRemoteSSHKeys(t *testing.T) {
-	t.Parallel()
+// sshKeysServer is a server for --ssh-keys: the deploy user's HOME under tmp, the fake ssh
+// running the scripts in the test, and a project app whose @prod is on it. run runs devopsy
+// there with stdin and args, its output and exit; authorized is the deploy user's keys.
+func sshKeysServer(t *testing.T) (run func(stdin string, args ...string) (string, int), tmp, authorized string) {
+	t.Helper()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -1980,12 +2002,15 @@ func TestRemoteSSHKeys(t *testing.T) {
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n", 0o755)
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n", 0o755)
+	if err := testfile.Sha256Sum(bin); err != nil {
+		t.Fatal(err)
+	}
 	project := filepath.Join(tmp, "app")
 	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", "config.yaml"), "project: app\nenvironments:\n  prod: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@server\n", 0o644)
 	env := []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
-	run := func(stdin string, args ...string) (string, int) {
+	run = func(stdin string, args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = project
@@ -1998,7 +2023,14 @@ func TestRemoteSSHKeys(t *testing.T) {
 		}
 		return string(out), code
 	}
-	authorized := filepath.Join(tmp, ".ssh", "authorized_keys")
+	return run, tmp, filepath.Join(tmp, ".ssh", "authorized_keys")
+}
+
+// --ssh-keys edits the deploy user's authorized_keys on the server (here: HOME
+// under tmp, the fake ssh running the scripts in the test).
+func TestRemoteSSHKeys(t *testing.T) {
+	t.Parallel()
+	run, tmp, authorized := sshKeysServer(t)
 	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g sample@test"
 
 	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || !strings.Contains(out, "has no authorized keys") {
@@ -2108,8 +2140,9 @@ func TestRemoteSSHKeys(t *testing.T) {
 }
 
 // A project user's keys are in the door's directory, which the deploy user edits with --for and
-// sshd asks it for (--authorized-keys): its last key goes, which is how its logins stop. Asked
-// as a project user, which cannot edit its own, the server names the deploy user for the hint.
+// sshd asks it for (--authorized-keys): its last key goes, which is how its logins stop, and an
+// odd line of its lets no one in. Asked as a project user, which cannot edit its own, the server
+// names the deploy user for the hint.
 func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	t.Parallel()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -2164,6 +2197,20 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 			t.Errorf("remove %q (%d):\n%s", word, code, out)
 		}
 	}
+	// Its odd line lets no one in, --authorized-keys leaving it out: said so, and no removal of
+	// the key it holds is refused for it.
+	had := readString(keys)
+	write(t, keys, "ssh-rsa "+testRSA+" laptop\nssh-rsa "+rsaVariant(t, "rsa-sha2-512", 0)+" laptop\n", 0o600)
+	if out, code := run(false, "--authorized-keys", "devopsy-shop"); code != 0 || strings.Count(out, "ssh-rsa ") != 1 || !strings.Contains(out, testRSA) {
+		t.Fatalf("the premise, --authorized-keys (%d):\n%s", code, out)
+	}
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys", "--for", "shop"); code != 0 || !strings.Contains(out, "devopsy: | it lets no one in: ") || strings.Contains(out, "sshd lets that key in") {
+		t.Errorf("a project user's odd line said to let its key in (%d):\n%s", code, out)
+	}
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys", "--for", "shop", "remove", blobFingerprint(testRSA)); code != 0 || strings.Contains(readString(keys), testRSA) {
+		t.Errorf("a project user's key's removal refused for a line sshd never reads (%d):\n%s", code, out)
+	}
+	write(t, keys, had, 0o600)
 	// Removing any of its keys drops its sync keys too: a leaked key could have added them.
 	syncKeys := filepath.Join(home, "door", "sync-keys", "devopsy-shop")
 	write(t, syncKeys, "a sync's key\n", 0o600)
@@ -2819,7 +2866,7 @@ func TestMissingStepsExample(t *testing.T) {
 }
 
 // --ssh-keys shows each key's fields as they show (report.Copyable), its
-// type too: a key's line is anyone's with the key to write.
+// options and comment too: a key's line is anyone's with the key to write.
 func TestSSHKeysShownEscaped(t *testing.T) {
 	t.Parallel()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -2829,12 +2876,15 @@ func TestSSHKeysShownEscaped(t *testing.T) {
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n", 0o755)
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n", 0o755)
+	if err := testfile.Sha256Sum(bin); err != nil {
+		t.Fatal(err)
+	}
 	project := filepath.Join(tmp, "app")
 	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", "config.yaml"), "project: app\nenvironments:\n  prod: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@server\n", 0o644)
 	write(t, filepath.Join(tmp, ".ssh", "authorized_keys"),
-		"ssh-\x1b[2Jed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g sample@test\n", 0o600)
+		"command=\"\x1b[2Jx\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g sample@test\x1b[1m\n", 0o600)
 	cmd := exec.Command(binary, "@prod", "--ssh-keys")
 	cmd.Dir = project
 	cmd.Env = []string{"DEVOPSY_HOME=" + t.TempDir(), "DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
@@ -2842,8 +2892,8 @@ func TestSSHKeysShownEscaped(t *testing.T) {
 	if !strings.Contains(string(out), "sample@test") {
 		t.Fatalf("the control: the key not listed:\n%s", out)
 	}
-	if !strings.Contains(string(out), `\x1b[2Jed25519`) {
-		t.Errorf("a key's type not shown escaped:\n%q", out)
+	if !strings.Contains(string(out), `\x1b[2Jx`) || !strings.Contains(string(out), `sample@test\x1b[1m`) {
+		t.Errorf("a key's options and comment not shown escaped:\n%q", out)
 	}
 }
 

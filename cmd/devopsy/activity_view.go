@@ -170,7 +170,7 @@ func (v *activityViewer) lines(es []activity.Entry) {
 
 // line prints one line written after the view, a row of its own in the view's columns.
 func (v *activityViewer) line(e activity.Entry) {
-	if v.env != "" && (!e.Parsed || e.Line.Env != v.env) {
+	if v.env != "" && (!e.Parsed || !onEnv(e.Line, v.env)) {
 		return
 	}
 	if v.mode == jsonReport {
@@ -381,15 +381,22 @@ func activityEntries(out string) []activity.Entry {
 	return es
 }
 
-// envLines are the lines of es about the environment whose directory form is env.
+// envLines are the lines of es about the environment whose directory form is env (onEnv).
 func envLines(es []activity.Entry, env string) []activity.Entry {
 	var out []activity.Entry
 	for _, e := range es {
-		if e.Parsed && e.Line.Env == env {
+		if e.Parsed && onEnv(e.Line, env) {
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// onEnv says whether l is about the environment env: its own, or one of its levels' (a
+// project's, <project>/, or an instance's, <project>/<instance>/, as a --vars-project or
+// --vars-instance edit writes it), which change what the environment sees.
+func onEnv(l activity.Line, env string) bool {
+	return l.Env == env || strings.HasSuffix(l.Env, "/") && strings.HasPrefix(env, l.Env)
 }
 
 // activityGrid lays out es as --activity lists them, an operation a row (activityOps), oldest
@@ -443,6 +450,9 @@ type activityOp struct {
 	start, end *activity.Entry
 	open       string
 	notes      []activity.Entry
+	// startAt and endAt are where its start and end are among the lines read, endAt -1 with
+	// no end read: whether it is open where a note is (noteOwner).
+	startAt, endAt int
 }
 
 // opKey pairs an operation's lines.
@@ -456,18 +466,31 @@ func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.Pid} }
 // activityOps are es as --activity's rows, in the order of their first line: a start with
 // its end, or its open record's state (none for a record whose end the log holds, written
 // after the record was listed); a note under the operation of its op (and environment)
-// that has a start, else a row of its own (an upload whose release stopped before its start).
+// that has a start (noteOwner), else under the nearest one-line end of its op and environment
+// before it (oneLineOwner), else a row of its own (an upload whose release stopped before its
+// start).
 func activityOps(es []activity.Entry) []*activityOp {
 	open := map[opKey]*activityOp{} // a start, its end not yet seen
 	started := map[string][]*activityOp{}
+	waiting := map[opKey]*activityOp{} // where each start's end is
 	for i := range es {
 		e := &es[i]
-		if e.Parsed && e.Line.Phase == activity.PhaseStart && e.Open == "" {
-			op := &activityOp{start: e}
+		switch {
+		case !e.Parsed || e.Open != "":
+		case e.Line.Phase == activity.PhaseStart:
+			op := &activityOp{start: e, startAt: i, endAt: -1}
 			open[keyOf(e.Line)] = op
+			waiting[keyOf(e.Line)] = op
 			started[e.Line.Op] = append(started[e.Line.Op], op)
+		case e.Line.Phase == activity.PhaseEnd:
+			if op := waiting[keyOf(e.Line)]; op != nil {
+				op.endAt = i
+				delete(waiting, keyOf(e.Line))
+			}
 		}
 	}
+	// The one-line ends read so far, the nearest last, by op and environment.
+	oneLine := map[[2]string]*activityOp{}
 	// Each row where its first line is.
 	var rows []*activityOp
 	placed := map[*activityOp]bool{}
@@ -502,9 +525,23 @@ func activityOps(es []activity.Entry) []*activityOp {
 				delete(open, keyOf(e.Line))
 				continue
 			}
-			rows = append(rows, &activityOp{end: e})
+			row := &activityOp{end: e}
+			rows = append(rows, row)
+			if k, ok := activity.KindOf(e.Line.Kind); ok && k.Phase == activity.PhaseEnd {
+				oneLine[[2]string{e.Line.Op, e.Line.Env}] = row
+			}
 		default:
-			if op := noteOwner(started[e.Line.Op], e.Line); op != nil && !rowAlone(*e) {
+			if rowAlone(*e) {
+				rows = append(rows, &activityOp{start: e})
+				continue
+			}
+			if op := noteOwner(started[e.Line.Op], *e, i); op != nil {
+				op.notes = append(op.notes, *e)
+				continue
+			}
+			// A one-line end owns only the notes of its own process: an op may be a whole host
+			// shell, each command typed there a process of its own.
+			if op := oneLine[[2]string{e.Line.Op, e.Line.Env}]; op != nil && op.end.Line.Pid == e.Line.Pid && !openOnly(e.Line) {
 				op.notes = append(op.notes, *e)
 				continue
 			}
@@ -512,6 +549,13 @@ func activityOps(es []activity.Entry) []*activityOp {
 		}
 	}
 	return rows
+}
+
+// openOnly says whether l is a note that belongs only to an operation open where it is (its
+// kind's OpenOnly in the registry: a lock wait given up).
+func openOnly(l activity.Line) bool {
+	k, ok := activity.KindOf(l.Kind)
+	return ok && k.OpenOnly
 }
 
 // rowAlone says whether e is always a row of its own, never under an operation of its op: a
@@ -526,11 +570,17 @@ func rowAlone(e activity.Entry) bool {
 	return ok && k.CountKey != nil
 }
 
-// noteOwner is the operation among ops (one invocation's, by its op) a note belongs to: the one
-// on its environment, else none (a row of its own).
-func noteOwner(ops []*activityOp, l activity.Line) *activityOp {
+// noteOwner is the operation among ops (one invocation's, by its op, each with a start) the note
+// e, the i-th line read, belongs to: the first on its environment, and for an open-only note
+// (openOnly) the first there open where it is, its start before it and its end after it or not
+// read; else none.
+func noteOwner(ops []*activityOp, e activity.Entry, i int) *activityOp {
+	only := openOnly(e.Line)
 	for _, op := range ops {
-		if op.start.Line.Env == l.Env {
+		if op.start.Line.Env != e.Line.Env {
+			continue
+		}
+		if !only || op.startAt < i && (op.endAt < 0 || op.endAt > i) {
 			return op
 		}
 	}

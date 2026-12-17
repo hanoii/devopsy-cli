@@ -1561,7 +1561,7 @@ func applyLock(record string) (*pathlock.Lock, error) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return nil, err
 	}
-	return takeLock(setup.LockPath(record), syscall.LOCK_EX, boundedWait{what: "another setup of this server"}, report.Default())
+	return takeLock(setup.LockPath(record), syscall.LOCK_EX, boundedWait{what: "another setup of this server", lock: activity.LockSetup}, report.Default())
 }
 
 // refusalWords is how every command says a refusal of the setup's: its item and message, its

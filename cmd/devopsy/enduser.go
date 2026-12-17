@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -26,17 +28,29 @@ import (
 // file is made anew (renewKeys), so a door request begun any time before, whose check of
 // that file (keysAt) a sync key's add waits on this lock for, finds it changed and adds
 // none. A key's removal (remote.EndProjectUserFlag) and --project-users remove both end a
-// user this way.
-func endProjectUser(who string, end func(string) error) error {
+// user this way. Once its processes ended, it is a note of the activity log
+// (project-user-ended), whoever called it and whatever fails after, before anything is said
+// of it.
+//
+// Its note is pid's, the script's whose key's removal asked it (its line's), else this
+// process' with 0: a one-line end owns only the notes of its own process.
+func endProjectUser(who string, pid int, end func(string) error) error {
 	file := remote.DoorSyncKeysFile(who)
-	var ended error
+	ran, ended := false, error(nil)
 	err := lockedKeys(file, func([]string) ([]string, error) {
 		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		ended = end(who)
+		ran, ended = true, end(who)
 		return nil, renewKeys(remote.DoorKeysFile(who))
 	})
+	// Its processes ended is a note whatever fails after (its keys' renewal).
+	if ran && ended == nil {
+		l := activityLine(activity.KindProjectUserEnded, activity.PhaseNote)
+		l.Pid = cmp.Or(pid, l.Pid)
+		setFor(&l, door.ProjectOfUser(who))
+		activityLog().Append(l)
+	}
 	if err != nil {
 		return err
 	}
@@ -79,7 +93,8 @@ func endProjectUserWith(args []string, end func(string) error) int {
 	if _, err := user.Lookup(args[0]); err == nil && !inDoorGroup(args[0]) {
 		return fail(args[0] + " is no project user here: it is not in " + remote.DoorGroup)
 	}
-	if err := endProjectUser(args[0], end); err != nil {
+	// A key's script runs it as its child: the script's pid is the one its key's line has.
+	if err := endProjectUser(args[0], os.Getppid(), end); err != nil {
 		return failErr(fmt.Errorf("the key is removed, but %s: %w", args[0], err))
 	}
 	if err := finishPendingRemoval(args[0]); err != nil {

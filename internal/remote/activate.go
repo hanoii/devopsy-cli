@@ -191,7 +191,9 @@ func (a *activation) head() string {
 	// One stream: nothing an activation prints is a result, and on two
 	// pipes a line on stdout could reach the log after SwitchMarker on
 	// stderr and be cut from it.
-	s := prelude(a.t, false) + "exec 1>&2\n" + NoExit255
+	// Its kind is what asked a lock wait its prelude gives up (basePrelude).
+	var s string
+	s += prelude(a.t, a.kind.word(), false) + "exec 1>&2\n" + NoExit255
 	// The activity's start, once the lock is held and before the watcher, which takes the record
 	// when it takes the session for gone.
 	s += activityHelpers(a.kind.word(), a.t.Path)
@@ -1591,7 +1593,7 @@ fi
 func releaseSnapshotSetup(t *Target, projectName string, locksHeld bool) string {
 	// With locksHeld, the script holds the sync and snapshot locks already, to its end (a
 	// restore): none is taken, none given up.
-	notLive := "not_live " + strconv.Itoa(LockGaveUpExit) + " " + NotLiveSaid
+	notLive := `not_live "$wait_rc" ` + NotLiveSaid
 	locks := indent(syncLock("", notLive)+snapshotLockOr(false, notLive), "  ")
 	unlock := "    exec 6>&- 5>&-\n"
 	if locksHeld {

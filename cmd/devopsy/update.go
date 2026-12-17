@@ -155,10 +155,11 @@ func belowFloor(t *remote.Target, v string) *report.Failure {
 }
 
 // matchFloor is the oldest release --match-server-version goes back to, whatever the server
-// answers: one from before a fix on the operator's side (a sync's marker taken at the child's
-// word, fixed in 0.83.0) would run against the server that chose it. A security fix on the
-// operator's side raises it (AGENTS.md, Releasing devopsy).
-const matchFloor = "0.83.0"
+// answers: one from before a fix on the operator's side (a key's line read as sshd reads it, so
+// --ssh-keys add --restricted restricts the key sshd lets in, fixed in 0.93.0) would run against
+// the server that chose it. A security fix on the operator's side raises it (AGENTS.md,
+// Releasing devopsy).
+const matchFloor = "0.93.0"
 
 // downgradeSays is the warning of a match to a server's older release, v, local this devopsy's,
 // "" for none: the server's word chooses the release, and an older one may lack a fix of this

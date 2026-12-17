@@ -17,8 +17,8 @@ var VarNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // .devopsy/.env for a plain devopsy directory. With a level, that level's
 // .env instead (the project's or the instance's), shared by several
 // environments.
-func varsPrelude(t *Target, level *Level) string {
-	s := "set -eu\n" + basePrelude(t)
+func varsPrelude(t *Target, level *Level, asked string) string {
+	s := "set -eu\n" + basePrelude(t, asked)
 	if level != nil {
 		// A level's base names no environment and holds no operation's record: no sweep runs there
 		// (act_level, ActivitySweep).
@@ -62,9 +62,12 @@ const eachEnv = `each_env() {
 // before its first release, and the trace of every variable its current
 // release (or plain directory) gets, devopsy's own --env-trace: what
 // --vars get gives and the listing counts. A trace that fails is left
-// out (the env capability failing): get falls back to the files.
-func VarsReadScript(t *Target, level *Level) string {
-	s := varsPrelude(t, level) + `printf '%s\n' "$file"
+// out (the env capability failing): get falls back to the files. Its read is a line of the
+// activity log, written before anything of it is sent (readLine, optional): on the file's
+// environment or level, shown where the operator will print a value unmasked (get, list
+// --show), its claim.
+func VarsReadScript(t *Target, level *Level, shown bool) string {
+	s := varsPrelude(t, level, "--vars") + readLine(activity.ReadVars, varsEnv(t, level), "", shown) + `printf '%s\n' "$file"
 emit() { printf '%s %s\n' "$1" "$(wc -c < "$2" | tr -d ' ')"; cat "$2"; }
 if [ -f "$file" ]; then emit env "$file"; fi
 `
@@ -163,19 +166,26 @@ func ReadVarsOutput(out string) (VarsOutput, error) {
 // lines (compose's parser reads them) is its key's, all of it. Comments, blank lines and
 // everything else stay as they are. An environment's edit takes its release lock, so it
 // never interleaves with a deploy writing its own secrets; an instance's or a project's
-// takes that level's own lock, which no release takes. stdin is gated (gated_read):
+// takes that level's own lock, which no release takes, and a plain directory's a lock on its
+// .devopsy/ itself (varsLock). stdin is gated (gated_read):
 // devopsy sends it once the lock is held. What it sends stays in a shell variable, never
 // in a file. After the file's path, one VarsKey line per key says what the edit did to
-// it. mode is set or unset.
-func varsEdit(mode string) string {
-	return gatedRead + `if [ -z "$plain" ]; then
-  ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
-fi
-umask 077
+// it. mode is set or unset. Its activity is one line (oneLineEdit, armed before the lock, past
+// the prelude's refusals, which write none: a wait given up is its note, then the line busy), on the edited file's environment
+// or level (varsEnv), right after the mv: the names it changed (added or changed, removed), and
+// those it left as they were (same, absent), never a value; at its exit before then, cancelled
+// for a session gone in the gated read, else by its exit.
+func varsEdit(t *Target, level *Level, mode string) string {
+	kind := activity.KindVarsSet
+	if mode == "unset" {
+		kind = activity.KindVarsUnset
+	}
+	return NoExit255 + activityHelpers(kind, varsEnv(t, level)) + oneLineEdit("") + gatedRead + varsLock(level) + `umask 077
 [ -f "$file" ] || : > "$file"
 # What a link points to: the result goes beside it.
 t=$(readlink -f "$file")
-ve_in=$(gated_read)
+# gated_read runs in a subshell: its session gone sets no result there.
+ve_in=$(gated_read) || { act_result ` + activity.ResultCancelled + `; exit 1; }
 # awk's stdout is the new file, its stderr each key's outcome (names only).
 ve_keys=$(printf '%s\n' "$ve_in" | awk -v mode=` + mode + ` -v sq="'" '
   # closes: s has quote q unescaped, which ends a quoted value.
@@ -224,13 +234,58 @@ ve_keys=$(printf '%s\n' "$ve_in" | awk -v mode=` + mode + ` -v sq="'" '
     }
   }
 ' - "$file" 2>&1 > "$t.tmp") || { rm -f "$t.tmp"; printf '%s\n' "$ve_keys" >&2; exit 1; }
+# The names for the activity's line, by their outcome: changed (added, changed, removed), or
+# left as they were (same, absent).
+ve_changed=$(printf '%s\n' "$ve_keys" | awk -F '\t' '$2 == "added" || $2 == "changed" || $2 == "removed" { printf "%s ", $3 }')
+ve_same=$(printf '%s\n' "$ve_keys" | awk -F '\t' '$2 == "same" || $2 == "absent" { printf "%s ", $3 }')
 # Into place in one rename, with the file's mode, so nothing reads it
 # empty or cut, whoever owned it (nothing makes one another user's).
 chmod "$(stat -c %a "$t" 2>/dev/null || stat -f %Lp "$t")" "$t.tmp"
 mv -f "$t.tmp" "$t"
+ol_changed=$ve_changed ol_same=$ve_same
+ol_written
 printf '%s\n' "$file"
 printf '%s\n' "$ve_keys"
 `
+}
+
+// varsLock is a --vars edit's lock: an environment's release lock, $file in its shared/ made
+// then; a level's own lock in its directory, named by its file, which only its edits take; a
+// plain directory's on its .devopsy/ itself (lockDir), which leaves no file in the checkout for
+// its next release to carry (lockOn): two edits at once would share $t.tmp and lose one.
+func varsLock(level *Level) string {
+	if level != nil {
+		return lockOn(lockFile, `"$base/.lock"`, `mkdir -p "$base"`, "another edit of $file", false)
+	}
+	return `if [ -z "$plain" ]; then
+  ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
+else
+` + indent(lockOn(lockDir, `"$base/.devopsy"`, `[ -d "$base/.devopsy" ] || { devopsy --say error "$base/.devopsy is gone"; exit 1; }`, "another edit of $file", false), "  ") + `fi
+`
+}
+
+// readLine is a script's read of an environment's values (what, activity.ReadVars or
+// ReadInherit) as a line of the activity log, on env, naming child for a parent's read: optional
+// (act_try), so a read is never refused for the log, and nothing on a server whose writer lacks
+// the kind.
+func readLine(what, env, child string, shown bool) string {
+	s := "act_try " + ActivityAccessFeature + " line " + activity.KindRead + " --pid $$ --what " + what + " --env " + Quote(env)
+	if child != "" {
+		s += " --child " + Quote(child)
+	}
+	if shown {
+		s += " --shown"
+	}
+	return s + "\n"
+}
+
+// varsEnv is the env of a --vars script's activity: the level's directory form (<project>/,
+// <project>/<instance>/), else the environment's (a plain directory's as any).
+func varsEnv(t *Target, level *Level) string {
+	if level != nil {
+		return level.Dir + "/"
+	}
+	return t.Path
 }
 
 // VarsKey starts each line a --vars set or unset prints after the file's path: then a
@@ -261,13 +316,13 @@ var sharedTemporaries = []string{".env.tmp", InheritFile + ".tmp"}
 // VarsSetScript sets the KEY=value lines given on stdin, keys their
 // names.
 func VarsSetScript(t *Target, level *Level, keys []string) string {
-	return varsPrelude(t, level) + varsEdit("set") + varsTrace(t, level, keys) + varsApply(t, level)
+	return varsPrelude(t, level, activity.KindVarsSet) + varsEdit(t, level, "set") + varsTrace(t, level, keys) + varsApply(t, level)
 }
 
 // VarsUnsetScript removes the keys given on stdin, one per line, keys
 // their names.
 func VarsUnsetScript(t *Target, level *Level, keys []string) string {
-	return varsPrelude(t, level) + varsEdit("unset") + varsTrace(t, level, keys) + varsApply(t, level)
+	return varsPrelude(t, level, activity.KindVarsUnset) + varsEdit(t, level, "unset") + varsTrace(t, level, keys) + varsApply(t, level)
 }
 
 // VarsTrace starts the lines a --vars set or unset prints after the
@@ -385,7 +440,7 @@ if [ "$va_n" -gt 0 ]; then
 // another way (--inherit): an empty line where --vars prints its file's
 // path, then varsApply's, under the release lock.
 func VarsHintScript(t *Target) string {
-	return varsPrelude(t, nil) + `if [ -z "$plain" ]; then
+	return varsPrelude(t, nil, activity.KindInherit) + `if [ -z "$plain" ]; then
   ` + releaseLock(false, false) + `fi
 printf '\n'
 ` + varsApply(t, nil)
@@ -446,8 +501,9 @@ const InheritFile = "inherit.env"
 // instead, which it reads and moves into place on go. An --inherit's (takes nil, no pendingID)
 // writes its one activity line right after its file's mv, ok, from parent (its resolved address),
 // naming the keys written, else at its exit by its result; a sync's and a first release's write
-// is theirs and writes none.
-func InheritWriteScript(t *Target, takes []string, pendingID, parent string) string {
+// is theirs and writes none. asked is the job's kind (basePrelude): an --inherit's, a sync's,
+// a reset's or a release's.
+func InheritWriteScript(t *Target, takes []string, pendingID, parent, asked string) string {
 	target := `"$base/shared/` + InheritFile + `"`
 	if pendingID != "" {
 		target = `"$base"/` + Quote(SyncInheritPending(pendingID))
@@ -460,26 +516,19 @@ func InheritWriteScript(t *Target, takes []string, pendingID, parent string) str
 		ready = serverReady(t, ServerReadyRefuseWord)
 	}
 	// An --inherit's activity: its line once its file is in place, ok, naming the keys written,
-	// read from the file before the mv: whatever ends the script after (the takes lines on a
-	// session gone) changes nothing of what it wrote. Before then, at the exit, by its result,
-	// else by its exit (a lock given up busy, any other failure failed).
+	// read from the file once in place (oneLineEdit): whatever ends the
+	// script after (the takes lines on a session gone) changes nothing of what it wrote.
 	act, refused, read := "", "", "iw_in=$(gated_read)\n"
-	written, logged := "", ""
+	changed, written := "", ""
 	if takes == nil && pendingID == "" {
-		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + `iw_written= iw_logged=
-act_pre_end() {
-  [ -z "$iw_logged" ] || return 0
-  if [ -z "$act_r" ]; then
-` + actByState + `  fi
-  act_line "$act_r" --exit "$1" --parent ` + Quote(parent) + ` ${iw_written:+--changed "$iw_written"}
-}
-`
+		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + oneLineEdit(" --parent "+Quote(parent))
 		refused = "act_result " + activity.ResultRefused + "; "
 		// gated_read runs in a subshell: its session gone sets no result there.
 		read = "iw_in=$(gated_read) || { act_result " + activity.ResultCancelled + "; exit 1; }\n"
-		written = "iw_written=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' " + target + ".tmp | tr '\\n' ' ')\n"
-		logged = "act_line " + activity.ResultOK + " --exit 0 --parent " + Quote(parent) + ` ${iw_written:+--changed "$iw_written"}; iw_logged=1
-`
+		// The names read from the file before its mv, as varsEdit's are, and set only once it
+		// went through: an mv that fails names no key.
+		changed = "iw_changed=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' " + target + ".tmp | tr '\\n' ' ')\n"
+		written = "ol_changed=$iw_changed\nol_written\n"
 	}
 	if takes == nil {
 		// Checked before the lock, which then never makes $base, and again once it is held, as
@@ -489,7 +538,7 @@ act_pre_end() {
 `
 		names = current + releaseInherit("iw_takes", InheritTakesWord)
 	}
-	return "set -eu\n" + basePrelude(t) + act + ready + `if ` + plainDir + `; then
+	return "set -eu\n" + basePrelude(t, asked) + act + ready + `if ` + plainDir + `; then
   ` + refused + `devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi
@@ -499,8 +548,8 @@ fi
 umask 077
 ` + read + `{ [ -z "$iw_in" ] || printf '%s\n' "$iw_in"; } | awk -v t=" $iw_takes " '{ k = substr($0, 1, index($0, "=") - 1) } k != "" && index(t, " " k " ") > 0' > ` + target + `.tmp
 chmod 600 ` + target + `.tmp
-` + written + `mv -f ` + target + `.tmp ` + target + `
-` + logged + envSets + `for k in $iw_takes; do
+` + changed + `mv -f ` + target + `.tmp ` + target + `
+` + written + envSets + `for k in $iw_takes; do
   printf 'takes\t%s\n' "$k"
   ! sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ` + target + ` | grep -qx "$k" || ! env_sets "$k" "$base/shared/.env" || printf 'shadowed\t%s\n' "$k"
 done
@@ -527,11 +576,14 @@ func ParseInheritWritten(out string) (takes, shadowed []string) {
 
 // ParentReadScript prints the variables of the parent's current release
 // as its own devopsy loads them (--env-trace: what the keys its inherit:
-// names are, by level), for what a child takes from its parent's server.
-func ParentReadScript(t *Target) string {
+// names are, by level), for what a child takes from its parent's server, child its
+// address as the operator named it: the read is a line of the parent's activity log, written
+// before the trace (readLine, optional), naming the child. asked is the job's kind
+// (basePrelude): its trace may wait for the claims' lock.
+func ParentReadScript(t *Target, child, asked string) string {
 	// Only a parent with a current release: one destroyed, or a name that
 	// reaches another server, fails the read.
-	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
-cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `
+	return "set -eu\n" + basePrelude(t, asked) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
+` + readLine(activity.ReadInherit, t.Path, child, false) + `cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `
 `
 }

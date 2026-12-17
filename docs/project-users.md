@@ -187,9 +187,9 @@ releases and no container holds. A fetch writes no other name: the
 server's own `busybox:1.37`, say, stays on the image the deploy user
 pulled or built. The fetch loads the image while holding the server's images
 shared, so a removal of the deploy user's waits for it, naming the
-project as claiming, and the fetch waits for a removal, saying
-`waiting for the server's images, held by a removal, up to 10
-minutes`.
+project as claiming, and the fetch waits for a removal, naming it as
+the scripts do (for example `waiting for the server's images, held by
+shop-prod (removing, 12s), up to 10 minutes`).
 
 Docker skips layers it already holds. A registry could use that to
 serve a manifest naming another project's private layers without their
@@ -208,6 +208,8 @@ add another that survives its removal. Removing any of a project user's
 keys ends every process the user runs, so nothing a leaked key started
 outlives it, and removes the project's builder with its caches, which a
 leaked key's build could have filled and the next build would trust.
+Each key added or removed, and each end of the user's processes, is a
+line of the server's activity log, naming the project ([Activity](activity.md)).
 A project user also has no cron or at jobs and no linger,
 which would run its programs with no session. Nothing of its home runs
 at a login: sshd runs no `~/.ssh/rc`, its login shell is devopsy's,

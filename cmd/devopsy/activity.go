@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -81,6 +82,83 @@ func setService(l *activity.Line, name string) {
 	if serviceName.MatchString(name) {
 		l.Service = name
 	}
+}
+
+// noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
+// lock-gave-up note: lock by its name, held the wait's words, its environment env where the
+// wait's site knows it, else the release this devopsy runs in (waitEnv), what asked (goAsked).
+// None where this server writes no log, a project user's or inside a door's request among them
+// (activityLog).
+func noteGaveUp(lock, held, env string) {
+	g := activityLog()
+	if g.Path == "" {
+		return
+	}
+	if env == "" {
+		env = waitEnv()
+	}
+	if l, ok := gaveUpLine(env, lock, held, goAsked()); ok {
+		g.Append(l)
+	}
+}
+
+// waitEnv is the environment of the release this devopsy runs in, by its working directory's
+// project (releasePlace), "" in none.
+func waitEnv() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	dir, err := cli.FindProjectDir(wd)
+	if err != nil {
+		return ""
+	}
+	env, _ := releasePlace(dir)
+	return env
+}
+
+// askedDid is what main runs, a compose word's verb or the kind of what it execs (cli.Plan.Did),
+// kept before its start locks: what asked a wait for them.
+var askedDid string
+
+// openKinds are the kinds of the operations this process has open (startOp), the innermost
+// last, each removed by its end (goOp.close): what runs when a wait is given up.
+var openKinds []string
+
+// close takes op out of openKinds, once: the operation it was opened inside is open again.
+func (op *goOp) close() {
+	if i := slices.Index(openKinds, op.kind); op.kind != "" && i >= 0 {
+		openKinds = slices.Delete(openKinds, i, i+1)
+	}
+	op.kind = ""
+}
+
+// goAsked is what asked a wait this process gave up: the kind of the innermost operation it has
+// open (openKinds), else what asked for the script it runs in (remote.AskedEnv, its prelude's),
+// else what main runs (askedDid), else the word devopsy was run with where it is one of
+// devopsy's flags (cli.IsFlag, past -v and --ssh-option), never an argument nor a flag it passes
+// to compose.
+func goAsked() string {
+	if n := len(openKinds); n > 0 {
+		return openKinds[n-1]
+	}
+	if a := os.Getenv(remote.AskedEnv); a != "" {
+		return a
+	}
+	if askedDid != "" {
+		return askedDid
+	}
+	args := os.Args[1:]
+	for n := cli.GlobalWord(args); n > 0; n = cli.GlobalWord(args) {
+		args = args[n:]
+	}
+	if len(args) > 0 && strings.HasPrefix(args[0], "@") {
+		args = args[1:]
+	}
+	if len(args) > 0 && cli.IsFlag(args[0]) {
+		return args[0]
+	}
+	return ""
 }
 
 // invocationOp is the id this devopsy's lines carry: its session's, else its own.

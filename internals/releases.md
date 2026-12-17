@@ -141,7 +141,7 @@ A release uploads the project as a new directory, then one activation session sw
 
 ## Variables on the server
 
-- Values reach the server's files over SSH's stdin, never as arguments: `--vars`, `--vars-instance` and `--vars-project` edit one file each, in place, an environment's under its release lock, since a deploy's steps write secrets into them too, an instance's or a project's under that level's own lock.
+- Values reach the server's files over SSH's stdin, never as arguments: `--vars`, `--vars-instance` and `--vars-project` edit one file each, in place, an environment's under its release lock, since a deploy's steps write secrets into them too, an instance's or a project's under that level's own lock, a plain directory's under a lock on its `.devopsy/` itself (`lockDir`), which leaves no file in the checkout for its next release to carry, through one loop (`varsLock`, `lockOn`): two edits at once would share the file's `.tmp` and lose one.
 - On the server, what the operator sends stays in a shell variable until it reaches its file (`gated_read`), never a spool beside it: `activation.links` links every file in `shared/`, and a cut session would leave one.
 - devopsy's own temporaries in `shared/` (`sharedTemporaries`: `.env.tmp`, `inherit.env.tmp`) are removed by a release's prelude and never linked; any other `.tmp` there is the project's, kept and linked.
 - A key's lines are all of its value, quoted over several lines, and `KEY: value`, which compose's parser reads as `KEY=value`.
