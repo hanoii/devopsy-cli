@@ -2,7 +2,6 @@ package cli
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 )
@@ -15,11 +14,11 @@ type Did struct {
 	// Kind is the line's (activity.KindCompose, KindCommand, KindCapability, KindShell, or
 	// KindRead for compose's config and the env capability).
 	Kind string
-	// Verb is a compose word's, as typed (composeCommand); Words what follows it, as typed;
-	// Redirected compose's own flags before it that point it at another project or other
-	// files (RedirectFlags), by name.
+	// Verb is a compose word's, as typed (ReadCompose); Operands its words past its flags and
+	// their values, as typed (for exec and run the service alone); Redirected compose's own
+	// flags before it that point it at another project or other files (RedirectFlags), by name.
 	Verb       string
-	Words      []string
+	Operands   []string
 	Redirected []string
 	// Command is a project command's name, or a capability's name and action.
 	Command string
@@ -32,54 +31,42 @@ type Did struct {
 	Shown bool
 }
 
-// RedirectFlags are compose's own flags that point it at another project or other files: a
-// line of words run with them names no service of the release's.
-var RedirectFlags = []string{"-p", "--project-name", "-f", "--file", "--project-directory", "--env-file"}
+// RedirectFlags are compose's global flags that point it at another project or other files: a
+// line of words run with them names no service of the release's. Compose takes them before its
+// verb alone (ReadCompose).
+var RedirectFlags = []string{"-p", "--project-name", "-f", "--file", "--project-directory", "--workdir", "--env-file"}
 
-// ComposeOwnShortFlags are the verbs that take a short flag of compose's own for themselves (by
-// compose's --help): after any other verb compose takes -f and -p as its global ones, with a
-// value.
-var ComposeOwnShortFlags = map[string][]string{
-	"rm":      {"-f"},
-	"logs":    {"-f"},
-	"version": {"-f"},
-	"run":     {"-p"},
-	"commit":  {"-p"},
-}
-
-// ReadOnlyVerbs are compose's words that only read: no line is written for them.
+// ReadOnlyVerbs are compose's words that only read: no line is written for them. wait is one
+// but with --down-project, which takes the project down (composeDid).
 var ReadOnlyVerbs = []string{"ps", "logs", "top", "images", "ls", "port", "version", "help", "events", "stats", "volumes", "wait"}
 
-// composeDid is what compose's command line args runs (Did): its verb past compose's global
-// flags, the words after it, and the redirecting flags before it, by name; nil for --dry-run,
-// which runs nothing, and for a word that only reads. config and convert are a read.
+// composeDid is what compose's command line args runs (Did), as compose reads it (ReadCompose):
+// its verb, its words past its flags, and the flags before it that point it elsewhere, by name.
+// config and convert are a read, which --dry-run does not change; otherwise nil for --dry-run,
+// which runs nothing, and for a word that only reads.
 func composeDid(args []string) *Did {
-	if dryRun(args) {
-		return nil
-	}
-	d := &Did{Kind: activity.KindCompose}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		name, _, inline := strings.Cut(a, "=")
-		switch {
-		case slices.Contains(ComposeGlobalValueFlags, name):
-			if slices.Contains(RedirectFlags, name) && !slices.Contains(d.Redirected, name) {
-				d.Redirected = append(d.Redirected, name)
-			}
-			if !inline {
-				i++
-			}
-		case strings.HasPrefix(a, "-"):
-		default:
-			d.Verb, d.Words = a, slices.Clone(args[i+1:])
-			i = len(args)
-		}
-	}
+	c := ReadCompose(args)
 	switch {
-	case slices.Contains(ReadOnlyVerbs, d.Verb):
+	case c.Verb == "config" || c.Verb == "convert":
+		return &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: configShown(c)}
+	case c.DryRun:
 		return nil
-	case d.Verb == "config" || d.Verb == "convert":
-		return &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}
+	case c.Verb == "wait" && slices.ContainsFunc(c.Flags, func(f ComposeFlag) bool { return f.Name == "--down-project" }):
+	case slices.Contains(ReadOnlyVerbs, c.Verb):
+		return nil
+	}
+	d := &Did{Kind: activity.KindCompose, Verb: c.Verb, Redirected: c.Redirected}
+	for _, i := range c.Operands {
+		d.Operands = append(d.Operands, args[i])
 	}
 	return d
+}
+
+// configListing are config's flags that print names, a hash or nothing, never a value.
+var configListing = []string{"--services", "--volumes", "--networks", "--images", "--profiles", "--models", "--hash", "-q", "--quiet"}
+
+// configShown says whether compose's config, read in c, prints the values it resolved: not when
+// it only lists names or validates.
+func configShown(c ComposeArgs) bool {
+	return !slices.ContainsFunc(c.Flags, func(f ComposeFlag) bool { return slices.Contains(configListing, f.Name) })
 }

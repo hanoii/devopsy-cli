@@ -46,9 +46,9 @@ func handNested(env []string) []string {
 // execLine writes what plan runs (cli.Plan.Did) as a line of the server's activity log, right
 // before main execs it, past its start locks: nothing for a word that only reads or --dry-run
 // (no Did), for a nested devopsy, outside a release, or where this server writes no log; the
-// cheapest test first, since every compose word on a server passes here. A compose word's
-// services are the release's (cli.Services) among its words, its verb only where compose's own
-// list has it (cli.KnownComposeCommand); compose's config is a read in its place.
+// cheapest test first, since every compose word on a server passes here. A compose word's and a
+// shell's services are the release's (releaseServices) among its words, its verb only where
+// devopsy's table of compose's commands has it (cli.ComposeVerbs).
 func execLine(plan *cli.Plan) {
 	if plan.Did == nil || nested {
 		return
@@ -60,11 +60,11 @@ func execLine(plan *cli.Plan) {
 	}
 	switch d.Kind {
 	case activity.KindCompose:
-		if cli.KnownComposeCommand(d.Verb) {
+		if slices.Contains(cli.ComposeVerbs, d.Verb) {
 			l.Verb = d.Verb
 		}
-		services, redirected := composeServicesOf(plan.Dir, d)
-		l.Redirected = redirected
+		services := composeServicesOf(plan.Dir, d)
+		l.Redirected = d.Redirected
 		switch {
 		case slices.Contains(oneServiceVerbs, d.Verb) && len(services) > 0:
 			l.Service = services[0]
@@ -76,7 +76,9 @@ func execLine(plan *cli.Plan) {
 			l.Command = d.Command
 		}
 	case activity.KindShell:
-		setService(&l, d.Service)
+		if s := releaseServices(plan.Dir, []string{d.Service}); len(s) > 0 {
+			l.Service = s[0]
+		}
 		l.Interactive = d.Interactive
 	case activity.KindRead:
 		l.What, l.Shown = d.What, d.Shown
@@ -156,58 +158,46 @@ var oneServiceVerbs = []string{"exec", "run", "attach", "export", "cp"}
 var commandName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}( [A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$`)
 
 // composeServicesOf are the services of the release at projectDir that a compose word d names
-// among its words, past the verb's flags and their values (composeFlags): for exec, run, attach
-// and export the first word alone, for cp the service of its service:path words, for scale the
-// part before =. Compose's own flags that point it elsewhere (cli.RedirectFlags), before the verb
-// (d.Redirected) or after it where the verb has no such flag of its own, are returned by name,
-// and then no service, the services being no longer this release's.
-func composeServicesOf(projectDir string, d *cli.Did) (services, redirected []string) {
-	rest := append([]string{d.Verb}, d.Words...)
-	redirected = slices.Clone(d.Redirected)
-	flag := map[int]bool{}
-	composeFlags(rest, func(i int, valued bool) bool {
-		flag[i] = true
-		if valued {
-			flag[i+1] = true
-		}
-		name, _, _ := strings.Cut(rest[i], "=")
-		if slices.Contains(cli.RedirectFlags, name) && !slices.Contains(cli.ComposeValueFlags[d.Verb], name) && !slices.Contains(cli.ComposeOwnShortFlags[d.Verb], name) && !slices.Contains(redirected, name) {
-			redirected = append(redirected, name)
-		}
-		return true
-	})
-	if len(redirected) > 0 {
-		return nil, redirected
+// among its words past its flags and their values (cli.ReadCompose, Did.Operands): for exec,
+// run, attach and export the first alone, for cp the service of its service:path words, for
+// scale the part before =; none when compose's flags before the verb point it elsewhere
+// (d.Redirected), the services being no longer this release's.
+func composeServicesOf(projectDir string, d *cli.Did) []string {
+	if len(d.Redirected) > 0 {
+		return nil
 	}
-	known := cli.Services(projectDir)
-	one := slices.Contains(oneServiceVerbs, d.Verb) && d.Verb != "cp"
-	for i := 1; i < len(rest); i++ {
-		a := rest[i]
-		if a == "--" {
-			break
-		}
-		if flag[i] || strings.HasPrefix(a, "-") && a != "-" {
-			continue
-		}
-		name := a
+	var names []string
+	for _, a := range d.Operands {
 		switch d.Verb {
 		case "cp":
 			n, _, ok := strings.Cut(a, ":")
 			if !ok {
 				continue
 			}
-			name = n
+			a = n
 		case "scale":
-			name, _, _ = strings.Cut(a, "=")
+			a, _, _ = strings.Cut(a, "=")
 		}
-		if slices.Contains(known, name) && !slices.Contains(services, name) {
-			services = append(services, name)
-		}
-		if one {
+		names = append(names, a)
+		if slices.Contains(oneServiceVerbs, d.Verb) && d.Verb != "cp" {
 			break
 		}
 	}
-	return services, nil
+	return releaseServices(projectDir, names)
+}
+
+// releaseServices are the names among names that are services of the release at projectDir
+// (cli.Services), each once, in order: the one filter of a word typed as a service, so a line
+// never keeps a word that names none.
+func releaseServices(projectDir string, names []string) []string {
+	known := cli.Services(projectDir)
+	var services []string
+	for _, n := range names {
+		if slices.Contains(known, n) && !slices.Contains(services, n) {
+			services = append(services, n)
+		}
+	}
+	return services
 }
 
 // forwardLine writes a forward's line, a relay into service's network on port, counted as

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,8 +12,11 @@ import (
 )
 
 // What Build says a plan runs (Plan.Did), for the server's activity log: a compose word's verb
-// past compose's global flags, its words as typed and the redirecting globals before it by name;
-// none for --dry-run or a word that only reads; config and convert a read; a project command and
+// past compose's global flags (an attached value and the hidden --workdir among them), its words
+// past its flags and their values, exec's service alone and never its command's --dry-run, and
+// the redirecting globals before it by name; none for --dry-run or a word that only reads, wait
+// but with --down-project; config and convert a read with --dry-run too, its values shown but
+// when it lists names or validates; a project command and
 // a capability by name, the env capability a read; --shell with its service, interactive with no
 // command after --, through the project's own shell capability with none; --env a read, shown
 // with --show.
@@ -28,18 +32,27 @@ func TestPlanDid(t *testing.T) {
 		args string
 		want *Did
 	}{
-		{"up -d web db", &Did{Kind: activity.KindCompose, Verb: "up", Words: []string{"-d", "web", "db"}}},
-		{"-- --profile x -p other -f a.yaml --env-file=b exec -u app web sh", &Did{Kind: activity.KindCompose, Verb: "exec", Words: []string{"-u", "app", "web", "sh"}, Redirected: []string{"-p", "-f", "--env-file"}}},
-		{"-- frobnicate web", &Did{Kind: activity.KindCompose, Verb: "frobnicate", Words: []string{"web"}}},
+		{"up -d web db", &Did{Kind: activity.KindCompose, Verb: "up", Operands: []string{"web", "db"}}},
+		{"-- --profile x -p other -f a.yaml --env-file=b exec -u app web sh", &Did{Kind: activity.KindCompose, Verb: "exec", Operands: []string{"web"}, Redirected: []string{"-p", "-f", "--env-file"}}},
+		{"-- -pother -fother.yaml --workdir /elsewhere up web", &Did{Kind: activity.KindCompose, Verb: "up", Operands: []string{"web"}, Redirected: []string{"-p", "-f", "--workdir"}}},
+		{"-- frobnicate web", &Did{Kind: activity.KindCompose, Verb: "frobnicate", Operands: []string{"web"}}},
+		{"exec web tool --dry-run", &Did{Kind: activity.KindCompose, Verb: "exec", Operands: []string{"web"}}},
+		{"-- exec -- web tool", &Did{Kind: activity.KindCompose, Verb: "exec", Operands: []string{"web"}}},
+		{"pull --parallel web", &Did{Kind: activity.KindCompose, Verb: "pull", Operands: []string{"web"}}},
+		{"-- wait --down-project web", &Did{Kind: activity.KindCompose, Verb: "wait", Operands: []string{"web"}}},
 		{"up --dry-run", nil},
 		{"--dry-run up", nil},
 		{"ps", nil},
 		{"logs -f web", nil},
+		{"-- wait web", nil},
 		{"config", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
+		{"config --dry-run", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
+		{"config --services", &Did{Kind: activity.KindRead, What: activity.ReadConfig}},
+		{"config -q", &Did{Kind: activity.KindRead, What: activity.ReadConfig}},
 		{"-- convert", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
 		{"deploy now", &Did{Kind: activity.KindCommand, Command: "deploy"}},
 		{"--capability x do a", &Did{Kind: activity.KindCapability, Command: "x do"}},
-		{"--capability env vars", &Did{Kind: activity.KindRead, What: activity.ReadCapability}},
+		{"--capability env vars", &Did{Kind: activity.KindRead, What: activity.ReadCapability, Shown: true}},
 		{"--shell", &Did{Kind: activity.KindShell, Service: "web", Interactive: true}},
 		{"--shell db --", &Did{Kind: activity.KindShell, Service: "db", Interactive: true}},
 		{"--shell db -- ls /", &Did{Kind: activity.KindShell, Service: "db"}},
@@ -63,6 +76,22 @@ func TestPlanDid(t *testing.T) {
 	for args, interactive := range map[string]bool{"--shell": true, "--shell -- ls": false} {
 		if plan, err := build(opened, strings.Fields(args), nil); err != nil || !reflect.DeepEqual(plan.Did, &Did{Kind: activity.KindShell, Interactive: interactive}) {
 			t.Errorf("%s through the shell capability: %+v %v", args, plan, err)
+		}
+	}
+}
+
+// Every verb whose flags devopsy knows is one of compose's verbs as devopsy's table has them: the
+// line keeps a verb from that table alone.
+func TestComposeVerbsHoldTheFlagsVerbs(t *testing.T) {
+	t.Parallel()
+	for verb := range ComposeValueFlags {
+		if !slices.Contains(ComposeVerbs, verb) {
+			t.Errorf("ComposeVerbs lacks %s", verb)
+		}
+	}
+	for _, verb := range append(slices.Clone(ReadOnlyVerbs), startingCommands...) {
+		if verb != "help" && !slices.Contains(ComposeVerbs, verb) {
+			t.Errorf("ComposeVerbs lacks %s", verb)
 		}
 	}
 }

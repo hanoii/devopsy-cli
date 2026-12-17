@@ -289,7 +289,8 @@ const (
 
 // What a read printed (Line.What): an environment's variables files (--vars), a child's read of
 // its parent's (inherit), its variables (--env, the env capability), their definitions
-// (--env-trace, --debug env), and compose's own resolved config.
+// (--env-trace, --debug env), the imported values --debug labels and --debug imports print, and
+// compose's own resolved config.
 const (
 	ReadVars       = "vars"
 	ReadInherit    = "inherit"
@@ -297,6 +298,8 @@ const (
 	ReadTrace      = "trace"
 	ReadCapability = "capability"
 	ReadDebug      = "debug"
+	ReadLabels     = "labels"
+	ReadImports    = "imports"
 	ReadConfig     = "config"
 )
 
@@ -553,6 +556,10 @@ func readWords(l Line) string {
 		w = "the env capability's variables printed"
 	case ReadDebug:
 		w = "the variables' definitions printed by --debug env"
+	case ReadLabels:
+		w = "the release's imported values printed by --debug labels"
+	case ReadImports:
+		w = "the imported values of the host's projects printed by --debug imports"
 	case ReadConfig:
 		w = "compose's resolved config printed"
 	default:

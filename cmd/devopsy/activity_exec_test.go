@@ -66,14 +66,18 @@ func execSummary(t *testing.T, ls []activity.Line, env, release string) []string
 }
 
 // What devopsy runs on a target writes its line, typed at the target: a compose word, its
-// services among its words past the verb's flags (one for exec, run, cp, attach and export, the
-// first word alone, a command word that names one never taken; a value flag's value dropped;
-// rm's -f and run's -p the verb's own), compose's -p and -f naming no service but redirected, a
-// word compose's list lacks with no verb; config a read; a project command by name, the words
-// its script runs through devopsy none; --shell interactive, and with a command counted; --env,
-// --debug env and a typed --env-trace reads, shown where values are; nothing for a word that
-// only reads or for --dry-run. A typed --run-step's words write theirs, the same called nested
-// none. exec is counted: three in an hour are one line, the rest pending in --activity.
+// services among its words past the verb's flags as compose reads them (one for exec, run, cp,
+// attach and export, the first word alone, a command word that names one never taken, its
+// command's own --dry-run included; a value flag's value dropped, --help as one too; rm's -f,
+// run's -p and pull's --parallel the verb's own, compose taking no global flag after the verb),
+// compose's flags before the verb that point it elsewhere naming no service but redirected (-p
+// and -f with their values apart or attached, the hidden --workdir); a word devopsy's table of
+// compose's verbs lacks with no verb; config a read; a project command by name, the words its
+// script runs through devopsy none; --shell interactive, and with a command counted, a word that
+// names no service of the release's no service; --env, --debug env and a typed --env-trace
+// reads, shown where values are; nothing for a word that only reads or for --dry-run. A typed
+// --run-step's words write theirs, the same called nested none. exec is counted: three in an
+// hour are one line, the rest pending in --activity.
 func TestExecLines(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -89,7 +93,13 @@ func TestExecLines(t *testing.T) {
 		{[]string{"exec", "app", "db"}, "compose exec app"},
 		{[]string{"exec", "-u", "app", "sh", "app"}, "compose exec -"},
 		{[]string{"--", "-p", "other", "up", "app"}, "compose up - redirected=-p"},
-		{[]string{"--", "up", "-f", "other.yaml", "app"}, "compose up - redirected=-f"},
+		{[]string{"--", "-pother", "up", "-d", "app"}, "compose up - redirected=-p"},
+		{[]string{"--", "-fother.yaml", "up", "-d", "app"}, "compose up - redirected=-f"},
+		{[]string{"--", "--workdir", "ps", "up", "app"}, "compose up - redirected=--workdir"},
+		{[]string{"--", "--workdir", "/elsewhere", "exec", "app", "true"}, "compose exec - redirected=--workdir"},
+		{[]string{"exec", "db", "tool", "--dry-run"}, "compose exec db"},
+		{[]string{"pull", "--parallel", "app"}, "compose pull app"},
+		{[]string{"build", "--build-arg", "--help", "app"}, "compose build app"},
 		{[]string{"rm", "-f", "app"}, "compose rm app"},
 		{[]string{"run", "-p", "8080:80", "app", "true"}, "compose run app"},
 		{[]string{"--", "export", "-o", "out.tar", "db"}, "compose export db"},
@@ -105,6 +115,7 @@ func TestExecLines(t *testing.T) {
 		{[]string{"inner"}, "command inner -"},
 		{[]string{"--shell", "app"}, "shell - app interactive"},
 		{[]string{"--shell", "app", "--", "true"}, "shell - app"},
+		{[]string{"--shell", "notaservice", "--", "true"}, "shell - -"},
 		{[]string{"--run-step", "up", "-d"}, "compose up -"},
 	} {
 		before := len(activityLines(t, host))
@@ -330,5 +341,58 @@ func TestNoLineInsideTheDoor(t *testing.T) {
 	t.Cleanup(func() { inDoor = false })
 	if g := activityLog(); g != (activity.Log{}) {
 		t.Errorf("inside the door: %+v", g)
+	}
+}
+
+// The --debug topics that print a variable's value write a read before they print: labels an
+// imported value as the release holds it, imports the host's projects', both unmasked; env
+// masked but with --show.
+func TestDebugReads(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	release := strings.TrimPrefix(s.current("prod"), "releases/")
+	current := filepath.Join(s.root, "shop", "prod", "current")
+	write(t, filepath.Join(current, ".devopsy", "compose.yaml"), "services:\n  app:\n    image: x\n    labels:\n      devopsy.import.DB_PASS: db/PASS\n  db:\n    image: y\n", 0o644)
+	envFile := remote.ReleaseFile(filepath.Join(current, ".devopsy"), remote.TargetEnvFile)
+	write(t, envFile, readString(envFile)+"\n"+remote.ImportedMarker+"\nDB_PASS=s3cret-value\n", 0o600)
+	for _, c := range []struct {
+		args    []string
+		printed string
+		want    string
+	}{
+		{[]string{"--debug", "labels"}, "s3cret-value", "read labels - shown"},
+		{[]string{"--debug", "imports"}, "", "read imports - shown"},
+		{[]string{"--debug", "env", "--show"}, "", "read debug - shown"},
+		{[]string{"--debug", "capabilities"}, "", ""},
+	} {
+		before := len(activityLines(t, host))
+		out, err := onServer(s, host, current, nil, c.args...)
+		if err != nil || !strings.Contains(out, c.printed) {
+			t.Fatalf("%v (%v):\n%s", c.args, err, out)
+		}
+		if got := strings.Join(execSummary(t, activityLines(t, host)[before:], "shop/prod", release), "\n"); got != c.want {
+			t.Errorf("%v: %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
+// A compose word's verb comes from devopsy's own table of compose's verbs, never what Docker said
+// before: on a server where nothing cached compose's commands yet (a first word typed through
+// the hatch), exec still has its verb, and is counted.
+func TestExecLineVerbWithNoComposeCache(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	anyCompose(t, s)
+	release := strings.TrimPrefix(s.current("prod"), "releases/")
+	before := len(activityLines(t, host))
+	for range 3 {
+		if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "--", "exec", "app", "true"); code != 0 {
+			t.Fatalf("-- exec (%d):\n%s", code, out)
+		}
+	}
+	if got := strings.Join(execSummary(t, activityLines(t, host)[before:], "shop/prod", release), "\n"); got != "compose exec app" {
+		t.Errorf("three -- exec app true: %q, want one line, the rest counted", got)
 	}
 }

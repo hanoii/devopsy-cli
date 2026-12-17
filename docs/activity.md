@@ -93,12 +93,12 @@ Its keys come in this order, each where it has a value:
 | `changed` | what it changed, by name, at most 20, the rest counted in `more`; on a compose line, its services when it names more than one |
 | `verb` | on a compose line, compose's command, where compose's own list of commands has it |
 | `command` | on a project command's line, its name, and on a capability's, its name and action |
-| `redirected` | on a compose line, compose's own flags that pointed it at another project or files (`-p`, `--project-name`, `-f`, `--file`, `--project-directory`, `--env-file`), as typed |
+| `redirected` | on a compose line, compose's flags before its command that pointed it at another project or files (`-p`, `--project-name`, `-f`, `--file`, `--project-directory`, `--workdir`, `--env-file`), by name |
 | `interactive` | on a `--shell` line, a shell with no command |
 | `tty` | on an `exec` line, whether its stdin was a terminal |
 | `port` | on a forward's line, the service's port |
-| `what` | on a read, what it read: `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
-| `shown` | on a read, values shown unmasked (`--show`, `--env-trace`, compose's config) |
+| `what` | on a read, what it read: `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
+| `shown` | on a read, values shown unmasked: `--show`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`) |
 | `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour (UTC, `2026-12-01T14Z`), and the last one's time |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
@@ -309,7 +309,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `shell-host` | `exec`, a `--shell-host`, on its environment or on the server | `a shell opened on the host, in the environment`, or `in the release root` |
 | `forward` | `exec`, a `--forward` | `a forward opened to <service>'s port <port>` |
 | `destroy-in-place` | `exec`, a `--destroy` or `--destroy-data` typed in a release, before anything goes | `a destroy in place started, of this environment's containers, volumes, built images and data` |
-| `read` | a note of its own, an environment's variables read (`what`) | `the environment's variables printed`, `the variables' definitions printed`, `the variables' definitions printed by --debug env`, `the env capability's variables printed` or `compose's resolved config printed`, with `, values shown` |
+| `read` | a note of its own, an environment's variables read (`what`) | `the environment's variables printed`, `the variables' definitions printed`, `the variables' definitions printed by --debug env`, `the release's imported values printed by --debug labels`, `the imported values of the host's projects printed by --debug imports`, `the env capability's variables printed` or `compose's resolved config printed`, with `, values shown` |
 | `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
@@ -323,7 +323,8 @@ of another version.
 What is typed at a target (`devopsy @prod exec web sh`), in a
 `--shell-host` or in a plain `ssh` to the server writes its line on the
 server, right before it runs: compose's words but those that only read
-(`ps`, `logs`, `images`, `top` and the like), a project command, a
+(`ps`, `logs`, `images`, `top`, `wait` but with `--down-project`, and
+the like), a project command, a
 capability, `--shell`, a forward, a read of the variables. A
 `--shell-host` writes its line as its shell opens.
 

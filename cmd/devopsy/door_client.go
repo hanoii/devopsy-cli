@@ -192,70 +192,10 @@ func doorAnswer(c *exec.Cmd, max int, r runCut) ([]byte, error) {
 }
 
 // composeAsksHelp says whether compose's arguments (its own flags, then its verb and what
-// follows) ask for compose's help: -h or --help among the flags before the verb, else as
-// composeHelp reads the verb's. The one test of compose's help, for a project user's compose
+// follows) ask for compose's help: -h or --help among compose's own flags, never a flag's value
+// (cli.ReadCompose). The one test of compose's help, for a project user's compose
 // (dockerCompose) and devopsy's own (run): a program's -h in a container is the program's.
-func composeAsksHelp(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-h" || a == "--help":
-			return true
-		case slices.Contains(cli.ComposeGlobalValueFlags, a) && i+1 < len(args):
-			i++
-		case !strings.HasPrefix(a, "-"):
-			return composeHelp(args[i:])
-		}
-	}
-	return false
-}
-
-// composeFlags calls each with the index in rest (a compose command, its verb first) of every
-// flag compose reads as its own, and whether it takes the next word as its value (the flags of
-// cli.ComposeValueFlags, and compose's global ones, which it takes after the verb too but where
-// the verb has the short flag for itself, cli.ComposeOwnShortFlags; never in their = form),
-// until each says false: they stop at `--`, and for exec and run at the service, what follows it
-// being the service's command (`exec web df -h`), as door.CheckVerb reads them.
-func composeFlags(rest []string, each func(i int, valued bool) bool) {
-	if len(rest) == 0 {
-		return
-	}
-	verb, flags := rest[0], cli.ComposeValueFlags[rest[0]]
-	global := func(a string) bool {
-		return slices.Contains(cli.ComposeGlobalValueFlags, a) && !slices.Contains(cli.ComposeOwnShortFlags[verb], a)
-	}
-	for i := 1; i < len(rest); i++ {
-		a := rest[i]
-		if a == "--" {
-			return
-		}
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			if verb == "exec" || verb == "run" {
-				return
-			}
-			continue
-		}
-		valued := !strings.Contains(a, "=") && (slices.Contains(flags, a) || global(a))
-		if !each(i, valued) {
-			return
-		}
-		if valued {
-			i++
-		}
-	}
-}
-
-// composeHelp says whether a compose command (its verb first) asks for compose's help: -h or
-// --help among compose's own flags (composeFlags), never the service's command's (`run web drush
-// --help`).
-func composeHelp(rest []string) bool {
-	help := false
-	composeFlags(rest, func(i int, _ bool) bool {
-		help = rest[i] == "-h" || rest[i] == "--help"
-		return !help
-	})
-	return help
-}
+func composeAsksHelp(args []string) bool { return cli.ReadCompose(args).Help }
 
 // composeEnvNamed is rest (a compose command, its verb first) with each -e or --env of exec's
 // or run's that names a variable alone kept when lookup, compose's project environment
@@ -272,19 +212,18 @@ func composeEnvNamed(rest []string, lookup func(string) (string, bool)) (out []s
 	for i, w := range rest {
 		words[i] = []string{w}
 	}
-	composeFlags(rest, func(i int, valued bool) bool {
+	for _, f := range cli.ReadCompose(rest).Flags {
+		i := f.At
 		flag, key, inline := strings.Cut(rest[i], "=")
+		valued := flag == rest[i] && f.Next
 		if flag != "-e" && flag != "--env" || !valued && !inline {
-			return true
+			continue
 		}
 		if valued {
-			if i+1 == len(rest) {
-				return false
-			}
 			key = rest[i+1]
 		}
 		if key == "" || strings.Contains(key, "=") {
-			return true
+			continue
 		}
 		v, set := lookup(key)
 		switch {
@@ -298,8 +237,7 @@ func composeEnvNamed(rest []string, lookup func(string) (string, bool)) (out []s
 			}
 			values[key] = v
 		}
-		return true
-	})
+	}
 	return slices.Concat(words...), values
 }
 

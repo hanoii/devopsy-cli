@@ -21,6 +21,10 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
+// debugReads are the topics that print a variable's value, by what the read they write names
+// (activity.Line.What): env's masked but with --show, labels' and imports' as they are.
+var debugReads = map[string]string{"env": activity.ReadDebug, "labels": activity.ReadLabels, "imports": activity.ReadImports}
+
 // debugTopics are what `devopsy --debug <topic>` explains.
 var debugTopics = []string{"environments", "env", "capabilities", "labels", "imports", "schema"}
 
@@ -36,6 +40,10 @@ func runDebug(cwd string, args []string) int {
 	topic := ""
 	if len(args) > 0 {
 		topic = args[0]
+	}
+	// A topic that prints a value is a read, written before it prints, shown when unmasked.
+	if what, ok := debugReads[topic]; ok {
+		goRead(projectDir, what, topic != "env" || slices.Contains(args[1:], "--show"))
 	}
 	switch topic {
 	case "":
@@ -78,6 +86,12 @@ func debugArgs(args []string) *cli.UsageError {
 	// The words each topic takes; a name where it says "".
 	takes := map[string][]string{"environments": {"", "--yaml"}, "capabilities": nil, "labels": nil, "imports": nil, "schema": {"--user"}}
 	if topic == "env" {
+		// --show and any names.
+		for _, a := range words {
+			if strings.HasPrefix(a, "-") && a != "--show" {
+				return &cli.UsageError{Flag: "--debug env", Word: a}
+			}
+		}
 		return nil
 	}
 	want, ok := takes[topic]
@@ -427,8 +441,6 @@ func debugEnv(st style, cwd string, args []string) int {
 		switch {
 		case a == "--show":
 			show = true
-		case strings.HasPrefix(a, "-"):
-			return usage(nil, cli.UsageError{Flag: "--debug env", Word: a})
 		default:
 			names = append(names, a)
 		}
@@ -437,8 +449,6 @@ func debugEnv(st style, cwd string, args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	// On a target, a read of the environment's values, before anything prints.
-	goRead(projectDir, activity.ReadDebug, show)
 	if show {
 		secrets = nil
 	}
