@@ -50,6 +50,12 @@ const activityWrite = "command devopsy " + ActivityWriteFlag
 // stop line (cmd/devopsy's stopper), unless it runs an operation of its own.
 const StopperEnv = "DEVOPSY_INTERNAL_STOPPER"
 
+// AskedEnv is what asked for the script a devopsy runs in (an operation's kind, else devopsy's
+// flag), set and exported once where the script's prelude is built (basePrelude, keysPrelude),
+// before any wait: the word a lock-gave-up note names, a script's (act_gave_up) or its devopsy's
+// (cmd/devopsy's goAsked).
+const AskedEnv = "DEVOPSY_INTERNAL_ASKED"
+
 // act_ph is the phase the script is in, which a failure nothing named carries as its step.
 func activityHelpers(kind, env string) string {
 	return activityHelpersIn(kind, env, `"$base"`)

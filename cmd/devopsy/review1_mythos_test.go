@@ -4,10 +4,8 @@ package main
 // fails on the branch as the round found it, and its comment names the bug it proves.
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -50,29 +48,3 @@ func TestReview1MythosKeyLineNamesTheKeySSHDReads(t *testing.T) {
 	}
 }
 
-// Bug: what asked a wait in Go that gave up before main kept what it runs (a load's wait for the
-// uid claims' lock, cli.ClaimUIDs) is the first word typed where it starts with --, whatever
-// flag it is, never checked against devopsy's own: of a typed "devopsy --profile ci up" in a
-// release, compose's flag, an argument devopsy passes on, where the line's asked is an
-// operation's kind, devopsy's own flag or the compose word.
-func TestReview1MythosAskedIsNoFlagOfComposes(t *testing.T) {
-	t.Parallel()
-	s, host := activitySetup(t)
-	code := filepath.Join(s.root, "shop", "prod", "releases", "1", "code")
-	if err := os.MkdirAll(filepath.Join(code, ".devopsy"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// The test binary, whose TestMain runs the wait as a devopsy typed so would in its load.
-	cmd := exec.Command(os.Args[0], "--profile", "ci", "up")
-	cmd.Dir, cmd.Env = code, append(slices.Clone(s.env), "DEVOPSY_TEST_GAVE_UP="+activity.LockUIDs)
-	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 1 {
-		t.Fatalf("exit %d\n%s", cmd.ProcessState.ExitCode(), out)
-	}
-	ls := activityLines(t, host)
-	if len(ls) != 1 || ls[0].Kind != activity.KindLockGaveUp || ls[0].Lock != activity.LockUIDs {
-		t.Fatalf("the note: %+v", ls)
-	}
-	if a := ls[0].Asked; a != "up" && a != "" {
-		t.Errorf("asked %q: the compose word, or nothing, never a flag devopsy passes on", a)
-	}
-}

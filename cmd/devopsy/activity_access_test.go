@@ -133,10 +133,12 @@ func TestActivityOfAProjectUsersEnd(t *testing.T) {
 }
 
 // A wait in Go on a named lock that its bound ended is a lock-gave-up note, written before it
-// says anything: the lock, the wait's words, what asked (the flag devopsy runs with, here) and
-// the environment of the release it runs in. None for a wait with no lock named, none for one
-// its context ended (an interrupt). A script's note through the writer keeps a lock by its name
-// alone and what asked only where it reads as a kind, a flag or a verb.
+// says anything: the lock, the wait's words, what asked and the environment of the release it
+// runs in. What asked is the script's it runs in (remote.AskedEnv), else devopsy's own flag it
+// runs with, never a flag it passes to compose, nor a hidden flag no script ran. None for a wait
+// with no lock named, none for one its context ended (an interrupt). A script's note through
+// the writer keeps a lock by its name alone and what asked only where it reads as a kind, a
+// flag or a verb.
 func TestGoWaitGaveUpNote(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -144,26 +146,34 @@ func TestGoWaitGaveUpNote(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(code, ".devopsy"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wait := func(lock string, env ...string) {
+	waitAs := func(args []string, lock string, env ...string) {
 		t.Helper()
-		// The test binary, whose TestMain runs the wait as devopsy --images would.
-		cmd := exec.Command(os.Args[0], "--images", "prune")
+		// The test binary, whose TestMain runs the wait as devopsy run with args would.
+		cmd := exec.Command(os.Args[0], args...)
 		cmd.Dir, cmd.Env = code, append(append(slices.Clone(s.env), "DEVOPSY_TEST_GAVE_UP="+lock), env...)
 		out, _ := cmd.CombinedOutput()
 		if cmd.ProcessState.ExitCode() != 1 {
 			t.Fatalf("%s: exit %d\n%s", lock, cmd.ProcessState.ExitCode(), out)
 		}
 	}
-	wait(activity.LockImages)
+	images := []string{"--images", "prune"}
+	waitAs(images, activity.LockImages, remote.AskedEnv+"="+activity.KindRelease)
 	ls := activityLines(t, host)
 	if len(ls) != 1 || ls[0].Kind != activity.KindLockGaveUp || ls[0].Phase != activity.PhaseNote || ls[0].Lock != activity.LockImages ||
-		ls[0].Held != "another edit" || ls[0].Asked != "--images" || ls[0].Env != "shop/prod" {
+		ls[0].Held != "another edit" || ls[0].Asked != activity.KindRelease || ls[0].Env != "shop/prod" {
 		t.Fatalf("the note: %+v", ls)
 	}
-	wait("-")
-	wait(activity.LockImages, "DEVOPSY_TEST_GAVE_UP_CANCEL=1")
-	if ls := activityLines(t, host); len(ls) != 1 {
-		t.Errorf("a wait with no lock named, or interrupted, wrote: %+v", ls[1:])
+	for args, want := range map[string]string{"--releases": "--releases", "@prod --snapshots": "--snapshots", "--profile ci up": "", "--images prune": ""} {
+		waitAs(strings.Fields(args), activity.LockUIDs)
+		ls := activityLines(t, host)
+		if l := ls[len(ls)-1]; l.Kind != activity.KindLockGaveUp || l.Lock != activity.LockUIDs || l.Asked != want {
+			t.Errorf("%s: asked %q, want %q", args, l.Asked, want)
+		}
+	}
+	waitAs(images, "-")
+	waitAs(images, activity.LockImages, "DEVOPSY_TEST_GAVE_UP_CANCEL=1")
+	if ls := activityLines(t, host); len(ls) != 5 {
+		t.Errorf("a wait with no lock named, or interrupted, wrote: %+v", ls[5:])
 	}
 	// A script's, through the writer: a lock by its name alone, what asked only as a word.
 	if out, code := activityWrite(t, s.env, "note", activity.KindLockGaveUp, "--lock", "mine"); code != 2 {
@@ -172,8 +182,8 @@ func TestGoWaitGaveUpNote(t *testing.T) {
 	if out, code := activityWrite(t, s.env, "note", activity.KindLockGaveUp, "--lock", activity.LockRelease, "--asked", "--vars set S3CRET=x", "--env", "shop/prod"); code != 0 {
 		t.Errorf("%d: %s", code, out)
 	}
-	if ls := activityLines(t, host); len(ls) != 2 || ls[1].Lock != activity.LockRelease || ls[1].Asked != "" || ls[1].Env != "shop/prod" {
-		t.Errorf("the writer's note: %+v", ls[1:])
+	if ls := activityLines(t, host); len(ls) != 6 || ls[5].Lock != activity.LockRelease || ls[5].Asked != "" || ls[5].Env != "shop/prod" {
+		t.Errorf("the writer's note: %+v", ls[5:])
 	}
 }
 
@@ -194,5 +204,30 @@ func TestActivityVarsLineKeepsWhatChanged(t *testing.T) {
 	ls := activityLines(t, host)
 	if len(ls) != 1 || strings.Join(ls[0].Changed, " ") != "DB_URL API_KEY" || !strings.Contains(ls[0].Msg, "DB_URL") || len(ls[0].Same) != activity.MaxList || ls[0].SameMore != 100 || !strings.Contains(ls[0].Msg, " and 100 more left as it was") {
 		t.Errorf("the line of a set that changed DB_URL and API_KEY: changed %q, more %d, %d same, words %q", ls[0].Changed, ls[0].More, len(ls[0].Same), ls[0].Msg)
+	}
+}
+
+// What asked a wait in Go is the innermost operation open where it is given up: an operation
+// opened inside another is read until its end gives the outer one back, and with none open, the
+// script's it runs in.
+//
+// Not parallel: it opens operations, which set package-level variables (openKinds, opStopper),
+// and sets remote.AskedEnv.
+func TestGoAskedTheOpenOperation(t *testing.T) {
+	t.Setenv(remote.AskedEnv, activity.KindRelease)
+	defer func(s string) { opStopper = s }(opStopper)
+	outer := startOp(t.TempDir(), t.TempDir(), activity.KindSync, nil)
+	inner := startOp(t.TempDir(), t.TempDir(), activity.KindImport, nil)
+	if got := goAsked(); got != activity.KindImport {
+		t.Errorf("inside both: %q", got)
+	}
+	inner.ok()
+	if got := goAsked(); got != activity.KindSync {
+		t.Errorf("the inner one ended: %q", got)
+	}
+	inner.ok()
+	outer.ok()
+	if got := goAsked(); got != activity.KindRelease {
+		t.Errorf("both ended: %q", got)
 	}
 }

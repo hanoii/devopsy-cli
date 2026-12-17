@@ -166,6 +166,14 @@ var RemoteOnly = func() []string {
 	return out
 }()
 
+// IsFlag says whether word is one of devopsy's flags (Flags, a name or its short form), not one
+// it passes on to compose.
+func IsFlag(word string) bool {
+	return slices.ContainsFunc(flagsWhere(func(Scope) bool { return true }), func(f Flag) bool {
+		return word == f.Name || (f.Also != "" && word == f.Also)
+	})
+}
+
 // LoneUnknownFlag says why args, one argument starting with - that is no
 // flag of devopsy's, cannot run: compose's flags never stand alone (a
 // flag followed by anything passes through to compose), so a lone flag
@@ -176,15 +184,15 @@ func LoneUnknownFlag(args []string) error {
 		return nil
 	}
 	word := args[0]
+	if IsFlag(word) {
+		return nil
+	}
 	var all []string
 	for _, f := range flagsWhere(func(Scope) bool { return true }) {
 		all = append(all, f.Name)
 		if f.Also != "" {
 			all = append(all, f.Also)
 		}
-	}
-	if slices.Contains(all, word) {
-		return nil
 	}
 	nearest := Nearest(word, all)
 	why := fmt.Sprintf("%s is not a devopsy flag", word)

@@ -117,12 +117,29 @@ func waitEnv() string {
 // kept before its start locks: what asked a wait for them.
 var askedDid string
 
-// goAsked is what asked a wait this process gave up: the kind of the operation it has open
-// (opStopper, startOp's), else what main runs (askedDid), else the word devopsy was run with
-// where it is a flag (os.Args past -v and --ssh-option), never an argument.
+// openKinds are the kinds of the operations this process has open (startOp), the innermost
+// last, each removed by its end (goOp.close): what runs when a wait is given up.
+var openKinds []string
+
+// close takes op out of openKinds, once: the operation it was opened inside is open again.
+func (op *goOp) close() {
+	if i := slices.Index(openKinds, op.kind); op.kind != "" && i >= 0 {
+		openKinds = slices.Delete(openKinds, i, i+1)
+	}
+	op.kind = ""
+}
+
+// goAsked is what asked a wait this process gave up: the kind of the innermost operation it has
+// open (openKinds), else what asked for the script it runs in (remote.AskedEnv, its prelude's),
+// else what main runs (askedDid), else the word devopsy was run with where it is one of
+// devopsy's flags (cli.IsFlag, past -v and --ssh-option), never an argument nor a flag it passes
+// to compose.
 func goAsked() string {
-	if r, ok := activity.ParseRecordName(activity.RecordPrefix + opStopper); opStopper != "" && ok {
-		return r.Kind
+	if n := len(openKinds); n > 0 {
+		return openKinds[n-1]
+	}
+	if a := os.Getenv(remote.AskedEnv); a != "" {
+		return a
 	}
 	if askedDid != "" {
 		return askedDid
@@ -134,7 +151,7 @@ func goAsked() string {
 	if len(args) > 0 && strings.HasPrefix(args[0], "@") {
 		args = args[1:]
 	}
-	if len(args) > 0 && strings.HasPrefix(args[0], "--") {
+	if len(args) > 0 && cli.IsFlag(args[0]) {
 		return args[0]
 	}
 	return ""

@@ -269,13 +269,13 @@ func TestActTry(t *testing.T) {
 	if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", "line ssh-key-added --key-line"); !strings.HasPrefix(got, ActivityWriteFlag+"|line|ssh-key-added|--key-line|stdin(a session's input) \n") {
 		t.Errorf("--key-line's stdin: %q", got)
 	}
-	// act_gave_up: its lock and words, what asked (the script's act_asked, its prelude's, whatever
+	// act_gave_up: its lock and words, what asked (the script's AskedEnv, its prelude's, whatever
 	// kind its helpers set after) and the environment, each left out when empty.
-	gaveUp := "server_features=' " + ActivityAccessFeature + " '\nact_env=shop/prod act_asked=vars-set\n"
+	gaveUp := "server_features=' " + ActivityAccessFeature + " '\nact_env=shop/prod "+AskedEnv+"=vars-set\n"
 	if got := run(t, gaveUp+"act_kind=inherit\n", "line shell-host\nact_gave_up release 'the release running on @prod'"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|release|--held|the release running on @prod|--asked|vars-set|--env|shop/prod|--pid|*|") {
 		t.Errorf("act_gave_up under an operation: %q", got)
 	}
-	if got := run(t, gaveUp+"act_env= act_asked=--ssh-keys\n", "line shell-host\nact_gave_up keys"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|keys|--asked|--ssh-keys|--pid|*|") {
+	if got := run(t, gaveUp+"act_env= "+AskedEnv+"=--ssh-keys\n", "line shell-host\nact_gave_up keys"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|keys|--asked|--ssh-keys|--pid|*|") {
 		t.Errorf("act_gave_up with none: %q", got)
 	}
 	if _, err := exec.LookPath("timeout"); err == nil {
@@ -287,7 +287,7 @@ func TestActTry(t *testing.T) {
 
 // Every script devopsy sends runs here on a released environment with a lock always held: each
 // note a wait given up writes names what asked, set once where the script's prelude is built
-// (basePrelude's act_asked), before any wait: a wait that gives up before an operation's helpers
+// (basePrelude's AskedEnv), before any wait: a wait that gives up before an operation's helpers
 // writes no operation, and its note is all the log holds of it.
 func TestEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
 	t.Parallel()

@@ -216,11 +216,11 @@ fi
 // keysPrelude is the file whose keys a --ssh-keys script edits: the deploy user's own
 // authorized_keys, or with user a project user's keys in the door's directory (DoorKeysFile),
 // which the deploy user edits and sshd asks it for (--authorized-keys).
-// Its scripts are --ssh-keys', what asked a wait for the keys' lock (basePrelude's act_asked).
+// Its scripts are --ssh-keys', what asked a wait for the keys' lock (AskedEnv, as basePrelude's).
 func keysPrelude(user string) string {
 	head := `set -eu
 umask 077
-act_asked=--ssh-keys
+` + AskedEnv + `=--ssh-keys; export ` + AskedEnv + `
 `
 	if user == "" {
 		return head + deployUserGate + `f=$HOME/.ssh/authorized_keys

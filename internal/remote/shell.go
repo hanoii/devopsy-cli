@@ -314,9 +314,9 @@ const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
 // for an environment: a server named alone has none, and $base is then
 // the root, which every devopsy the script runs would take for one.
 //
-// It sets $act_asked to asked, what asked for the script (an operation's kind, else devopsy's
+// It exports AskedEnv as asked, what asked for the script (an operation's kind, else devopsy's
 // flag, "" for a script that waits for nothing), before any wait: the one word a lock's wait
-// given up names (act_gave_up), whatever helpers the script sets after.
+// given up names (act_gave_up, and its devopsy's), whatever helpers the script sets after.
 func basePrelude(t *Target, asked string) string {
 	return basePreludeOf(t, asked, false)
 }
@@ -339,7 +339,7 @@ keep=$(setting keep)
 max_keep=$(setting max_keep)
 base="$root"/` + Quote(t.Path) + `
 act_env=` + Quote(t.Path) + `
-act_asked=` + Quote(asked) + `
+` + AskedEnv + `=` + Quote(asked) + `; export ` + AskedEnv + `
 # Where this environment's snapshots go: the server's snapshot root, by
 # the same path, else its own snapshots/.
 snap_root=$(setting snapshot_root)

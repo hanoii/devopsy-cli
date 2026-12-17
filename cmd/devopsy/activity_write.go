@@ -808,6 +808,8 @@ const (
 // phase, which a failure carries as its step, and whether it changed anything yet. One with no
 // record (startOp wrote nothing) ends nothing.
 type goOp struct {
+	// kind is its kind, in openKinds until its end.
+	kind    string
 	record  string
 	f       *os.File
 	phase   string
@@ -824,8 +826,9 @@ type goOp struct {
 // once its caller catches signals (interruptible), so none kills it between its record and its
 // start.
 func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
-	op := &goOp{}
+	op := &goOp{kind: kind}
 	opStopper = activity.RecordID(kind, os.Getpid())
+	openKinds = append(openKinds, kind)
 	if !cli.InRelease(projectDir) {
 		return op
 	}
@@ -915,6 +918,7 @@ func under(root, path string) (string, bool) {
 // end ends op with result, its step, the exit where it is not ok, the services it left down;
 // at most once.
 func (op *goOp) end(result, step string, exit int, down []string) {
+	op.close()
 	if op.f == nil {
 		return
 	}
