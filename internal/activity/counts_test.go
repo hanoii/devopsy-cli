@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -305,8 +306,13 @@ func TestKindsPhases(t *testing.T) {
 		if k.OpenOnly != (k.Name == KindLockGaveUp) || k.OpenOnly && k.Phase != PhaseNote {
 			t.Errorf("%s: open only %v", k.Name, k.OpenOnly)
 		}
+		// Worded from its record alone: a destroy's, whose environment may be gone, and the
+		// server's own operations, which run in none.
+		if want := slices.Contains([]string{KindDestroy, KindGC, KindProjectUserAdd, KindProjectUserRemove, KindProjectUserDestroy}, k.Name); k.RecordCut != want || k.RecordCut && k.Phase != PhaseStart {
+			t.Errorf("%s: its cut from its record alone %v", k.Name, k.RecordCut)
+		}
 	}
-	for _, name := range []string{KindCompose, KindShell, KindForward, KindRead} {
+	for _, name := range []string{KindCompose, KindShell, KindForward, KindRead, KindAdminCode} {
 		if k, _ := KindOf(name); k.CountKey == nil {
 			t.Errorf("%s has no count key", name)
 		}

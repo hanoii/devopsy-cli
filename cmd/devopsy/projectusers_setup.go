@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -733,32 +734,54 @@ func groupOf(key, who string) (name, gid string, member bool) {
 // applyDoorSetup applies what project users need of this server, dir the space named: under
 // the apply lock, the facts read again and their refusals said (but those said: their IDs),
 // one root run for the space, the drop-in and the processes, then the config, then the checks
-// again and what the operator should know.
+// again and what the operator should know. Every way out ends through done, which writes its
+// line (setupLine) before the outcome is said.
 func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
-	failures := 0
+	failures, refused, busy := 0, false, false
+	// changed are the steps the apply did, by name: its line's.
+	var changed []string
+	written := false
+	done := func(code int) int {
+		if !written {
+			written = true
+			setupLine(activity.KindProjectUsersSetup, "", applyResult(busy, refused, failures, changed), changed)
+		}
+		return code
+	}
 	fail := func(err error) {
 		failures++
 		report.Fail(err)
 	}
+	failed := func(err error) int {
+		failures++
+		return done(failErr(err))
+	}
 	lock, err := applyLock(setup.RecordPath(remote.UserConfigFile()))
 	if err != nil {
-		return failErr(err)
+		// Another setup holding the lock past its bound: nothing applied, run it again
+		// (lockGaveUp).
+		if errors.As(err, new(waitEnded)) {
+			busy = true
+			return done(failErr(lockGaveUp(err)))
+		}
+		return failed(err)
 	}
 	defer lock.Close()
 	rd, err := readDoorSetup(h, dir, ref)
 	if err != nil {
-		return failErr(err)
+		return failed(err)
 	}
 	f := rd.facts
-	refused := len(f.Refused()) > 0
+	refused = len(f.Refused()) > 0
 	sayRefusalsOf(f.Refusals, nil, "", report.ErrorLevel, said, false)
-	end := func() int {
+	exit := func() int {
 		if refused || failures > 0 {
 			return 1
 		}
 		return 0
 	}
 	if f.NoneGoes() {
+		done(1)
 		report.Info(cmp.Or(refusedWords(f.Stopped()), nothingChanged))
 		return 1
 	}
@@ -786,7 +809,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 	}
 	me, err := currentUser()
 	if err != nil {
-		return failErr(err)
+		return failed(err)
 	}
 	var out bytes.Buffer
 	var runErr error
@@ -825,10 +848,20 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 	// Each step judged by its own result, read again: the config, the deploy user's own file,
 	// last, once the space it names is made and mounted, whatever else of the run failed (the
 	// processes). One the space keeps waiting is said in the run's last words.
+	// What went, by its step, for the line: each step the run did.
+	setChanged := func() {
+		changed = nil
+		for _, st := range setup.DoorSteps {
+			if did[st] {
+				changed = append(changed, string(st))
+			}
+		}
+	}
+	setChanged()
 	again, err := readDoorSetup(h, dir, ref)
 	if err != nil {
 		fail(err)
-		return end()
+		return done(exit())
 	}
 	var waits []string
 	if does(setup.StepConfig) {
@@ -841,10 +874,11 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 				fail(fmt.Errorf("devopsy could not add the project users' directory to %s: %w", f.ConfigFile, err))
 			} else {
 				did[setup.StepConfig] = true
+				setChanged()
 				report.Info("added the project users' directory to "+f.ConfigFile, strings.Split(strings.TrimSuffix(f.Config, "\n"), "\n")...)
 				if again, err = readDoorSetup(h, dir, ref); err != nil {
 					fail(err)
-					return end()
+					return done(exit())
 				}
 			}
 		}
@@ -890,12 +924,13 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		report.Info(me.Username+" sees every process from its next login",
 			"a session open now, a shared SSH connection's included, sees only its own processes until it is opened again")
 	}
-	// An apply that fails ends on an error, as its exit goes (end), what it left waiting said
-	// with it; one refusals stopped on the outcome, after their errors.
+	// Its line, then: an apply that fails ends on an error, as its exit goes, what it left
+	// waiting said with it; one refusals stopped on the outcome, after their errors.
+	code := done(exit())
 	switch line := refusedWords(f.Stopped()); {
 	case line != "":
 		report.Info(line, waits...)
-	case end() != 0:
+	case code != 0:
 		report.Error("this server is not ready for project users", waits...)
 	}
 	if !refused && failures == 0 {
@@ -907,7 +942,7 @@ func applyDoorSetup(h setupHost, dir string, said []string, ref string) int {
 		}
 		report.Say(report.InfoLevel, "this server is ready for project users", nil, hints...)
 	}
-	return end()
+	return code
 }
 
 // appendDoorConfig appends door: space: to the deploy user's config at file as text

@@ -573,6 +573,30 @@ func TestResultOf(t *testing.T) {
 	}
 }
 
+// An apply's result: busy where another setup held its lock (nothing applied, whatever else),
+// ok with no refusal or failure, refused where refusals stopped it before any change, else
+// failed.
+func TestApplyResult(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		busy, refused bool
+		failures      int
+		changed       []string
+		want          string
+	}{
+		{true, false, 0, nil, activity.ResultBusy},
+		{false, false, 0, nil, activity.ResultOK},
+		{false, false, 0, []string{"space"}, activity.ResultOK},
+		{false, true, 0, nil, activity.ResultRefused},
+		{false, true, 0, []string{"space"}, activity.ResultFailed},
+		{false, false, 1, nil, activity.ResultFailed},
+	} {
+		if got := applyResult(c.busy, c.refused, c.failures, c.changed); got != c.want {
+			t.Errorf("busy %v, refused %v, %d failures, changed %q: %s, want %s", c.busy, c.refused, c.failures, c.changed, got, c.want)
+		}
+	}
+}
+
 // A reset is swept in its wipe only when the wipe's file names it (its sync's id): beside
 // another reset's wipe, whose files or mark name that one, it was cut before its claim.
 func TestActivitySweepOfAResetBesideAnothersWipe(t *testing.T) {
@@ -681,6 +705,46 @@ func TestActivitySweepARemovalsCutSaysWhatWent(t *testing.T) {
 		if strings.Contains(l.Msg, "  ") || !strings.Contains(l.Msg, c.want) {
 			t.Errorf("a removal killed with %q in its record says %q; want it to say %q, as its other ends do", c.more, l.Msg, c.want)
 		}
+	}
+}
+
+// The server's own operations keep their records beside server.yaml, in a directory of their
+// own: the sweep of any environment's lock holder ends one whose process is gone as cut, worded
+// from its record alone with the server's empty env, and leaves one still running and the
+// directory.
+func TestActivitySweepServerRecords(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	var home string
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, "DEVOPSY_HOME="); ok {
+			home = v
+		}
+	}
+	dir := filepath.Join(home, destroyRecordsDir, serverRecordsDir)
+	dead := goneProcess(t)
+	write(t, filepath.Join(dir, activity.RecordName(activity.KindGC, dead)), `{"t":"2026-12-01T14:00:00.000Z","op":"1.a","kind":"gc","phase":"start","pid":`+strconv.Itoa(dead)+`,"changed":["3 one-offs"]}`+"\n", 0o600)
+	// One running: its lock held by this test.
+	live := filepath.Join(dir, activity.RecordName(activity.KindProjectUserAdd, os.Getpid()))
+	write(t, live, `{"kind":"project-user-add","phase":"start","pid":`+strconv.Itoa(os.Getpid())+`,"for":"shop"}`+"\n", 0o600)
+	f, err := os.Open(live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := sweepOf(t, env, t.TempDir()); code != 0 || out != "" {
+		t.Fatalf("(%d): %q", code, out)
+	}
+	ls := activityLines(t, host)
+	if len(ls) != 1 || ls[0].Kind != activity.KindGC || ls[0].Result != activity.ResultCut || ls[0].Env != "" ||
+		ls[0].Msg != "the server's clean-up was cut off, after it removed 3 one-offs" {
+		t.Errorf("the sweep's lines: %+v", ls)
+	}
+	if !fileExists(live) || !fileExists(dir) {
+		t.Errorf("the running record or its directory went")
 	}
 }
 

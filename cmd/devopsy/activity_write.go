@@ -428,8 +428,9 @@ func activitySweep(args []string) int {
 	}
 	sweepHeld(words[0], opts["self"], false, "")
 	sweepDestroys(words[0], opts["self"])
-	// A past hour's counts, written where nothing counted came since.
-	activityLog().Flush()
+	// The server's own records, and a past hour's counts, written where nothing counted came
+	// since.
+	sweepServer()
 	return 0
 }
 
@@ -551,10 +552,14 @@ func sweepHeld(base, self string, snapshots bool, of string) (ended bool) {
 		if locked || f == nil {
 			continue
 		}
-		if r.Kind == activity.KindDestroy {
-			// Beside server.yaml, its environment's directory perhaps gone: worded from it alone.
-			start, _ := activity.ReadRecord(path)
-			at := destroyAt(of, r.Pid, start.At)
+		if k, _ := activity.KindOf(r.Kind); k.RecordCut {
+			// Beside server.yaml, a destroy's environment perhaps gone, the server's in none: worded
+			// from the record alone, a destroy's place by its own progress.
+			at := ""
+			if r.Kind == activity.KindDestroy {
+				start, _ := activity.ReadRecord(path)
+				at = destroyAt(of, r.Pid, start.At)
+			}
 			g.End(path, time.Now(), func(l *activity.Line) { l.Result, l.At, l.Took = activity.ResultCut, at, nil })
 			f.Close()
 			ended = true
@@ -814,13 +819,13 @@ const (
 	phaseRemove  = "remove"
 )
 
-// goOp is a Go operation's activity (a push's): its record in its environment's directory, made
-// and locked by this process, the lock kept on a file it holds open for the operation's life
-// (close-on-exec, as Go opens every file: no hook or container client it runs holds it), its
-// phase, which a failure carries as its step, and whether it changed anything yet. One with no
-// record (startOp wrote nothing) ends nothing.
+// goOp is a Go operation's activity (a push's): its record in its environment's directory, or
+// the server's (serverRecords), made and locked by this process, the lock kept on a file it holds
+// open for the operation's life (close-on-exec, as Go opens every file: no hook or container
+// client it runs holds it), its phase, which a failure carries as its step, and whether it
+// changed anything yet. One with no record (its start wrote nothing) ends nothing.
 type goOp struct {
-	// kind is its kind, in openKinds until its end.
+	// kind is its kind; it is in openOps until its end.
 	kind    string
 	record  string
 	f       *os.File
@@ -831,25 +836,41 @@ type goOp struct {
 }
 
 // startOp starts a Go operation of kind on the environment at base, from the release at
-// projectDir, set filling its start's own fields: its record made under its new name (O_EXCL,
-// 0600, its claims kept from other users as the log keeps them), locked, filled and renamed,
-// then its start. Nothing outside a release (cli.InRelease: a laptop's devopsy writes no
-// server's log), on a server writing no log, or for a base outside the release root. Called
-// once its caller catches signals (interruptible), so none kills it between its record and its
-// start.
+// projectDir (openOp): nothing outside a release (cli.InRelease: a laptop's devopsy writes no
+// server's log), or for a base outside the release root. It stops services (opStopper).
 func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
+	env := ""
+	if cli.InRelease(projectDir) {
+		env = envPathOf(base)
+	}
+	return openOp(base, env, false, kind, set)
+}
+
+// startServerOp starts a Go operation of kind of the server's own, its record in serverRecords,
+// swept first (sweepServer), with an empty env (openOp); it runs in no release and stops no
+// service.
+func startServerOp(kind string, set func(*activity.Line)) *goOp {
+	dir := sweepServer()
+	return openOp(dir, "", true, kind, set)
+}
+
+// openOp is the one start of a Go operation of kind, its record in dir, env its environment's
+// directory form, "" for a server's (server) and none else, set filling its start's own fields:
+// its record made under its new name (O_EXCL, 0600, its claims kept from other users as the log
+// keeps them), locked, filled and renamed, then its start. One that is no server's stops services
+// (opStopper). Nothing on a server writing no log. Called once its caller catches signals
+// (interruptible), so none kills it between its record and its start.
+func openOp(dir, env string, server bool, kind string, set func(*activity.Line)) *goOp {
 	op := &goOp{kind: kind}
-	opStopper = activity.RecordID(kind, os.Getpid())
-	openKinds = append(openKinds, kind)
-	if !cli.InRelease(projectDir) {
-		return op
+	if !server {
+		opStopper = activity.RecordID(kind, os.Getpid())
 	}
+	openOps = append(openOps, op)
 	g := activityLog()
-	env := envPathOf(base)
-	if g.Path == "" || env == "" {
+	if g.Path == "" || dir == "" || env == "" && !server {
 		return op
 	}
-	record := filepath.Join(base, activity.RecordName(kind, os.Getpid()))
+	record := filepath.Join(dir, activity.RecordName(kind, os.Getpid()))
 	made := record + activity.NewSuffix
 	f, err := os.OpenFile(made, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -874,6 +895,41 @@ func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
 	g.Append(l)
 	op.record, op.f = record, f
 	return op
+}
+
+// serverRecordsDir is the directory under destroyRecordsRoot that holds the server's own
+// operations' records: no environment's name has no dot (remote.DestroysName).
+const serverRecordsDir = "server"
+
+// serverRecords is where the server's own operations keep their records (startServerOp), beside
+// server.yaml, "" with no home for it.
+func serverRecords() string {
+	if root := destroyRecordsRoot(); root != "" {
+		return filepath.Join(root, serverRecordsDir)
+	}
+	return ""
+}
+
+// sweepServer makes serverRecords (0700) where this server writes a log, and ends as cut each
+// record there whose operation is gone (sweepHeld), the counter's past hours written with it:
+// its directory, "" where there is none, or it is no directory of its own.
+func sweepServer() string {
+	g := activityLog()
+	if g.Path == "" {
+		return ""
+	}
+	defer g.Flush()
+	dir := serverRecords()
+	if dir == "" {
+		return ""
+	}
+	_ = os.MkdirAll(filepath.Dir(dir), 0o700)
+	_ = os.Mkdir(dir, 0o700)
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	sweepHeld(dir, "", false, "")
+	return dir
 }
 
 // endEarlier ends a record already under record's name, an earlier process's of the same pid (a
