@@ -21,7 +21,7 @@ func TestHasTakesANoThroughGitsWarnings(t *testing.T) {
 	testfile.Git(t, repo, "add", "a")
 	testfile.Git(t, repo, "commit", "-qm", "c")
 	// The operator's config, given through the environment: git's config files are off.
-	r := At(repo, environ("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.fsyncObjectFiles", "GIT_CONFIG_VALUE_0=true"))
+	r := At(repo, environ("GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=core.fsyncObjectFiles", "GIT_CONFIG_VALUE_1=true"))
 	if ok, err := r.Has("rev-parse", "--verify", "--quiet", "HEAD:a"); !ok || err != nil {
 		t.Errorf("a committed file: %v, %v", ok, err)
 	}

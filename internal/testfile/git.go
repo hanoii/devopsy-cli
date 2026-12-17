@@ -14,7 +14,8 @@ import (
 // git reads by default whatever config file it reads ($XDG_CONFIG_HOME/git/ignore), set through
 // git's own environment config rather than XDG_CONFIG_HOME, which devopsy reads for its own
 // config. A developer's commit.gpgsign, status.showUntrackedFiles or ignored files would
-// otherwise change a result.
+// otherwise change a result. A test adding config of its own through GIT_CONFIG_COUNT keeps
+// core.excludesFile at index 0 and sets its own from index 1, the count raised to match.
 var GitConfigOff = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 	"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.excludesFile", "GIT_CONFIG_VALUE_0=/dev/null"}
 

@@ -123,6 +123,7 @@ func GitInitFix(text, root string) report.Remedy {
 // not hold it: making root a repository of its own, and keeping it in top, out of what top
 // ignores when ignored says top ignores it, else first (committing it there is the plainer way
 // then). commit adds committing the project's files to each, for a refusal that needs a commit.
+// ignored false with commit false is no caller's: build mode refuses only a project top ignores.
 func OuterFixes(root, top string, ignored, commit bool) []report.Remedy {
 	own, there := "make "+root+" a repository of its own:", ""
 	if commit {
