@@ -336,21 +336,39 @@ func TestReleaseImageModeWarningNamesThePin(t *testing.T) {
 
 // The refusal of a release reading the commit with none offers the ways out where the project
 // stands in git: in no repository, making it one; in its own repository with no commit yet,
-// committing; in an outer repository, a repository of its own first, then keeping it in the
-// outer one, which it names; and in each, setting the commit in the environment's env, last.
+// committing; in an outer repository that ignores it, a repository of its own first, then keeping
+// it in the outer one, which it names; in an outer repository that does not ignore it (never
+// added, only staged, no commit yet), committing it there first, then a repository of its own;
+// and in each, setting the commit in the environment's env, last.
 func TestCommitlessSaysWhereTheProjectStands(t *testing.T) {
 	t.Parallel()
+	outer := func(add ...string) func(t *testing.T, project, above string) {
+		return func(t *testing.T, _, above string) {
+			testfile.Git(t, above, "init", "-q")
+			if len(add) > 0 {
+				testfile.Git(t, above, append([]string{"add"}, add...)...)
+			}
+		}
+	}
 	for _, c := range []struct {
 		name string
 		// repo makes the project's repository, given the project and the directory above it.
 		repo func(t *testing.T, project, above string)
-		// init: the first fix offers git init; top: a fix names the outer repository.
-		init, top bool
-		fixes     int
+		// fixes are the fixes offered, in order: init offers git init, top names the outer
+		// repository, commit neither, pin sets the commit.
+		fixes []string
 	}{
-		{"no repository", func(*testing.T, string, string) {}, true, false, 2},
-		{"its own, no commit yet", func(t *testing.T, project, _ string) { testfile.Git(t, project, "init", "-q") }, false, false, 2},
-		{"an outer repository", func(t *testing.T, _, above string) { testfile.GitAllowlist(t, above) }, true, true, 3},
+		{"no repository", func(*testing.T, string, string) {}, []string{"init", "pin"}},
+		{"its own, no commit yet", func(t *testing.T, project, _ string) { testfile.Git(t, project, "init", "-q") }, []string{"commit", "pin"}},
+		{"an outer repository ignoring it", func(t *testing.T, _, above string) { testfile.GitAllowlist(t, above) }, []string{"init", "top", "pin"}},
+		{"an outer repository, never added", func(t *testing.T, _, above string) {
+			testfile.Git(t, above, "init", "-q")
+			write(t, filepath.Join(above, "other.txt"), "x\n", 0o644)
+			testfile.Git(t, above, "add", "other.txt")
+			testfile.Git(t, above, "commit", "-qm", "other")
+		}, []string{"top", "init", "pin"}},
+		{"an outer repository, only staged", outer("app"), []string{"top", "init", "pin"}},
+		{"an outer repository with no commit yet", outer(), []string{"top", "init", "pin"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -363,17 +381,23 @@ func TestCommitlessSaysWhereTheProjectStands(t *testing.T) {
 			c.repo(t, project, above)
 			target := &remote.Target{Name: "prod", File: filepath.Join(project, ".devopsy", "config.yaml")}
 			fixes := report.Remedies(commitless(target, gitrepo.At(project, testfile.GitEnv(os.Environ()))))
-			if len(fixes) != c.fixes {
-				t.Fatalf("fixes %+v, want %d", fixes, c.fixes)
+			var kinds []string
+			for _, f := range fixes {
+				switch {
+				case slices.Equal(f.Cmds, []string{"git init " + project}):
+					kinds = append(kinds, "init")
+				case len(f.Cmds) != 0:
+					kinds = append(kinds, "command")
+				case strings.Contains(f.Text, remote.TargetCommitLine) && strings.Contains(f.Text, target.File):
+					kinds = append(kinds, "pin")
+				case strings.Contains(strings.ReplaceAll(f.Text, project, ""), above):
+					kinds = append(kinds, "top")
+				default:
+					kinds = append(kinds, "commit")
+				}
 			}
-			if init := slices.Equal(fixes[0].Cmds, []string{"git init " + project}); init != c.init {
-				t.Errorf("git init offered first: %v: %+v", init, fixes)
-			}
-			if c.top && (!strings.Contains(fixes[1].Text, above+" ") || len(fixes[1].Cmds) != 0) {
-				t.Errorf("the outer repository %s not the second fix: %+v", above, fixes)
-			}
-			if last := fixes[len(fixes)-1]; !strings.Contains(last.Text, remote.TargetCommitLine) || !strings.Contains(last.Text, target.File) {
-				t.Errorf("setting the commit not the last fix: %+v", fixes)
+			if !slices.Equal(kinds, c.fixes) {
+				t.Errorf("fixes %v, want %v: %+v", kinds, c.fixes, fixes)
 			}
 		})
 	}

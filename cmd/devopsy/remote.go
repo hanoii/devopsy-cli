@@ -990,8 +990,14 @@ func commitless(t *remote.Target, repo gitrepo.Repo) error {
 		why = root + " is in no git repository"
 		fixes = []report.Remedy{remote.GitInitFix("make the project a repository, then commit its files:", root)}
 	case outer:
+		// Ignored by the outer repository, or never added, only staged, or in one with no commit
+		// yet: its fixes differ, asked only here.
+		ignored, err := repo.Has("check-ignore", "-q", "--", ".")
+		if err != nil {
+			return fmt.Errorf("%w: nothing changed", err)
+		}
 		why = root + " is in the repository " + top + " and not committed there"
-		fixes = remote.OuterFixes(root, top, true, true)
+		fixes = remote.OuterFixes(root, top, ignored, true)
 	default:
 		why = root + " is not committed yet in the repository it is in"
 		fixes = []report.Remedy{report.Fix("commit the project's files")}
