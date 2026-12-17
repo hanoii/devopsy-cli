@@ -4,8 +4,6 @@ package main
 // fails on the branch as the round found it, and its comment names the bug it proves.
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,19 +15,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
-// review1Key is an ed25519 public key's blob as authorized_keys holds it, its 32 bytes all b,
-// and its fingerprint as ssh-keygen -l prints it.
-func review1Key(b byte) (blob, fingerprint string) {
-	// Each field its length in four bytes, then its bytes.
-	raw := append([]byte{0, 0, 0, 11}, "ssh-ed25519"...)
-	raw = append(raw, 0, 0, 0, 32)
-	for range 32 {
-		raw = append(raw, b)
-	}
-	sum := sha256.Sum256(raw)
-	return base64.StdEncoding.EncodeToString(raw), "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
-}
-
 // Bug: the writer reads a key's line with remote.ParseAuthorizedKey, which ends a quoted option
 // at a quote sshd takes as part of the value (\", which splitOptions beside it reads right). A
 // line whose option quotes another key's words (a .pub file handed to an admin, which --ssh-keys
@@ -38,8 +23,8 @@ func review1Key(b byte) (blob, fingerprint string) {
 func TestReview1MythosKeyLineNamesTheKeySSHDReads(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
-	real, realFP := review1Key(1)
-	decoy, decoyFP := review1Key(2)
+	real, realFP := ed25519Key(1)
+	decoy, decoyFP := ed25519Key(2)
 	line := `environment="NOTE=\" ssh-ed25519 ` + decoy + ` \" token=s3cret-value" ssh-ed25519 ` + real + ` ci@runner`
 	// What sshd reads of the line, by ssh-keygen where there is one: it skips a line's options
 	// as sshd does.

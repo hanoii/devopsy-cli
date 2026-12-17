@@ -42,21 +42,31 @@ func RestrictedOptions(opts string) string {
 	return strings.Join(append(kept, RestrictedKeyOptions), ",")
 }
 
-// splitOptions splits authorized_keys options at their commas, a quoted value's kept whole.
+// splitOptions splits authorized_keys options at their commas, a quoted value's kept whole
+// (splitQuoted).
 func splitOptions(opts string) []string {
+	return splitQuoted(opts, func(c byte) bool { return c == ',' })
+}
+
+// splitQuoted splits s at each byte sep says is one, outside a quoted value: the one reading of
+// a quote in an authorized_keys line, sshd's and ssh-keygen's (sshkey_advance_past_options), a
+// quote opening and closing a value and \" inside one part of it, every other backslash kept as
+// it is. A key's line (ParseAuthorizedKey), its options (splitOptions) and the scripts' awk
+// (keyBlobAwk) read it so, or a quoted option could hide another key's words and be read as that
+// key.
+func splitQuoted(s string, sep func(byte) bool) []string {
 	var out []string
 	var cur strings.Builder
 	quoted := false
-	for i := 0; i < len(opts); i++ {
-		switch c := opts[i]; {
-		case c == '\\' && quoted && i+1 < len(opts):
-			cur.WriteByte(c)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && quoted && i+1 < len(s) && s[i+1] == '"':
+			cur.WriteString(`\"`)
 			i++
-			cur.WriteByte(opts[i])
 		case c == '"':
 			quoted = !quoted
 			cur.WriteByte(c)
-		case c == ',' && !quoted:
+		case sep(c) && !quoted:
 			out = append(out, cur.String())
 			cur.Reset()
 		default:
@@ -106,40 +116,25 @@ func isKeyType(s string) bool {
 	return strings.HasPrefix(s, "ssh-") || strings.HasPrefix(s, "ecdsa-") || strings.HasPrefix(s, "sk-")
 }
 
-// ParseAuthorizedKey reads one line: options (which may quote spaces),
-// type, blob and comment. A blank line or a comment is nil.
+// ParseAuthorizedKey reads one line as sshd does: its options, one field (which may quote
+// spaces, splitQuoted), unless the line starts with a key's type, then the type, blob and
+// comment. A blank line or a comment is nil.
 func ParseAuthorizedKey(line string) (*AuthorizedKey, error) {
 	line = strings.TrimSpace(line)
 	if line == "" || strings.HasPrefix(line, "#") {
 		return nil, nil
 	}
-	// Options end where the key type starts; a quoted option may hold
-	// spaces, so walk the fields minding quotes.
 	var fields []string
-	var cur strings.Builder
-	quoted := false
-	for _, r := range line {
-		switch {
-		case r == '"':
-			quoted = !quoted
-			cur.WriteRune(r)
-		case (r == ' ' || r == '\t') && !quoted:
-			if cur.Len() > 0 {
-				fields = append(fields, cur.String())
-				cur.Reset()
-			}
-		default:
-			cur.WriteRune(r)
+	for _, f := range splitQuoted(line, func(c byte) bool { return c == ' ' || c == '\t' }) {
+		if f != "" {
+			fields = append(fields, f)
 		}
 	}
-	if cur.Len() > 0 {
-		fields = append(fields, cur.String())
-	}
 	i := 0
-	for i < len(fields) && !isKeyType(fields[i]) {
-		i++
+	if !isKeyType(fields[0]) {
+		i = 1
 	}
-	if i+1 >= len(fields) {
+	if i+1 >= len(fields) || !isKeyType(fields[i]) {
 		return nil, errors.New("not a public key: " + line)
 	}
 	k := &AuthorizedKey{Options: strings.Join(fields[:i], " "), Type: fields[i], Blob: fields[i+1], Comment: strings.Join(fields[i+2:], " ")}
@@ -291,14 +286,40 @@ func keyLines(kind, user string) string {
 	return s
 }
 
-// KeysAddScript appends the authorized_keys line on stdin to user's keys ("" the deploy
-// user's), unless its key is there already (exit 1). It prints the file's path, its line in
-// the activity log written before it (keyLines).
+// keyBlobAwk defines the awk function keyblob(line): the blob of an authorized_keys line as
+// sshd reads it (ParseAuthorizedKey, its quotes as splitQuoted walks them), "" for a line that
+// is no key. The keys' scripts find a key's lines by it, never by its blob's text anywhere in a
+// line, which a quoted option may hold.
+const keyBlobAwk = `function keyblob(l,   i, n, c, q, f, F, k) {
+  sub(/^[ \t]+/, "", l)
+  if (l == "" || substr(l, 1, 1) == "#") return ""
+  n = 0; q = 0; f = ""
+  for (i = 1; i <= length(l); i++) {
+    c = substr(l, i, 1)
+    if (q && c == "\\" && substr(l, i + 1, 1) == "\"") { f = f c "\""; i++; continue }
+    if (c == "\"") q = !q
+    if (!q && (c == " " || c == "\t")) { if (f != "") { n++; F[n] = f; f = "" }; continue }
+    f = f c
+  }
+  if (f != "") { n++; F[n] = f }
+  k = 1
+  if (F[1] !~ /^(ssh-|ecdsa-|sk-)/) k = 2
+  if (n > k && F[k] ~ /^(ssh-|ecdsa-|sk-)/) return F[k + 1]
+  return ""
+}
+`
+
+// KeysAddScript appends to user's keys ("" the deploy user's) the authorized_keys line on the
+// second line of its stdin, its key's blob on the first, as the operator's devopsy read it
+// (ParseAuthorizedKey): a line the script reads another blob of (keyblob) is refused, and so is
+// a key there already (exit 1). It prints the file's path, its line in the activity log written
+// before it (keyLines).
 func KeysAddScript(user, server string) string {
-	return keysPrelude(user) + keysLock + keysSettle(user, server) + `line=$(cat)
-blob=$(printf '%s\n' "$line" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(ssh-|ecdsa-|sk-)/) { print $(i + 1); exit } }')
-[ -n "$blob" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
-if [ -f "$f" ] && grep -qF -- " $blob" "$f"; then
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + `IFS= read -r blob || blob=
+IFS= read -r line || line=
+case $blob in ''|*[!A-Za-z0-9+/=]*) blob= ;; esac
+[ -n "$blob" ] && [ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "$blob" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
+if [ -f "$f" ] && awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b { found = 1 } END { exit !found }' "$f"; then
   ` + echoLine(report.ErrorLevel, "that key is authorized already") + `
   exit 1
 fi
@@ -310,8 +331,8 @@ printf '%s\n' "$f"
 }
 
 // KeysRemoveScript drops from user's keys ("" the deploy user's) the lines whose key is the
-// blob on stdin: none (exit 1). The deploy user's last key stays (exit 1: it would lock
-// everyone out); a project user's goes, which is how its logins stop, and its sync keys
+// blob on stdin, as sshd reads each (keyblob): none (exit 1). The deploy user's last key stays
+// (exit 1: it would lock everyone out); a project user's goes, which is how its logins stop, and its sync keys
 // with it (DoorSyncKeysFile). Any removal of a project user's key ends every process it runs
 // and its linger (EndProjectUserFlag): a key removed is one no longer trusted, and what it may
 // have left running, or set to start at boot, would outlive its logins, and keep the door by
@@ -340,9 +361,9 @@ rm -f "$f.ending"
 	}
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + `blob=$(cat)
 [ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
-grep -qF -- " $blob" "$f" || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
-grep -vF -- " $blob" "$f" > "$f.tmp" || true
-kr_gone=$(grep -F -- " $blob" "$f" || true)
+kr_gone=$(awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b' "$f")
+[ -n "$kr_gone" ] || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
+awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) != b' "$f" > "$f.tmp"
 ` + last + mark + `mv -f "$f.tmp" "$f"
 printf '%s\n' "$kr_gone" | ` + keyLines(activity.KindSSHKeyRemoved, user) + `
 ` + end + `printf '%s\n' "$f"

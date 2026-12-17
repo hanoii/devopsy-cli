@@ -168,16 +168,16 @@ esac`,
 	deploy := filepath.Join(home, ".ssh", "authorized_keys")
 	write(t, deploy, two+" laptop\n")
 	// Its lock given up: a note before its error, none for a wait a signal ended.
-	if code, got := run(KeysAddScript("", ""), one+" ci\n", "FAKE_FLOCK=1"); code != LockGaveUpExit || !regexp.MustCompile("^note "+activity.KindLockGaveUp+" --lock keys --held another edit of "+regexp.QuoteMeta(deploy)+" --asked --ssh-keys --pid [0-9]+\n$").MatchString(got) {
+	if code, got := run(KeysAddScript("", ""), addInput(one+" ci"), "FAKE_FLOCK=1"); code != LockGaveUpExit || !regexp.MustCompile("^note "+activity.KindLockGaveUp+" --lock keys --held another edit of "+regexp.QuoteMeta(deploy)+" --asked --ssh-keys --pid [0-9]+\n$").MatchString(got) {
 		t.Errorf("its lock given up (%d): %q", code, got)
 	}
-	if code, got := run(KeysAddScript("", ""), one+" ci\n", "FAKE_FLOCK=130"); code != LockGaveUpExit || got != "" {
+	if code, got := run(KeysAddScript("", ""), addInput(one+" ci"), "FAKE_FLOCK=130"); code != LockGaveUpExit || got != "" {
 		t.Errorf("its wait a signal ended (%d): %q", code, got)
 	}
-	if code, got := run(KeysAddScript("", ""), "restrict "+one+" ci\n"); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "", "restrict "+one+" ci\n") {
+	if code, got := run(KeysAddScript("", ""), addInput("restrict "+one+" ci")); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "", "restrict "+one+" ci\n") {
 		t.Errorf("an add (%d): %q", code, got)
 	}
-	if code, got := run(KeysAddScript("", ""), one+" again\n"); code != 1 || got != "" {
+	if code, got := run(KeysAddScript("", ""), addInput(one+" again")); code != 1 || got != "" {
 		t.Errorf("an add refused (%d): %q", code, got)
 	}
 	// The same key twice: both lines go, a line each.
@@ -190,7 +190,7 @@ esac`,
 	}
 	keys := filepath.Join(home, "door", "keys", "devopsy-shop")
 	write(t, keys, two+" laptop\n")
-	if code, got := run(KeysAddScript("devopsy-shop", ""), one+" ci\n"); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "shop", one+" ci\n") {
+	if code, got := run(KeysAddScript("devopsy-shop", ""), addInput(one+" ci")); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "shop", one+" ci\n") {
 		t.Errorf("a project user's add (%d): %q", code, got)
 	}
 	// Without the feature, or with no devopsy on the server: the edit, no line.
@@ -207,10 +207,62 @@ esac`,
 	}
 	cmd := exec.Command("sh", "-c", proofHead(true)+KeysAddScript("", ""))
 	cmd.Env = []string{"HOME=" + home, "PATH=" + bare + ":/usr/bin:/bin"}
-	cmd.Stdin = strings.NewReader(one + " ci\n")
+	cmd.Stdin = strings.NewReader(addInput(one + " ci"))
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(readFile(deploy), "ci") {
 		t.Errorf("an add on a server with no devopsy (%v):\n%s", err, out)
 	}
+}
+
+// A key's line is read one way by the operator's devopsy (ParseAuthorizedKey), by the keys'
+// scripts (keyBlobAwk) and by sshd: a quoted option's value, \" inside it included, is part of
+// the options, so a line whose option quotes another key's words is the key after its options,
+// and so is one whose value ends in a backslash before its quote, which sshd reads as \" too.
+func TestKeyBlobOneReading(t *testing.T) {
+	t.Parallel()
+	const one, two = "AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK", "AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd"
+	for line, want := range map[string]string{
+		"ssh-ed25519 " + one + " a":                            one,
+		"  \tssh-ed25519\t" + one:                              one,
+		"restrict,command=\"x y\" ssh-ed25519 " + one + " a b": one,
+		`environment="NOTE=\" ssh-ed25519 ` + two + ` \" t=v" ssh-ed25519 ` + one + ` ci@runner`: one,
+		`command="echo \\" ssh-ed25519 ` + two + ` " ssh-ed25519 ` + one:                         one,
+		`environment="A=" ssh-ed25519 ` + two:                                                    two,
+		"# ssh-ed25519 " + one:                                                                   "",
+		"from=x junk ssh-ed25519 " + one:                                                         "",
+		"":                                                                                       "",
+	} {
+		got := ""
+		if k, err := ParseAuthorizedKey(line); err == nil && k != nil {
+			got = k.Blob
+		}
+		if got != want {
+			t.Errorf("ParseAuthorizedKey(%q) = %q, want %q", line, got, want)
+		}
+		cmd := exec.Command("awk", keyBlobAwk+"{ print keyblob($0) }")
+		cmd.Stdin = strings.NewReader(line + "\n")
+		if out, err := cmd.Output(); err != nil || strings.TrimSuffix(string(out), "\n") != want {
+			t.Errorf("keyblob(%q) = %q (%v), want %q", line, out, err, want)
+		}
+		// sshd's own reading, by ssh-keygen where there is one.
+		if keygen, err := exec.LookPath("ssh-keygen"); err == nil && want != "" {
+			f := filepath.Join(t.TempDir(), "authorized_keys")
+			write(t, f, line+"\n")
+			fp, _ := AuthorizedKey{Blob: want}.Fingerprint()
+			if out, err := exec.Command(keygen, "-lf", f).CombinedOutput(); err != nil || !strings.Contains(string(out), fp+" ") {
+				t.Errorf("ssh-keygen reads %q otherwise (%v): %s", line, err, out)
+			}
+		}
+	}
+}
+
+// addInput is KeysAddScript's stdin for line, as the operator's devopsy sends it: the key's blob
+// as ParseAuthorizedKey reads it, then the line.
+func addInput(line string) string {
+	k, err := ParseAuthorizedKey(line)
+	if err != nil || k == nil {
+		return "\n" + line + "\n"
+	}
+	return k.Blob + "\n" + line + "\n"
 }
 
 // keyCall says whether got is one call of the writer for kind's lines on its stdin, lines,

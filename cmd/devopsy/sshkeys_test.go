@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,7 +10,62 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
+
+// ed25519Key is an ed25519 public key's blob as authorized_keys holds it, its 32 bytes all b,
+// and its fingerprint as ssh-keygen -l prints it.
+func ed25519Key(b byte) (blob, fingerprint string) {
+	// Each field its length in four bytes, then its bytes.
+	raw := append([]byte{0, 0, 0, 11}, "ssh-ed25519"...)
+	raw = append(raw, 0, 0, 0, 32)
+	for range 32 {
+		raw = append(raw, b)
+	}
+	sum := sha256.Sum256(raw)
+	return base64.StdEncoding.EncodeToString(raw), "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+}
+
+// --ssh-keys reads a key's line as sshd does, a quoted option's \" part of its value: a .pub
+// whose option quotes another key's words is added, restricted and listed as the key sshd lets
+// in, never the one it quotes, which stays free to add and to remove on its own; and removing
+// the key sshd reads removes that line. ssh-keygen is the oracle where there is one.
+func TestSSHKeysReadAsSSHDReads(t *testing.T) {
+	t.Parallel()
+	run, tmp, authorized := sshKeysServer(t)
+	keep, _ := ed25519Key(1)
+	real, realFP := ed25519Key(2)
+	decoy, decoyFP := ed25519Key(3)
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\n", 0o600)
+	pub := filepath.Join(tmp, "quoting.pub")
+	write(t, pub, `environment="NOTE=\" ssh-ed25519 `+decoy+` \" token=v" ssh-ed25519 `+real+" ci@runner\n", 0o644)
+	if out, code := run("", "@prod", "--ssh-keys", "add", pub, "--restricted"); code != 0 || !strings.Contains(out, realFP) || strings.Contains(out, decoyFP) {
+		t.Fatalf("add restricted (%d):\n%s", code, out)
+	}
+	lines := strings.Split(strings.TrimSpace(readString(authorized)), "\n")
+	k, err := remote.ParseAuthorizedKey(lines[len(lines)-1])
+	if err != nil || k == nil || k.Blob != real || !k.Restricted() || !strings.HasSuffix(k.Options, ",restrict") {
+		t.Fatalf("its line: %q (%v)", lines[len(lines)-1], err)
+	}
+	if keygen, err := exec.LookPath("ssh-keygen"); err == nil {
+		if out, err := exec.Command(keygen, "-lf", authorized).CombinedOutput(); err != nil || !strings.Contains(string(out), realFP) || strings.Contains(string(out), decoyFP) {
+			t.Errorf("ssh-keygen reads another key (%v): %s", err, out)
+		}
+	}
+	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || !strings.Contains(out, realFP) || strings.Contains(out, decoyFP) {
+		t.Errorf("list (%d):\n%s", code, out)
+	}
+	// The key the option quotes is no key of the file: added, then removed, alone.
+	if out, code := run("ssh-ed25519 "+decoy+" other\n", "@prod", "--ssh-keys", "add", "-"); code != 0 {
+		t.Fatalf("add the quoted key (%d):\n%s", code, out)
+	}
+	if out, code := run("", "@prod", "--ssh-keys", "remove", decoyFP); code != 0 || !strings.Contains(readString(authorized), real) || strings.Contains(readString(authorized), " other") {
+		t.Fatalf("remove the quoted key (%d):\n%s\n%s", code, out, readString(authorized))
+	}
+	if out, code := run("", "@prod", "--ssh-keys", "remove", realFP); code != 0 || readString(authorized) != "ssh-ed25519 "+keep+" admin\n" {
+		t.Errorf("remove the key (%d):\n%s\n%s", code, out, readString(authorized))
+	}
+}
 
 // A pair's name when none is given: CI's with --restricted, its project user's CI key with
 // --for too, the project user's own with --for alone, and none with neither, a name then being

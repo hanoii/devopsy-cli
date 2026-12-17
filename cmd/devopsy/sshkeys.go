@@ -103,7 +103,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		return failErr(err)
 	}
 	var buf bytes.Buffer
-	code, err := o.run(remote.KeysAddScript(o.user, targetRef(o.t)), strings.NewReader(k.Line()+"\n"), &buf)
+	code, err := o.run(remote.KeysAddScript(o.user, targetRef(o.t)), strings.NewReader(k.Blob+"\n"+k.Line()+"\n"), &buf)
 	if err == errSaid {
 		return 1
 	}

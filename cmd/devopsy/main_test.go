@@ -1984,10 +1984,11 @@ source "$1"; words=(${(z)2}); [[ $2 == *' ' ]] && words+=(''); CURRENT=${#words}
 	}
 }
 
-// --ssh-keys edits the deploy user's authorized_keys on the server (here: HOME
-// under tmp, the fake ssh running the scripts in the test).
-func TestRemoteSSHKeys(t *testing.T) {
-	t.Parallel()
+// sshKeysServer is a server for --ssh-keys: the deploy user's HOME under tmp, the fake ssh
+// running the scripts in the test, and a project app whose @prod is on it. run runs devopsy
+// there with stdin and args, its output and exit; authorized is the deploy user's keys.
+func sshKeysServer(t *testing.T) (run func(stdin string, args ...string) (string, int), tmp, authorized string) {
+	t.Helper()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -2000,7 +2001,7 @@ func TestRemoteSSHKeys(t *testing.T) {
 	write(t, filepath.Join(project, ".devopsy", "config.yaml"), "project: app\nenvironments:\n  prod: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@server\n", 0o644)
 	env := []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
-	run := func(stdin string, args ...string) (string, int) {
+	run = func(stdin string, args ...string) (string, int) {
 		t.Helper()
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = project
@@ -2013,7 +2014,14 @@ func TestRemoteSSHKeys(t *testing.T) {
 		}
 		return string(out), code
 	}
-	authorized := filepath.Join(tmp, ".ssh", "authorized_keys")
+	return run, tmp, filepath.Join(tmp, ".ssh", "authorized_keys")
+}
+
+// --ssh-keys edits the deploy user's authorized_keys on the server (here: HOME
+// under tmp, the fake ssh running the scripts in the test).
+func TestRemoteSSHKeys(t *testing.T) {
+	t.Parallel()
+	run, tmp, authorized := sshKeysServer(t)
 	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g sample@test"
 
 	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || !strings.Contains(out, "has no authorized keys") {
