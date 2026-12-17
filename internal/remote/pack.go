@@ -266,10 +266,11 @@ func ignoredProject(repo gitrepo.Repo) error {
 	root := repo.Dir()
 	if !outer {
 		return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and the repository %s ignores all of them", root),
-			Remedies: []report.Remedy{report.Fix("take its files out of what the repository ignores (its .gitignore, .git/info/exclude)")}}
+			Remedies: []report.Remedy{report.Fix("take the project's files out of what " + root + " ignores (for example its .gitignore or .git/info/exclude)")}}
 	}
 	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it", root, top),
-		Remedies: []report.Remedy{GitInitFix("make it a repository of its own:", root), report.Fix("have " + top + " track it: take it out of what that repository ignores")}}
+		Remedies: []report.Remedy{GitInitFix("make "+root+" a repository of its own:", root),
+			report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude)")}}
 }
 
 // sameDir reports whether a and b are one directory, symlinks resolved: git prints the real path
@@ -317,7 +318,7 @@ func NewRecord(repo gitrepo.Repo, mode string, lookup func(string) string) (Reco
 	}
 	// A branch's file holding garbage: status exits 0, its oid (initial).
 	if head == "(unknown)" {
-		return r, &report.Failure{Msg: "git cannot read HEAD in " + repo.Dir() + ": its branch names no valid commit"}
+		return r, &report.Failure{Msg: "git cannot read HEAD in " + repo.Dir(), Details: []string{"HEAD's branch names no valid commit"}}
 	}
 	// A repository with no commit yet.
 	if oid == "" || oid == "(initial)" {

@@ -60,23 +60,24 @@ why the local `before` steps run first and the local `after` steps last.
 Remote `before` steps run in the current release, with its commands. A
 first release has no current one, so none run.
 
-Local steps get the environment's `env`, a release's
-`DEVOPSY_RELEASE_COMMIT` (a rollback's get none: which release it
-restores is known only on the server) and, for a child, `DEVOPSY_PARENT`
-and `DEVOPSY_PARENT_TARGET`, never the server's `.env`. They never get `DEVOPSY_TARGET`, `DEVOPSY_ENVIRONMENT`
-or `DEVOPSY_INSTANCE`: those mean a release on a server, where they come
+Local steps get the environment's `env` and, for a child,
+`DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`, never the server's `.env`.
+A release's local steps also get `DEVOPSY_RELEASE_COMMIT`; a rollback's
+do not, since only the server knows which release it restores. Local
+steps never get `DEVOPSY_TARGET`, `DEVOPSY_ENVIRONMENT` or
+`DEVOPSY_INSTANCE`: those mean a release on a server, where they come
 from `devopsy-target.env`, and an `env` capability can tell local work
 from a release by them. A step that needs the address is a command with
 `## Needs: target`, which gets it in `DEVOPSY_COMMAND_TARGET`
 ([Project commands](local.md#project-commands)).
 
 devopsy reads git again after the local `before` steps, so build mode
-uploads a file a step makes. A step that commits (a version bump) moves
-the project's commit: devopsy warns and goes on, and records the release
-under the commit the steps were given, with uncommitted changes. In
-build mode the files uploaded are the checkout as the steps left it; in
-image mode, what the new commit changed in `.devopsy/` goes up with the
-images of the release's `DEVOPSY_RELEASE_COMMIT`.
+uploads a file a step makes. When a step commits (a version bump), the
+project's commit moves: devopsy warns, goes on, and records the release
+under the commit the steps were given, as having uncommitted changes.
+What goes up is the checkout as the steps left it: all of it in build
+mode, and in image mode `.devopsy/`, with the images of the release's
+`DEVOPSY_RELEASE_COMMIT`.
 
 ## Checks before the switch
 
@@ -357,11 +358,12 @@ pruning removes it.
 - Build mode, the default, uploads the project as git sees it, including
   uncommitted changes, and builds on the server before the release goes
   live. It needs a git repository: git's ignore rules decide what goes
-  (`vendor/`, dumps and local secrets stay behind, as does the `.git` of
-  a repository inside the project), and a project its repository
-  ignores whole is refused, naming that repository. A rollback runs the
-  image its release built, built again from its code when a build
-  argument changed since (`--vars set APP_UID`), before it goes live.
+  (`vendor/`, dumps and local secrets stay behind). The `.git` of a
+  repository inside the project stays behind too. A project whose
+  repository ignores all of it is refused, and the error names that
+  repository. A rollback runs the image its release built, built again
+  from its code when a build argument changed since
+  (`--vars set APP_UID`), before it goes live.
 - Image mode uploads `.devopsy/` only, and the images come from a
   registry. devopsy pulls them before the release goes live, so build
   and push them first, as a local `before` step for example. Tag them
@@ -370,21 +372,21 @@ pruning removes it.
   the image of its release. Image mode needs no git; without it the
   release has no commit.
 
-A release whose compose files read `DEVOPSY_RELEASE_COMMIT` and that has
-no commit to give it is refused before anything runs, in either mode:
-its images would take the compose files' fallback tag, the same for
-every release. Make the project a git repository and commit it, or pin
-the commit in the environment's `env`, which a release gives its steps
-and its images in place of `HEAD`'s.
+When the compose files read `DEVOPSY_RELEASE_COMMIT` and the release has
+no commit, the release is refused before anything runs, in either mode:
+its images would get the same tag every release. Make the project a git
+repository and commit it, or set `DEVOPSY_RELEASE_COMMIT` in the
+environment's `env`: a release gives that value to its steps and its
+images in place of `HEAD`.
 
-In a git repository, a release reads git before anything else and
-refuses when git fails there, whatever the mode: a `.git` file naming a
-directory that is gone (a worktree copied elsewhere), no git in `PATH`,
-or a checkout git refuses as dubious ownership. A release's commit is
-`HEAD`'s when `HEAD` holds the project's directory: a project its
-repository ignores, never added or only staged has none, and a project
-inside a larger repository counts as changed only for changes in its
-own directory.
+In a git repository, a release in either mode reads git before anything
+else and is refused when git fails, for example on a `.git` file naming
+a directory that is gone (a worktree copied elsewhere), with no git in
+`PATH`, or in a checkout git refuses for dubious ownership. A release's
+commit is `HEAD` when the project's directory is committed there. A
+project that its repository ignores, that was never added or that is
+only staged has no commit. A project inside a larger repository counts
+as changed only for changes in its own directory.
 
 Either way, files arrive with git's modes, 0755 when executable, else
 0644, even when the checkout's differ (a checkout synced by ddev's
@@ -428,10 +430,11 @@ is in its `code/`, where `current` points and commands run. devopsy's
 files sit beside it, outside the project's tree, so a build context sees
 only the project:
 
-- `devopsy-release.json`: the commit, branch and who made the release;
-  from a CI job's detached checkout, the branch is CI's name for the
-  commit it checked out (a branch, a pull or merge request's source
-  branch, or a tag), and none when the job checked out another commit;
+- `devopsy-release.json`: the commit, the branch and who made the
+  release; in a CI job's detached checkout, the branch is the name CI
+  gives the commit it checked out (a branch, a pull or merge request's
+  source branch, or a tag), and there is none when the job has checked
+  out another commit;
 - `devopsy-target.env`: its environment;
 - `devopsy-images`: its images, with each one's digest and version;
 - `devopsy-tools`: the tools it pulled under a profile, each tagged for

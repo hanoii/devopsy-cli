@@ -145,9 +145,9 @@ the docker group), `read_only: true` with tmpfs or an `mnt` entry for what
 is written, `cap_drop: [ALL]`, `no-new-privileges`. Third-party images
 float on a series (`mariadb:11.8`), never `latest`; in image mode the
 project's own images are tagged with the commit
-(`${DEVOPSY_RELEASE_COMMIT}`), never a fixed tag; a release whose compose
-files read it needs a git commit holding the project, or the commit
-pinned in the environment's `env`, else it is refused.
+(`${DEVOPSY_RELEASE_COMMIT}`), never a fixed tag. A release whose
+compose files read it is refused unless the project is committed in git
+or the environment's `env` sets `DEVOPSY_RELEASE_COMMIT`.
 
 A site's routing is the project's, through labels and a network of its
 own, as in whoami's compose.yaml: `traefik.enable=true`,

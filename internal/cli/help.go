@@ -302,9 +302,9 @@ share one SSH session, under the release lock: hence local before steps
 first and local after steps last. Local steps get the target's env and
 DEVOPSY_RELEASE_COMMIT, never the server's shared/.env, and never
 DEVOPSY_TARGET: a command that needs the address says ## Needs: target.
-devopsy reads git again after the local before steps: build mode uploads
-what they made, and a step that commits is warned of, the release
-recorded under the commit the steps were given.
+devopsy reads git again after the local before steps, so build mode
+uploads what they made. When a step commits, devopsy warns and records
+the release under the commit the steps were given.
 Remote before steps run in the current release, so they use its commands;
 none run on a first release.
 
@@ -312,16 +312,17 @@ none run on a first release.
     untracked files, minus gitignored ones, uncommitted changes included).
   - image mode: uploads .devopsy/; images come from a registry.
 
-In a git repository a release reads git before anything else, and git
-failing there refuses it, whatever the mode. Its commit is HEAD's when
-HEAD holds the project's directory; a project its repository ignores
-releases with none, and build mode refuses it.
+In a git repository, a release in either mode reads git before anything
+else and is refused when git fails. Its commit is HEAD when the
+project's directory is committed there. A project its repository
+ignores has no commit, and build mode refuses it.
 
 The release links the server's shared/ (.env, mnt/...) and writes
 devopsy-target.env from the target's env in the project's config, plus
-DEVOPSY_RELEASE_COMMIT, the commit released, for image tags: a release
-whose compose files read it with no commit (no repository, or no commit
-holding the project) is refused unless the target's env pins it. It lands in
+DEVOPSY_RELEASE_COMMIT, the commit released, for image tags. When the
+compose files read it and the release has no commit (no repository, or
+the project not committed yet), the release is refused unless the
+target's env sets it. The release lands in
 <project>[/<instance>]/<environment> under the server's release root
 (its user-level config's releases: root, else the deploy user's home).
 It keeps the target's or project's releases: keep, else the server's, at

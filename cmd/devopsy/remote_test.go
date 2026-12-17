@@ -172,7 +172,7 @@ func TestReleaseBeforeStepsMovingTheCommit(t *testing.T) {
 				t.Fatalf("the release (%d):\n%s", code, out)
 			}
 			now := head(t, s.project)
-			want := "devopsy: warning: the local before steps moved the project's commit from " + cmp.Or(gitrepo.Short(first), "none") + " to " + gitrepo.Short(now) + ": "
+			want := "devopsy: warning: the local before steps changed the project's commit: it was " + cmp.Or(gitrepo.Short(first), "none") + ", now " + gitrepo.Short(now) + "\n"
 			if !strings.Contains(out, want) {
 				t.Errorf("no warning %q:\n%s", want, out)
 			}
@@ -180,7 +180,7 @@ func TestReleaseBeforeStepsMovingTheCommit(t *testing.T) {
 			if r.Commit != first || r.Dirty != (first != "") {
 				t.Errorf("recorded %+v, want commit %q", r, first)
 			}
-			if log := readString(filepath.Join(rel, remote.LogFile)); !strings.Contains(log, "moved the project's commit") {
+			if log := readString(filepath.Join(rel, remote.LogFile)); !strings.Contains(log, "changed the project's commit") {
 				t.Errorf("the warning not in the saved log:\n%s", log)
 			}
 			// The images named: the release's DEVOPSY_RELEASE_COMMIT, a pin's when pinned, none
@@ -315,7 +315,7 @@ func TestReleaseReadingTheCommitNeedsOne(t *testing.T) {
 			if c.code == 0 {
 				return
 			}
-			if ssh != "" || !strings.Contains(out, "devopsy: error: the compose files read DEVOPSY_RELEASE_COMMIT, and the release has no commit to give it: nothing changed\n") {
+			if ssh != "" || !strings.Contains(out, "devopsy: error: the compose files read DEVOPSY_RELEASE_COMMIT, and this release has no commit: nothing changed\n") {
 				t.Errorf("sessions %q:\n%s", ssh, out)
 			}
 		})

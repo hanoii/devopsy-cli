@@ -656,7 +656,8 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		}
 		moved := again.record.Commit != record.Commit
 		if moved {
-			log.Say(report.WarnLevel, movedWords(record.Commit, again.record.Commit), []string{movedDetail(t.Mode, commit)})
+			msg, recorded := movedWords(record.Commit, again.record.Commit)
+			log.Say(report.WarnLevel, msg, []string{recorded, movedDetail(t.Mode, commit)})
 		}
 		record.Dirty = record.Commit != "" && (again.record.Dirty || moved)
 		// As the first reading: changes outside .devopsy/ are said only beside a recorded commit,
@@ -983,23 +984,24 @@ func commitless(t *remote.Target, repo gitrepo.Repo) error {
 		fixes = []report.Remedy{remote.GitInitFix("make "+root+" a repository of its own, then commit its files:", root),
 			report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude), then commit its files there")}
 	default:
-		why = "no commit holds " + root + " yet in the repository it is in"
-		fixes = []report.Remedy{report.Fix("commit the project's files in the repository it is in")}
+		why = root + " is not committed yet in the repository it is in"
+		fixes = []report.Remedy{report.Fix("commit the project's files")}
 	}
-	fixes = append(fixes, report.Fix("pin the commit in "+t.Name+"'s env: in "+cmp.Or(t.File, "the project's config")+", set "+remote.TargetCommitLine))
-	return &report.Failure{Msg: "the compose files read " + remote.TargetCommitLine + ", and the release has no commit to give it: nothing changed",
-		Details: []string{why, "its images would take the compose files' fallback tag, the same for every release"}, Remedies: fixes}
+	fixes = append(fixes, report.Fix("to name the commit yourself, set "+remote.TargetCommitLine+" in "+t.Name+"'s env, in "+cmp.Or(t.File, "the project's config")))
+	return &report.Failure{Msg: "the compose files read " + remote.TargetCommitLine + ", and this release has no commit: nothing changed",
+		Details: []string{why, "without a commit, its images get the same tag every release"}, Remedies: fixes}
 }
 
-// movedWords is the warning of local before steps that moved the project's commit from first,
-// what the release is recorded under, to now, either "" for none.
-func movedWords(first, now string) string {
+// movedWords is the warning of local before steps that changed the project's commit from first,
+// what the release is recorded under, to now, either "" for none: its message, and its detail
+// on the commit recorded.
+func movedWords(first, now string) (msg, recorded string) {
 	name := func(c string) string { return cmp.Or(gitrepo.Short(c), "none") }
-	recorded := "the release is recorded under " + gitrepo.Short(first)
+	recorded = "the release is recorded under " + gitrepo.Short(first)
 	if first == "" {
 		recorded = "the release is recorded with no commit"
 	}
-	return fmt.Sprintf("the local before steps moved the project's commit from %s to %s: %s", name(first), name(now), recorded)
+	return fmt.Sprintf("the local before steps changed the project's commit: it was %s, now %s", name(first), name(now)), recorded
 }
 
 // movedDetail is what a release in mode uploads once its local before steps moved the commit:

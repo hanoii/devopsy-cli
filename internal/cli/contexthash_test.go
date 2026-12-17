@@ -240,6 +240,13 @@ func TestContextHashErrors(t *testing.T) {
 	if _, err := r.hashErr(""); err == nil || !strings.Contains(err.Error(), "dockerfile missing.Dockerfile is not committed") {
 		t.Errorf("uncommitted Dockerfile: err = %v", err)
 	}
+
+	// Outside a repository: refused for what the hash reads, git never run.
+	outside := &gitRepo{t: t, root: t.TempDir()}
+	outside.write(map[string]string{".devopsy/compose.yaml": "services:\n  a:\n    build: ..\n", "Dockerfile": "FROM busybox\n"})
+	if _, err := outside.hashErr("", "PATH="+t.TempDir()); err == nil || !strings.Contains(err.Error(), "--context-hash hashes the files git tracks, and "+filepath.Join(outside.root, ".devopsy")+" is in no git repository") {
+		t.Errorf("outside a repository: err = %v", err)
+	}
 }
 
 // Git failing on a file the hash reads is an error, never a file HEAD does not hold: a

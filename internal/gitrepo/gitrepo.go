@@ -114,7 +114,7 @@ func (r Repo) run(args []string) ([]byte, error) {
 	}
 	git, ok := LookPath("git", r.environ)
 	if !ok {
-		return nil, &Error{Code: -1, failure: &report.Failure{Msg: r.dir + " is in a git repository, and git is not in PATH"}}
+		return nil, &Error{Code: -1, failure: &report.Failure{Msg: "git is not in PATH, and " + r.dir + " is in a git repository"}}
 	}
 	cmd := exec.Command(git, append([]string{"--no-optional-locks"}, args...)...)
 	cmd.Dir = r.dir
