@@ -151,7 +151,7 @@ const releasesDir = "releases"
 
 // oneServiceVerbs are compose's words on one service: the first word past their flags is it,
 // what follows its command or a path, never read for a service.
-var oneServiceVerbs = []string{"exec", "run", "attach", "export", "cp"}
+var oneServiceVerbs = []string{"exec", "run", "attach", "export", "commit", "cp"}
 
 // commandName is a project command's name, or a capability's name and action, as a line keeps
 // it: a name off it is dropped, the line still written.
@@ -159,7 +159,7 @@ var commandName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}( [A-Za-z
 
 // composeServicesOf are the services of the release at projectDir that a compose word d names
 // among its words past its flags and their values (cli.ReadCompose, Did.Operands): for exec,
-// run, attach and export the first alone, for cp the service of its service:path words, for
+// run, attach, export and commit the first alone, for cp the service of its service:path words, for
 // scale the part before =; none when compose's flags before the verb point it elsewhere
 // (d.Redirected), the services being no longer this release's.
 func composeServicesOf(projectDir string, d *cli.Did) []string {

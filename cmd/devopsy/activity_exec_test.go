@@ -67,7 +67,7 @@ func execSummary(t *testing.T, ls []activity.Line, env, release string) []string
 
 // What devopsy runs on a target writes its line, typed at the target: a compose word, its
 // services among its words past the verb's flags as compose reads them (one for exec, run, cp,
-// attach and export, the first word alone, a command word that names one never taken, its
+// attach, export and commit, the first word alone, a command word that names one never taken, its
 // command's own --dry-run included; a value flag's value dropped, --help as one too; rm's -f,
 // run's -p and pull's --parallel the verb's own, compose taking no global flag after the verb),
 // compose's flags before the verb that point it elsewhere naming no service but redirected (-p
@@ -104,6 +104,7 @@ func TestExecLines(t *testing.T) {
 		{[]string{"run", "-p", "8080:80", "app", "true"}, "compose run app"},
 		{[]string{"--", "export", "-o", "out.tar", "db"}, "compose export db"},
 		{[]string{"--", "cp", "app:/a", "./b"}, "compose cp app"},
+		{[]string{"--", "commit", "app", "db"}, "compose commit app"},
 		{[]string{"--", "frobnicate", "app"}, "compose - app"},
 		{[]string{"ps"}, ""},
 		{[]string{"logs", "-f", "app"}, ""},
