@@ -3,9 +3,10 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -27,7 +28,9 @@ func TestReleaseImageModeWarningNamesNoEmptyCommit(t *testing.T) {
 	if r, _ := s.releaseRecord(); r.Commit != "" {
 		t.Fatalf("recorded %+v, want no commit", r)
 	}
-	if strings.Contains(out, "DEVOPSY_RELEASE_COMMIT=)") {
-		t.Errorf("a warning names DEVOPSY_RELEASE_COMMIT with no value:\n%s", out)
+	// The commit the step made is the one warning.
+	want := []string{"devopsy: warning: the local before steps changed the project's commit: it was none, now " + gitrepo.Short(head(t, s.project))}
+	if got := warnings(out); !slices.Equal(got, want) {
+		t.Errorf("warnings %q, want %q:\n%s", got, want, out)
 	}
 }

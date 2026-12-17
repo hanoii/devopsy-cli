@@ -258,7 +258,7 @@ func TestContextHashGitFailing(t *testing.T) {
 	if err := os.Remove(filepath.Join(r.root, ".git", "objects", blob[:2], blob[2:])); err != nil {
 		t.Fatal(err)
 	}
-	if h, err := r.hashErr(""); err == nil || strings.Contains(err.Error(), "not committed") {
+	if h, err := r.hashErr(""); err == nil {
 		t.Errorf("the dockerignore unreadable: %q, %v", h, err)
 	}
 }

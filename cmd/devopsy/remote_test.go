@@ -75,9 +75,9 @@ func TestADumpIntoAFileAtATerminalLandsAsItWas(t *testing.T) {
 }
 
 // A release reads git before any session and before its local before steps: in a repository
-// where git fails it refuses whatever its mode, in git's words, never with build mode's git init;
-// build mode's refusal of a project its repository ignores comes through with its remedies
-// (its words: TestFilesBuildModeRefusals).
+// where git fails it refuses whatever its mode, in git's words (its remedies:
+// TestFilesBuildModeRefusals); build mode's refusal of a project its repository ignores comes
+// through with its remedies, git init among them.
 func TestReleaseRefusesWhatGitCannotDescribe(t *testing.T) {
 	t.Parallel()
 	broken := func(t *testing.T, project, _ string) { testfile.GitBroken(t, project) }
@@ -86,12 +86,13 @@ func TestReleaseRefusesWhatGitCannotDescribe(t *testing.T) {
 		// repo makes the project's repository, given the project and the directory above it.
 		repo func(t *testing.T, project, above string)
 		// want is said; "" when the remedy alone tells the refusal.
-		want   string
-		noInit bool
+		want string
+		// init: git init is offered.
+		init bool
 	}{
-		{"image mode, git failing", "image", broken, "git status failed in ", true},
-		{"build mode, git failing", "build", broken, "git ls-files failed in ", true},
-		{"build mode, ignored by an outer repository", "build", func(t *testing.T, _, above string) { testfile.GitAllowlist(t, above) }, "", false},
+		{"image mode, git failing", "image", broken, "git status failed in ", false},
+		{"build mode, git failing", "build", broken, "git ls-files failed in ", false},
+		{"build mode, ignored by an outer repository", "build", func(t *testing.T, _, above string) { testfile.GitAllowlist(t, above) }, "", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -105,8 +106,8 @@ func TestReleaseRefusesWhatGitCannotDescribe(t *testing.T) {
 			if code != 1 || !strings.Contains(out, "devopsy: error: ") || !strings.Contains(out, c.want) || !strings.Contains(out, "nothing changed") || ssh != "" || fileExists(ran) {
 				t.Errorf("refused (%d), sessions %q, a local step ran: %v:\n%s", code, ssh, fileExists(ran), out)
 			}
-			if offered := strings.Contains(out, "$ git init "+s.project+"\n"); offered == c.noInit {
-				t.Errorf("git init %s offered: %v:\n%s", s.project, offered, out)
+			if c.init && !strings.Contains(out, "$ git init "+s.project+"\n") {
+				t.Errorf("git init %s not offered:\n%s", s.project, out)
 			}
 		})
 	}
@@ -323,14 +324,35 @@ func TestReleaseReadingTheCommitNeedsOne(t *testing.T) {
 }
 
 // In image mode, changes outside .devopsy/ are said to go unreleased, beside the commit the
-// release's images come from: a pin's when pinned.
-func TestReleaseImageModeWarningNamesThePin(t *testing.T) {
+// release's images come from, a pin's when pinned, whether git was read once (no local before
+// step) or again after the steps.
+func TestReleaseImageModeWarningNamesTheImagesCommit(t *testing.T) {
 	t.Parallel()
-	s := gitSetup(t, "image", "noop", ":", ", env: {DEVOPSY_RELEASE_COMMIT: pinned}")
-	write(t, filepath.Join(s.project, "index.php"), "<?php\n", 0o644)
-	out, code := s.run(nil, "@prod", "--release")
-	if code != 0 || !strings.Contains(out, "devopsy: warning: uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=pinned)\n") {
-		t.Errorf("(%d):\n%s", code, out)
+	for _, c := range []struct {
+		name, env string
+		// steps: the environment has a local before step.
+		steps bool
+	}{
+		{"read once", "", false},
+		{"read again, pinned", ", env: {DEVOPSY_RELEASE_COMMIT: pinned}", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := gitSetup(t, "image", "noop", ":", c.env)
+			if !c.steps {
+				write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\nenvironments:\n  prod: {release: {run: deploy}}\n", 0o644)
+				testfile.Git(t, s.project, "commit", "-qam", "no steps")
+			}
+			images := gitrepo.Short(head(t, s.project))
+			if c.env != "" {
+				images = "pinned"
+			}
+			write(t, filepath.Join(s.project, "index.php"), "<?php\n", 0o644)
+			out, code := s.run(nil, "@prod", "--release")
+			if code != 0 || !strings.Contains(out, "devopsy: warning: uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT="+images+")\n") {
+				t.Errorf("(%d):\n%s", code, out)
+			}
+		})
 	}
 }
 

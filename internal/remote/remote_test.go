@@ -241,8 +241,8 @@ func TestNewRecord(t *testing.T) {
 		t.Helper()
 		return NewRecord(gitrepo.At(dir, append(testfile.GitEnv(os.Environ()), environ...)), ModeBuild, lookup)
 	}
-	head := func(dir string) string { return strings.TrimSpace(testfile.Git(t, dir, "rev-parse", "HEAD")) }
-	commit := func(dir string, args ...string) {
+	head := func(t *testing.T, dir string) string { return strings.TrimSpace(testfile.Git(t, dir, "rev-parse", "HEAD")) }
+	commit := func(t *testing.T, dir string, args ...string) {
 		testfile.Git(t, dir, append([]string{"add"}, args...)...)
 		testfile.Git(t, dir, "commit", "-qm", "c")
 	}
@@ -252,7 +252,7 @@ func TestNewRecord(t *testing.T) {
 		root := gitProject(t)
 		r, err := record(t, root)
 		branch := strings.TrimSpace(testfile.Git(t, root, "symbolic-ref", "--short", "HEAD"))
-		if err != nil || r.Commit != head(root) || r.Branch != branch || !r.Dirty || r.Mode != ModeBuild {
+		if err != nil || r.Commit != head(t, root) || r.Branch != branch || !r.Dirty || r.Mode != ModeBuild {
 			t.Fatalf("%+v, %v", r, err)
 		}
 		r.Stamp(time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC))
@@ -275,10 +275,10 @@ func TestNewRecord(t *testing.T) {
 		testfile.Git(t, repo, "init", "-q")
 		write(t, filepath.Join(app, ".devopsy", "compose.yaml"), "services: {}\n")
 		write(t, filepath.Join(repo, "elsewhere.txt"), "x\n")
-		commit(repo, "-A")
+		commit(t, repo, "-A")
 		write(t, filepath.Join(repo, "elsewhere.txt"), "changed\n")
 		write(t, filepath.Join(repo, "untracked.txt"), "x\n")
-		if r, err := record(t, app); err != nil || r.Commit != head(repo) || r.Dirty {
+		if r, err := record(t, app); err != nil || r.Commit != head(t, repo) || r.Dirty {
 			t.Errorf("changes outside the project: %+v, %v", r, err)
 		}
 		// An untracked file, which the operator's config would hide.
@@ -304,7 +304,7 @@ func TestNewRecord(t *testing.T) {
 		repo := t.TempDir()
 		testfile.Git(t, repo, "init", "-q")
 		write(t, filepath.Join(repo, "a"), "a\n")
-		commit(repo, "a")
+		commit(t, repo, "a")
 		ref := strings.TrimSpace(testfile.Git(t, repo, "symbolic-ref", "HEAD"))
 		write(t, filepath.Join(repo, ".git", ref), "garbage\n")
 		if r, err := record(t, repo); err == nil {
@@ -339,7 +339,7 @@ func TestNewRecord(t *testing.T) {
 	t.Run("a detached HEAD", func(t *testing.T) {
 		t.Parallel()
 		root := gitProject(t)
-		sha := head(root)
+		sha := head(t, root)
 		testfile.Git(t, root, "checkout", "-q", "--detach")
 		vars := func(kv ...string) func(string) string {
 			m := map[string]string{}
@@ -379,12 +379,12 @@ func TestNewRecord(t *testing.T) {
 		write(t, filepath.Join(sub, ".gitignore"), "/.devopsy/\n")
 		write(t, filepath.Join(sub, ".devopsy", "compose.yaml"), "services: {}\n")
 		write(t, filepath.Join(sub, "index.php"), "<?php\n")
-		commit(top, "-f", "app/.gitignore", "app/index.php")
+		commit(t, top, "-f", "app/.gitignore", "app/index.php")
 		// A worktree, its .git a file.
 		wt := filepath.Join(t.TempDir(), "wt")
 		testfile.Git(t, top, "worktree", "add", "-q", wt)
 		for _, dir := range []string{top, sub, wt} {
-			if r, err := record(t, dir); err != nil || r.Commit != head(top) {
+			if r, err := record(t, dir); err != nil || r.Commit != head(t, top) {
 				t.Errorf("%s: %+v, %v", dir, r, err)
 			}
 		}
