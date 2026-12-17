@@ -99,7 +99,7 @@ Its keys come in this order, each where it has a value:
 | `port` | on a forward's line, the service's port |
 | `what` | on a read, what it read: `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
 | `shown` | on a read, values shown unmasked: `--show`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false` |
-| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour (UTC, `2026-12-01T14Z`), and the last one's time |
+| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
 | `from` | the client's address and port, as the session's SSH connection says |
@@ -357,7 +357,8 @@ environment, release, verb, service, terminal or not, and who) adds one
 to a count, written as one line once the hour is past, by the next
 counted line or the next command that sweeps the log, its `count`,
 `hour` and `last` set. `--activity` shows a count not yet written
-(Reading it). The counts are kept in `activity-counts` beside the deploy
+(Reading it), and a count's hour and last time in the operator's zone,
+as its other times. The counts are kept in `activity-counts` beside the deploy
 user's `server.yaml`; past 1000 at once, a new one is written whole.
 
 ## The file

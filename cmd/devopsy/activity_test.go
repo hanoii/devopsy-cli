@@ -735,6 +735,31 @@ func TestActivityViewPairs(t *testing.T) {
 	}
 }
 
+// A count's times show in the view's zone, as its TIME does, after the words the line holds (the
+// count alone), a pending count so far said so after them; --json keeps the line's fields.
+func TestActivityCountTimesInTheViewsZone(t *testing.T) {
+	t.Parallel()
+	count := `,"verb":"exec","service":"web","count":3,"hour":"2026-12-01T14:00:00Z","last":"2026-12-01T14:05:00.000Z","msg":"compose exec ran on web, 3 more"`
+	written := `{"t":"2026-12-01T15:01:00.000Z","kind":"compose","phase":"exec","env":"shop/prod"` + count + `}`
+	pending := `{"pending":{"t":"2026-12-01T14:05:00.000Z","kind":"compose","phase":"exec","env":"shop/prod"` + count + `},"state":"so-far"}`
+	west := time.FixedZone("", -3*3600)
+	for _, c := range []struct{ raw, time, words string }{
+		{written, "2026-12-01 12:01:00", "compose exec ran on web, 3 more between 11:00 and 12:00, the last at 11:05"},
+		{pending, "2026-12-01 11:05:00", "compose exec ran on web, 3 more between 11:00 and 12:00, the last at 11:05, so far"},
+	} {
+		es := activityEntries(c.raw)
+		if len(es) != 1 {
+			t.Fatalf("%s: %d entries", c.raw, len(es))
+		}
+		if cells := lineCells(es[0], west); cells[0] != c.time || cells[6] != c.words {
+			t.Errorf("%s:\n time %q, words %q\nwant %q, %q", c.raw, cells[0], cells[6], c.time, c.words)
+		}
+		if l := es[0].Line; l.Hour != "2026-12-01T14:00:00Z" || l.Last != "2026-12-01T14:05:00.000Z" || l.Msg != "compose exec ran on web, 3 more" {
+			t.Errorf("%s: the line's fields %+v", c.raw, l)
+		}
+	}
+}
+
 // An operation still open whose start was not read (--since shorter than it has run, its start
 // in a rotated file the age does not reach) is a row with its start's words, which the record,
 // holding no msg, gets as the reader prints it (activity.OpenLine).

@@ -307,8 +307,8 @@ func TestActivityAccessE2E(t *testing.T) {
 	activityLog(t)
 	t.Cleanup(func() { srv(t, "rm -f .config/devopsy/activity-counts") })
 	dir := project(t, "accesse2e", map[string]string{
-		".devopsy/config.yaml":  "project: accesse2e\nenvironments:\n  prod:\n    mode: image\n    release: {run: deploy}\n",
-		".devopsy/compose.yaml": "services:\n  web:\n    image: busybox:1.37\n    command: [sleep, infinity]\n  db:\n    image: busybox:1.37\n    command: [sleep, infinity]\n",
+		".devopsy/config.yaml":     "project: accesse2e\nenvironments:\n  prod:\n    mode: image\n    release: {run: deploy}\n",
+		".devopsy/compose.yaml":    "services:\n  web:\n    image: busybox:1.37\n    command: [sleep, infinity]\n  db:\n    image: busybox:1.37\n    command: [sleep, infinity]\n",
 		".devopsy/commands/deploy": "#!/bin/sh\n## Description: starts\nexec devopsy up -d --wait\n",
 		".devopsy/commands/inner":  "#!/bin/sh\n## Description: runs a word in web\nexec devopsy exec -T web true\n",
 	})
@@ -355,12 +355,12 @@ func TestActivityAccessE2E(t *testing.T) {
 		t.Errorf("the lines:\n%q\nwant:\n%q", got, want)
 	}
 	// Its hour moved back: the next release's sweep writes the count, and its own calls nothing.
-	if out, code := srv(t, `sed -i 's/"hour":"[^"]*"/"hour":"2026-01-01T00Z"/g' .config/devopsy/activity-counts`); code != 0 {
+	if out, code := srv(t, `sed -i 's/"hour":"[^"]*"/"hour":"2026-01-01T00:00:00Z"/g' .config/devopsy/activity-counts`); code != 0 {
 		t.Fatalf("moving the counts' hour (%d): %s", code, out)
 	}
 	run("devopsy @server:prod --release")
 	ls := exec("")
-	if len(ls) != len(want)+1 || ls[len(ls)-1].Kind != activity.KindCompose || ls[len(ls)-1].Verb != "exec" || ls[len(ls)-1].Count != 2 || ls[len(ls)-1].Hour != "2026-01-01T00Z" {
+	if len(ls) != len(want)+1 || ls[len(ls)-1].Kind != activity.KindCompose || ls[len(ls)-1].Verb != "exec" || ls[len(ls)-1].Count != 2 || ls[len(ls)-1].Hour != "2026-01-01T00:00:00Z" {
 		t.Errorf("after the next release: %+v", ls[len(want):])
 	}
 }

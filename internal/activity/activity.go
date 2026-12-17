@@ -160,8 +160,8 @@ type Line struct {
 	What  string `json:"what,omitempty"`
 	Shown bool   `json:"shown,omitempty"`
 	// Count, Hour and Last are a counted line's count (AppendCounted): how many more of its key
-	// ran in the clock hour Hour (HourFormat, UTC) after the one written in full, the last at
-	// Last.
+	// ran in the clock hour starting at Hour (HourFormat, RFC 3339 in UTC) after the one written
+	// in full, the last at Last (TimeFormat); its words say the count alone (countWords).
 	Count int    `json:"count,omitempty"`
 	Hour  string `json:"hour,omitempty"`
 	Last  string `json:"last,omitempty"`
@@ -1127,18 +1127,30 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 }
 
 // countWords is what a counted line's count adds to its words (AppendCounted): how many more of
-// its key ran in its hour after the one written in full, and the last's time; "" for any other.
+// its key ran in its hour, the hour and the last one's time left to its fields (Hour, Last), so
+// that a reader says them in its own zone (CountTimes).
 func countWords(l Line) string {
+	if l.Count == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d more", l.Count)
+}
+
+// CountTimes is what a counted line's times add to its words where it is shown, in loc: its
+// hour's span and its last one's time; "" for a line with no count, or with an hour that does
+// not parse.
+func CountTimes(l Line, loc *time.Location) string {
 	if l.Count == 0 {
 		return ""
 	}
 	h, err := time.Parse(HourFormat, l.Hour)
 	if err != nil {
-		return fmt.Sprintf(", %d more in the hour", l.Count)
+		return ""
 	}
-	w := fmt.Sprintf(", %d more between %s and %s", l.Count, h.Format("15:04"), h.Add(time.Hour).Format("15:04"))
+	h = h.In(loc)
+	w := " between " + h.Format("15:04") + " and " + h.Add(time.Hour).Format("15:04")
 	if last, err := time.Parse(TimeFormat, l.Last); err == nil {
-		w += ", the last at " + last.Format("15:04")
+		w += ", the last at " + last.In(loc).Format("15:04")
 	}
 	return w
 }

@@ -556,8 +556,8 @@ func (op *activityOp) cells(loc *time.Location) []string {
 }
 
 // lineCells are e's cells as a row of its own: its time in loc, the environment, its kind, its
-// result (else its phase, or an open record's state), took, who and its words; a line that does
-// not parse, its text alone.
+// result (else its phase, or an open record's state), took, who and its words, a count's times
+// in loc after them (activity.CountTimes); a line that does not parse, its text alone.
 func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells := make([]string, 7)
 	if !e.Parsed {
@@ -580,7 +580,11 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 		cells[4] = report.Took(time.Duration(*l.Took) * time.Millisecond)
 	}
 	cells[5] = cmp.Or(l.By, l.User)
-	cells[6] = l.Msg
+	// A count's times in loc too, its words saying the count alone.
+	cells[6] = l.Msg + activity.CountTimes(l, loc)
+	if e.Pending == activity.PendingSoFar {
+		cells[6] += ", so far"
+	}
 	for i := range cells {
 		cells[i] = report.Copyable(cells[i])
 	}

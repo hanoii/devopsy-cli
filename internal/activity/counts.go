@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// HourFormat is a counted line's Hour: the clock hour, UTC, its count is of.
-const HourFormat = "2006-01-02T15Z"
+// HourFormat is a counted line's Hour: the start of the clock hour its count is of, RFC 3339 in
+// UTC.
+const HourFormat = "2006-01-02T15:00:00Z"
 
 // MaxCounted caps the keys the counter's file holds once its past hours went: a new key past it
 // is written in full, uncounted, so the file stays small whatever runs.
@@ -300,9 +301,6 @@ func PendingLine(p Pending) string {
 	l := p.Line
 	if k, ok := KindOf(l.Kind); ok {
 		l.Msg = k.Words(l) + countWords(l)
-		if p.State == PendingSoFar {
-			l.Msg += ", so far"
-		}
 	}
 	b, _ := json.Marshal(pendingLine{Pending: &l, State: p.State})
 	return string(b)

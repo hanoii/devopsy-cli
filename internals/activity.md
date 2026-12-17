@@ -155,6 +155,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A write of the counts file flushes the past hours first, in one `Append` of several lines (one `write`, one `fsync`), then caps the keys at `activity.MaxCounted`: a new key past it is written whole.
 - No count is dropped while the log takes no line: `Append` says whether the log took its lines, a flush it did not take keeps its entries owed (a run of the same key in a later hour keeps them under their hour's name), each counted not taken once, at the first flush that did not take it (`countEntry.Owed`, `appendOwed`), so W0016 says the log takes none and its count says no line twice, a key is counted from its first line only once the log took that line, and a counts file that does not write counts a line not taken (`Unwritten`).
 - `--activity-read` prints the counts not yet written after the open records (`activity.PendingLines`, read with no lock): `{"pending":<line>,"state":"so-far"|"due"}`.
+- A count line's words say the count alone (`countWords`), its hour and last time being fields in UTC (`activity.HourFormat`, RFC 3339), and the view adds them in its zone where it lays out a line's cells (`activity.CountTimes`, `lineCells`), a pending count's `so far` with them: the server writes in UTC, and the view says every time in the operator's zone.
 
 ## Reading
 

@@ -46,7 +46,8 @@ func execOn(service, by string, tty bool) Line {
 
 // The counter: a key's first line in an hour written in full and the next ones counted; the
 // count written as one line of the key's fields once its hour has passed, by the key's next
-// call, by another key's or by Flush, with its last time, its entry gone after; a key counted
+// call, by another key's or by Flush, with its hour and last time as fields (RFC 3339, UTC) and
+// in its words the count alone, its entry gone after; a key counted
 // once has no count line; the running hour never flushed; an entry from a later hour (a clock
 // set back) flushed as any; a masked --env and an --env --show, a person's exec at a terminal and
 // a job's, two keys; an uncounted line (a word that changes containers, an interactive shell)
@@ -79,11 +80,15 @@ func TestAppendCounted(t *testing.T) {
 		t.Fatalf("past the hour, %d lines: %+v", len(ls), ls)
 	}
 	count := ls[9]
-	if count.Kind != KindCompose || count.Service != "web" || count.Count != 2 || count.Hour != "2026-12-01T14Z" || count.Last != Time(h.Add(2*time.Minute)) || count.TTY || count.Op != "" || count.Pid != 0 {
+	if count.Kind != KindCompose || count.Service != "web" || count.Count != 2 || count.Hour != "2026-12-01T14:00:00Z" || count.Last != Time(h.Add(2*time.Minute)) || count.TTY || count.Op != "" || count.Pid != 0 {
 		t.Errorf("the count's line: %+v", count)
 	}
-	if !strings.HasSuffix(count.Msg, ", 2 more between 14:00 and 15:00, the last at 14:02") {
+	// Its words say the count, its times left to its fields, said in a reader's zone.
+	if !strings.HasSuffix(count.Msg, ", 2 more") {
 		t.Errorf("the count's words: %q", count.Msg)
+	}
+	if got := CountTimes(count, time.FixedZone("", -3*3600)); got != " between 11:00 and 12:00, the last at 11:02" {
+		t.Errorf("the count's times three hours west of UTC: %q", got)
 	}
 	if ls[10].Kind != KindForward || ls[10].Count != 0 {
 		t.Errorf("the next hour's first line: %+v", ls[10])
@@ -96,7 +101,7 @@ func TestAppendCounted(t *testing.T) {
 	g.appendCounted(execOn("web", "", false), h.Add(3*time.Hour))
 	g.appendCounted(execOn("web", "", false), h.Add(3*time.Hour))
 	g.appendCounted(Line{Kind: KindForward, Phase: PhaseExec, Env: "shop/prod", Service: "db", Port: 5432}, h)
-	if ls := lines(); ls[len(ls)-2].Count != 1 || ls[len(ls)-2].Hour != "2026-12-01T17Z" {
+	if ls := lines(); ls[len(ls)-2].Count != 1 || ls[len(ls)-2].Hour != "2026-12-01T17:00:00Z" {
 		t.Errorf("a later hour's count after the clock went back: %+v", ls[len(ls)-2:])
 	}
 }
@@ -262,7 +267,7 @@ func TestPendingCounts(t *testing.T) {
 		t.Errorf("pending past the hour: %+v", ps)
 	}
 	e := Parse(PendingLine(ps[0]))
-	if !e.Parsed || e.Pending != PendingSoFar || e.Line.Count != 2 || !strings.HasSuffix(e.Line.Msg, ", so far") {
+	if !e.Parsed || e.Pending != PendingSoFar || e.Line.Count != 2 || !strings.HasSuffix(e.Line.Msg, ", 2 more") {
 		t.Errorf("a pending line read back: %+v", e)
 	}
 	if e := Parse(OpenLine(OpenRunning, Line{Kind: KindRelease, Phase: PhaseStart})); e.Pending != "" || e.Open != OpenRunning {
@@ -358,11 +363,11 @@ func TestCountsOwedWhileTheLogTakesNone(t *testing.T) {
 	g.appendCounted(execOn("web", "ana@laptop", false), h.Add(time.Hour+3*time.Minute))
 	g.appendCounted(execOn("web", "ana@laptop", false), h.Add(time.Hour+4*time.Minute))
 	ls := lines()
-	if len(ls) != 3 || ls[1].Count != 4 || ls[1].Service != "web" || ls[1].Hour != "2026-12-01T14Z" || ls[2].Count != 0 {
+	if len(ls) != 3 || ls[1].Count != 4 || ls[1].Service != "web" || ls[1].Hour != "2026-12-01T14:00:00Z" || ls[2].Count != 0 {
 		t.Errorf("the log back: %+v\nwant the first line, its hour's count of 4, then the next hour's first", ls)
 	}
 	g.flush(h.Add(2*time.Hour + time.Minute))
-	if ls := lines(); len(ls) != 4 || ls[3].Count != 1 || ls[3].Hour != "2026-12-01T15Z" {
+	if ls := lines(); len(ls) != 4 || ls[3].Count != 1 || ls[3].Hour != "2026-12-01T15:00:00Z" {
 		t.Errorf("the next hour's count: %+v", ls[3:])
 	}
 }
