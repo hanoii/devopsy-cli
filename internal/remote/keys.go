@@ -700,7 +700,7 @@ func keyLines(kind, user string) string {
 
 // keyBlobAwk defines the awk function keyblob(line): the blob of an authorized_keys line as
 // ParseAuthorizedKey reads it, step for step (keyline cutting the line at its first NUL, readKey
-// as keyread, keyKind as keykind over keyTypes, readBlob's name as keyb64, keyname and blobkind,
+// as keyread, keyKind as keykind over keyTypes, readBlob's name as keyb64, keyname and keykind with short names,
 // by a blob's whole quads, with no ^, which busybox's awk may lack), "" for a line that is no
 // key, and keyline(line), the line up to its first NUL. A blob's text alone, never its body, is
 // read: only a blob as ssh-keygen writes it is a key to devopsy, which the operator's devopsy
@@ -712,19 +712,13 @@ var keyBlobAwk = `function keyline(l,   z, i) {
   if (z != "" && (i = index(l, z))) l = substr(l, 1, i - 1)
   return l
 }
-function keykind(t,   s, i) {
+function keykind(t, short,   s, i) {
+  if (t == "" || t ~ /[ =]/) return ""
   s = "` + keyKindsAwk() + `"
-  if (t == "" || t ~ /[ =]/) return ""
-  i = index(s, " " t "=")
-  if (!i) return ""
-  s = substr(s, i + length(t) + 2)
-  return substr(s, 1, index(s, " ") - 1)
-}
-function blobkind(t,   s, i) {
-  if (t == "" || t ~ /[ =]/) return ""
-  if (keykind(t) != "") return keykind(t)
-  s = "` + keyShortNamesAwk() + `"
-  t = toupper(t)
+  if (short && !index(s, " " t "=")) {
+    s = "` + keyShortNamesAwk() + `"
+    t = toupper(t)
+  }
   i = index(s, " " t "=")
   if (!i) return ""
   s = substr(s, i + length(t) + 2)
@@ -767,7 +761,7 @@ function keyread(l,   n, t, b) {
   n = match(l, /[ \t]/)
   b = n ? substr(l, 1, n - 1) : l
   gsub(/[\n\v\f\r]/, "", b)
-  if (t == "" || !keyb64(b) || blobkind(keyname(b)) != t) return ""
+  if (t == "" || !keyb64(b) || keykind(keyname(b), 1) != t) return ""
   return b
 }
 function keyblob(l,   i, c, q) {
@@ -793,7 +787,7 @@ function keyblob(l,   i, c, q) {
 // keyKindsAwk is keyTypes for keykind in keyBlobAwk: " name=kind" for each, then a space.
 func keyKindsAwk() string { return awkPairs(keyTypes) }
 
-// keyShortNamesAwk is keyShortNames for blobkind in keyBlobAwk, as keyKindsAwk.
+// keyShortNamesAwk is keyShortNames for keykind in keyBlobAwk, its short names, as keyKindsAwk.
 func keyShortNamesAwk() string { return awkPairs(keyShortNames) }
 
 // awkPairs is pairs as " name=kind" each, then a space.

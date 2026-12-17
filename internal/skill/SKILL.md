@@ -255,7 +255,10 @@ what `config.yaml` sets.
   `Permission denied (publickey)` means the key is missing there (or,
   from a shell without the user's SSH agent, was never offered):
   `devopsy @<server> --ssh-keys add <key>.pub`, from a machine already
-  let in. `devopsy @<server> --shell-host` is a shell on the server, the
+  let in. `devopsy @<server> --ssh-keys` lists the keys and warns of a
+  line sshd lets no one in by or devopsy does not edit, `remove
+  <fingerprint or comment>` removes a key and `remove <id>` a line by
+  the id its warning gives. `devopsy @<server> --shell-host` is a shell on the server, the
   way in when a project is broken; `--root` logs in as root, with a key
   in root's `authorized_keys`. devopsy never forwards the SSH agent,
   whatever `~/.ssh/config` says; `devopsy --ssh-option ForwardAgent=yes
