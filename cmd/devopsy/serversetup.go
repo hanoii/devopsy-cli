@@ -444,7 +444,7 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 			lines = append(lines, "the containers it stopped are listed in "+sd.Left+", for "+setup.BootUnit+" to start once the setup starts it again")
 		}
 		if sd.Closed {
-			lines = append(lines, "no release or other change begins on this server until "+setup.BootUnit+" ends")
+			lines = append(lines, "the shutdown's hold on new changes is still on: no release or other change begins on this server until "+setup.BootUnit+" ends it")
 		}
 		e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: lines}
 		if fix != nil {

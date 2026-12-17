@@ -833,9 +833,9 @@ server's shutdown gives the project
 and the project stops with those at 0, never waited for. With it, the
 shutdown waits for the project's stop as for the deploy user's, its
 `stop_grace_period` included, before the lower priorities stop. The
-shutdown does not wait for a project user's release under way, which
-it cuts, so after a shutdown the start leaves a project user's project
-down where `--status` shows an operation cut
+shutdown does not wait for a project user's release or other change
+under way, and cuts it. The start after a shutdown leaves a project
+user's project down where `--status` shows an operation cut
 ([Shutdown](servers.md#shutdown)).
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes

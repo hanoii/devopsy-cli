@@ -78,7 +78,7 @@ func applyShutdown(h setupHost, f setup.Facts, rd setupRead, level string) (bool
 	gate := hasLine(o, remote.SetupPut+" "+setup.ShutdownGateDir)
 	installed := hasLine(o, remote.SetupPut+" "+setup.ShutdownUnitPath) || hasLine(o, remote.SetupPut+" "+setup.BootUnitPath) || hasLine(o, remote.ShutdownLinked)
 	if gate && !installed {
-		report.Info("put "+setup.ShutdownGateDir, "it keeps releases and other changes from beginning between a shutdown and the start after it")
+		report.Info("put "+setup.ShutdownGateDir, "a shutdown's hold on new changes is a file there: no release or other change begins until "+setup.BootUnit+" ends")
 	}
 	if installed {
 		report.Info("installed the ordered shutdown", "at a shutdown the projects stop by their priority before Docker stops, and start again after Docker starts")

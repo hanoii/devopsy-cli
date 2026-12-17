@@ -383,7 +383,7 @@ func TestShutdownStartWhereAnOperationWasCut(t *testing.T) {
 		if user == "devopsy-shop" && name == "shop-prod" {
 			return cutSync, nil
 		}
-		return "", errNoEnvironment
+		return "", errors.New("no environment of " + user + "'s was found for " + name)
 	}
 	s.stop(context.Background())
 	f.events = nil

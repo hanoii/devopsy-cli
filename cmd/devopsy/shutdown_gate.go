@@ -44,6 +44,14 @@ func openGate(path string) error {
 	return nil
 }
 
+// holdNotEnded says, on log, that the gate did not open (err): what it holds off waits, then
+// fails, until a setup starts the boot unit again.
+func holdNotEnded(log *report.Logger, err error) {
+	log.Say(report.WarnLevel, "the shutdown's hold on new changes did not end: "+log.Words(err),
+		[]string{"releases and other changes on this server wait for its end, then fail"},
+		report.Offer(report.Fix, "start again what the shutdown stopped, which ends the shutdown's hold on new changes:", remote.ServerCommand(sessionServer(), "--server-setup")))
+}
+
 // gateClosed says whether the gate at path is closed: anything there but nothing at all.
 func gateClosed(path string) bool {
 	_, err := os.Lstat(path)
@@ -69,7 +77,7 @@ func runShutdownGate(args []string) int {
 			log.Say(report.ErrorLevel, report.ShutdownLeft.Msg(), []string{log.Words(err), report.ShutdownLeft.ForAdmin()})
 		} else {
 			log.SayCode(report.ErrorLevel, report.ShutdownLeft, []string{log.Words(err)},
-				report.Offer(report.Fix, "start again what the shutdown stopped, which ends its hold:", remote.ServerCommand(sessionServer(), "--server-setup")))
+				report.Offer(report.Fix, "start again what the shutdown stopped, which ends the shutdown's hold on new changes:", remote.ServerCommand(sessionServer(), "--server-setup")))
 		}
 		return remote.LockGaveUpExit
 	}
@@ -102,7 +110,7 @@ func (s shutdownStep) holdOwn(ctx context.Context) (release func(), busy []strin
 	}
 	bases, err := s.bases()
 	if err != nil {
-		s.log.Warn("the deploy user's environments were not all read: "+s.log.Words(err), "an operation under way in one not read is not waited for")
+		s.log.Warn("the deploy user's environments were not all read: "+s.log.Words(err), "a release or another change under way in an environment not read is not waited for")
 	}
 	held := map[string]*os.File{}
 	release = func() {
@@ -139,7 +147,8 @@ func (s shutdownStep) holdOwn(ctx context.Context) (release func(), busy []strin
 	}
 	w := boundedWait{what: "the releases and other changes under way", bound: s.lockWait, every: s.every}
 	if err := w.wait(ctx, s.log, try); err != nil && len(busy) > 0 {
-		s.log.Warn(s.log.Words(err), "left out of the shutdown's record: "+strings.Join(busy, ", "), "what runs there brings them back, and the reboot cuts it; --status there says what it left")
+		s.log.Warn(s.log.Words(err), "left out of the shutdown's record, so the start after the boot leaves them down: "+strings.Join(busy, ", "),
+			"the shutdown cuts the change under way in each, and --status of each says how to settle the cut")
 	}
 	return release, slices.Clone(busy)
 }
@@ -186,9 +195,6 @@ func cutKindWords(kind string) string {
 	return "an operation was cut there"
 }
 
-// errNoEnvironment is a project user's project no environment of that user's answers for.
-var errNoEnvironment = errors.New("no environment of its user's was found for it")
-
 // doorCuts reads, as each project user, what a cut left in its environments, each user's tree
 // listed once, the first time one of its projects asks: a slow answer delays that user's
 // projects alone.
@@ -199,7 +205,7 @@ type doorCuts struct {
 }
 
 // cut is what a cut left in user's environment of compose name name (cutKind, read as user
-// through the door, its answer capped), errNoEnvironment when none of user's is name.
+// through the door, its answer capped), an error when none of user's is name.
 func (d *doorCuts) cut(ctx context.Context, user, name string) (string, error) {
 	d.mu.Lock()
 	if d.trees == nil {
@@ -231,7 +237,7 @@ func (d *doorCuts) cut(ctx context.Context, user, name string) (string, error) {
 	base, ok := d.envs[user][name]
 	d.mu.Unlock()
 	if !ok {
-		return "", errNoEnvironment
+		return "", errors.New("no environment of " + user + "'s was found for " + name)
 	}
 	if ctx.Err() != nil {
 		return "", ctx.Err()

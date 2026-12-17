@@ -3762,7 +3762,7 @@ func TestServerSetupShutdownUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(host, setup.ShutdownGate), "", 0o644)
-	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, report.ShutdownLeft.Msg()) || !strings.Contains(out, "no release or other change begins") {
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, report.ShutdownLeft.Msg()) || !strings.Contains(out, "hold on new changes is still on") {
 		t.Errorf("a gate left closed not said:\n%s", out)
 	}
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || readString(filepath.Join(host, "boot-started")) != "start\n" {

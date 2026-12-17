@@ -359,7 +359,7 @@ func runRebootStep(args []string) int {
 		}
 		if gated {
 			if err := openGate(gate); err != nil {
-				report.Warn("the shutdown's gate did not open: "+report.Default().Words(err), "releases and other changes on this server wait for it, then fail")
+				holdNotEnded(report.Default(), err)
 			}
 		}
 		fmt.Println(remote.RebootFailed)

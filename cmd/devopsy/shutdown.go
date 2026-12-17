@@ -136,7 +136,7 @@ func (s shutdownStep) stop(ctx context.Context) {
 	// The gate first: nothing begins from here to the start after the boot. A gate that does
 	// not close keeps nothing from stopping.
 	if err := closeGate(s.gate); err != nil {
-		s.log.Warn("the shutdown's gate did not close: "+s.log.Words(err), "a release or another change may begin before the start after the boot")
+		s.log.Warn("the shutdown's hold on new changes did not begin: "+s.log.Words(err), "a release or another change may begin before "+setup.BootUnit+" ends")
 	}
 	release, busy := s.holdOwn(ctx)
 	defer release()
@@ -226,7 +226,7 @@ func (s shutdownStep) start(ctx context.Context) {
 			return
 		}
 		if err := openGate(s.gate); err != nil {
-			s.log.Warn("the shutdown's gate did not open: "+s.log.Words(err), "releases and other changes on this server wait for it, then fail")
+			holdNotEnded(s.log, err)
 		}
 	}()
 	ids, there := s.readRecord()
@@ -278,7 +278,8 @@ func (s shutdownStep) start(ctx context.Context) {
 			kind, err := s.cutAs(ctx, p.User, p.Name)
 			if err != nil {
 				// Nothing known of a cut there: kept down, and in the record, for a later start.
-				return stillDown{ids, report.Wrapf(nil, "whether an operation was cut there is not known: %w", err)}
+				return stillDown{ids, &report.Failure{Msg: "whether an operation was cut there could not be read",
+					Details: []string{s.log.Words(err), "it stays in the shutdown's record, and the next start tries it again"}}}
 			}
 			cut = kind
 		}

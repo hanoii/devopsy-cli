@@ -744,35 +744,42 @@ A project given none has priority 0, and the next priority does not
 wait for it.
 
 After each start of Docker, `devopsy-boot.service` starts what that
-record lists and is down, the lowest priority first. It starts each
-project's services with `docker compose start`, which starts their
+record lists and is still down, the lowest priority first. It starts
+each project's services with `docker compose start`, which starts their
 dependencies first, a one-off such as a migration included. When compose
-does not start a project (for example a dependency is unhealthy), it
-starts the project container by container, as Docker would have. In an
-environment where `--status` shows an operation cut (a sync, an import,
-a restore, a release or a rollback), it never starts the project through
-compose, which would also start the services that operation stopped, as
-dependencies of the ones it starts. After a shutdown, it starts a
-project of the deploy user's there container by container, and leaves a
-project user's down; at any later start, it leaves the project down. A
-project left down leaves the record, and `--status` says how to settle
-the cut. The next priority starts once this one's starts ended and none
-of what they started is still `starting` by its healthcheck, or 2
-minutes after this one began, whichever comes first; a start still under
-way then is waited for at the end, and the waits together leave time to
-try the last priorities. The service ends within 14 minutes and keeps in
-the record only what it could not start, or removes the record when
-nothing is left. A restart of Docker while the service runs cuts it, and
-Docker's next start runs the service again. With no record, the service
-does nothing.
+does not start a project (for example a dependency is unhealthy), the
+service starts the project container by container, as Docker would have.
 
-From the shutdown until `devopsy-boot.service` ends, no release, sync or
-other change of an environment begins on the server, a project user's
-included: one that tries waits, saying so, for at most 15 minutes.
-Before it stops anything, the shutdown waits up to a minute for those
-under way in the deploy user's environments; one still under way then is
-cut by the shutdown, and its environment's containers are left out of
-the record.
+Where `--status` shows an operation cut in a project's environment (a
+sync, an import, a restore, a release or a rollback), the service never
+starts the project through compose, which would also start the services
+that operation stopped, as dependencies of the ones it starts. At the
+start after a shutdown, it starts the deploy user's project container by
+container and leaves a project user's down. At a start with no shutdown
+before it (Docker restarted, or `--server-setup` run for a record left),
+an operation may have run since, and it leaves either project down. A
+project left down leaves the record, and `--status` says how to settle
+the cut. A project user's project whose cut cannot be read stays down
+and in the record, for the next start to try again.
+
+The next priority starts once this one's starts ended and none of what
+they started is still `starting` by its healthcheck, or 2 minutes after
+this one began, whichever comes first; a start still under way then is
+waited for at the end, and the waits together leave time to try the last
+priorities. The service ends within 14 minutes and keeps in the record
+only what it could not start, or removes the record when nothing is
+left. A restart of Docker while the service runs cuts it, and Docker's
+next start runs the service again. With no record, the service does
+nothing.
+
+A shutdown puts a hold on new changes: from the shutdown until
+`devopsy-boot.service` ends, no release, sync or other change of an
+environment begins on the server, a project user's included. One that
+tries says it is waiting, for at most 15 minutes, then fails. Before the
+shutdown stops anything, it waits up to a minute for the changes under
+way in the deploy user's environments. It cuts one still under way then
+and leaves that environment's containers out of the record, so the start
+leaves them down.
 
 Each run writes a line to the activity log, `shutdown` or `boot`
 ([Activity](activity.md)). A record left with no start under way
