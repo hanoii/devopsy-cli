@@ -243,17 +243,20 @@ type Record struct {
 // RepositoryOf is where repo's directory, a project's root, stands in git: top is "" in no
 // repository, else its repository's top, and outer says that top is above the root (a home
 // directory kept in git, a larger repository), where the project is the repository's own
-// otherwise. A refusal for the project's place in git builds its words from this.
+// otherwise. A refusal for the project's place in git builds its words from this. Whether the
+// root is the top is git's answer (its prefix there, empty at the top), never the two paths
+// compared: a path typed in another case or Unicode form on macOS, or through a link, is one
+// directory git spells its own way.
 func RepositoryOf(repo gitrepo.Repo) (top string, outer bool, err error) {
 	if !repo.In() {
 		return "", false, nil
 	}
-	out, err := repo.Output("rev-parse", "--show-toplevel")
+	out, err := repo.Output("rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil {
 		return "", false, err
 	}
-	top = strings.TrimSpace(string(out))
-	return top, !sameDir(top, repo.Dir()), nil
+	top, prefix, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	return top, prefix != "", nil
 }
 
 // ignoredProject is build mode's refusal of a project whose repository lists none of its files:
@@ -271,14 +274,6 @@ func ignoredProject(repo gitrepo.Repo) error {
 	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it", root, top),
 		Remedies: []report.Remedy{GitInitFix("make "+root+" a repository of its own:", root),
 			report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude)")}}
-}
-
-// sameDir reports whether a and b are one directory, symlinks resolved: git prints the real path
-// (macOS's /var is /private/var).
-func sameDir(a, b string) bool {
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && ra == rb
 }
 
 // NewRecord describes a release of repo's directory, its project's root, in mode, the CI
