@@ -81,17 +81,21 @@ func (o keyEditor) run(script string, in io.Reader, out *bytes.Buffer) (int, err
 	return code, err
 }
 
-// list reads the keys, and each odd line (ParseAuthorizedKeys); a code other than 0 is the
-// script's exit, which said why (a refusal, a lock not taken) or ssh's, which says its own: the
-// command's exit, nothing more to say, as add's and remove's.
-func (o keyEditor) list() ([]remote.AuthorizedKey, []remote.OddLine, int, error) {
+// list reads the keys, each odd line and the server's clock, which judges an expiry-time
+// (remote.ReadKeys); a code other than 0 is the script's exit, which said why (a refusal, a lock
+// not taken) or ssh's, which says its own: the command's exit, nothing more to say, as add's and
+// remove's.
+func (o keyEditor) list() ([]remote.AuthorizedKey, []remote.OddLine, remote.Clock, int, error) {
 	var buf bytes.Buffer
 	code, err := o.run(remote.KeysReadScript(o.user, targetRef(o.t)), bytes.NewReader(nil), &buf)
 	if err != nil || code != 0 {
-		return nil, nil, code, err
+		return nil, nil, remote.Clock{}, code, err
 	}
-	keys, odd := remote.ParseAuthorizedKeys(buf.String())
-	return keys, odd, 0, nil
+	keys, odd, now, ok := remote.ReadKeys(buf.String())
+	if !ok {
+		return nil, nil, now, 0, errors.New("the server's listing of its keys is not one devopsy reads")
+	}
+	return keys, odd, now, 0, nil
 }
 
 // removeCommand is the command that removes word (a fingerprint or a line's id) from these keys.
@@ -147,28 +151,31 @@ func (o keyEditor) droppedLine() string {
 	return "it lets no one in: sshd reads " + o.user + "'s keys through --authorized-keys, which leaves such a line out"
 }
 
-// noWayWarning is the warning about a key of these keys sshd lets no one in by (LetsIn), listed
-// all the same.
-func (o keyEditor) noWayWarning(k remote.AuthorizedKey) {
+// noWayWarning is the warning about a key of these keys sshd lets no one in by, why it does not
+// (remote.AuthorizedKey.NoWayIn), listed all the same.
+func (o keyEditor) noWayWarning(k remote.AuthorizedKey, why string) {
 	fp, _ := k.Fingerprint()
 	whose, on := o.whose()
-	why := "it is a certificate, and sshd accepts one only from a client, checked against the key of a cert-authority line"
-	if !strings.Contains(k.Type, "cert") {
-		why = "it is an " + k.Type + " key, which sshd no longer reads"
-	}
 	report.Say(report.WarnLevel, fp+" in "+whose+"'s authorized keys"+on+" lets no one in", []string{why}, report.Hint("to remove it:", o.removeCommand(fp)))
 }
 
 // unaddable is the refusal of key k from file, one devopsy adds no line of (nil for a key it
-// adds): a key in a form ssh-keygen does not write, or one sshd lets no one in by (LetsIn), a
-// certificate's fix the key it certifies, by the .pub beside a -cert.pub.
+// adds): a key in a form ssh-keygen does not write, or one sshd lets no one in by (NoWayIn, by
+// the line add writes, restricted or not; an expiry-time is the server's to judge,
+// KeysAddScript), a certificate's fix the key it certifies, by the .pub beside a -cert.pub.
 func (o keyEditor) unaddable(k remote.AuthorizedKey, file string, restricted bool) *report.Failure {
 	fp, _ := k.Fingerprint()
-	switch {
-	case !k.Standard():
+	if !k.Standard() {
 		return &report.Failure{Msg: file + " holds " + fp + " in a form ssh-keygen does not write",
 			Remedies: []report.Remedy{report.Fix("add the key from a public key file ssh-keygen wrote, or ask the key's owner for one")}}
-	case k.LetsIn():
+	}
+	line := k
+	if restricted {
+		line.Options = remote.RestrictedOptions(k.Options)
+	}
+	why := line.NoWayIn(remote.Clock{})
+	switch {
+	case why == "":
 		return nil
 	case strings.Contains(k.Type, "cert"):
 		f := &report.Failure{Msg: file + " is a certificate", Details: []string{"sshd lets no one in by a certificate in authorized keys"}}
@@ -178,9 +185,12 @@ func (o keyEditor) unaddable(k remote.AuthorizedKey, file string, restricted boo
 			f.Remedies = []report.Remedy{report.Fix("add the public key it certifies")}
 		}
 		return f
+	case !k.LetsIn():
+		return &report.Failure{Msg: file + " holds an " + k.Type + " key", Details: []string{"OpenSSH 10's sshd no longer reads " + k.Type + " keys"},
+			Remedies: []report.Remedy{report.Fix("add an ed25519, ecdsa or rsa key"), report.Hint("--ssh-keys-generate makes an ed25519 key")}}
 	}
-	return &report.Failure{Msg: file + " holds an " + k.Type + " key", Details: []string{"sshd no longer reads " + k.Type + " keys"},
-		Remedies: []report.Remedy{report.Fix("add an ed25519, ecdsa or rsa key"), report.Hint("--ssh-keys-generate makes an ed25519 key")}}
+	return &report.Failure{Msg: "sshd would let no one in by " + fp + "'s line from " + file, Details: []string{why},
+		Remedies: []report.Remedy{report.Fix("correct the options in " + file + ", then add it again")}}
 }
 
 // add authorizes k, restricted (remote.RestrictedOptions, its file's options kept) or as it is,
@@ -199,7 +209,7 @@ func (o keyEditor) add(k remote.AuthorizedKey, restricted bool) int {
 		return fail("not a public key: " + report.OnOneLine(k.Line()))
 	}
 	var buf bytes.Buffer
-	code, err := o.run(remote.KeysAddScript(o.user, targetRef(o.t)), strings.NewReader(k.Blob+"\n"+k.Line()+"\n"), &buf)
+	code, err := o.run(remote.KeysAddScript(o.user, targetRef(o.t)), strings.NewReader(remote.KeysAddInput(k)), &buf)
 	if err == errSaid {
 		return 1
 	}
@@ -311,7 +321,7 @@ func runSSHKeys(t *remote.Target, args []string) int {
 		if len(words) > 0 || restricted {
 			return usage(t, cli.UsageError{Flag: "--ssh-keys list", Word: append(words, "--restricted")[0]})
 		}
-		keys, odd, code, err := list()
+		keys, odd, now, code, err := list()
 		if err == errSaid {
 			return 1
 		}
@@ -325,8 +335,8 @@ func runSSHKeys(t *remote.Target, args []string) int {
 		// a key listed that lets no one in.
 		defer func() {
 			for _, k := range keys {
-				if !k.LetsIn() {
-					ed.noWayWarning(k)
+				if why := k.NoWayIn(now); why != "" {
+					ed.noWayWarning(k, why)
 				}
 			}
 			for _, l := range odd {
@@ -403,7 +413,7 @@ func runSSHKeys(t *remote.Target, args []string) int {
 			}
 			return usage(t, u)
 		}
-		keys, odd, code, err := list()
+		keys, odd, now, code, err := list()
 		if err == errSaid {
 			return 1
 		}
@@ -477,7 +487,7 @@ func runSSHKeys(t *remote.Target, args []string) int {
 		// The server checks too (KeysRemoveScript), under its lock, by the ways in read here. A
 		// project user's last key goes: that is how its logins stop. A sync's key is no one's way
 		// in, and nor is a key sshd lets no one in by.
-		ways := remote.WaysIn(keys)
+		ways := remote.WaysIn(keys, now)
 		gone := func(w remote.AuthorizedKey) bool {
 			return slices.ContainsFunc(matches, func(m remote.AuthorizedKey) bool { return m.Blob == w.Blob })
 		}

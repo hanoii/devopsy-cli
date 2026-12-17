@@ -205,11 +205,12 @@ func TestSSHKeysNULEndsALine(t *testing.T) {
 const testEdCert = "AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIJKD2xxmfkL79CO+0LEGe691fQBTzYmVaT+PIktRSIdXAAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFKAAAAAAAAAAAAAAABAAAAAWMAAAAFAAAAAXUAAAAAaVXjMAAAAABpVzSwAAAAAAAAAIIAAAAVcGVybWl0LVgxMS1mb3J3YXJkaW5nAAAAAAAAABdwZXJtaXQtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcGVybWl0LXBvcnQtZm9yd2FyZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAAOcGVybWl0LXVzZXItcmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgro6GT6WvfLR7ZJYJyCX4+73izmuz90wMarfXVyn0z4QAAABTAAAAC3NzaC1lZDI1NTE5AAAAQB6/5MHA77wpcB/35uBvKdiv3UuZjhhqPR1FbV9DcGS+/cldR01CUiuzF8SH4BIpybg4RaniQIWiWC+RFbilCQY="
 
 // A line sshd lets no one in by is no way in: a certificate's (sshd checks a certificate only
-// against a cert-authority line's key, never one written in authorized_keys) and an ssh-dss
-// key's (OpenSSH 10 has no DSA). The listing shows such a key with a warning that it lets no one
-// in, a certificate under its key's fingerprint, as ssh-keygen prints it, the two removed
-// together by it; an add of one is refused, a -cert.pub's fix the .pub beside it; and the last key's guard
-// counts none, so the one key sshd lets anyone in by stays.
+// against a cert-authority line's key, never one written in authorized_keys), an ssh-dss key's
+// (OpenSSH 10 has no DSA), one whose options sshd refuses (a mistyped restrict) and one whose
+// expiry-time passed by the server's clock. The listing shows such a key with a warning that it
+// lets no one in and why, a certificate under its key's fingerprint, as ssh-keygen prints it,
+// the two removed together by it; an add of one is refused, a -cert.pub's fix the .pub beside
+// it; and the last key's guard counts none, so the one key sshd lets anyone in by stays.
 func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 	t.Parallel()
 	run, tmp, authorized := sshKeysServer(t)
@@ -225,7 +226,15 @@ func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 	if out, code := run("", "@prod", "--ssh-keys", "add", pub); code != 1 || strings.Contains(readString(authorized), dss) {
 		t.Errorf("an ssh-dss key authorized (%d):\n%s", code, out)
 	}
-	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519-cert-v01@openssh.com "+testEdCert+" me@laptop\nssh-dss "+dss+" old\n", 0o600)
+	// A line whose options sshd refuses: an add of one is refused.
+	ci, _ := ed25519Key(2)
+	write(t, pub, "restricted ssh-ed25519 "+ci+" ci\n", 0o644)
+	if out, code := run("", "@prod", "--ssh-keys", "add", pub); code != 1 || strings.Contains(readString(authorized), ci) {
+		t.Errorf("a line sshd refuses the options of authorized (%d):\n%s", code, out)
+	}
+	gone, _ := ed25519Key(3)
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519-cert-v01@openssh.com "+testEdCert+" me@laptop\nssh-dss "+dss+" old\n"+
+		"restricted ssh-ed25519 "+ci+" ci\nexpiry-time=\"20200101\" ssh-ed25519 "+gone+" contractor\n", 0o600)
 	// The certificate shows under the fingerprint of the key it certifies, as ssh-keygen -l prints
 	// it: its name, its nonce, then that key's 32 bytes.
 	raw, err := base64.StdEncoding.DecodeString(testEdCert)
@@ -243,7 +252,8 @@ func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 	if !keygenReads(t, cert, certFP) {
 		t.Fatalf("the premise: ssh-keygen prints the certificate under %s", certFP)
 	}
-	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || strings.Count(out, " lets no one in\n") != 2 || !strings.Contains(out, "ed25519-cert-v01@openssh.com") || !strings.Contains(out, certFP+" in devopsy@server's authorized keys lets no one in") {
+	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || strings.Count(out, " lets no one in\n") != 4 || !strings.Contains(out, "ed25519-cert-v01@openssh.com") || !strings.Contains(out, certFP+" in devopsy@server's authorized keys lets no one in") ||
+		!strings.Contains(out, "no option restricted") || !strings.Contains(out, "expiry-time passed") {
 		t.Errorf("the listing, the certificate under %s (%d):\n%s", certFP, code, out)
 	}
 	if out, code := run("", "@prod", "--ssh-keys", "remove", keepFP); code == 0 || !strings.Contains(readString(authorized), keep) {

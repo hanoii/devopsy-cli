@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -139,9 +140,35 @@ func (k AuthorizedKey) Standard() bool {
 	return std != nil && bytes.Equal(std, raw)
 }
 
-// LetsIn says whether sshd lets someone in by the key's line: never by a certificate's
-// (sshd takes a certificate only from a client, checked against a cert-authority line's key),
-// nor by an ssh-dss or XMSS key's, which OpenSSH 10 reads (keyTypes) and lets no one in by.
+// NoWayIn says why sshd lets no one in by the key's line at now, the server's Clock, "" when it
+// lets someone in: never by a certificate's (sshd takes a certificate only from a client,
+// checked against a cert-authority line's key), nor by an ssh-dss or XMSS key's, which OpenSSH
+// 10 reads (keyTypes) and lets no one in by; nor by a line whose options sshd refuses
+// (parseOptions), nor one whose expiry-time passed (the zero Clock judges none). A cert-authority
+// line lets in those its certificates name, and a from= those it names: both are ways in.
+func (k AuthorizedKey) NoWayIn(now Clock) string {
+	switch kind := keyKind(k.Type); {
+	case kind == "":
+		return "sshd reads no key of type " + k.Type
+	case strings.Contains(kind, "cert"):
+		return "it is a certificate, and sshd accepts one only from a client, checked against the key of a cert-authority line"
+	case kind == "dsa", kind == "xmss":
+		return "it is an " + k.Type + " key, which OpenSSH 10's sshd no longer reads"
+	}
+	o, why := parseOptions(k.Options)
+	if why != "" {
+		return "sshd refuses the line's options: " + why
+	}
+	for _, e := range o.expiries {
+		if e.passed(now) {
+			return "its expiry-time passed (" + e.token() + ", the server's time)"
+		}
+	}
+	return ""
+}
+
+// LetsIn says whether sshd lets someone in by the key's line by its type alone (NoWayIn, its
+// options and expiry aside): a certificate or an ssh-dss or XMSS key is never a way in.
 func (k AuthorizedKey) LetsIn() bool {
 	switch kind := keyKind(k.Type); {
 	case kind == "", kind == "dsa", kind == "xmss", strings.Contains(kind, "cert"):
@@ -462,6 +489,17 @@ func readKey(s string) *AuthorizedKey {
 	return &AuthorizedKey{Type: s[:sp], Blob: blob.String(), Comment: strings.TrimRight(strings.TrimLeft(rest[end:], " \t"), " \t"+blobSpace)}
 }
 
+// ReadKeys reads what KeysReadScript printed: the server's clock, then the keys file
+// (ParseAuthorizedKeys); false for an answer that is none.
+func ReadKeys(out string) (keys []AuthorizedKey, odd []OddLine, now Clock, ok bool) {
+	first, content, _ := strings.Cut(out, "\n")
+	if now, ok = readClock(first); !ok {
+		return nil, nil, now, false
+	}
+	keys, odd = ParseAuthorizedKeys(content)
+	return keys, odd, now, true
+}
+
 // ParseAuthorizedKeys reads a whole file (ParseAuthorizedKey): its keys as ssh-keygen writes
 // them (Standard), and each other line that is neither blank nor a comment.
 func ParseAuthorizedKeys(content string) (keys []AuthorizedKey, odd []OddLine) {
@@ -623,7 +661,8 @@ fi
 `
 }
 
-// KeysReadScript prints the keys of user ("" the deploy user), if any. server is the address
+// KeysReadScript prints the server's clock (clockShell), then the keys of user ("" the deploy
+// user), if any (ReadKeys). server is the address
 // its refusal over a destroy offers the destroy by ("" for words), as the keys scripts' are.
 // The deploy user's ~/.ssh/authorized_keys2, which sshd reads too unless its AuthorizedKeysFile
 // says otherwise, is warned about when it holds a line neither blank nor a comment: devopsy
@@ -642,7 +681,7 @@ func KeysReadScript(user, server string) string {
 fi
 `
 	}
-	return keysPrelude(user) + settle + second + `[ ! -f "$f" ] || cat "$f"
+	return keysPrelude(user) + settle + second + clockShell + `[ ! -f "$f" ] || cat "$f"
 `
 }
 
@@ -783,30 +822,57 @@ fi
 `
 }
 
-// blobCheck refuses $kr_blobs, blobs read from stdin, space-separated, when it holds none or
-// what is no base64 (exit 1): keyblob is "" for every line that is no key.
-var blobCheck = `case $kr_blobs in *[A-Za-z0-9+/=]*) ;; *) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
-case $kr_blobs in *[!A-Za-z0-9+/=\ ]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
+// tokensCheck refuses $kr_blobs, tokens read from stdin (keyToken), space-separated, when it
+// holds none or what is no token, and $kr_ways when it is no tokens (exit 1): keyblob is "" for
+// every line that is no key.
+var tokensCheck = `case $kr_blobs in *[A-Za-z0-9+/=]*) ;; *) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
+case $kr_blobs$kr_ways in *[!A-Za-z0-9+/=:\ ]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
 `
 
 // keysAskedAwk reads "$f.in", the first file an awk of the keys' scripts is given, as the script
-// wrote it (keysAsked): gone the words its first line names (blobs, or a line's numbers), way
-// those its second does.
-const keysAskedAwk = `FNR == NR {
+// wrote it (keysAsked): the server's clock on its first line (clockShell), then the tokens its
+// second line names (keyToken, or a line's numbers) in gone and expired, those of them whose
+// expiry-time passed (keyexpired), and the third's that have not in way. The tokens and their
+// line are checked before (tokensCheck).
+const keysAskedAwk = `function keyexpired(e) {
+  if (e ~ /Z$/) return substr(e, 1, length(e) - 1) + 0 < ut + 0
+  return e + 0 < lt + 0
+}
+FNR == NR {
+  if (FNR == 1) { lt = $1; ut = $2; next }
   kn = split($0, kw, " ")
-  for (ki = 1; ki <= kn; ki++) if (FNR == 1) gone[kw[ki]] = 1; else if (FNR == 2) way[kw[ki]] = 1
+  for (ki = 1; ki <= kn; ki++) {
+    km = split(kw[ki], kt, ":")
+    kx = 0
+    for (kj = 2; kj <= km; kj++) if (keyexpired(kt[kj])) kx = 1
+    if (FNR == 2) { gone[kt[1]] = 1; if (kx) expired[kt[1]] = 1 }
+    else if (FNR == 3 && !kx) way[kt[1]] = 1
+  }
   next
 }
 `
 
+// keysClockIn writes "$f.in" for keysAskedAwk: the server's clock, then the shell words given,
+// a line each, as they are.
+func keysClockIn(words ...string) string {
+	return `{ ` + strings.TrimSuffix(clockShell, "\n") + `; printf '%s\n' ` + strings.Join(words, " ") + `; } >"$f.in"
+`
+}
+
 // KeysAddScript appends to user's keys ("" the deploy user's) the authorized_keys line on the
-// second line of its stdin, its key's blob on the first, as the operator's devopsy read it
-// (ParseAuthorizedKey): a line the script reads another blob of (keyblob) is refused, and so is
-// a key there already (exit 1). It prints the file's path, its line in the activity log written
-// before it (keyLines).
+// second line of its stdin, its key's token on the first (KeysAddInput), as the operator's
+// devopsy read it (ParseAuthorizedKey): a line the script reads another blob of (keyblob) is
+// refused, and so are a key whose expiry-time passed by the server's clock and a key there
+// already (exit 1). It prints the file's path, its line in the activity log written before it
+// (keyLines).
 func KeysAddScript(user, server string) string {
-	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_blobs", "line") + blobCheck + `[ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "$kr_blobs" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
-printf '%s\n' "$kr_blobs" >"$f.in"
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + `kr_ways=
+` + keysAsked("kr_blobs", "line") + tokensCheck + `[ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "${kr_blobs%%:*}" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
+` + keysClockIn(`"$kr_blobs"`) + `if awk '` + keysAskedAwk + `END { for (b in expired) x = 1; exit !x }' "$f.in"; then
+  rm -f "$f.in"
+  ` + echoLine(report.ErrorLevel, "the key's expiry-time has passed: sshd would let no one in by it") + `
+  exit 1
+fi
 if [ -f "$f" ] && awk '` + keyBlobAwk + keysAskedAwk + `(keyblob($0) in gone) { found = 1 } END { exit !found }' "$f.in" "$f"; then
   rm -f "$f.in"
   ` + echoLine(report.ErrorLevel, "that key is authorized already") + `
@@ -820,43 +886,58 @@ printf '%s\n' "$f"
 `
 }
 
-// KeysRemoveInput is KeysRemoveScript's stdin: the blobs of the key's lines to remove (gone),
-// then those of the ways in the operator read (WaysIn), each line space-separated.
+// KeysRemoveInput is KeysRemoveScript's stdin: the key's lines to remove (gone), then the ways in
+// the operator read (WaysIn), each line their tokens (keyToken), space-separated.
 func KeysRemoveInput(gone, ways []AuthorizedKey) string {
-	blobs := func(keys []AuthorizedKey) string {
-		b := make([]string, len(keys))
+	tokens := func(keys []AuthorizedKey) string {
+		t := make([]string, len(keys))
 		for i, k := range keys {
-			b[i] = k.Blob
+			t[i] = keyToken(k)
 		}
-		return strings.Join(b, " ")
+		return strings.Join(t, " ")
 	}
-	return blobs(gone) + "\n" + blobs(ways) + "\n"
+	return tokens(gone) + "\n" + tokens(ways) + "\n"
+}
+
+// KeysAddInput is KeysAddScript's stdin for k: its token (keyToken), then its line.
+func KeysAddInput(k AuthorizedKey) string {
+	return keyToken(k) + "\n" + k.Line() + "\n"
+}
+
+// keyToken is k as a keys script reads it (keysAskedAwk): its blob, then each expiry-time of its
+// options, a colon before each (expiry.token), which the script judges by the server's clock
+// again when it acts (keyexpired): a key that expired since the operator's read is no way in.
+func keyToken(k AuthorizedKey) string {
+	t := k.Blob
+	o, _ := parseOptions(k.Options)
+	for _, e := range o.expiries {
+		t += ":" + e.token()
+	}
+	return t
 }
 
 // KeysRemoveScript drops from user's keys ("" the deploy user's) the lines whose key is one of
-// the blobs on stdin's first line, as sshd reads each (keyblob): none (exit 1). The deploy user's
-// last way in stays (exit 1: it would lock everyone out), the blobs the operator read as ways in
-// (WaysIn) on stdin's second line (KeysRemoveInput): a key that is none goes whatever is left. A
-// project user's last key goes, which is how its logins stop, and its sync keys with it
-// (DoorSyncKeysFile). Any removal of a project user's key ends every process it runs and its
-// linger (EndProjectUserFlag): a key removed is one no longer trusted, and what it may have
-// left running, or set to start at boot, would outlive its logins, and keep the door by its
-// group. Each line it drops is a line of the activity log (keyLines), kept before the mv and
-// written right after it, before the end and what it prints.
+// the tokens on stdin's first line (KeysRemoveInput), as sshd reads each (keyblob): none (exit
+// 1). The deploy user's last way in stays (exit 1: it would lock everyone out), the ways in the
+// operator read (WaysIn) on stdin's second line, each judged again by the server's clock: a key
+// that is none goes whatever is left. A project user's last key goes, which is how its logins
+// stop, and its sync keys with it (DoorSyncKeysFile). Any removal of a project user's key ends
+// every process it runs and its linger (EndProjectUserFlag): a key removed is one no longer
+// trusted, and what it may have left running, or set to start at boot, would outlive its
+// logins, and keep the door by its group. Each line it drops is a line of the activity log
+// (keyLines), kept before the mv and written right after it, before the end and what it prints.
 func KeysRemoveScript(user, server string) string {
 	last := ""
 	if user == "" {
-		last = `if awk 'NR == 1 { n = split($0, a, " "); for (i = 1; i <= n; i++) gone[a[i]] = 1 } NR == 2 { n = split($0, a, " "); for (i = 1; i <= n; i++) if (a[i] in gone) took = 1 } END { exit !took }' "$f.in" && ! ` + keysLeft(`"$f.in"`, `"$f.tmp"`) + `; then
+		last = `if awk '` + keysAskedAwk + `END { for (b in gone) if (b in way) x = 1; exit !x }' "$f.in" && ! ` + keysLeft(`"$f.in"`, `"$f.tmp"`) + `; then
   rm -f "$f.tmp" "$f.in"
   ` + echoLine(report.ErrorLevel, "that is the last key: removing it would lock everyone out") + `
   exit 1
 fi
 `
 	}
-	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_blobs", "kr_ways") + blobCheck + `case $kr_ways in *[!A-Za-z0-9+/=\ ]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
-[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
-printf '%s\n%s\n' "$kr_blobs" "$kr_ways" >"$f.in"
-kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b != "" && (b in gone) { print keyline($0) }' "$f.in" "$f")
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_blobs", "kr_ways") + tokensCheck + `[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
+` + keysClockIn(`"$kr_blobs"`, `"$kr_ways"`) + `kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b != "" && (b in gone) { print keyline($0) }' "$f.in" "$f")
 [ -n "$kr_gone" ] || { rm -f "$f.in"; ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
 awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b == "" || !(b in gone)' "$f.in" "$f" > "$f.tmp"
 ` + last + `rm -f "$f.in"
@@ -881,8 +962,7 @@ while [ "$kr_i" -le "$kr_n" ]; do
   kr_i=$((kr_i + 1))
 done
 [ -n "$kr_at" ] || { ` + echoLine(report.ErrorLevel, "no line of that id: it changed or went since it was listed") + `; exit 1; }
-printf '%s\n' "$kr_at" >"$f.in"
-kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `(FNR in gone) { print keyline($0) }' "$f.in" "$f")
+` + keysClockIn(`"$kr_at"`) + `kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `(FNR in gone) { print keyline($0) }' "$f.in" "$f")
 awk '` + keysAskedAwk + `!(FNR in gone)' "$f.in" "$f" > "$f.tmp"
 rm -f "$f.in"
 printf '%s\n' "${kr_at# }"
@@ -915,36 +995,36 @@ printf '%s\n' "$f"
 `
 }
 
-// WaysIn are the keys of keys sshd lets someone in by (LetsIn), a sync's key (SyncKeyID) aside,
-// which only does its sync's requests.
-func WaysIn(keys []AuthorizedKey) []AuthorizedKey {
+// WaysIn are the keys of keys sshd lets someone in by at now, the server's Clock (NoWayIn), a
+// sync's key (SyncKeyID) aside, which only does its sync's requests.
+func WaysIn(keys []AuthorizedKey, now Clock) []AuthorizedKey {
 	var ways []AuthorizedKey
 	for _, k := range keys {
-		if _, sync := SyncKeyID(k); k.LetsIn() && !sync {
+		if _, sync := SyncKeyID(k); k.NoWayIn(now) == "" && !sync {
 			ways = append(ways, k)
 		}
 	}
 	return ways
 }
 
-// KeysLeft says whether file holds a way in (WaysIn): a key as ssh-keygen writes it
-// (ParseAuthorizedKeys), comments, blank lines and odd lines aside (a commented-out key is
-// none). keysLeft is the same test in a script, given the ways in the operator read
-// (TestKeysLeftOneRule).
+// KeysLeft says whether file holds a way in now (WaysIn), on the server whose clock judges it: a
+// key as ssh-keygen writes it (ParseAuthorizedKeys), comments, blank lines and odd lines aside (a
+// commented-out key is none). keysLeft is the same test in a script, given the ways in the
+// operator read (TestKeysLeftOneRule).
 func KeysLeft(file string) bool {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return false
 	}
 	keys, _ := ParseAuthorizedKeys(string(data))
-	return len(WaysIn(keys)) > 0
+	return len(WaysIn(keys, ClockAt(time.Now()))) > 0
 }
 
-// keysLeft is KeysLeft in a script, in and file shell words, in the blobs of the ways in the
-// operator read (WaysIn) on its second line (KeysRemoveInput): the deploy user's last key's
-// guard, under its lock, behind the operator's own check (sshkeys.go). A line is a way in when
-// its blob, read by keyblob, is one of them: the awk reads no key's body, which the operator's
-// devopsy did.
+// keysLeft is KeysLeft in a script, in and file shell words, in the ways in the operator read
+// (WaysIn) on its third line (keysAskedAwk), those whose expiry-time passed by the server's clock
+// aside: the deploy user's last key's guard, under its lock, behind the operator's own check
+// (sshkeys.go). A line is a way in when its blob, read by keyblob, is one of them: the awk reads
+// no key's body nor its options, which the operator's devopsy did.
 func keysLeft(in, file string) string {
 	return `awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b != "" && (b in way) { found = 1 } END { exit !found }' ` + in + ` ` + file
 }

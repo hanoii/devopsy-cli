@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -61,7 +62,7 @@ func TestAuthorizedKeys(t *testing.T) {
 // devopsy sends it (KeysRemoveInput): the blob, then the ways in it read (WaysIn).
 func removeInput(content, blob string) string {
 	keys, _ := ParseAuthorizedKeys(content)
-	return KeysRemoveInput([]AuthorizedKey{{Blob: blob}}, WaysIn(keys))
+	return KeysRemoveInput([]AuthorizedKey{{Blob: blob}}, WaysIn(keys, ClockAt(time.Now())))
 }
 
 // A commented-out key is no key: removing the last real one is refused.
@@ -105,6 +106,47 @@ func TestKeysRemoveLast(t *testing.T) {
 	}
 	if code := remove(testEd); code != 0 || strings.Contains(readFile(keys), testEd) {
 		t.Errorf("one of two keys: exit %d, file %q", code, readFile(keys))
+	}
+}
+
+// An expiry-time is judged by the server's clock, where the script acts: an add of a key whose
+// expiry-time passed is refused, and a way in the operator read that expired since is none to
+// the last key's guard, in the server's zone or in UTC alike.
+func TestKeysExpiryByTheServersClock(t *testing.T) {
+	t.Parallel()
+	home, bin := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(bin, "flock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	run := func(script, in string) int {
+		cmd := exec.Command("sh", "-c", proofHead(true)+script)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+		cmd.Stdin = strings.NewReader(in)
+		_ = cmd.Run()
+		return cmd.ProcessState.ExitCode()
+	}
+	write(t, keys, "ssh-ed25519 "+testEd+" admin\n")
+	for _, gone := range []string{"20200101", "20200101000000Z", "202001011200utc"} {
+		line := `expiry-time="` + gone + `" ssh-ed25519 ` + testEd2 + " ci"
+		if code := run(KeysAddScript("", ""), addInput(line)); code != 1 || strings.Contains(readFile(keys), testEd2) {
+			t.Errorf("%s: a key that expired added (%d): %q", gone, code, readFile(keys))
+		}
+	}
+	line := `expiry-time="20991231" ssh-ed25519 ` + testEd2 + " ci"
+	if code := run(KeysAddScript("", ""), addInput(line)); code != 0 || !strings.Contains(readFile(keys), testEd2) {
+		t.Fatalf("a key that has not expired (%d): %q", code, readFile(keys))
+	}
+	// The operator read the CI key as a way in; by the server's clock it expired since.
+	ci, _ := ParseAuthorizedKey(line)
+	ci.Options = `expiry-time="20200101"`
+	if code := run(KeysRemoveScript("", ""), KeysRemoveInput([]AuthorizedKey{{Blob: testEd}}, []AuthorizedKey{{Blob: testEd}, *ci})); code != 1 || !strings.Contains(readFile(keys), testEd+" admin") {
+		t.Errorf("the last way in removed beside a key that expired (%d): %q", code, readFile(keys))
+	}
+	ci.Options = `expiry-time="20991231Z"`
+	if code := run(KeysRemoveScript("", ""), KeysRemoveInput([]AuthorizedKey{{Blob: testEd}}, []AuthorizedKey{{Blob: testEd}, *ci})); code != 0 || strings.Contains(readFile(keys), testEd+" admin") {
+		t.Errorf("a way in removed beside another (%d): %q", code, readFile(keys))
 	}
 }
 
@@ -527,14 +569,14 @@ func removeKey(t *testing.T, home, blob string) int {
 	return cmd.ProcessState.ExitCode()
 }
 
-// addInput is KeysAddScript's stdin for line, as the operator's devopsy sends it: the key's blob
-// as ParseAuthorizedKey reads it, then the line.
+// addInput is KeysAddScript's stdin for line, as the operator's devopsy sends it: the key's token
+// as ParseAuthorizedKey reads it (keyToken), then the line.
 func addInput(line string) string {
 	k, err := ParseAuthorizedKey(line)
 	if err != nil || k == nil {
 		return "\n" + line + "\n"
 	}
-	return k.Blob + "\n" + line + "\n"
+	return keyToken(*k) + "\n" + line + "\n"
 }
 
 // keyCall says whether got is one call of the writer for kind's lines on its stdin, lines,
@@ -577,7 +619,8 @@ func TestKeysLeftOneRule(t *testing.T) {
 		// The ways in the operator read, and a blob a quoted option holds, which is none.
 		keys, _ := ParseAuthorizedKeys(content)
 		in := filepath.Join(dir, "in")
-		write(t, in, KeysRemoveInput(nil, append(WaysIn(keys), AuthorizedKey{Blob: testEd2})))
+		now := ClockAt(time.Now())
+		write(t, in, now.Local+" "+now.UTC+"\n"+KeysRemoveInput(nil, append(WaysIn(keys, now), AuthorizedKey{Blob: testEd2})))
 		shell := exec.Command("sh", "-c", keysLeft(`"$1"`, `"$2"`), "sh", in, f).Run() == nil
 		if got := KeysLeft(f); got != want || shell != want {
 			t.Errorf("%q: KeysLeft %v, the script's %v, want %v", content, got, shell, want)

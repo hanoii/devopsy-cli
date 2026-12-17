@@ -174,8 +174,8 @@ type Line struct {
 	// KeysLine is the id of a keys file's line that holds no key (the LineID --ssh-keys removes
 	// one by), on its removal's line, which has no Key.
 	KeysLine string `json:"line,omitempty"`
-	For        string `json:"for,omitempty"`
-	Project    string `json:"project,omitempty"`
+	For      string `json:"for,omitempty"`
+	Project  string `json:"project,omitempty"`
 	// Lock, Held and Asked are a lock wait's that gave up: the lock, by its fixed name (Locks);
 	// the wait's own words for what held it, at most MaxHeld bytes; what asked for it, an
 	// operation's kind, devopsy's own flag or a compose verb, never an argument.

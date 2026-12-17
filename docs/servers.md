@@ -950,14 +950,17 @@ too.
     a line another sshd may read a key in. In a project user's keys
     such a line lets no one in: sshd gets them from devopsy, which
     leaves it out.
-  - a certificate or an ssh-dss key, by which sshd lets no one in. A
-    certificate shows under the fingerprint of the key it certifies, as
-    ssh-keygen prints it.
+  - a key sshd lets no one in by, saying why: a certificate, an ssh-dss
+    key, a line whose options sshd refuses (an option it does not know,
+    a value not in quotes), or one whose `expiry-time` passed by the
+    server's clock. A certificate shows under the fingerprint of the
+    key it certifies, as ssh-keygen prints it.
   - `~/.ssh/authorized_keys2` when it holds keys, since sshd reads that
     file too: move the keys into `authorized_keys`.
 - `--ssh-keys add <file>` authorizes a public key, `add -` one pasted on
   stdin. It refuses a certificate (add the public key it certifies), an
-  ssh-dss key and a key in a form ssh-keygen does not write.
+  ssh-dss key, a key in a form ssh-keygen does not write, and a line
+  sshd would let no one in by, for its options or its `expiry-time`.
   `add --restricted` is
   for a machine's key: the file's own options (a `command=`, a `from=`,
   an `expiry-time`) then `restrict` (no pty, no forwarding, no
@@ -968,7 +971,8 @@ too.
   deploy user, Docker included.
 - `--ssh-keys remove <fingerprint or comment>` removes a key, every line
   of it, its certificate's included. It refuses
-  the last key, whose removal would lock everyone out, and a key that
+  the last key sshd lets anyone in by, whose removal would lock everyone
+  out, the keys the listing warns about not counted, and a key that
   another line holds in a form ssh-keygen does not write, until that
   line is removed. `--ssh-keys remove <id>` removes a line the listing
   warned about, by the id the warning gives, and every copy of it,
