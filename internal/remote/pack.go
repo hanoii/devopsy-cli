@@ -326,7 +326,7 @@ func NewRecord(repo gitrepo.Repo, mode string, lookup func(string) string) (Reco
 	}
 	// A commit that does not hold the project's directory (ignored by an outer repository, never
 	// added, only staged) is no commit of the project's.
-	held, err := repo.Has("rev-parse", "--verify", "--quiet", "HEAD:./")
+	held, err := headHolds(repo)
 	if err != nil || !held {
 		return r, err
 	}
@@ -340,6 +340,19 @@ func NewRecord(repo gitrepo.Repo, mode string, lookup func(string) string) (Reco
 		}
 	}
 	return r, nil
+}
+
+// headHolds reports whether HEAD's commit holds repo's directory. rev-parse says no, exit 1 and
+// silent, both for a path HEAD does not hold and for a tree on the way it cannot read (a corrupt
+// repository, a partial clone that cannot fetch): its no is confirmed by ls-tree, which lists
+// nothing for the first and fails on the second, run only then.
+func headHolds(repo gitrepo.Repo) (bool, error) {
+	held, err := repo.Has("rev-parse", "--verify", "--quiet", "HEAD:./")
+	if err != nil || held {
+		return held, err
+	}
+	out, err := repo.Output("ls-tree", "HEAD", "--", ".")
+	return len(out) > 0, err
 }
 
 // CommitWords names r's commit as devopsy shows it: branch@commit, the commit alone without a
