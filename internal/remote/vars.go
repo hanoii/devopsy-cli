@@ -519,15 +519,16 @@ func InheritWriteScript(t *Target, takes []string, pendingID, parent, asked stri
 	// read from the file once in place (oneLineEdit): whatever ends the
 	// script after (the takes lines on a session gone) changes nothing of what it wrote.
 	act, refused, read := "", "", "iw_in=$(gated_read)\n"
-	written, logged := "", ""
+	changed, written := "", ""
 	if takes == nil && pendingID == "" {
 		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + oneLineEdit(" --parent "+Quote(parent))
 		refused = "act_result " + activity.ResultRefused + "; "
 		// gated_read runs in a subshell: its session gone sets no result there.
 		read = "iw_in=$(gated_read) || { act_result " + activity.ResultCancelled + "; exit 1; }\n"
-		// Read from the file once in place: an mv that fails names no key.
-		written = "ol_changed=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' " + target + " | tr '\\n' ' ')\n"
-		logged = "ol_written\n"
+		// The names read from the file before its mv, as varsEdit's are, and set only once it
+		// went through: an mv that fails names no key.
+		changed = "iw_changed=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' " + target + ".tmp | tr '\\n' ' ')\n"
+		written = "ol_changed=$iw_changed\nol_written\n"
 	}
 	if takes == nil {
 		// Checked before the lock, which then never makes $base, and again once it is held, as
@@ -547,8 +548,8 @@ fi
 umask 077
 ` + read + `{ [ -z "$iw_in" ] || printf '%s\n' "$iw_in"; } | awk -v t=" $iw_takes " '{ k = substr($0, 1, index($0, "=") - 1) } k != "" && index(t, " " k " ") > 0' > ` + target + `.tmp
 chmod 600 ` + target + `.tmp
-mv -f ` + target + `.tmp ` + target + `
-` + written + logged + envSets + `for k in $iw_takes; do
+` + changed + `mv -f ` + target + `.tmp ` + target + `
+` + written + envSets + `for k in $iw_takes; do
   printf 'takes\t%s\n' "$k"
   ! sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ` + target + ` | grep -qx "$k" || ! env_sets "$k" "$base/shared/.env" || printf 'shadowed\t%s\n' "$k"
 done
