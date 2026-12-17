@@ -217,3 +217,21 @@ func TestFakesWaitThroughWaits(t *testing.T) {
 		}
 	}
 }
+
+// A test outside this package and internal/gitrepo runs git through Git or GitOutput, never an
+// exec of its own: one of its own runs under the developer's git config and a git hook's GIT_DIR,
+// which sends it to the developer's own repository.
+func TestTestsRunGitThroughTestfile(t *testing.T) {
+	t.Parallel()
+	own := regexp.MustCompile(`exec\.Command(Context)?\(([^,()]+,\s*)?"git"`)
+	for _, f := range sources.Go(t, true) {
+		if !f.Test() || strings.HasPrefix(f.Path, "internal/testfile/") || strings.HasPrefix(f.Path, "internal/gitrepo/") {
+			continue
+		}
+		for i, line := range strings.Split(string(f.Data), "\n") {
+			if own.MatchString(line) {
+				t.Errorf("%s:%d: git run outside testfile.Git: %s", f.Path, i+1, strings.TrimSpace(line))
+			}
+		}
+	}
+}

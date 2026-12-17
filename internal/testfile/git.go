@@ -1,6 +1,7 @@
 package testfile
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +38,16 @@ func GitEnv(environ []string) []string {
 // failing t when git fails.
 func Git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
+	out, err := GitOutput(dir, args...)
+	if err != nil {
+		t.Fatalf("git %s in %s: %v", strings.Join(args, " "), dir, err)
+	}
+	return out
+}
+
+// GitOutput is Git for a test that goes on when git fails (for example a tag a shallow checkout
+// lacks): git's stdout, or an error holding its stderr. dir "" is the test's own directory.
+func GitOutput(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = GitEnv(os.Environ())
@@ -44,9 +55,9 @@ func Git(t testing.TB, dir string, args ...string) string {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("git %s in %s: %v\n%s", strings.Join(args, " "), dir, err, stderr.String())
+		return "", fmt.Errorf("%w\n%s", err, stderr.String())
 	}
-	return string(out)
+	return string(out), nil
 }
 
 // GitAllowlist makes dir a repository with one commit, its .gitignore ignoring everything at
