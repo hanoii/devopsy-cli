@@ -80,6 +80,9 @@ type setupRead struct {
 	dropin, space string
 	// rotation is the activity log's rotation's text devopsy wants (setup.LogrotateText).
 	rotation string
+	// shutdownStop and shutdownStart are the ordered shutdown's units' texts devopsy wants
+	// (shutdownWant), "" where refused.
+	shutdownStop, shutdownStart string
 }
 
 // mountsDropInWant is the mounts drop-in's text, from the release root and the door's space
@@ -389,6 +392,15 @@ func readSetupAt(h setupHost, hd hostDocker, proposed string) (setupRead, error)
 	f.Activity, rd.rotation = act, rotation.text
 	f.Files = append(f.Files, rotation.FileFact)
 	f.Refusals = append(f.Refusals, refusals...)
+
+	if stop, start, refusal := shutdownWant(h); refusal != nil {
+		f.Refusals = append(f.Refusals, *refusal)
+	} else {
+		rd.shutdownStop, rd.shutdownStart = stop, start
+		var files []setup.FileFact
+		files, f.Shutdown = shutdownFacts(h, stop, start)
+		f.Files = append(f.Files, files...)
+	}
 
 	// Volumes only while devopsy may name another root, judged once for them all.
 	if rootFixed(r, d) == nil {
@@ -1482,8 +1494,26 @@ func applySetup(h setupHost, a setupApply) int {
 		}
 	}
 
+	// The ordered shutdown, by its own root run; --upgrade only keeps one there in step, its
+	// first install, which changes how the server's apps stop, being --server-setup's.
+	shutdownRan := false
+	if slices.Contains(f.Changing(), setup.StepShutdown) && f.Goes(setup.StepShutdown) {
+		switch {
+		case dockerDown:
+			fail(errors.New("not applied: the " + setup.ItemShutdown + ", Docker not answering since its restart"))
+		case a.upgrade && !f.ShutdownInstalled():
+			report.Warn("--upgrade leaves the " + setup.ItemShutdown + " to --server-setup: its units are not there yet")
+		default:
+			did, err := applyShutdown(h, f, rd, remote.FailLevel(sayLevel(a.upgrade)))
+			if err != nil {
+				failRun(err)
+			}
+			shutdownRan = did
+		}
+	}
+
 	// The checks again: what was applied must read in sync now, a refused step's left aside.
-	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give || named, queued, act, fwRan)
+	changed = setupChanged(putNames, sysctlText != "" || raise, dropinText != "", deployText != "", give || named, queued, act, fwRan, shutdownRan)
 	again, err := readSetup(h, readHostDocker(h))
 	if err != nil {
 		fail(err)
@@ -1497,7 +1527,7 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 	for _, x := range again.facts.Files {
 		if !x.InSync && (x.Item == setup.ItemSysctls && sysctlText != "" || x.Item == setup.ItemMounts && dropinText != "" || x.Item == setup.ItemDeployUser && deployText != "" ||
-			x.Item == setup.ItemRotation && act.rotated) {
+			x.Item == setup.ItemRotation && act.rotated || x.Item == setup.ItemShutdown && shutdownRan) {
 			left = append(left, x.Path+" still differs from what devopsy writes")
 		}
 	}
@@ -1508,6 +1538,9 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 	if a := again.facts.Activity; act.log && a != nil {
 		left = append(left, a.Differs()...)
+	}
+	if sd := again.facts.Shutdown; shutdownRan && sd != nil && sd.Inactive {
+		left = append(left, setup.ShutdownUnit+" is still not active")
 	}
 	if give && again.facts.RootAction != "" {
 		left = append(left, "the release root "+f.Root+" is still not the deploy user's")

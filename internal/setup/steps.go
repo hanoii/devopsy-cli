@@ -49,10 +49,11 @@ const (
 	StepActivity   Step = ItemActivity
 	StepRotation   Step = ItemRotation
 	StepFirewall   Step = FirewallItemName
+	StepShutdown   Step = ItemShutdown
 )
 
 // Steps are an apply's steps, in the order it takes them.
-var Steps = []Step{StepDeployUser, StepRoot, StepSysctls, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall}
+var Steps = []Step{StepDeployUser, StepRoot, StepSysctls, StepMounts, StepParts, StepRestart, StepActivity, StepRotation, StepFirewall, StepShutdown}
 
 // stepNeeds is what each step needs, by what a refusal stops: every step is a root run, so
 // Docker refused (not answering, not this host's) stops them all; daemon.json devopsy cannot
@@ -63,8 +64,9 @@ var Steps = []Step{StepDeployUser, StepRoot, StepSysctls, StepMounts, StepParts,
 // are devopsy's), and its own refusal (allow where the door's is wanted) stops it alone.
 // Docker's plugins and tar stop no step: releases need them. The activity log's rotation needs
 // logrotate and chattr, its own refusal, which leaves the log made; the log's path refused
-// stops both. The deploy user's record
-// naming another user stops every step, its own included: the setup is the deploy user's alone.
+// stops both. The ordered shutdown's own refusal (devopsy's path no unit file holds) stops it
+// alone. The deploy user's record naming another user stops every step, its own included: the
+// setup is the deploy user's alone.
 var stepNeeds = map[Step][]string{
 	StepDeployUser: {RefusalDocker, RefusalDeployUser},
 	StepRoot:       {RefusalDocker, RefusalDeployUser, RefusalRoot},
@@ -75,6 +77,7 @@ var stepNeeds = map[Step][]string{
 	StepActivity:   {RefusalDocker, RefusalDeployUser, RefusalActivity},
 	StepRotation:   {RefusalDocker, RefusalDeployUser, RefusalActivity, RefusalRotation},
 	StepFirewall:   {RefusalDocker, RefusalDeployUser, RefusalFlock, FirewallItemName},
+	StepShutdown:   {RefusalDocker, RefusalDeployUser, ItemShutdown},
 }
 
 // Refused is every item that refuses in f, a daemon.json devopsy cannot judge among them.
@@ -180,6 +183,9 @@ func (f Facts) change(s Step) (changes, known bool) {
 		return f.FileChanges(ItemRotation)
 	case StepFirewall:
 		return f.Firewall != nil && f.Firewall.State.Changes(), true
+	case StepShutdown:
+		changes, known := f.FileChanges(ItemShutdown)
+		return changes || f.Shutdown != nil && (f.Shutdown.Inactive || f.Shutdown.Left != ""), known
 	}
 	return false, true
 }

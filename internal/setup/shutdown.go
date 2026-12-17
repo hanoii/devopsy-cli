@@ -1,6 +1,15 @@
 package setup
 
-import "path/filepath"
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// ItemShutdown is the ordered shutdown's item: its two units, their links, and the stop's
+// unit active.
+const ItemShutdown = "ordered shutdown"
 
 // The units of the server's ordered shutdown: the stop's, ordered after docker.service so
 // systemd runs its stop before Docker's at a shutdown, and the start's, wanted by docker.service
@@ -10,9 +19,19 @@ const (
 	BootUnit     = "devopsy-boot.service"
 )
 
-// BootUnitLink enables BootUnit, a stop's check that a start follows it: one disabled by hand
-// counts at once.
-const BootUnitLink = unitDir + "/docker.service.wants/" + BootUnit
+// The units' files and the links that enable them: the stop's by multi-user.target, so a boot
+// starts it and a shutdown stops it, the start's by docker.service.
+const (
+	ShutdownUnitPath = unitDir + "/" + ShutdownUnit
+	BootUnitPath     = unitDir + "/" + BootUnit
+	ShutdownUnitLink = unitDir + "/multi-user.target.wants/" + ShutdownUnit
+	// BootUnitLink is also a stop's check that a start follows it: one disabled by hand counts
+	// at once.
+	BootUnitLink = unitDir + "/docker.service.wants/" + BootUnit
+)
+
+// ShutdownLinks are the units' links, each to its unit's file.
+var ShutdownLinks = [][2]string{{ShutdownUnitLink, ShutdownUnitPath}, {BootUnitLink, BootUnitPath}}
 
 // ShutdownRecordFile is the record of what a shutdown stopped, beside server.yaml: container
 // ids, one a line, which the start after Docker's starts again and then removes.
@@ -24,4 +43,77 @@ func ShutdownRecordPath(configFile string) string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(configFile), ShutdownRecordFile)
+}
+
+// ShutdownFact is the ordered shutdown's state besides its files: Inactive, the stop's unit
+// there and not active, so no shutdown runs its stop; Left, the record of a stop that no start
+// took, none under way, by its path.
+type ShutdownFact struct {
+	Inactive bool   `json:"inactive,omitempty"`
+	Left     string `json:"left,omitempty"`
+}
+
+// ShutdownInstalled says whether f holds either unit's file: --upgrade keeps an ordered
+// shutdown in step, and leaves its first install to --server-setup.
+func (f Facts) ShutdownInstalled() bool {
+	return slices.ContainsFunc(f.Files, func(x FileFact) bool { return x.Item == ItemShutdown && x.Link == "" && !x.Missing })
+}
+
+// ShutdownUnitTexts are the two units' texts: devopsy at path devopsy runs flag (its stop, its
+// start) as user, with env (NAME=value each, where its config is as the setup's session has it:
+// a unit has no login's environment). A word a unit file would read otherwise (a space, a
+// quote, a %, a backslash) is an error.
+func ShutdownUnitTexts(devopsy, flag, user string, env []string) (stop, start string, err error) {
+	for _, w := range append([]string{devopsy, user}, env...) {
+		if err := unitWord(w); err != nil {
+			return "", "", err
+		}
+	}
+	service := "User=" + user + "\n"
+	for _, e := range env {
+		service += "Environment=" + e + "\n"
+	}
+	stop = Header + `
+[Unit]
+Description=devopsy: the projects stopped in order at shutdown
+After=docker.service
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+` + service + `ExecStop=` + devopsy + ` ` + flag + ` stop
+TimeoutStopSec=5min
+
+[Install]
+WantedBy=multi-user.target
+`
+	start = Header + `
+[Unit]
+Description=devopsy: the projects stopped at shutdown started again
+After=docker.service ` + ShutdownUnit + `
+
+[Service]
+Type=oneshot
+` + service + `ExecStart=` + devopsy + ` ` + flag + ` start
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=docker.service
+`
+	return stop, start, nil
+}
+
+// unitWord refuses w, a word of a unit's line, unless systemd reads it as it is: letters,
+// digits and / . _ - + : = , @ only.
+func unitWord(w string) error {
+	if w == "" {
+		return fmt.Errorf("an empty word, which a unit file cannot hold")
+	}
+	for _, r := range w {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:=,@", r)) {
+			return fmt.Errorf("%q: %q, which a unit file would read otherwise", w, r)
+		}
+	}
+	return nil
 }

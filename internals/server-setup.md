@@ -183,6 +183,11 @@
 - A start waits after each group but the last until no container it started of the group's waited projects is `starting` (`settle`), at most two minutes: an unhealthy one ends the wait as a healthy one does.
 - Each run is bounded within its unit's timeout (`shutdownStopBound`, `shutdownStartBound`) and ends at once on SIGTERM, its activity line (`shutdown`, `boot`) written first; what a stop left still runs to the system's last signal and comes back by Docker's policy.
 - The step always exits 0 once its word reads: a failed start would leave its unit failed.
+- Its units are one setup item (`setup.ItemShutdown`, `cmd/devopsy/shutdown_setup.go`, `remote.ShutdownInstall`): the stop's (`devopsy-shutdown.service`) a oneshot with no `ExecStart`, active from its start, enabled by `multi-user.target` and ordered after `docker.service` alone, with `RefuseManualStop=yes`; the start's (`devopsy-boot.service`) enabled by `docker.service`, never by a target, so it runs after every start of Docker; no `Requires=`, `BindsTo=`, `PartOf=` or `RequiresMountsFor=`, each of which can run the stop with the system up.
+- Two units, never one: a shutdown while one unit's start runs runs no stop.
+- Both run the server's devopsy by its own path (`devopsyPath`) as the login the setup runs as, with `DEVOPSY_HOME` and `XDG_CONFIG_HOME` as its session has them (a unit has no login's environment), each word only what a unit file reads as it is (`unitWord`), else the item alone is refused.
+- The apply puts the units, makes their links, reloads systemd and starts the stop's unit unless active, and never stops or restarts either; `--upgrade` keeps units there as devopsy writes them and leaves their first install to `--server-setup`, which changes how the server's apps stop.
+- A record no start took, with no start under way, is `report.ShutdownLeft` in `--server-info`, and the apply starts the boot unit (`--no-block`) to take it.
 
 ## Sessions
 

@@ -329,6 +329,8 @@ func fileWords(x setup.FileFact) string {
 		return "would record " + x.User + " as this server's deploy user (" + x.Path + "): from then on any other login is refused, except root and project users"
 	case x.Item == setup.ItemDeployUser:
 		return x.Path + " names " + x.User + ", but not in the form devopsy writes"
+	case x.Link != "":
+		return filepath.Base(x.Link) + " is not enabled (" + x.Path + ")"
 	case x.Missing:
 		return x.Path + " does not exist yet"
 	case x.Mode != "":
@@ -431,6 +433,18 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		if a.Group != setup.AdmGroup {
 			entry(remote.StatusInfo, setup.ItemActivity, "this server has no "+setup.AdmGroup+" group: the log is read by the deploy user's own group")
 		}
+	}
+	if sd := f.Shutdown; sd != nil && sd.Inactive {
+		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownUnit+" is not active, so the next shutdown stops no project in order")
+	}
+	// A stop's record no start took: the code first, as it is.
+	if sd := f.Shutdown; sd != nil && sd.Left != "" {
+		e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: []string{report.ShutdownLeft.Msg(),
+			"the containers it stopped are listed in " + sd.Left + ", and " + setup.BootUnit + " starts them again"}}
+		if fix != nil {
+			e.Remedies = []report.Remedy{*fix}
+		}
+		es = append(es, e)
 	}
 	// A refused allow leaves the door's firewall as it is: its chains, read, said as without it.
 	if fw := f.Firewall; fw != nil && (fw.State.Changes() || fw.State == setup.FirewallRefused && len(fw.Wrong) > 0) {
@@ -592,4 +606,5 @@ var stepPhrase = map[string]string{
 	string(setup.StepActivity):   "the " + setup.ItemActivity,
 	string(setup.StepRotation):   "the " + setup.ItemRotation,
 	string(setup.StepFirewall):   "the " + setup.FirewallItemName,
+	string(setup.StepShutdown):   "the " + setup.ItemShutdown,
 }

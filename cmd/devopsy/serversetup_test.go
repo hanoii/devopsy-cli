@@ -87,7 +87,7 @@ case "$*" in
     [ -z "${FAKE_RESTART_FAILS:-}" ] || { : >"$h/docker-down"; echo failed >"$h/state"; echo "$FAKE_RESTART_FAILS" >"$h/result"; exit 0; }
     [ -z "${FAKE_RESTART_DOWN:-}" ] || : >"$h/docker-down"
     [ -n "${FAKE_RESTART_STUCK:-}${FAKE_RESTART_DOWN:-}" ] || { echo inv2 >"$h/invocation"; cp "$h/docker-info.after" "$h/docker-info.json"; } ;;
-`+firewallUnitFake+`
+`+firewallUnitFake+shutdownUnitsFake+`
   # A mount unit enabled and started: linked, and its Where= mounted with its options in the
   # host root's proc/mounts.
   "enable --quiet --now "*.mount)
@@ -168,6 +168,16 @@ esac
 	s.env = append(s.env, remote.HostRootEnv+"="+host, remote.FirewallMarkEnv+"="+filepath.Join(host, remote.FirewallMark), remote.FirewallCgroupRootEnv+"="+filepath.Join(host, "sys", "fs", "cgroup"))
 	return s, host
 }
+
+// shutdownUnitsFake is the case arms of a fake systemctl for the ordered shutdown's units: the
+// stop's active once started (shutdown-state), the start's state as a test writes it in
+// boot-state, each start of it asked logged in boot-started.
+const shutdownUnitsFake = `  "is-active --quiet devopsy-shutdown.service") [ "$(cat "$h/shutdown-state" 2>/dev/null)" = active ] ;;
+  "start devopsy-shutdown.service") echo active >"$h/shutdown-state" ;;
+  "show -p ActiveState --value devopsy-shutdown.service") cat "$h/shutdown-state" 2>/dev/null || echo inactive ;;
+  "show -p ActiveState --value devopsy-boot.service") cat "$h/boot-state" 2>/dev/null || echo inactive ;;
+  "start --no-block devopsy-boot.service") echo start >>"$h/boot-started" ;;
+`
 
 // firewallUnitFake is the case arms of a fake systemctl for devopsy-firewall.service: its
 // start runs the loader, as systemd's start of a oneshot does, and its
@@ -2055,7 +2065,7 @@ case "$*" in
   "restart --no-block docker.service")
     if [ -n "${FAKE_RESTART_CUTS:-}" ]; then : >"$h/restarting"; killParent; exit 0; fi
     echo inv2 >"$h/invocation"; cp "$h/docker-info.after" "$h/docker-info.json" ;;
-`+firewallUnitFake+extra+`
+`+firewallUnitFake+shutdownUnitsFake+extra+`
 esac
 `, 0o755)
 }
@@ -2492,7 +2502,7 @@ func TestServerSetupUpgradeLeavesTheFirstFirewallLoad(t *testing.T) {
 	}
 	out, code = s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
 	if fi, err := os.Stat(filepath.Join(host, remote.FirewallScript)); code != 0 || readString(filepath.Join(host, remote.FirewallUnit)) != remote.FirewallFiles(false)[remote.FirewallUnit].Text ||
-		err != nil || fi.Mode().Perm() != 0o755 || !strings.Contains(out, "loaded devopsy's firewall") || strings.Contains(out, "warning: --upgrade leaves") {
+		err != nil || fi.Mode().Perm() != 0o755 || !strings.Contains(out, "loaded devopsy's firewall") || strings.Contains(out, "warning: --upgrade leaves the metadata firewall") {
 		t.Errorf("loaded, a piece gone and the loader's mode changed (%d):\n%s", code, out)
 	}
 }
@@ -3688,5 +3698,56 @@ func TestFirstReleaseThatSyncsSaysTheFirewallOnce(t *testing.T) {
 	out, code := s.run(nil, "@dev", "--release")
 	if n := strings.Count(out, "W0001"); code != 0 || n != 1 {
 		t.Errorf("a child's first release that syncs (%d) said W0001 %d times, want once:\n%s", code, n, out)
+	}
+}
+
+// The ordered shutdown's units: --upgrade never makes their first install, which changes how the
+// server's apps stop, and says --server-setup does; --server-setup puts both, links them, starts
+// the stop's (no shutdown runs a stop's unit not active), and is then in sync; once there,
+// --upgrade puts a unit back and starts the stop's again; a record no start took, with none
+// under way, is W0017 in --server-info, and the setup starts the boot's unit to take it.
+func TestServerSetupShutdownUnits(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(out, "warning: --upgrade leaves the "+setup.ItemShutdown+" to --server-setup") || fileExists(filepath.Join(host, setup.ShutdownUnitPath)) {
+		t.Errorf("--upgrade installed it (%d):\n%s", code, out)
+	}
+	out, code = s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	stop := readString(filepath.Join(host, setup.ShutdownUnitPath))
+	if code != 0 || !strings.Contains(stop, "ExecStop=") || !strings.Contains(stop, " "+remote.ShutdownStepFlag+" stop\n") ||
+		!strings.Contains(readString(filepath.Join(host, setup.BootUnitPath)), " "+remote.ShutdownStepFlag+" start\n") || readString(filepath.Join(host, "shutdown-state")) != "active\n" {
+		t.Errorf("not installed (%d):\n%s", code, out)
+	}
+	for _, l := range setup.ShutdownLinks {
+		if to, err := os.Readlink(filepath.Join(host, l[0])); err != nil || to != l[1] {
+			t.Errorf("%s: %q, %v", l[0], to, err)
+		}
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "nothing to change") {
+		t.Errorf("not in sync once installed (%d):\n%s", code, out)
+	}
+	write(t, filepath.Join(host, setup.BootUnitPath), "[Unit]\n", 0o644)
+	if err := os.Remove(filepath.Join(host, "shutdown-state")); err != nil {
+		t.Fatal(err)
+	}
+	out, code = s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
+	if code != 0 || !strings.Contains(readString(filepath.Join(host, setup.BootUnitPath)), "ExecStart=") || readString(filepath.Join(host, "shutdown-state")) != "active\n" {
+		t.Errorf("--upgrade did not keep it in step (%d):\n%s", code, out)
+	}
+	record := setup.ShutdownRecordPath(filepath.Join(filepath.Dir(s.root), "home", remote.ConfigFile))
+	write(t, record, "0123abcd\n", 0o644)
+	// A start under way takes it: nothing to say, nothing to start.
+	write(t, filepath.Join(host, "boot-state"), "activating\n", 0o644)
+	// --server-info's exit is the server's other warnings' (the tools this machine lacks).
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, report.ShutdownLeft.ID) {
+		t.Errorf("a start under way said as none:\n%s", out)
+	}
+	write(t, filepath.Join(host, "boot-state"), "inactive\n", 0o644)
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, report.ShutdownLeft.Msg()) {
+		t.Errorf("a record left not said:\n%s", out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || readString(filepath.Join(host, "boot-started")) != "start\n" {
+		t.Errorf("the boot's unit not started for the record (%d):\n%s", code, out)
 	}
 }
