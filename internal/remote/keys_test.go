@@ -841,7 +841,7 @@ func TestRestrictedOptions(t *testing.T) {
 
 // A key reads as restricted as sshd restricts it: restrict among its options in any case, as
 // sshd reads an option's name, with nothing after it that gives back a pty, a forward or
-// ~/.ssh/rc; its line in the activity log says so.
+// ~/.ssh/rc; its line in the activity log says so. A restrict in a value is none.
 func TestRestrictedAsSSHDReadsIt(t *testing.T) {
 	t.Parallel()
 	const blob = "AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK"
@@ -856,7 +856,8 @@ func TestRestrictedAsSSHDReadsIt(t *testing.T) {
 	}
 	// restrict, then what gives back what it takes: sshd lets in a pty, and the key is not
 	// restricted.
-	for _, opts := range []string{"restrict,pty", "Restrict,Port-Forwarding", `restrict,command="a,b",user-rc`} {
+	// A restrict within a value is none.
+	for _, opts := range []string{"restrict,pty", "Restrict,Port-Forwarding", `restrict,command="a,b",user-rc`, `from="*,!restrict"`} {
 		if k, _ := ParseAuthorizedKey(opts + " ssh-ed25519 " + blob + " ci@runner"); k == nil || k.Restricted() {
 			t.Errorf("%s: a key sshd lets a pty or a forward reads as restricted", opts)
 		}
