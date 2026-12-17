@@ -90,6 +90,8 @@ func TestShutdownStopRecordsWhatStartsBeforeItsProjectsStop(t *testing.T) {
 	release := make(chan struct{})
 	f.hold = map[string]chan struct{}{"compose -p traefik-prod stop": release}
 	s, _, _ := shutdownSetup(t, f)
+	// A writer the step's goroutines, one a project, may write at once.
+	s.log = report.New(&lockedBuffer{}, false, 0)
 	done := make(chan struct{})
 	go func() { s.stop(context.Background()); close(done) }()
 	began := awaitEvent(f, "begin compose -p traefik-prod stop", startWait)
