@@ -171,6 +171,9 @@ type Line struct {
 	Key        string `json:"key,omitempty"`
 	Comment    string `json:"comment,omitempty"`
 	Restricted bool   `json:"restricted,omitempty"`
+	// KeysLine is the id of a keys file's line that holds no key (the LineID --ssh-keys removes
+	// one by), on its removal's line, which has no Key.
+	KeysLine string `json:"line,omitempty"`
 	For        string `json:"for,omitempty"`
 	Project    string `json:"project,omitempty"`
 	// Lock, Held and Asked are a lock wait's that gave up: the lock, by its fixed name (Locks);
@@ -647,10 +650,13 @@ func varsWords(l Line) string {
 	return s + " failed" + exitWords(l) + ", nothing changed"
 }
 
-// keyWords are an SSH key's line: the key by its fingerprint and comment, whether it is
-// restricted, and whose it is.
+// keyWords are an SSH key's line: the key by its fingerprint and comment, or a line that holds
+// no key by its id, whether it is restricted, and whose it is.
 func keyWords(l Line) string {
 	w := "key " + l.Key
+	if l.Key == "" && l.KeysLine != "" {
+		w = "line " + l.KeysLine
+	}
 	if l.Comment != "" {
 		w += " (" + l.Comment + ")"
 	}

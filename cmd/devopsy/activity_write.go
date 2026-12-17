@@ -269,8 +269,8 @@ func activityNote(args []string) int {
 // variables' names, a name that is none dropped, and a read's what one a script reads
 // (scriptReads), else none. A key's edit (keyLines) takes --key-line: the authorized_keys lines
 // on its stdin, one line written for each key sshd reads there (ParseAuthorizedKeys, an odd
-// line's key included), its fingerprint, comment and restrict derived from the line (keyFields), never the session's word for them, a project user's by
-// its project (setFor).
+// line's key included), its fingerprint, comment and restrict derived from the line (keyFields), never the session's word for them, and one for each odd
+// line that holds no key, by its id, a project user's by its project (setFor).
 func activityOneLine(args []string) int {
 	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown", "key-line", "for")
 	if code >= 0 {
@@ -314,14 +314,22 @@ func activityOneLine(args []string) int {
 	// Read whole, as the listing reads a file: sshd reads a line of any length.
 	data, _ := io.ReadAll(os.Stdin)
 	read, odd := remote.ParseAuthorizedKeys(string(data))
+	var ids []string
 	for _, o := range odd {
 		if o.Key != nil {
 			read = append(read, *o.Key)
+		} else {
+			ids = append(ids, o.ID)
 		}
 	}
 	for _, key := range read {
 		kl := l
 		keyFields(&kl, key)
+		g.AppendCounted(kl)
+	}
+	for _, id := range ids {
+		kl := l
+		kl.KeysLine = id
 		g.AppendCounted(kl)
 	}
 	return 0

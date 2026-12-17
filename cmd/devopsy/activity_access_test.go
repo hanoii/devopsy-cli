@@ -66,7 +66,8 @@ func TestActivityOfVars(t *testing.T) {
 // one line each: its fingerprint as ssh-keygen -l prints it (a key in another form's too, by the
 // fingerprint sshd logs), its comment cut to 100 bytes on a character's edge, restrict among its
 // options, a project user's by its project and that project's id; no other option (a command=
-// is a value) and nothing of what is no key. A line of any length is read, as sshd reads one.
+// is a value). A line that holds no key, which a removal by its id drops, is named by that id,
+// and a comment by nothing. A line of any length is read, as sshd reads one.
 func TestActivityWriteKeyLines(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -83,8 +84,11 @@ func TestActivityWriteKeyLines(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	ls := activityLines(t, host)
-	if len(ls) != 4 {
-		t.Fatalf("%d lines, want one a key: %+v", len(ls), ls)
+	if len(ls) != 5 {
+		t.Fatalf("%d lines, want one a key and one the line that holds none: %+v", len(ls), ls)
+	}
+	if l := ls[4]; l.Key != "" || l.KeysLine != remote.LineID("not a key") || l.Msg != "line "+remote.LineID("not a key")+" removed for project shop's user" {
+		t.Errorf("the line that holds no key, by its id: %+v", l)
 	}
 	if ls[2].Key != nextFP || ls[3].Key != blobFingerprint(testRSA) {
 		t.Errorf("the key past a mebibyte's line, %s, and the key in another form, %s: %+v", nextFP, blobFingerprint(testRSA), ls[2:])
