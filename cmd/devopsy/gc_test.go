@@ -11,10 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // The build cache --gc counts is what docker buildx prune -a --filter until removes: records
@@ -334,7 +337,9 @@ esac
 // gone, the name a project's record left, the old util image by its name, then the dangling
 // images; an environment whose
 // snapshot lock is held is skipped and exits 3, its snapshot kept for the next run; a project
-// user is refused before anything.
+// user is refused before anything. A removal with something listed is the server's operation in
+// its activity log: a start, the release snapshots it pruned as notes, and an end saying what
+// went, counted by kind, the bytes freed and what stays; a listing and a --dry-run write nothing.
 func TestGC(t *testing.T) {
 	t.Parallel()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -393,7 +398,11 @@ esac
 	}
 	write(t, filepath.Join(tmp, "shop", "prod", "snapshots", "20261102000000", remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t20261101000000\n", 0o600)
 	write(t, filepath.Join(tmp, "shop", images.LeftFile), "1700000000\tshop-prod\t20261001000000\tshop-web:old\tsha256:aaa\tin use\n", 0o644)
-	env := []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
+	// A server set up, its activity log in host.
+	home, host := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	env := []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp, remote.HostRootEnv + "=" + host}
 	exit := func(err error) int {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode()
@@ -404,7 +413,7 @@ esac
 		t.Helper()
 		cmd := exec.Command(binary, append([]string{"@devopsy@server:", "--gc"}, args...)...)
 		cmd.Dir = tmp
-		cmd.Env = append([]string{"DEVOPSY_HOME=" + t.TempDir()}, env...)
+		cmd.Env = append([]string{"DEVOPSY_HOME=" + home}, env...)
 		out, err := cmd.CombinedOutput()
 		return string(out), exit(err)
 	}
@@ -413,7 +422,7 @@ esac
 		t.Helper()
 		cmd := exec.Command(binary, append([]string{remote.GCStepFlag}, args...)...)
 		cmd.Dir = tmp
-		cmd.Env = append([]string{"DEVOPSY_HOME=" + t.TempDir()}, env...)
+		cmd.Env = append([]string{"DEVOPSY_HOME=" + home}, env...)
 		cmd.Stdin = bytes.NewReader(stdin)
 		var stdout, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -472,6 +481,9 @@ esac
 	if code != 0 {
 		t.Fatalf("list (%d):\n%s", code, errs)
 	}
+	if ls := activityLines(t, host); len(ls) != 0 {
+		t.Errorf("a listing and a --dry-run wrote %+v", ls)
+	}
 	write(t, filepath.Join(state, "new"), "", 0o644)
 	write(t, filepath.Join(tmp, "shop", "prod", "snapshots", "20261020000002", remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t20261002000000\n", 0o600)
 	f, err := os.OpenFile(filepath.Join(tmp, "shop", images.LeftFile), os.O_APPEND|os.O_WRONLY, 0)
@@ -496,6 +508,14 @@ esac
 		!strings.Contains(errs, "removed shop-web:old, left by release 20261001000000 of shop-prod") {
 		t.Fatalf("the listed removal (%d) removed %v, the build cache until %s:\n%s", code, removals(), until, errs)
 	}
+	ls := activityLines(t, host)
+	wentWords := []string{"1 one-off", "the build cache of 1 builder", "1 release snapshot", "1 image name", "1 old util image", "1 dangling image"}
+	if len(ls) != 3 || ls[0].Kind != activity.KindGC || ls[0].Phase != activity.PhaseStart || ls[0].Env != "" ||
+		ls[1].Kind != activity.KindSnapshotPruned || ls[1].Env != "shop/prod" || ls[1].Snapshot != "20261020000001" || ls[1].Op != ls[0].Op ||
+		ls[2].Kind != activity.KindGC || ls[2].Result != activity.ResultOK || !slices.Equal(ls[2].Changed, wentWords) ||
+		ls[2].Freed < 12e6+1.5e6+24e6+600e6 || ls[2].Left != 1 || !strings.HasSuffix(ls[2].Msg, "; 1 thing stays, for the next --gc") {
+		t.Errorf("the listed removal's lines: %+v", ls)
+	}
 
 	// --yes: what came since goes now, stage's too once its lock is free; again, nothing.
 	os.Remove(log)
@@ -507,8 +527,17 @@ esac
 		!strings.Contains(out, "removed shop-web:older, left by release 20261002000000 of shop-prod") || !strings.Contains(out, "$ devopsy @devopsy@server: --server-info") {
 		t.Fatalf("--yes (%d) removed %v:\n%s", code, removals(), out)
 	}
+	// Its start, the two release snapshots it pruned, its end.
+	if ls := activityLines(t, host); len(ls) != 7 || ls[6].Kind != activity.KindGC || ls[6].Result != activity.ResultOK || ls[6].Left != 0 {
+		t.Errorf("--yes's lines: %+v", ls[3:])
+	}
 	if out, code := run("--yes"); code != 0 || strings.Contains(out, "rm c") {
 		t.Fatalf("--yes again (%d):\n%s", code, out)
+	}
+	// A listing with nothing in it removes nothing, and writes nothing.
+	before := len(activityLines(t, host))
+	if _, errs, code := step([]byte("{}"), "remove-listed"); code != 0 || len(activityLines(t, host)) != before {
+		t.Errorf("an empty listing's removal (%d) wrote %+v:\n%s", code, activityLines(t, host)[before:], errs)
 	}
 	// A listing that does not read removes nothing.
 	if _, errs, code := step([]byte("{"), "remove-listed"); code != 1 || !strings.Contains(errs, "nothing removed") {
@@ -519,6 +548,62 @@ esac
 	write(t, filepath.Join(bin, "id"), "#!/bin/sh\necho "+remote.DoorGroup+"\n", 0o755)
 	if out, code := run("--dry-run"); code != 1 || !strings.Contains(out, "is a project user, and only the server's deploy user may clean up the server") {
 		t.Errorf("a project user (%d):\n%s", code, out)
+	}
+}
+
+// An interrupt during a --gc's removal ends it between two removals, what is left staying for
+// the next one, exit 130: its line cancelled before anything was removed, else failed after
+// what it removed, said in its words.
+func TestGCInterrupted(t *testing.T) {
+	t.Parallel()
+	for name, rm := range map[string]string{"cancelled": "exit 1", "failed": "exit 0"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp, bin, home, host := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+			write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+			write(t, filepath.Join(host, activity.Path), "", 0o640)
+			// One old one-off, whose rm holds until hold goes, and the daemon's old build cache,
+			// which an interrupt leaves.
+			started, hold := filepath.Join(tmp, "rm-started"), filepath.Join(tmp, "hold")
+			write(t, hold, "", 0o644)
+			write(t, filepath.Join(bin, "docker"), "#!/bin/sh\n"+testfile.Waits+`case "$*" in
+  'ps -a -q --no-trunc --filter label=com.docker.compose.oneoff=True --filter status=exited') echo c1 ;;
+  'container inspect --size --format {{json .}} c1') echo '{"Id":"c1","Name":"/shop-prod-web-run-1a2b","SizeRw":12000000,"State":{"Status":"exited","FinishedAt":"2026-01-01T00:00:00Z"},"Config":{"Labels":{"com.docker.compose.project":"shop-prod","com.docker.compose.oneoff":"True"}}}' ;;
+  'rm c1') : >`+started+`; waitGone `+hold+`; `+rm+` ;;
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[{"ID":"a","Size":"1.5MB","LastUsedAt":"2026-01-01 00:00:00 +0000 UTC","InUse":"false","Shared":"false"}]}' ;;
+  'buildx prune '*) echo "pruned" >`+filepath.Join(tmp, "pruned")+` ;;
+  *) ;;
+esac
+`, 0o755)
+			write(t, filepath.Join(tmp, "shop", "prod", "releases", "1", "code", "x"), "", 0o644)
+			cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+			cmd.Dir = tmp
+			cmd.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host, "DEVOPSY_VERBOSE=1"}
+			log := filepath.Join(tmp, "said")
+			f, err := os.Create(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			cmd.Stderr = f
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			waitFile(t, started, "the one-off's rm", startWait, func() string { return readString(log) })
+			_ = cmd.Process.Signal(syscall.SIGINT)
+			// The interrupt taken before the rm ends, as one that comes during a removal is.
+			waitText(t, log, "debug: interrupted by interrupt", "the interrupt taken")
+			os.Remove(hold)
+			_ = cmd.Wait()
+			ls := activityLines(t, host)
+			if code := cmd.ProcessState.ExitCode(); code != 130 || fileExists(filepath.Join(tmp, "pruned")) || len(ls) != 2 || ls[1].Result != name {
+				t.Fatalf("(%d), its lines %+v:\n%s", code, ls, readString(log))
+			}
+			if name == "failed" && (!slices.Equal(ls[1].Changed, []string{"1 one-off"}) || ls[1].Msg != "the server's clean-up failed (its build-cache step, exit 130), after it removed 1 one-off (12.0 MB)") {
+				t.Errorf("its end: %+v", ls[1])
+			}
+		})
 	}
 }
 

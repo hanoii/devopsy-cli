@@ -15,8 +15,9 @@ it ends, with notes between them (the upload, the switch, a role taken,
 a pruning that failed, a mark written or cleared, services started
 again, what a destroy, a `--purge` or a pruning removed, a fetch cut
 off recovered); `--inherit` and a `--vars` edit, one line each;
-and `--server-setup` and `--upgrade`, a line each when their apply
-ends. What is typed at a target or in a host shell writes a line as it
+`--server-setup`, `--upgrade` and `--project-users setup`, a line
+each when their apply ends; and a `--gc` that removes something, a
+line as it starts and one as it ends. What is typed at a target or in a host shell writes a line as it
 runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
 a project command, a capability, `--shell`, `--shell-host`, `--forward`,
 a `--destroy` in place, and the reads of an environment's variables.

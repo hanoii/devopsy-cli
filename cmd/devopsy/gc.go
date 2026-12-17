@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -370,6 +371,74 @@ type gcScope struct {
 	self   string
 	// gens are the door's generations of starts, none without a door.
 	gens generations
+	// ctx ends a removal between two things (interruptible), never with none; op is its
+	// activity (startServerOp), none for a removal with nothing listed; went what it removed,
+	// counted by kind (gcWent), freed their bytes, left how many things stay.
+	ctx   context.Context
+	op    *goOp
+	went  map[string]int
+	freed int64
+	left  int
+}
+
+// The kinds of what --gc removes, in a line's order, counted (gcScope.gone).
+const (
+	gcWentOneOffs   = "one-off"
+	gcWentBuilders  = "builder"
+	gcWentSnapshots = "release snapshot"
+	gcWentNames     = "image name"
+	gcWentUtil      = "old util image"
+	gcWentDangling  = "dangling image"
+	gcWentStarts    = "starts"
+	gcWentRecords   = "records"
+)
+
+// gcWentWords are what went in a line's words, each kind counted in its order: "3 one-offs",
+// "the build cache of 2 builders", "the lock files of 2 projects' starts".
+func gcWentWords(went map[string]int) []string {
+	var out []string
+	for _, k := range []string{gcWentOneOffs, gcWentBuilders, gcWentSnapshots, gcWentNames, gcWentUtil, gcWentDangling, gcWentStarts, gcWentRecords} {
+		n := went[k]
+		switch {
+		case n == 0:
+		case k == gcWentBuilders:
+			out = append(out, "the build cache of "+plural(n, "builder"))
+		case k == gcWentStarts:
+			out = append(out, "the lock files of "+plural(n, "project")+"' starts")
+		case k == gcWentRecords:
+			out = append(out, "the records of "+plural(n, "project")+"' starts")
+		default:
+			out = append(out, plural(n, k))
+		}
+	}
+	return out
+}
+
+// gone counts n things of kind removed, bytes their size as listed or as Docker counted them:
+// the removal's first change, kept in its record as it goes, so a cut says what went.
+func (g *gcScope) gone(kind string, n int, bytes int64) {
+	if n <= 0 {
+		return
+	}
+	if g.went == nil {
+		g.went = map[string]int{}
+	}
+	g.went[kind] += n
+	g.freed += bytes
+	g.op.changed = true
+	g.op.set(func(l *activity.Line) {
+		l.SetChanged(gcWentWords(g.went))
+		l.Freed = g.freed
+	})
+}
+
+// interrupted is the removal's interrupt where one came (ctx), nil else: what is left stays
+// for the next --gc.
+func (g *gcScope) interrupted() error {
+	if g.ctx == nil || g.ctx.Err() == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: the rest stays, for the next --gc", errInterrupted)
 }
 
 // runGCStep implements the hidden GCStepFlag list|remove|remove-listed, as the deploy user on
@@ -413,6 +482,13 @@ func runGCStep(args []string) int {
 		plan, g.listedAt = plan.only(listing), listing.Now
 	default:
 		g.listedAt = plan.Now
+	}
+	// A removal with something to remove is an operation of the server's, its interrupt taken
+	// between two removals.
+	if plan.count() > 0 {
+		ctx, stop := interruptible()
+		defer stop()
+		g.ctx, g.op = ctx, startServerOp(activity.KindGC, nil)
 	}
 	return g.remove(plan)
 }
@@ -995,12 +1071,15 @@ func (g *gcScope) oldUtil() ([]gcTag, error) {
 
 // removeOldUtil removes the old util images of tags that are still such and used by no
 // container (removeStill), saying each one removed. False when one stays.
-func (g *gcScope) removeOldUtil(tags []gcTag) bool {
-	gone, ok := removeStill(g.docker, "the old util images", tags, g.oldUtil)
+func (g *gcScope) removeOldUtil(tags []gcTag) {
+	gone, stay := removeStill(g.docker, "the old util images", tags, g.oldUtil)
+	size := int64(0)
 	for _, t := range gone {
 		report.Info("removed " + t.words())
+		size += t.Size
 	}
-	return ok
+	g.gone(gcWentUtil, len(gone), size)
+	g.left += stay
 }
 
 // gcRemovable is an image --gc removes by docker image rm: by its key it is found again, by
@@ -1024,16 +1103,15 @@ func (i gcImage) name() string { return "dangling image " + i.ID }
 // container started on since, and takes only a name from an image that has others. Each it
 // cannot remove is warned of, the whole of what (the kind's words) when list fails: what it
 // removed, and false when one stays.
-func removeStill[T gcRemovable](docker, what string, listed []T, list func() ([]T, error)) (removed []T, ok bool) {
+func removeStill[T gcRemovable](docker, what string, listed []T, list func() ([]T, error)) (removed []T, stay int) {
 	if len(listed) == 0 {
-		return nil, true
+		return nil, 0
 	}
 	now, err := list()
 	if err != nil {
 		report.SayErr(report.WarnLevel, fmt.Errorf("%s stay: %w", what, err))
-		return nil, false
+		return nil, len(listed)
 	}
-	ok = true
 	for _, x := range listed {
 		if !slices.ContainsFunc(now, func(y T) bool { return y.key() == x.key() }) {
 			continue
@@ -1042,12 +1120,12 @@ func removeStill[T gcRemovable](docker, what string, listed []T, list func() ([]
 			// Docker's own words, else its exit.
 			why := report.OnOneLine(cmp.Or(string(out), err.Error()))
 			report.Warn(x.name()+" stays", why)
-			ok = false
+			stay++
 			continue
 		}
 		removed = append(removed, x)
 	}
-	return removed, ok
+	return removed, stay
 }
 
 // dangling are the dangling images no container uses, with their size as Docker counts it
@@ -1116,19 +1194,42 @@ func (g *gcScope) imagesUsed() (map[string]bool, error) {
 	return used, nil
 }
 
-// remove removes what the plan lists, in its order, each removal standing alone and decided
-// again under its lock, never more than the plan: a cut run leaves only less to remove. Its
-// exit is gcLeftWarned when something stays: not read, skipped, or not removed.
+// remove removes what the plan lists (removeAll) and ends its operation (op) with what went
+// and what stays, an interrupt said. Its exit is gcLeftWarned when something stays: not read,
+// skipped, or not removed; an interrupt's 130.
 func (g *gcScope) remove(p gcPlan) int {
-	left := len(p.Unread) > 0
+	if g.op == nil {
+		g.op = &goOp{}
+	}
+	op := g.op
+	if err := g.removeAll(p); err != nil {
+		return op.exit(err, failErr(err))
+	}
+	op.set(func(l *activity.Line) { l.Left = g.left })
+	op.ok()
+	if g.left > 0 {
+		return gcLeftWarned
+	}
+	return 0
+}
+
+// removeAll removes what the plan lists, in its order, each removal standing alone and decided
+// again under its lock, never more than the plan: a cut run leaves only less to remove. What
+// stays it counts (left); an interrupt between two removals ends it, its error.
+func (g *gcScope) removeAll(p gcPlan) error {
 	log := report.Default()
+	g.left += len(p.Unread)
 	for _, u := range p.Unread {
 		log.Warn(u + ": nothing of it removed")
 	}
 	// 1. One-offs, decided again on a look of their own: docker rm without -f refuses one
 	// started since, and never with -v, since a database's compose run keeps its data in an
 	// anonymous volume.
+	g.op.phase = "one-offs"
 	for _, c := range p.OneOffs {
+		if err := g.interrupted(); err != nil {
+			return err
+		}
 		now, err := g.inspectOneOffs([]string{c.ID})
 		if err != nil || len(now) != 1 || now[0].ID == "" {
 			continue
@@ -1138,8 +1239,10 @@ func (g *gcScope) remove(p gcPlan) int {
 			// Docker's own words, else its exit.
 			why := report.OnOneLine(cmp.Or(string(out), err.Error()))
 			log.Warn(now[0].Name+" stays", why)
-			left = true
+			g.left++
+			continue
 		}
+		g.gone(gcWentOneOffs, 1, now[0].Size)
 	}
 	// 2. Build cache, decided by BuildKit itself, by the listing's cutoff: prune takes only a
 	// duration, so the time since the listing is added, a second over, so that no record
@@ -1159,14 +1262,21 @@ func (g *gcScope) remove(p gcPlan) int {
 		if err != nil {
 			return dockerFailed("docker buildx prune", err)
 		}
+		freed := int64(0)
 		for _, line := range strings.Split(string(out), "\n") {
 			if v, ok := strings.CutPrefix(line, "Total:"); ok {
-				log.Info(b.who() + ": " + report.Bytes(parseDockerSize(v)) + " removed, as Docker counts it")
+				freed = parseDockerSize(v)
+				log.Info(b.who() + ": " + report.Bytes(freed) + " removed, as Docker counts it")
 			}
 		}
+		g.gone(gcWentBuilders, 1, freed)
 		return nil
 	}
+	g.op.phase = "build-cache"
 	for _, b := range p.Builders {
+		if err := g.interrupted(); err != nil {
+			return err
+		}
 		var err error
 		if b.Project == "" {
 			err = prune(b, nil)
@@ -1188,106 +1298,131 @@ func (g *gcScope) remove(p gcPlan) int {
 		}
 		if err != nil {
 			log.Warn("the build cache of "+b.who()+" stays", log.Words(err))
-			left = true
+			g.left++
 		}
 	}
 	// The door's lock files of ended starts, and the records of projects gone, each project's
 	// decided again under its mutex.
+	g.op.phase = "starts"
 	for _, st := range p.Starts {
+		if err := g.interrupted(); err != nil {
+			return err
+		}
 		if st.Gone {
 			removed, err := g.gens.forget(st.Project)
 			if removed && err == nil {
 				log.Info("removed the record of " + st.Project + "'s starts, no project user's any more")
+				g.gone(gcWentRecords, 1, 0)
 			}
 			if err != nil {
 				log.Warn("the record of "+st.Project+"'s starts stays", log.Words(err))
-				left = true
+				g.left++
 			}
 			continue
 		}
 		n, err := g.gens.sweep(st.Project)
 		if n > 0 {
 			log.Info("removed " + plural(n, "lock file") + " of " + st.Project + "'s starts that ended")
+			g.gone(gcWentStarts, 1, 0)
 		}
 		if err != nil {
 			log.Warn("the lock files of "+st.Project+"'s starts that ended stay", log.Words(err))
-			left = true
+			g.left++
 		}
 	}
 	// 3. Release snapshots whose release is gone, each environment under its snapshot lock,
 	// a busy one skipped (its holder prunes), the image lock taken by each removal itself.
-	ended := false
+	g.op.phase = "snapshots"
+	ended, snapsLeft := false, len(p.Snapshots)
 	for _, base := range uniqueBases(p.Snapshots) {
+		if err := g.interrupted(); err != nil {
+			return err
+		}
 		rel, _ := filepath.Rel(g.root, base)
 		rel = filepath.ToSlash(rel)
+		inBase := func(s gcSnapshot) bool { return s.Base == base }
 		unlock, ok, err := trySnapshotLock(base)
 		if err != nil || !ok {
 			log.Warn("the release snapshots of "+rel+" stay: a snapshot, a restore or a removal there holds them, and prunes them itself", errText(err)...)
-			left = true
 			continue
 		}
-		r := &snapshotRemoval{cwd: filepath.Join(base, "current"), name: composeNameOf(rel), of: rel, p: envSnapshotPaths(base), wait: waitBound}
+		r := &snapshotRemoval{ctx: g.ctx, cwd: filepath.Join(base, "current"), name: composeNameOf(rel), of: rel, p: envSnapshotPaths(base), wait: waitBound}
 		listed := func(id, gone, why string) bool {
-			if !slices.ContainsFunc(p.Snapshots, func(s gcSnapshot) bool { return s.Base == base && s.ID == id }) {
+			i := slices.IndexFunc(p.Snapshots, func(s gcSnapshot) bool { return inBase(s) && s.ID == id })
+			if i < 0 {
 				return true // not listed: it stays
 			}
-			return r.remove(id, gone, why)
+			if !r.remove(id, gone, why) {
+				return false
+			}
+			snapsLeft--
+			g.gone(gcWentSnapshots, 1, p.Snapshots[i].Size)
+			return true
 		}
-		if !pruneGone(r.p, listed) {
-			left = true
-		}
+		pruneGone(r.p, listed)
 		unlock()
 		if r.ended {
 			ended = true
 			break
 		}
 	}
+	// Each listed snapshot not removed stays, said where it stayed.
+	g.left += snapsLeft
+	if err := g.interrupted(); err != nil {
+		return err
+	}
 	// 4. Images, under the exclusive image lock taken once: each project's record retried,
 	// the old util images, then the dangling images. Never after a wait for that lock ended: it would wait again.
+	g.op.phase = "images"
+	imagesLeft := len(p.Left) + len(p.Util) + len(p.Dangling.Images)
 	switch {
 	case ended:
 		log.Warn("the server's images stayed busy: the other release snapshots and the images stay, for the next --gc")
-		return gcLeftWarned
-	case len(p.Left) == 0 && len(p.Util) == 0 && len(p.Dangling.Images) == 0:
+		g.left += imagesLeft
+		return nil
+	case imagesLeft == 0:
 	default:
-		unlock, err := imagesLock{root: g.root, how: syscall.LOCK_EX, docker: g.docker, who: "--gc", doing: "removing"}.take(context.Background(), log)
+		unlock, err := imagesLock{root: g.root, how: syscall.LOCK_EX, docker: g.docker, who: "--gc", doing: "removing"}.take(cmp.Or[context.Context](g.ctx, context.Background()), log)
 		if err != nil {
+			if err := g.interrupted(); err != nil {
+				return err
+			}
 			log.SayErr(report.WarnLevel, fmt.Errorf("%w: the images stay, for the next --gc", err))
-			return gcLeftWarned
+			g.left += imagesLeft
+			return nil
 		}
+		defer unlock()
 		listed := func(r images.Retried) bool {
 			return slices.ContainsFunc(p.Left, func(l gcLeft) bool { return leftKey(l.Retried) == leftKey(r) })
 		}
 		for _, pd := range g.projects {
 			set := projectImages(pd, errOut)
-			set.RetryOnly(listed)
-			left = left || slices.ContainsFunc(set.Retryable(), listed)
+			g.gone(gcWentNames, set.RetryOnly(listed), 0)
+			for _, r := range set.Retryable() {
+				if listed(r) {
+					g.left++
+				}
+			}
 		}
-		if !g.removeOldUtil(p.Util) {
-			left = true
-		}
-		if !g.removeDangling(p.Dangling) {
-			left = true
-		}
-		unlock()
+		g.removeOldUtil(p.Util)
+		g.removeDangling(p.Dangling)
 	}
-	if left {
-		return gcLeftWarned
-	}
-	return 0
+	return nil
 }
 
 // removeDangling removes the dangling images of d that are still dangling and used by no
 // container (removeStill), by their ids, saying how many and their size. False when one stays.
-func (g *gcScope) removeDangling(d gcDangling) bool {
-	gone, ok := removeStill(g.docker, "the dangling images", d.Images, func() ([]gcImage, error) {
+func (g *gcScope) removeDangling(d gcDangling) {
+	gone, stay := removeStill(g.docker, "the dangling images", d.Images, func() ([]gcImage, error) {
 		now, err := g.dangling()
 		return now.Images, err
 	})
 	if len(gone) > 0 {
-		report.Info(fmt.Sprintf("removed %s, %s", plural(len(gone), "dangling image"), report.Bytes(gcDangling{Images: gone}.size())))
+		size := gcDangling{Images: gone}.size()
+		report.Info(fmt.Sprintf("removed %s, %s", plural(len(gone), "dangling image"), report.Bytes(size)))
+		g.gone(gcWentDangling, len(gone), size)
 	}
-	return ok
+	g.left += stay
 }
 
 // errText is err's text as a detail, none for nil.
