@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -92,6 +94,11 @@ func (k AuthorizedKey) Fingerprint() (string, error) {
 	}
 	sum := sha256.Sum256(raw)
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
+}
+
+// Restricted says whether the key's options hold restrict (RestrictedKeyOptions).
+func (k AuthorizedKey) Restricted() bool {
+	return slices.Contains(splitOptions(k.Options), RestrictedKeyOptions)
 }
 
 // isKeyType reports whether a token starts a public key.
@@ -262,8 +269,22 @@ func KeysReadScript(user, server string) string {
 `
 }
 
+// keyLines is a --ssh-keys script's line of kind for each authorized_keys line on its stdin,
+// the deploy user's keys, or with user a project user's (--for its project): optional
+// (act_try), so a key's edit is never refused for the log, and the scripts need nothing of the
+// server's devopsy for the deploy user's keys. The writer derives each key's fingerprint, comment
+// and restrict from the line itself.
+func keyLines(kind, user string) string {
+	s := "act_try " + ActivityAccessFeature + " line " + kind + " --pid $$ --result " + activity.ResultOK + " --key-line"
+	if user != "" {
+		s += " --for " + Quote(door.ProjectOfUser(user))
+	}
+	return s
+}
+
 // KeysAddScript appends the authorized_keys line on stdin to user's keys ("" the deploy
-// user's), unless its key is there already (exit 1). It prints the file's path.
+// user's), unless its key is there already (exit 1). It prints the file's path, its line in
+// the activity log written before it (keyLines).
 func KeysAddScript(user, server string) string {
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + `line=$(cat)
 blob=$(printf '%s\n' "$line" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(ssh-|ecdsa-|sk-)/) { print $(i + 1); exit } }')
@@ -274,6 +295,7 @@ if [ -f "$f" ] && grep -qF -- " $blob" "$f"; then
 fi
 { [ ! -f "$f" ] || awk 1 "$f"; printf '%s\n' "$line"; } > "$f.tmp"
 mv -f "$f.tmp" "$f"
+printf '%s\n' "$line" | ` + keyLines(activity.KindSSHKeyAdded, user) + `
 printf '%s\n' "$f"
 `
 }
@@ -284,7 +306,8 @@ printf '%s\n' "$f"
 // with it (DoorSyncKeysFile). Any removal of a project user's key ends every process it runs
 // and its linger (EndProjectUserFlag): a key removed is one no longer trusted, and what it may
 // have left running, or set to start at boot, would outlive its logins, and keep the door by
-// its group.
+// its group. Each line it drops is a line of the activity log (keyLines), kept before the
+// mv and written right after it, before the end and what it prints.
 func KeysRemoveScript(user, server string) string {
 	last, end := "", ""
 	if user == "" {
@@ -310,7 +333,9 @@ rm -f "$f.ending"
 [ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
 grep -qF -- " $blob" "$f" || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
 grep -vF -- " $blob" "$f" > "$f.tmp" || true
+kr_gone=$(grep -F -- " $blob" "$f" || true)
 ` + last + mark + `mv -f "$f.tmp" "$f"
+printf '%s\n' "$kr_gone" | ` + keyLines(activity.KindSSHKeyRemoved, user) + `
 ` + end + `printf '%s\n' "$f"
 `
 }

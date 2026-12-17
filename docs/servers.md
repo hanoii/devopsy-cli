@@ -961,6 +961,11 @@ too.
   included (a release cut there is marked and settled by the next one);
   its last key may go, which is how its logins stop, and the door
   stops answering it.
+- Each key added or removed is a line of the server's activity log
+  ([Activity](activity.md)): its fingerprint, its comment and whether it
+  is restricted, read from the line written, and a project user's
+  project; never its other options. A server whose devopsy is too old
+  to write the line edits the keys all the same.
 - Without a target, `devopsy --ssh-keys-generate <name>` makes an
   ed25519 key, a private and a public key file in `~/.ssh`
   (`--out <file>` for elsewhere), and sends nothing anywhere. For a

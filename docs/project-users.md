@@ -208,6 +208,8 @@ add another that survives its removal. Removing any of a project user's
 keys ends every process the user runs, so nothing a leaked key started
 outlives it, and removes the project's builder with its caches, which a
 leaked key's build could have filled and the next build would trust.
+Each key added or removed, and each end of the user's processes, is a
+line of the server's activity log, naming the project ([Activity](activity.md)).
 A project user also has no cron or at jobs and no linger,
 which would run its programs with no session. Nothing of its home runs
 at a login: sshd runs no `~/.ssh/rc`, its login shell is devopsy's,

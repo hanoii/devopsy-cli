@@ -464,7 +464,7 @@ func serverCheck(ref string, t *Target, shell bool) string {
 # setting prints one of them, by its key.
 setting() { printf '%s\n' "$settings" | sed -n "s/^$1=//p"; }
 # What this script calls that the server's devopsy lacks (Needs).
-server_features=" $(setting features) "
+server_features=" $(printf '%s\n' "$settings" | ` + featuresOf + `) "
 missing=
 for f in ${` + needsEnv + `:-}; do
   case "$server_features" in *" $f "*) ;; *) missing="$missing${missing:+, }$f" ;; esac

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +15,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -82,8 +85,9 @@ func activityArgs(word string, args []string, words int, names ...string) ([]str
 	return args[:words], opts, -1
 }
 
-// activityBools are the writer's options that take no value: a read's values shown unmasked.
-var activityBools = []string{"shown"}
+// activityBools are the writer's options that take no value: a read's values shown unmasked,
+// a key's lines on stdin.
+var activityBools = []string{"shown", "key-line"}
 
 // cutFlag is arg's name without its dashes when it is one of names.
 func cutFlag(arg string, names []string) (string, bool) {
@@ -243,20 +247,27 @@ func activityNote(args []string) int {
 
 // activityOneLine is --activity-write line <kind> --env <env> --pid <pid> [--result <result>]
 // [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>] [--what <what>
-// --child <address> --shown]: a line alone, its phase the registry's: an operation's one line
-// (oneLines), an end with no start and no record, for an operation that cannot be cut halfway
-// (an --inherit's write, a --vars edit, one mv under the lock), with its result; or a line of
-// what devopsy ran or read that a script writes (scriptLines: a --shell-host's, a read of the
-// variables files or of a parent's for its child), with none, through the counter. A --vars
-// edit's and an --inherit's names are variables' names, a name that is none dropped, and a
-// read's what one a script reads (scriptReads), else none.
+// --child <address> --shown] [--key-line --for <project>]: a line alone, its phase the
+// registry's: an operation's one line (oneLines), an end with no start and no record, for an
+// operation that cannot be cut halfway (an --inherit's write, a --vars edit, a key's edit, one mv
+// under the lock), with its result; or a line of what devopsy ran or read that a script writes
+// (scriptLines: a --shell-host's, a read of the variables files or of a parent's for its
+// child), with none, through the counter. A --vars edit's and an --inherit's names are
+// variables' names, a name that is none dropped, and a read's what one a script reads
+// (scriptReads), else none. A key's edit (keyLines) takes --key-line: the authorized_keys lines
+// on its stdin, one line written for each key there, its fingerprint, comment and restrict
+// derived from the line (keyFields), never the session's word for them, a project user's by
+// its project (setFor).
 func activityOneLine(args []string) int {
-	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown")
+	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown", "key-line", "for")
 	if code >= 0 {
 		return code
 	}
 	k, ok := activity.KindOf(words[0])
+	keys := slices.Contains(keyLines, k.Name)
 	switch {
+	case ok && keys != (opts["key-line"] != ""):
+		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line " + words[0], Word: "--key-line", Usage: activityWriteUsage})
 	case ok && slices.Contains(oneLines, k.Name) && validResult(opts["result"]):
 	case ok && slices.Contains(scriptLines, k.Name) && opts["result"] == "":
 	default:
@@ -265,7 +276,7 @@ func activityOneLine(args []string) int {
 	l := activityLine(k.Name, k.Phase)
 	l.Env, l.Result = opts["env"], opts["result"]
 	setSides(&l, opts["parent"], opts["child"])
-	if slices.Contains(oneLines, k.Name) {
+	if slices.Contains(varLines, k.Name) {
 		l.SetChanged(varNames(opts["changed"]))
 		l.Same = varNames(opts["same"])
 	}
@@ -281,13 +292,60 @@ func activityOneLine(args []string) int {
 	if e, err := strconv.Atoi(opts["exit"]); err == nil && opts["result"] != "" && opts["result"] != activity.ResultOK {
 		l.Exit = &e
 	}
-	activityLog().AppendCounted(l)
+	g := activityLog()
+	if !keys {
+		g.AppendCounted(l)
+		return 0
+	}
+	setFor(&l, opts["for"])
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		if key, err := remote.ParseAuthorizedKey(sc.Text()); err == nil && key != nil {
+			kl := l
+			keyFields(&kl, *key)
+			g.AppendCounted(kl)
+		}
+	}
 	return 0
 }
 
 // oneLines are the operations of one line a script writes (activityOneLine): an --inherit's
-// write, a --vars edit.
-var oneLines = []string{activity.KindInherit, activity.KindVarsSet, activity.KindVarsUnset}
+// write and a --vars edit (varLines), a key authorized or removed (keyLines).
+var (
+	varLines = []string{activity.KindInherit, activity.KindVarsSet, activity.KindVarsUnset}
+	keyLines = []string{activity.KindSSHKeyAdded, activity.KindSSHKeyRemoved}
+	oneLines = slices.Concat(varLines, keyLines)
+)
+
+// keyFields fills l's key from k, as the server wrote it: its fingerprint (as ssh-keygen -l
+// prints it), its comment cut to activity.MaxComment bytes on a character's edge, whether its
+// options hold restrict; no other option, since a command= or a from= is a value.
+func keyFields(l *activity.Line, k remote.AuthorizedKey) {
+	l.Key, _ = k.Fingerprint()
+	c := k.Comment
+	if len(c) > activity.MaxComment {
+		n := activity.MaxComment
+		for n > 0 && !utf8.RuneStart(c[n]) {
+			n--
+		}
+		c = c[:n]
+	}
+	l.Comment, l.Restricted = c, k.Restricted()
+}
+
+// setFor fills l's for, the project a project user is of, only where it reads as a project's
+// name (remote.ValidName), and its project's id where the server keeps one (readProjectID):
+// a fact read here, never made.
+func setFor(l *activity.Line, project string) {
+	if !remote.ValidName(project) {
+		return
+	}
+	l.For = project
+	if id, ok, err := readProjectID(door.ProjectIDFileOf(remote.DoorDir(), project)); err == nil && ok {
+		l.Project = id
+	}
+}
 
 // varNames are the variables' names in s, space-separated, a word that is none dropped.
 func varNames(s string) []string {

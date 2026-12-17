@@ -162,6 +162,15 @@ type Line struct {
 	// unmasked.
 	What  string `json:"what,omitempty"`
 	Shown bool   `json:"shown,omitempty"`
+	// Key, Comment and Restricted are an SSH key's, as the server wrote it: its SHA256
+	// fingerprint, its comment (at most MaxComment bytes), and whether its options hold restrict,
+	// no other option (a command= or a from= is a value). For is the project a project user is
+	// of, by name, and Project that project's id where the server has one.
+	Key        string `json:"key,omitempty"`
+	Comment    string `json:"comment,omitempty"`
+	Restricted bool   `json:"restricted,omitempty"`
+	For        string `json:"for,omitempty"`
+	Project    string `json:"project,omitempty"`
 	// Count, Hour and Last are a counted line's count (AppendCounted): how many more of its key
 	// ran in the clock hour starting at Hour (HourFormat, RFC 3339 in UTC) after the one written
 	// in full, the last at Last (TimeFormat); its words say the count alone (countWords).
@@ -246,6 +255,11 @@ const (
 	// A --vars edit, one line alone: variables set, variables removed.
 	KindVarsSet   = "vars-set"
 	KindVarsUnset = "vars-unset"
+	// An SSH key authorized or removed (--ssh-keys), one line alone a key, the deploy user's or a
+	// project user's (For); a project user's processes ended once a key of its went.
+	KindSSHKeyAdded      = "ssh-key-added"
+	KindSSHKeyRemoved    = "ssh-key-removed"
+	KindProjectUserEnded = "project-user-ended"
 	// Notes of what marks and settles an environment: a mark written and removed, services an
 	// operation cut off left stopped started again, an import's writer left running ended.
 	KindMarked       = "marked"
@@ -419,6 +433,11 @@ var Kinds = []Kind{
 	}},
 	{Name: KindVarsSet, Phase: PhaseEnd, Words: varsWords},
 	{Name: KindVarsUnset, Phase: PhaseEnd, Words: varsWords},
+	{Name: KindSSHKeyAdded, Phase: PhaseEnd, Words: keyWords},
+	{Name: KindSSHKeyRemoved, Phase: PhaseEnd, Words: keyWords},
+	{Name: KindProjectUserEnded, Phase: PhaseNote, Words: func(l Line) string {
+		return "the processes of " + forWords(l) + " ended"
+	}},
 	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
 	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
 	{Name: KindStartedAgain, Phase: PhaseNote, Words: func(l Line) string {
@@ -573,6 +592,41 @@ func varsWords(l Line) string {
 	}
 	return s + " failed" + exitWords(l) + ", nothing changed"
 }
+
+// keyWords are an SSH key's line: the key by its fingerprint and comment, whether it is
+// restricted, and whose it is.
+func keyWords(l Line) string {
+	w := "key " + l.Key
+	if l.Comment != "" {
+		w += " (" + l.Comment + ")"
+	}
+	if l.Kind == KindSSHKeyAdded {
+		w += " authorized"
+	} else {
+		w += " removed"
+	}
+	if l.For != "" {
+		w += " for " + forWords(l)
+	}
+	if l.Restricted {
+		w += ", restricted"
+	}
+	if l.Result != "" && l.Result != ResultOK {
+		w += ": " + l.Result + exitWords(l)
+	}
+	return w
+}
+
+// forWords names the project user of l.For.
+func forWords(l Line) string {
+	if l.For == "" {
+		return "a project user"
+	}
+	return "project " + l.For + "'s user"
+}
+
+// MaxComment caps an SSH key's comment in a line, in bytes.
+const MaxComment = 100
 
 // readWords are a read's: what it printed, and whether values were shown unmasked.
 func readWords(l Line) string {

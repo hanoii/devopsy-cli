@@ -55,24 +55,45 @@ func proofHead(tty bool) string {
 // marker (NestedEnv) for that call alone, so devopsy's own calls write no line of what they
 // exec or read (devopsyCommand marks the calls that pass the function by). With it, act_try
 // <feature> <writer's words>...: an optional line of the activity log, the writer run where
-// the server lists the feature ($server_features, basePrelude's) and nothing run where it does
-// not, its output and failure dropped, closing what a script holds (the record's fd 4, the
-// keys' fd 9, its stdin), bounded (actTryBound, SIGKILL, the writer ignoring the others) where
-// coreutils' timeout is there: a writer that hangs never keeps a way in closed (the group's
-// stderr /dev/null too: a shell says a job it waited for was killed). It carries no
-// token, since it says nothing, and its own devopsy --activity-write is no script's need, the
-// head being put in front once the needs were read (Call.Run).
+// the server lists the feature and nothing run where it does not, its output and failure
+// dropped, closing what a script holds (the record's fd 4, the keys' fd 9, its stdin, but for
+// --key-line, whose lines come on it), bounded (actTryBound, SIGKILL, the writer ignoring the
+// others) where coreutils' timeout is there: a writer that hangs never keeps a way in closed
+// (the group's stderr /dev/null too: a shell says a job it waited for was killed). The features
+// are $server_features, basePrelude's, else read once by act_try itself (act_features: the
+// --ssh-keys scripts have no prelude), the same way and bounded alike, any failure (no devopsy
+// there) taken for none. It carries no token, since it says nothing, and its own devopsy
+// --activity-write is no script's need, the head being put in front once the needs were read
+// (Call.Run).
 const headDevopsy = `devopsy() { ` + NestedEnv + `=1 ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
 act_try() {
-  case " ${server_features-} " in *" $1 "*) ;; *) return 0 ;; esac
+  [ -n "${server_features+x}" ] || server_features=" $(act_features) " || server_features=
+  case " $server_features " in *" $1 "*) ;; *) return 0 ;; esac
   shift
+  case " $* " in
+    *" --key-line "*) act_write "$@" ;;
+    *) act_write "$@" </dev/null ;;
+  esac
+}
+act_write() {
   if command -v timeout >/dev/null 2>&1; then
-    { timeout -s KILL ` + actTryBound + ` devopsy ` + ActivityWriteFlag + ` "$@" 4>&- 9>&- </dev/null >/dev/null; } 2>/dev/null || true
+    { timeout -s KILL ` + actTryBound + ` devopsy ` + ActivityWriteFlag + ` "$@" 4>&- 9>&- >/dev/null; } 2>/dev/null || true
   else
-    command devopsy ` + ActivityWriteFlag + ` "$@" 4>&- 9>&- </dev/null >/dev/null 2>&1 || true
+    command devopsy ` + ActivityWriteFlag + ` "$@" 4>&- 9>&- >/dev/null 2>&1 || true
   fi
 }
+act_features() {
+  if command -v timeout >/dev/null 2>&1; then
+    { timeout -s KILL ` + actTryBound + ` devopsy --release-settings 4>&- 9>&- </dev/null; } 2>/dev/null
+  else
+    command devopsy --release-settings 4>&- 9>&- </dev/null 2>/dev/null
+  fi | ` + featuresOf + `
+}
 `
+
+// featuresOf prints the features= line's value of --release-settings' output on its stdin: how
+// basePrelude's check and act_try read what a server's devopsy has.
+const featuresOf = `sed -n 's/^features=//p'`
 
 // actTryBound is act_try's bound on its writer, in seconds.
 const actTryBound = "3"

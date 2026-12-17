@@ -1,10 +1,15 @@
 package main
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // A --vars edit through a session writes its one line on the environment, or its level's for
@@ -52,5 +57,74 @@ func TestActivityOfVars(t *testing.T) {
 	}
 	if strings.Contains(readString(host+activity.Path), "s3cret") {
 		t.Error("a value in the log")
+	}
+}
+
+// A key's line is derived on the server from the authorized_keys lines on the writer's stdin,
+// one line each: its fingerprint as ssh-keygen -l prints it, its comment cut to 100 bytes on a
+// character's edge, restrict among its options, a project user's by its project and that
+// project's id; no other option (a command= is a value) and nothing of what is no key.
+func TestActivityWriteKeyLines(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	home := strings.TrimPrefix(env[2], "DEVOPSY_HOME=")
+	write(t, door.ProjectIDFileOf(filepath.Join(home, "door"), "shop"), "0123456789abcdef\n", 0o600)
+	const blob = "AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK"
+	long := strings.Repeat("é", 60)
+	stdin := `command="/usr/bin/s3cret-cmd",restrict ssh-ed25519 ` + blob + " ci@runner\n# a comment\nnot a key\nssh-ed25519 " + blob + " " + long + "\n"
+	cmd := exec.Command(binary, remote.ActivityWriteFlag, "line", activity.KindSSHKeyRemoved, "--pid", "4242", "--result", activity.ResultOK, "--key-line", "--for", "shop")
+	cmd.Env, cmd.Stdin = env, strings.NewReader(stdin)
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("%v: %s", err, out)
+	}
+	ls := activityLines(t, host)
+	if len(ls) != 2 {
+		t.Fatalf("%d lines, want one a key: %+v", len(ls), ls)
+	}
+	const fp = "SHA256:JWuX0MgiZiCsZO7biwqhd+oQ7GXmXXSevM9C2H+WxIE"
+	if l := ls[0]; l.Kind != activity.KindSSHKeyRemoved || l.Phase != activity.PhaseEnd || l.Key != fp || l.Comment != "ci@runner" || !l.Restricted || l.For != "shop" || l.Project != "0123456789abcdef" || l.Env != "" || l.Pid != 4242 {
+		t.Errorf("the restricted key's line: %+v", l)
+	}
+	if l := ls[1]; l.Key != fp || l.Restricted || l.Comment != strings.Repeat("é", 50) {
+		t.Errorf("the long comment's line: %+v", l)
+	}
+	if raw := readString(filepath.Join(host, activity.Path)); strings.Contains(raw, "s3cret-cmd") || strings.Contains(raw, blob) {
+		t.Errorf("an option's value or the key itself in the log:\n%s", raw)
+	}
+	for _, args := range [][]string{{"line", activity.KindSSHKeyAdded, "--result", activity.ResultOK}, {"line", activity.KindVarsSet, "--result", activity.ResultOK, "--key-line"}} {
+		if out, code := activityWrite(t, env, args...); code != 2 {
+			t.Errorf("%v (%d): %s", args, code, out)
+		}
+	}
+}
+
+// A project user's end is a note once it went through (project-user-ended), by its project,
+// whoever asked it, and none for an end that failed. The user is no Unix user here: its end
+// has no process to end, and goes through.
+func TestActivityOfAProjectUsersEnd(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	end := func() (int, string) {
+		t.Helper()
+		cmd := exec.Command(binary, remote.EndProjectUserFlag, "devopsy-shop")
+		cmd.Env = env
+		out, _ := cmd.CombinedOutput()
+		return cmd.ProcessState.ExitCode(), string(out)
+	}
+	if code, out := end(); code != 0 {
+		t.Fatalf("the end: exit %d\n%s", code, out)
+	}
+	ls := activityLines(t, host)
+	if len(ls) != 1 || ls[0].Kind != activity.KindProjectUserEnded || ls[0].Phase != activity.PhaseNote || ls[0].For != "shop" || ls[0].Env != "" {
+		t.Fatalf("the end's note: %+v", ls)
+	}
+	// The door's directory a file: the sync keys' lock not taken, the end fails, no note.
+	home := strings.TrimPrefix(env[2], "DEVOPSY_HOME=")
+	if err := os.RemoveAll(filepath.Join(home, "door")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(home, "door"), "", 0o600)
+	if code, out := end(); code == 0 || len(activityLines(t, host)) != 1 {
+		t.Errorf("an end that failed (%d): %+v\n%s", code, activityLines(t, host), out)
 	}
 }

@@ -203,9 +203,11 @@ func TestRecordKeptFromOthers(t *testing.T) {
 }
 
 // act_try, the head's optional line: where the server lists the feature, the writer runs with
-// the words after it, its stdin /dev/null and the script's fd 4 and 9 closed, its failure and
-// its output dropped; where it does not, or under set -u with no $server_features at all, no
-// devopsy starts. Either way it says nothing and the script goes on. A writer that hangs is
+// the words after it, its stdin /dev/null (but for --key-line, whose lines come on it) and the
+// script's fd 4 and 9 closed, its failure and its output dropped; where it does not, no writer
+// starts. With no $server_features (a script with no prelude, under set -u), act_try reads them
+// itself once from the server's devopsy (--release-settings), a devopsy that fails or lists none
+// taken for none. Either way it says nothing and the script goes on. A writer that hangs is
 // ended by its bound where coreutils' timeout is there.
 func TestActTry(t *testing.T) {
 	t.Parallel()
@@ -213,14 +215,15 @@ func TestActTry(t *testing.T) {
 	calls := filepath.Join(dir, "calls")
 	// Not write's: its fake devopsy runs the real writer.
 	if err := testfile.Write(filepath.Join(bin, "devopsy"), []byte("#!/bin/sh\n"+
-		`{ printf '%s|' "$@"; [ -e /dev/fd/4 ] && printf 'fd4 '; [ -e /dev/fd/9 ] && printf 'fd9 '; read -r in && printf 'stdin '; echo; } >>`+calls+"\n"+
+		`[ "$1" != --release-settings ] || { echo "$1" >>`+calls+`; [ -z "${FAKE_FEATURES:-}" ] || echo "features=$FAKE_FEATURES"; exit 0; }`+"\n"+
+		`{ printf '%s|' "$@"; [ -e /dev/fd/4 ] && printf 'fd4 '; [ -e /dev/fd/9 ] && printf 'fd9 '; read -r in && printf 'stdin(%s) ' "$in"; echo; } >>`+calls+"\n"+
 		"[ -z \"${FAKE_HANG:-}\" ] || sleep 30\necho said; echo said >&2; exit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	run := func(t *testing.T, features string, env ...string) string {
+	run := func(t *testing.T, features, words string, env ...string) string {
 		t.Helper()
 		script := "set -eu\n" + headDevopsy + features + "exec 4>" + filepath.Join(dir, "four") + " 9>" + filepath.Join(dir, "nine") + "\n" +
-			"act_try " + ActivityExecFeature + " line shell-host --env 'shop/prod'\necho went on\n"
+			"act_try " + ActivityExecFeature + " " + words + "\nact_try " + ActivityExecFeature + " line shell-host\necho went on\n"
 		cmd := exec.Command("sh", "-c", script)
 		cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin"}, env...)
 		cmd.Stdin = strings.NewReader("a session's input\n")
@@ -232,17 +235,28 @@ func TestActTry(t *testing.T) {
 		_ = os.Remove(calls)
 		return string(b)
 	}
-	if got := run(t, "server_features=' a "+ActivityExecFeature+" b '\n"); got != ActivityWriteFlag+"|line|shell-host|--env|shop/prod|\n" {
+	line := "line shell-host --env 'shop/prod'"
+	if got := run(t, "server_features=' a "+ActivityExecFeature+" b '\n", line); got != ActivityWriteFlag+"|line|shell-host|--env|shop/prod|\n"+ActivityWriteFlag+"|line|shell-host|\n" {
 		t.Errorf("listed: %q", got)
 	}
-	if got := run(t, "server_features=' a b '\n"); got != "" {
+	if got := run(t, "server_features=' a b '\n", line); got != "" {
 		t.Errorf("not listed: %q", got)
 	}
-	if got := run(t, ""); got != "" {
-		t.Errorf("no features: %q", got)
+	// Read once, for both calls.
+	if got := run(t, "", line, "FAKE_FEATURES=a "+ActivityExecFeature); got != "--release-settings\n"+ActivityWriteFlag+"|line|shell-host|--env|shop/prod|\n"+ActivityWriteFlag+"|line|shell-host|\n" {
+		t.Errorf("no features, read: %q", got)
+	}
+	if got := run(t, "", line); got != "--release-settings\n" {
+		t.Errorf("no features, none listed: %q", got)
+	}
+	if got := run(t, "", line, "PATH=/usr/bin:/bin"); got != "" {
+		t.Errorf("no devopsy: %q", got)
+	}
+	if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", "line ssh-key-added --key-line"); !strings.HasPrefix(got, ActivityWriteFlag+"|line|ssh-key-added|--key-line|stdin(a session's input) \n") {
+		t.Errorf("--key-line's stdin: %q", got)
 	}
 	if _, err := exec.LookPath("timeout"); err == nil {
-		if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", "FAKE_HANG=1"); !strings.HasPrefix(got, ActivityWriteFlag) {
+		if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", line, "FAKE_HANG=1"); !strings.HasPrefix(got, ActivityWriteFlag) {
 			t.Errorf("a writer that hangs: %q", got)
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -26,7 +27,8 @@ import (
 // file is made anew (renewKeys), so a door request begun any time before, whose check of
 // that file (keysAt) a sync key's add waits on this lock for, finds it changed and adds
 // none. A key's removal (remote.EndProjectUserFlag) and --project-users remove both end a
-// user this way.
+// user this way. Once its end went through, it is a note of the activity log
+// (project-user-ended), whoever called it, before anything is said of it.
 func endProjectUser(who string, end func(string) error) error {
 	file := remote.DoorSyncKeysFile(who)
 	var ended error
@@ -43,6 +45,9 @@ func endProjectUser(who string, end func(string) error) error {
 	if ended != nil {
 		return fmt.Errorf("its processes could not be ended: %w", ended)
 	}
+	l := activityLine(activity.KindProjectUserEnded, activity.PhaseNote)
+	setFor(&l, door.ProjectOfUser(who))
+	activityLog().Append(l)
 	return nil
 }
 

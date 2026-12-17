@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -53,7 +54,7 @@ func TestKeysRemoveLast(t *testing.T) {
 	}
 	keys := filepath.Join(home, ".ssh", "authorized_keys")
 	remove := func(blob string) int {
-		cmd := exec.Command("sh", "-c", KeysRemoveScript("", ""))
+		cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript("", ""))
 		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
 		cmd.Stdin = strings.NewReader(blob + "\n")
 		_ = cmd.Run()
@@ -102,7 +103,7 @@ func TestKeysRemoveEndsTheUsersProcesses(t *testing.T) {
 	remove := func(user, blob string) (int, string) {
 		t.Helper()
 		os.Remove(calls)
-		cmd := exec.Command("sh", "-c", KeysRemoveScript(user, ""))
+		cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript(user, ""))
 		cmd.Env = []string{"HOME=" + home, "DEVOPSY_HOME=" + filepath.Join(home), "PATH=" + bin + ":/usr/bin:/bin"}
 		cmd.Stdin = strings.NewReader(blob + "\n")
 		out, _ := cmd.CombinedOutput()
@@ -127,6 +128,86 @@ func TestKeysRemoveEndsTheUsersProcesses(t *testing.T) {
 	if code, out := remove("", "AAAAone"); code != 0 || strings.Contains(out, EndProjectUserFlag) {
 		t.Errorf("the deploy user's key (%d) ends a user:\n%s", code, out)
 	}
+}
+
+// A key's edit writes its lines once the file is in place (act_try activity-access, the
+// features read by act_try itself, the scripts having no prelude): an add the line it added, a
+// removal each line it dropped, on the writer's stdin, a project user's with its project; its
+// refusals none. A server whose devopsy lacks the feature, or has no devopsy at all, edits the
+// same with no line.
+func TestKeysLines(t *testing.T) {
+	t.Parallel()
+	home, bin := t.TempDir(), t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	const one, two = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd"
+	for name, body := range map[string]string{
+		"flock": "exit 0",
+		"id":    `case "$1" in -nG) echo devopsy ;; -u) [ "$2" = devopsy-shop ] && echo 10002 || /usr/bin/id -u ;; *) exit 1 ;; esac`,
+		"devopsy": `case "$1" in
+  --release-settings) echo "features=${FAKE_FEATURES:-}" ;;
+  ` + ActivityWriteFlag + `) shift; { echo "$*"; cat; } >>` + calls + ` ;;
+esac`,
+	} {
+		if err := testfile.Write(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(script, stdin string, env ...string) (int, string) {
+		t.Helper()
+		os.Remove(calls)
+		cmd := exec.Command("sh", "-c", proofHead(true)+script)
+		cmd.Env = append([]string{"HOME=" + home, "DEVOPSY_HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "FAKE_FEATURES=a " + ActivityAccessFeature}, env...)
+		cmd.Stdin = strings.NewReader(stdin)
+		out, _ := cmd.CombinedOutput()
+		if cmd.ProcessState.ExitCode() > 1 {
+			t.Errorf("exit %d:\n%s", cmd.ProcessState.ExitCode(), out)
+		}
+		return cmd.ProcessState.ExitCode(), readFile(calls)
+	}
+	deploy := filepath.Join(home, ".ssh", "authorized_keys")
+	write(t, deploy, two+" laptop\n")
+	if code, got := run(KeysAddScript("", ""), "restrict "+one+" ci\n"); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "", "restrict "+one+" ci\n") {
+		t.Errorf("an add (%d): %q", code, got)
+	}
+	if code, got := run(KeysAddScript("", ""), one+" again\n"); code != 1 || got != "" {
+		t.Errorf("an add refused (%d): %q", code, got)
+	}
+	// The same key twice: both lines go, a line each.
+	write(t, deploy, two+" laptop\n"+one+" ci\n"+one+" ci-old\n")
+	if code, got := run(KeysRemoveScript("", ""), strings.Fields(one)[1]+"\n"); code != 0 || !keyCall(got, activity.KindSSHKeyRemoved, "", one+" ci\n"+one+" ci-old\n") {
+		t.Errorf("a removal (%d): %q", code, got)
+	}
+	if code, got := run(KeysRemoveScript("", ""), strings.Fields(two)[1]+"\n"); code != 1 || got != "" || readFile(deploy) != two+" laptop\n" {
+		t.Errorf("the last key's removal refused (%d): %q", code, got)
+	}
+	keys := filepath.Join(home, "door", "keys", "devopsy-shop")
+	write(t, keys, two+" laptop\n")
+	if code, got := run(KeysAddScript("devopsy-shop", ""), one+" ci\n"); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "shop", one+" ci\n") {
+		t.Errorf("a project user's add (%d): %q", code, got)
+	}
+	// Without the feature, or with no devopsy on the server: the edit, no line.
+	if code, got := run(KeysRemoveScript("devopsy-shop", ""), strings.Fields(one)[1]+"\n", "FAKE_FEATURES=a b"); code != 0 || got != "" || strings.Contains(readFile(keys), "ci") {
+		t.Errorf("a removal on a server without the feature (%d): %q", code, got)
+	}
+	write(t, deploy, two+" laptop\n")
+	cmd := exec.Command("sh", "-c", proofHead(true)+KeysAddScript("", ""))
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	cmd.Stdin = strings.NewReader(one + " ci\n")
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(readFile(deploy), "ci") {
+		t.Errorf("an add on a server with no devopsy (%v):\n%s", err, out)
+	}
+}
+
+// keyCall says whether got is one call of the writer for kind's lines on its stdin, lines,
+// --for project where it is one.
+func keyCall(got, kind, project, lines string) bool {
+	call, in, _ := strings.Cut(got, "\n")
+	want := "line " + kind + " --pid * --result ok --key-line"
+	if project != "" {
+		want += " --for " + project
+	}
+	ok, _ := filepath.Match(want, call)
+	return ok && in == lines
 }
 
 // A file has a key left when it holds one anyone logs in with: a commented-out key, a sync's
@@ -227,7 +308,7 @@ func TestKeysRemoveEndIsAskedAgain(t *testing.T) {
 	remove := func(blob string) (int, string) {
 		t.Helper()
 		os.Remove(calls)
-		cmd := exec.Command("sh", "-c", KeysRemoveScript("devopsy-shop", ""))
+		cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript("devopsy-shop", ""))
 		cmd.Env = []string{"HOME=" + home, "DEVOPSY_HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
 		cmd.Stdin = strings.NewReader(blob + "\n")
 		out, _ := cmd.CombinedOutput()
@@ -306,7 +387,7 @@ func TestKeysScriptsRefuseAnotherLogin(t *testing.T) {
 	}
 	write(t, filepath.Join(root, setup.DeployUserFile), setup.DeployUserText("deploy"))
 	keys := filepath.Join(home, "door", "keys", "devopsy-shop")
-	cmd := exec.Command("sh", "-c", KeysAddScript("devopsy-shop", "vm1"))
+	cmd := exec.Command("sh", "-c", proofHead(true)+KeysAddScript("devopsy-shop", "vm1"))
 	cmd.Env = []string{"HOME=" + home, "DEVOPSY_HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", HostRootEnv + "=" + root}
 	cmd.Stdin = strings.NewReader("ssh-ed25519 AAAAlaptop laptop\n")
 	out, err := cmd.CombinedOutput()
