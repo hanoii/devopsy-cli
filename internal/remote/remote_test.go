@@ -1993,7 +1993,7 @@ exit 0
 	}
 
 	// A release takes the lock meanwhile (its prelude), then frees it.
-	release := exec.Command("sh", "-c", prelude(tg, false)+"echo released\n")
+	release := exec.Command("sh", "-c", prelude(tg, activity.KindRelease, false)+"echo released\n")
 	release.Env = env
 	if o, err := release.CombinedOutput(); err != nil || !strings.Contains(string(o), "released") {
 		t.Fatalf("the release's prelude (%v):\n%s", err, o)
@@ -3524,7 +3524,7 @@ func TestScriptsLockAndLinks(t *testing.T) {
 	}
 	// The upgrade hint names an alias whatever its source: --upgrade
 	// needs only a server.
-	if s := basePrelude(&Target{Name: "prod", Alias: "vm1-reg", Address: "vm1:prod", Host: "vm1"}); !strings.Contains(s, "devopsy @vm1-reg --upgrade") {
+	if s := basePrelude(&Target{Name: "prod", Alias: "vm1-reg", Address: "vm1:prod", Host: "vm1"}, ""); !strings.Contains(s, "devopsy @vm1-reg --upgrade") {
 		t.Errorf("upgrade hint without the alias:\n%s", s)
 	}
 	// Hints in scripts name the alias as typed.
@@ -4893,7 +4893,7 @@ exit 0
 	for _, f := range append(slices.Clone(left), kept...) {
 		write(t, filepath.Join(base, f), "")
 	}
-	cmd := exec.Command("sh", "-c", prelude(tg, false)+"echo released\n")
+	cmd := exec.Command("sh", "-c", prelude(tg, activity.KindRelease, false)+"echo released\n")
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "released") {
 		t.Fatalf("the prelude (%v):\n%s", err, out)

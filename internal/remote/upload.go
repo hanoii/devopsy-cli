@@ -26,6 +26,10 @@ func serverReady(t *Target, words ...string) string {
 // One that syncs goes on: the sync is the fix (partialGuard refuses the
 // rest at activation).
 func UploadScript(t *Target, syncs bool) string {
+	asked := activity.KindRelease
+	if syncs {
+		asked = activity.KindSync
+	}
 	guard := ""
 	if !syncs {
 		guard = `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
@@ -34,7 +38,7 @@ func UploadScript(t *Target, syncs bool) string {
 fi
 ` + markRefusal(t, "nothing released", syncFixes(t, ReleaseSyncFix(HintAddress(t))), "", "exit 1")
 	}
-	return "set -eu\n" + basePrelude(t) + serverReady(t) + releasePrelude(t, true) + guard + lockedGate(false, "") + `id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
+	return "set -eu\n" + basePrelude(t, asked) + serverReady(t) + releasePrelude(t, true) + guard + lockedGate(false, "") + `id=$(devopsy ` + ReleaseIDFlag + ` "$base/releases")
 rel="$base/releases/$id"
 [ ! -e "$rel" ] || { devopsy --say error "release $id exists already on $base"; exit 1; }
 rm -rf "$rel.tmp"

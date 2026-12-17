@@ -32,8 +32,9 @@ func closeProject(project string) string {
 `
 }
 
-func prelude(t *Target, create bool) string {
-	return "set -eu\n" + basePrelude(t) + releasePrelude(t, create)
+// prelude is basePrelude then releasePrelude: a script of t's release, asked by asked.
+func prelude(t *Target, asked string, create bool) string {
+	return "set -eu\n" + basePrelude(t, asked) + releasePrelude(t, create)
 }
 
 // releasePrelude is prelude past basePrelude.
@@ -249,23 +250,31 @@ func releaseLock(shared, create bool) string {
 	if create {
 		mk = `mkdir -p "$base"`
 	}
-	// /dev/fd names the open file on Linux, not on macOS (where -ef is
-	// always false): checked on the file just opened, compared after the
-	// wait only where it can, so the loop never spins. Then staleHolders.
 	// The environment named by the session's address, which the operator knows it by, else
 	// by its directory (env_on).
 	held := heldAlone
 	if shared {
 		held = staleHolders
 	}
+	return lockOn(`"$base/.lock"`, mk, "the release running on ${env_on:-$base}", shared) + held
+}
+
+// lockOn takes the lock of file (a shell word) on fd 9, an environment's (activity.LockRelease:
+// its release lock, a level's or a plain directory's own), shared or exclusive, held the wait's
+// words for what holds it (lockWait), running mk first each time round. A lock taken on a file
+// removed while it waited is no lock (whoever opens the path next locks another file), so it
+// opens the path again. /dev/fd names the open file on Linux, not on macOS (where -ef is always
+// false): checked on the file just opened, compared after the wait only where it can, so the
+// loop never spins.
+func lockOn(file, mk, held string, shared bool) string {
 	return `while :; do
   ` + mk + `
-  exec 9>"$base/.lock"
-  if [ /dev/fd/9 -ef "$base/.lock" ]; then rl_check=1; else rl_check=; fi
-  ` + lockWait(9, activity.LockRelease, shared, "the release running on ${env_on:-$base}") + `
-  if [ -z "$rl_check" ] || [ /dev/fd/9 -ef "$base/.lock" ]; then break; fi
+  exec 9>` + file + `
+  if [ /dev/fd/9 -ef ` + file + ` ]; then rl_check=1; else rl_check=; fi
+  ` + lockWait(9, activity.LockRelease, shared, held) + `
+  if [ -z "$rl_check" ] || [ /dev/fd/9 -ef ` + file + ` ]; then break; fi
 done
-` + held
+`
 }
 
 // removeBase removes $base under its release lock (releaseLock): moved
@@ -304,12 +313,16 @@ const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
 // It exports the environment's directories for the images' rules only
 // for an environment: a server named alone has none, and $base is then
 // the root, which every devopsy the script runs would take for one.
-func basePrelude(t *Target) string {
-	return basePreludeOf(t, false)
+//
+// It sets $act_asked to asked, what asked for the script (an operation's kind, else devopsy's
+// flag, "" for a script that waits for nothing), before any wait: the one word a lock's wait
+// given up names (act_gave_up), whatever helpers the script sets after.
+func basePrelude(t *Target, asked string) string {
+	return basePreludeOf(t, asked, false)
 }
 
 // basePreludeOf is basePrelude, for a login shell when shell is set (serverCheck's).
-func basePreludeOf(t *Target, shell bool) string {
+func basePreludeOf(t *Target, asked string, shell bool) string {
 	envExport := ""
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
@@ -326,6 +339,7 @@ keep=$(setting keep)
 max_keep=$(setting max_keep)
 base="$root"/` + Quote(t.Path) + `
 act_env=` + Quote(t.Path) + `
+act_asked=` + Quote(asked) + `
 # Where this environment's snapshots go: the server's snapshot root, by
 # the same path, else its own snapshots/.
 snap_root=$(setting snapshot_root)
@@ -344,10 +358,10 @@ const envOn = `env_on=$base; [ -z "${` + AddressEnv + `:-}" ] || env_on="@$` + A
 // --project-users, --server-setup), which acts on no environment: t's path left out, even
 // for an environment's address, so that it exports none, which every devopsy it runs would
 // take for the one it acts on.
-func serverPrelude(t *Target) string {
+func serverPrelude(t *Target, asked string) string {
 	s := *t
 	s.Path = ""
-	return basePrelude(&s)
+	return basePrelude(&s, asked)
 }
 
 // LockGaveUpExit is devopsy's exit when a wait for a lock or another process gave up, nothing

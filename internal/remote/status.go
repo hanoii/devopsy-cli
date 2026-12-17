@@ -107,7 +107,7 @@ const (
 // release's, else the server's disks alone.
 func StatusScript(t *Target) string {
 	facts := devopsyCall("", []string{StatusFactsFlag}, true)
-	return "set -eu\n" + basePrelude(t) + `if ` + plainDir + `; then
+	return "set -eu\n" + basePrelude(t, "--status") + `if ` + plainDir + `; then
   echo plain
   echo ---
   cd "$base" && ` + facts + `

@@ -69,8 +69,8 @@ func proofHead(tty bool) string {
 //
 // act_gave_up <lock> [<held>] is the one note of a script's lock wait that gave up
 // (lock-gave-up, through act_try): the lock by its name (activity.Locks), the wait's words for
-// what held it, what asked (act_kind, the operation's, else act_asked, a script's without one)
-// and the environment (act_env, basePrelude's, an operation's own where its helpers set it).
+// what held it, what asked (act_asked, set once where the script's prelude is built,
+// basePrelude) and the environment (act_env, basePrelude's, an operation's own where its helpers set it).
 // Every give-up branch calls it before it says anything, and only for flock's own timeout, never
 // a wait a signal ended (lockWaitOr, image_lock, keysLock).
 const headDevopsy = `devopsy() { ` + NestedEnv + `=1 ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
@@ -91,8 +91,7 @@ act_write() {
   fi
 }
 act_gave_up() {
-  act_ask=${act_kind:-${act_asked:-}}
-  act_try ` + ActivityAccessFeature + ` note ` + activity.KindLockGaveUp + ` --lock "$1" ${2:+--held "$2"} ${act_ask:+--asked "$act_ask"} ${act_env:+--env "$act_env"} --pid "$$"
+  act_try ` + ActivityAccessFeature + ` note ` + activity.KindLockGaveUp + ` --lock "$1" ${2:+--held "$2"} ${act_asked:+--asked "$act_asked"} ${act_env:+--env "$act_env"} --pid "$$"
 }
 act_features() {
   if command -v timeout >/dev/null 2>&1; then

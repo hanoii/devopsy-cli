@@ -17,8 +17,8 @@ var VarNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // .devopsy/.env for a plain devopsy directory. With a level, that level's
 // .env instead (the project's or the instance's), shared by several
 // environments.
-func varsPrelude(t *Target, level *Level) string {
-	s := "set -eu\n" + basePrelude(t)
+func varsPrelude(t *Target, level *Level, asked string) string {
+	s := "set -eu\n" + basePrelude(t, asked)
 	if level != nil {
 		// A level's base names no environment and holds no operation's record: no sweep runs there
 		// (act_level, ActivitySweep).
@@ -67,7 +67,7 @@ const eachEnv = `each_env() {
 // environment or level, shown where the operator will print a value unmasked (get, list
 // --show), its claim.
 func VarsReadScript(t *Target, level *Level, shown bool) string {
-	s := varsPrelude(t, level) + readLine(activity.ReadVars, varsEnv(t, level), "", shown) + `printf '%s\n' "$file"
+	s := varsPrelude(t, level, "--vars") + readLine(activity.ReadVars, varsEnv(t, level), "", shown) + `printf '%s\n' "$file"
 emit() { printf '%s %s\n' "$1" "$(wc -c < "$2" | tr -d ' ')"; cat "$2"; }
 if [ -f "$file" ]; then emit env "$file"; fi
 `
@@ -179,10 +179,7 @@ func varsEdit(t *Target, level *Level, mode string) string {
 	if mode == "unset" {
 		kind = activity.KindVarsUnset
 	}
-	return NoExit255 + activityHelpers(kind, varsEnv(t, level)) + oneLineEdit(false, "") + gatedRead + `if [ -z "$plain" ]; then
-  ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
-fi
-ol_on=1
+	return NoExit255 + activityHelpers(kind, varsEnv(t, level)) + oneLineEdit(false, "") + gatedRead + varsLock(level) + `ol_on=1
 umask 077
 [ -f "$file" ] || : > "$file"
 # What a link points to: the result goes beside it.
@@ -252,6 +249,18 @@ printf '%s\n' "$ve_keys"
 `
 }
 
+// varsLock is a --vars edit's lock: an environment's release lock, $file in its shared/ made
+// then; a level's own lock in its directory, named by its file, which only its edits take.
+func varsLock(level *Level) string {
+	if level != nil {
+		return lockOn(`"$base/.lock"`, `mkdir -p "$base"`, "another edit of $file", false)
+	}
+	return `if [ -z "$plain" ]; then
+  ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
+fi
+`
+}
+
 // readLine is a script's read of an environment's values (what, activity.ReadVars or
 // ReadInherit) as a line of the activity log, on env, naming child for a parent's read: optional
 // (act_try), so a read is never refused for the log, and nothing on a server whose writer lacks
@@ -304,13 +313,13 @@ var sharedTemporaries = []string{".env.tmp", InheritFile + ".tmp"}
 // VarsSetScript sets the KEY=value lines given on stdin, keys their
 // names.
 func VarsSetScript(t *Target, level *Level, keys []string) string {
-	return varsPrelude(t, level) + varsEdit(t, level, "set") + varsTrace(t, level, keys) + varsApply(t, level)
+	return varsPrelude(t, level, activity.KindVarsSet) + varsEdit(t, level, "set") + varsTrace(t, level, keys) + varsApply(t, level)
 }
 
 // VarsUnsetScript removes the keys given on stdin, one per line, keys
 // their names.
 func VarsUnsetScript(t *Target, level *Level, keys []string) string {
-	return varsPrelude(t, level) + varsEdit(t, level, "unset") + varsTrace(t, level, keys) + varsApply(t, level)
+	return varsPrelude(t, level, activity.KindVarsUnset) + varsEdit(t, level, "unset") + varsTrace(t, level, keys) + varsApply(t, level)
 }
 
 // VarsTrace starts the lines a --vars set or unset prints after the
@@ -428,7 +437,7 @@ if [ "$va_n" -gt 0 ]; then
 // another way (--inherit): an empty line where --vars prints its file's
 // path, then varsApply's, under the release lock.
 func VarsHintScript(t *Target) string {
-	return varsPrelude(t, nil) + `if [ -z "$plain" ]; then
+	return varsPrelude(t, nil, activity.KindInherit) + `if [ -z "$plain" ]; then
   ` + releaseLock(false, false) + `fi
 printf '\n'
 ` + varsApply(t, nil)
@@ -523,7 +532,7 @@ func InheritWriteScript(t *Target, takes []string, pendingID, parent string) str
 `
 		names = current + releaseInherit("iw_takes", InheritTakesWord)
 	}
-	return "set -eu\n" + basePrelude(t) + act + ready + `if ` + plainDir + `; then
+	return "set -eu\n" + basePrelude(t, activity.KindInherit) + act + ready + `if ` + plainDir + `; then
   ` + refused + `devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi
@@ -567,7 +576,7 @@ func ParseInheritWritten(out string) (takes, shadowed []string) {
 func ParentReadScript(t *Target, child string) string {
 	// Only a parent with a current release: one destroyed, or a name that
 	// reaches another server, fails the read.
-	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
+	return "set -eu\n" + basePrelude(t, "") + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
 ` + readLine(activity.ReadInherit, t.Path, child, false) + `cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `
 `
 }

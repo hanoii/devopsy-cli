@@ -348,12 +348,12 @@ func TestVarsReadLine(t *testing.T) {
 }
 
 // A --vars edit whose lock wait is given up writes no line of its own, only the wait's
-// lock-gave-up note, the edit's kind as what asked, and exits 75.
-func TestVarsEditLockGivenUpWritesNoLine(t *testing.T) {
+// lock-gave-up note, the edit's kind as what asked, and exits 75: an environment's names the
+// release running there, a level's the other edit of its file, which alone takes its lock.
+func TestVarsEditLockGivenUpNote(t *testing.T) {
 	t.Parallel()
 	root, bin := t.TempDir(), t.TempDir()
 	tg := &Target{Name: "prod", Host: "h", Path: "app/prod"}
-	lines := filepath.Join(t.TempDir(), "lines")
 	// A lock always held: its wait gives up at once.
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 1\n")
 	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n"+sayCase()+"[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\nfeatures="+ActivityAccessFeature+"\\n' \""+root+"\" \""+root+"\"\n")
@@ -362,15 +362,24 @@ func TestVarsEditLockGivenUpWritesNoLine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", proofHead(true)+VarsSetScript(tg, nil, nil))
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
-	cmd.Stdin = strings.NewReader(GatedInput("A='x'\n"))
-	out, _ := cmd.CombinedOutput()
-	if code := cmd.ProcessState.ExitCode(); code != LockGaveUpExit {
-		t.Errorf("exit %d, want %d:\n%s", code, LockGaveUpExit, out)
-	}
-	if got := readFile(lines); !regexp.MustCompile("^note " + activity.KindLockGaveUp + " --lock release --held the release running on " + regexp.QuoteMeta(root) + "/app/prod --asked vars-set --env app/prod --pid [0-9]+\n$").MatchString(got) {
-		t.Errorf("a lock given up wrote:\n%s", got)
+	for _, c := range []struct {
+		level *Level
+		want  string
+	}{
+		{nil, "--lock release --held the release running on " + regexp.QuoteMeta(root) + "/app/prod --asked vars-set --env app/prod"},
+		{&Level{Name: "project", Dir: "app", Link: "project.env"}, "--lock release --held another edit of " + regexp.QuoteMeta(root) + "/app/.env --asked vars-set --env app/"},
+	} {
+		lines := filepath.Join(t.TempDir(), "lines")
+		cmd := exec.Command("sh", "-c", proofHead(true)+VarsSetScript(tg, c.level, nil))
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
+		cmd.Stdin = strings.NewReader(GatedInput("A='x'\n"))
+		out, _ := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != LockGaveUpExit {
+			t.Errorf("%v: exit %d, want %d:\n%s", c.level, code, LockGaveUpExit, out)
+		}
+		if got := readFile(lines); !regexp.MustCompile("^note " + activity.KindLockGaveUp + " " + c.want + " --pid [0-9]+\n$").MatchString(got) {
+			t.Errorf("%v: a lock given up wrote:\n%s", c.level, got)
+		}
 	}
 }
 

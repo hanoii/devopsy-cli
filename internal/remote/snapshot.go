@@ -147,7 +147,7 @@ trap - INT TERM HUP
 ` + lockWait(6, activity.LockSnapshot, false, "another snapshot of ${env_on:-$base}") + `
 : >"$base/` + SnapshotHoldingFile + `"
 `
-	s := "set -eu\n" + basePrelude(t) + "exec 1>&2\n" + NoExit255
+	s := "set -eu\n" + basePrelude(t, activity.KindSnapshot) + "exec 1>&2\n" + NoExit255
 	s += `[ -L "$base/current" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "") + `; exit 1; }
 `
 	// Its operation starts before its watcher and its locks, so a lock given up is busy; its
@@ -243,7 +243,7 @@ const IncompleteRestore = "restore"
 // taken, its size in bytes, and its state ("" taken, "in progress",
 // "incomplete"). Read-only: no lock.
 func SnapshotsScript(t *Target, projectName string) string {
-	return "set -eu\n" + basePrelude(t) + `[ -d "$snaps" ] || exit 0
+	return "set -eu\n" + basePrelude(t, "--snapshots") + `[ -d "$snaps" ] || exit 0
 cd "$base/current" 2>/dev/null || cd "$base"
 ` + devopsyCall(projectName, []string{SnapshotStepFlag, "list"}, true) + "\n"
 }
@@ -264,7 +264,7 @@ func RestoreLookScript(t *Target, projectName, id string, withEnv, noCode, envOn
 	if envOnly {
 		lock = ""
 	}
-	return "set -eu\n" + basePrelude(t) + `snap="$snaps"/` + Quote(id) + `
+	return "set -eu\n" + basePrelude(t, "") + `snap="$snaps"/` + Quote(id) + `
 [ -d "$snap" ] || exit 1
 cd "$base/current" 2>/dev/null || exit 1
 ` + lock + devopsyCall(projectName, args, true) + ` "$snap"` + map[bool]string{true: " with-env"}[withEnv] + map[bool]string{true: " no-code"}[noCode] + map[bool]string{true: " env"}[envOnly] + "\n"
@@ -280,7 +280,7 @@ const RestoreLookSaidExit = 3
 // bookmarks, the images only it held freed as a release's removal does.
 // A snapshot a restore's mark names stays.
 func SnapshotsRemoveScript(t *Target, projectName string, ids []string) string {
-	return "set -eu\n" + basePrelude(t) + `[ -d "$snaps" ] || { devopsy --say error "$base has no snapshots"; exit 1; }
+	return "set -eu\n" + basePrelude(t, activity.KindSnapshotRemove) + `[ -d "$snaps" ] || { devopsy --say error "$base has no snapshots"; exit 1; }
 [ -L "$base/current" ] || { devopsy --say error "$base has no current release"; exit 1; }
 ` + snapshotLock(false) + `cd "$base/current"
 ` + devopsyCall(projectName, append([]string{SnapshotStepFlag, "remove"}, ids...), true) + "\n"
@@ -300,7 +300,7 @@ func RestoreDataScript(t *Target, projectName string, r *RestoreOptions) string 
 	step := func(word string, args ...string) string {
 		return "(cd \"$base/current\" && " + checkCall(projectName, []string{SnapshotStepFlag, word}) + " " + strings.Join(args, " ") + ")"
 	}
-	s := prelude(t, false) + "exec 1>&2\n" + NoExit255
+	s := prelude(t, activity.KindRestoreData, false) + "exec 1>&2\n" + NoExit255
 	// Current read once, the release lock held: nothing changes it before the restore's end.
 	s += activityHelpers(activity.KindRestoreData, t.Path) + `cur=$(readlink "$base/current" 2>/dev/null) || cur=
 cur=${cur%/` + CodeDir + `}
@@ -412,7 +412,7 @@ fi
 // the tar runs without exec, so its end is written: cancelled where its
 // reader went (a signal's exit), failed else.
 func SnapshotExportScript(t *Target, id string) string {
-	return "set -eu\n" + basePrelude(t) + NoExit255 + snapshotLock(true) + activityHelpers(activity.KindSnapshotExport, t.Path) + `act_start --snapshot ` + Quote(id) + `
+	return "set -eu\n" + basePrelude(t, activity.KindSnapshotExport) + NoExit255 + snapshotLock(true) + activityHelpers(activity.KindSnapshotExport, t.Path) + `act_start --snapshot ` + Quote(id) + `
 [ -f "$snaps"/` + Quote(id) + `/` + SnapshotManifest + ` ] || { act_result refused; devopsy --say error "$base has no snapshot ` + inDQ(id) + `"; exit 1; }
 exec 7<"$snaps"/` + Quote(id) + `
 flock -s 7
@@ -442,7 +442,7 @@ exit "$se_x"
 // which takes no ack) is cancelled, nothing stored; a refusal of
 // imported's checks refused; anything else failed.
 func SnapshotImportScript(t *Target, projectName string) string {
-	return "set -eu\n" + basePrelude(t) + NoExit255 + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "release it first, then import the snapshot and restore it (--with-env brings its shared/.env back):") + `; exit 1; }
+	return "set -eu\n" + basePrelude(t, activity.KindSnapshotImport) + NoExit255 + `[ -L "$base/current" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "release it first, then import the snapshot and restore it (--with-env brings its shared/.env back):") + `; exit 1; }
 umask 077
 mkdir -p "$snaps"
 ` + snapshotLock(false) + activityHelpers(activity.KindSnapshotImport, t.Path) + `act_start

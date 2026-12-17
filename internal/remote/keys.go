@@ -216,18 +216,17 @@ fi
 // keysPrelude is the file whose keys a --ssh-keys script edits: the deploy user's own
 // authorized_keys, or with user a project user's keys in the door's directory (DoorKeysFile),
 // which the deploy user edits and sshd asks it for (--authorized-keys).
+// Its scripts are --ssh-keys', what asked a wait for the keys' lock (basePrelude's act_asked).
 func keysPrelude(user string) string {
-	if user == "" {
-		return `set -eu
+	head := `set -eu
 umask 077
 act_asked=--ssh-keys
-` + deployUserGate + `f=$HOME/.ssh/authorized_keys
+`
+	if user == "" {
+		return head + deployUserGate + `f=$HOME/.ssh/authorized_keys
 `
 	}
-	return `set -eu
-umask 077
-act_asked=--ssh-keys
-` + askedAsProjectUser + deployUserGate + `id -u ` + Quote(user) + ` >/dev/null 2>&1 || { ` + echoLine(report.ErrorLevel, "no project user "+user+" here") + `; exit 1; }
+	return head + askedAsProjectUser + deployUserGate + `id -u ` + Quote(user) + ` >/dev/null 2>&1 || { ` + echoLine(report.ErrorLevel, "no project user "+user+" here") + `; exit 1; }
 ` + doorDirShell + `
 f=$door/keys/` + user + `
 sf=$door/sync-keys/` + user + `
