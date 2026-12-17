@@ -14,7 +14,7 @@ release snapshot's tars, a snapshot's removal, export and import, a
 it ends, with notes between them (the upload, the switch, a role taken,
 a pruning that failed, a mark written or cleared, services started
 again, what a destroy, a `--purge` or a pruning removed, a fetch cut
-off recovered); `--inherit`, one line;
+off recovered); `--inherit` and a `--vars` edit, one line each;
 and `--server-setup` and `--upgrade`, a line each when their apply
 ends. What is typed at a target or in a host shell writes a line as it
 runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
@@ -91,6 +91,7 @@ Its keys come in this order, each where it has a value:
 | `prev` | on an end that went `rolled-back` or `rolled-back-down`, the release current again, and on a cut at its `restart`, the release restarted |
 | `down` | on a `left-down` note and the end after it, the services that did not start again |
 | `changed` | what it changed, by name, at most 20, the rest counted in `more`; on a compose line, its services when it names more than one |
+| `same` | on a `--vars` edit's line, the keys asked that it left as they were: a set's already so, an unset's not there |
 | `verb` | on a compose line, compose's command, where compose's own list of commands has it |
 | `command` | on a project command's line, its name, and on a capability's, its name and action |
 | `redirected` | on a compose line, compose's flags before its command that pointed it at another project or files (`-p`, `--project-name`, `-f`, `--file`, `--project-directory`, `--workdir`, `--env-file`), by name |
@@ -190,6 +191,14 @@ off is ended `cut` by its own script, in its write (`data`) where its
 mark is there, else with what it stopped left down or before it stopped
 anything.
 
+A `--vars set` or `unset` (and `--vars-instance`, `--vars-project`) is
+one line, `vars-set` or `vars-unset`, written as its file is in place,
+`ok` with the keys it changed and those it left as they were, never a
+value; whatever fails after it (the hints, the session gone) leaves it
+`ok`. Before that it ends `cancelled` when its session went before its
+values came, else `failed`, nothing changed. A refusal before its lock
+and a wait for its lock given up write no line of their own (exit 75).
+
 A `--snapshot` is a `snapshot`, its `release` and `snapshot` set once it
 holds its locks. Before its stopped pass ends, a signal or its session
 gone cancels it and its services start again. A session gone as they
@@ -281,6 +290,8 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `reset` | as a `--reset` starts and ends, on the child | `the reset from <parent> started`, `started over from <parent>'s data`, or how it ended |
 | `push` | as a sync's copy starts and ends on the parent, for a `--sync`, a `--reset` or a release that syncs | `the copy to <child> started`, `data copied to <child>`, or how it ended |
 | `inherit` | one line, as `--inherit` ends | `inherited from <parent>: <keys>`, or that it inherited nothing, or how it ended |
+| `vars-set` | one line, as a `--vars set` (`--vars-instance`, `--vars-project`) ends, on the file's environment, or its level's `env` (`<project>/`, `<project>/<instance>/`) | `variables set: <keys>`, with `; <keys> left as it was`, `nothing changed`, or how it ended |
+| `vars-unset` | one line, as a `--vars unset` ends, on the same | `variables removed: <keys>`, with `; <keys> not there`, `nothing changed`, or how it ended |
 | `marked` | a note, when an environment's data is marked as not complete | `marked: <why>`, for example `the copy from <parent> did not complete` |
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |
 | `started-again` | a note, when services an earlier operation left down (cut off, or unable to start or make them) are started or made again | `<services> started again, left down by an earlier operation`, or `left stopped by snapshot <id>, cut off` |

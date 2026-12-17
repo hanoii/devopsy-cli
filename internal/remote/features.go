@@ -159,7 +159,15 @@ var namedFeatures = []struct {
 	// would go unwritten. The sweep of those records is none of it:
 	// the writer finds them itself, from the base it sweeps.
 	{ActivityRemovalsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(` + activity.KindDestroy + `|` + activity.KindReleasesRemove + `)[ '\\]|records\b|note[ '\\]{1,8}(` + activity.KindLeftoverRemoved + `|` + activity.KindLeftoverEmptied + `)\b)|\bact_note[ '\\]{1,8}` + activity.KindMovedRemoved + `\b|\bact_set[ '\\]{1,8}at\b`)},
+	// The activity of who reached an environment's values and the server: a --vars edit's line,
+	// which changes what a release sees and so is never left unwritten in silence. Its reads, the
+	// keys' lines and a script's lock wait given up are optional (act_try), never a need.
+	{ActivityAccessFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}line[ '\\]{1,8}(` + activity.KindVarsSet + `|` + activity.KindVarsUnset + `)\b`)},
 }
+
+// ActivityAccessFeature is the named feature of the activity of access: a --vars edit's line
+// (a need), and the optional lines of reads, keys and lock waits given up (act_try).
+const ActivityAccessFeature = "activity-access"
 
 // ActivitySyncsFeature is the named feature of the activity of syncs, their marks and the
 // sweep's --self.

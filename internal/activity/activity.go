@@ -144,6 +144,9 @@ type Line struct {
 	// Changed are what an operation changed, by name, the first MaxList (Count the rest).
 	Changed []string `json:"changed,omitempty"`
 	More    int      `json:"more,omitempty"`
+	// Same are the names a --vars edit was asked and left as they were (a set's value already
+	// so, an unset's name not there), by name, never a value.
+	Same []string `json:"same,omitempty"`
 	// Verb is a compose word's, kept only where compose's own list has it; Command a project
 	// command's name, or a capability's name and action; Redirected compose's own flags that
 	// pointed it at another project or other files, by name, never their values; Interactive a
@@ -240,6 +243,9 @@ const (
 	KindReset   = "reset"
 	KindPush    = "push"
 	KindInherit = "inherit"
+	// A --vars edit, one line alone: variables set, variables removed.
+	KindVarsSet   = "vars-set"
+	KindVarsUnset = "vars-unset"
 	// Notes of what marks and settles an environment: a mark written and removed, services an
 	// operation cut off left stopped started again, an import's writer left running ended.
 	KindMarked       = "marked"
@@ -411,6 +417,8 @@ var Kinds = []Kind{
 		}
 		return s + " failed" + exitWords(l)
 	}},
+	{Name: KindVarsSet, Phase: PhaseEnd, Words: varsWords},
+	{Name: KindVarsUnset, Phase: PhaseEnd, Words: varsWords},
 	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
 	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
 	{Name: KindStartedAgain, Phase: PhaseNote, Words: func(l Line) string {
@@ -532,6 +540,38 @@ func shellWords(l Line) string {
 		return "a shell opened through the project's shell capability"
 	}
 	return "a command ran" + on + " through --shell"
+}
+
+// varsWords are a --vars edit's: the names it changed (set, or removed), and those it was asked
+// and left as they were, never a value.
+func varsWords(l Line) string {
+	s, done, as := "setting variables", "variables set: ", " left as it was"
+	if l.Kind == KindVarsUnset {
+		s, done, as = "removing variables", "variables removed: ", " not there"
+	}
+	switch l.Result {
+	case ResultOK:
+		same := ""
+		if len(l.Same) > 0 {
+			same = strings.Join(l.Same, ", ") + as
+		}
+		switch {
+		case len(l.Changed) > 0 && same != "":
+			return done + listWords(l) + "; " + same
+		case len(l.Changed) > 0:
+			return done + listWords(l)
+		case same != "":
+			return "nothing changed: " + same
+		}
+		return "nothing changed"
+	case ResultRefused:
+		return s + " refused before anything changed"
+	case ResultCancelled:
+		return s + " cancelled before anything changed"
+	case ResultBusy:
+		return s + " gave up waiting for a lock, nothing changed"
+	}
+	return s + " failed" + exitWords(l) + ", nothing changed"
 }
 
 // readWords are a read's: what it printed, and whether values were shown unmasked.
@@ -1116,6 +1156,8 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 		case len(l.Changed) > 0:
 			l.More += len(l.Changed)
 			l.Changed = nil
+		case len(l.Same) > 0:
+			l.Same = nil
 		default:
 			return nil, fmt.Errorf("activity: a %s line of %d bytes, over %d", l.Kind, len(b)+1, max)
 		}

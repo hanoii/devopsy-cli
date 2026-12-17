@@ -338,20 +338,24 @@ func TestActivityWriteNotes(t *testing.T) {
 		{"start", activity.KindSync, "--record", record, "--pid", "4242", "--env", "shop/dev", "--parent", "vm1:prod"},
 		{"line", activity.KindInherit, "--env", "shop/dev", "--pid", "4243", "--result", activity.ResultOK, "--exit", "0", "--parent", "vm1:prod", "--changed", "A B"},
 		{"line", activity.KindInherit, "--env", "shop/dev", "--pid", "4243", "--result", activity.ResultBusy, "--exit", "75", "--parent", "vm1:prod\n{\"x\":1}"},
+		// A --vars edit's names are variables' names: a word that is none (a value) is dropped.
+		{"line", activity.KindVarsSet, "--env", "shop/", "--pid", "4244", "--result", activity.ResultOK, "--exit", "0", "--changed", "A s3cr=t", "--same", "B 'x'"},
 	} {
 		if out, code := activityWrite(t, env, args...); code != 0 || out != "" {
 			t.Fatalf("%v (%d): %q", args, code, out)
 		}
 	}
 	ls = activityLines(t, host)[1:]
-	if len(ls) != 5 || ls[1].Op != "1764500000.000001" || ls[1].Result != activity.ResultCut || ls[1].At != "" {
+	if len(ls) != 6 || ls[1].Op != "1764500000.000001" || ls[1].Result != activity.ResultCut || ls[1].At != "" {
 		t.Fatalf("the earlier record under the start's name: %+v", ls)
 	}
 	ls = append(ls[:1], ls[2:]...)
-	if len(ls) != 4 || ls[0].Msg != "marked: the copy from vm1:prod did not complete" || ls[0].Pid != 4242 ||
+	if len(ls) != 5 || ls[0].Msg != "marked: the copy from vm1:prod did not complete" || ls[0].Pid != 4242 ||
 		ls[1].Phase != activity.PhaseStart || ls[1].Parent != "vm1:prod" || ls[1].Msg != "the sync from vm1:prod started" ||
 		ls[2].Phase != activity.PhaseEnd || ls[2].Pid != 4243 || ls[2].Exit != nil || strings.Join(ls[2].Changed, " ") != "A B" || ls[2].Msg != "inherited from vm1:prod: A, B" ||
-		ls[3].Result != activity.ResultBusy || ls[3].Exit == nil || *ls[3].Exit != 75 || ls[3].Parent != "" {
+		ls[3].Result != activity.ResultBusy || ls[3].Exit == nil || *ls[3].Exit != 75 || ls[3].Parent != "" ||
+		ls[4].Kind != activity.KindVarsSet || ls[4].Phase != activity.PhaseEnd || ls[4].Env != "shop/" || strings.Join(ls[4].Changed, " ") != "A" || strings.Join(ls[4].Same, " ") != "B" ||
+		ls[4].Msg != "variables set: A; B left as it was" {
 		t.Errorf("%+v", ls)
 	}
 	for _, args := range [][]string{{}, {"later"}, {"start", "nothing", "--record", "x", "--pid", "2"}, {"end", "--record", "x", "--result", "maybe"}, {"note", activity.KindRelease}, {"set", "step", "x", "--record", "y"},

@@ -33,10 +33,12 @@ import (
 //     record), by act_result, else by state (actByState).
 //   - act_note <kind> [<writer's options>]: a note in this operation.
 //   - act_line <result> [<writer's options>]: the operation's one line, an end with no start
-//     (an --inherit's), its exit from on_exit's act_pre_end.
+//     (an --inherit's, a --vars edit's, oneLineEdit), its exit from on_exit's act_pre_end.
 //   - act_left_down <exit>: for a step past the switch that exited exit, true where it went
 //     through with services left down (LeftDownExit): their names from LeftDownFile into
 //     act_down, which the end carries, and a left-down note at once; false for any other exit.
+//
+// act_kind is the kind, which a lock wait the script gives up names as what asked (act_gave_up).
 //
 // activityWrite is a script's call of --activity-write, its stderr /dev/null at each site: no
 // token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
@@ -56,7 +58,7 @@ func activityHelpers(kind, env string) string {
 // base for every operation but a destroy, which removes it (DestroyScript): no directory there,
 // act_start writes nothing.
 func activityHelpersIn(kind, env, dir string) string {
-	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$
+	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$ act_kind=` + kind + `
 ` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
 act_started= act_r= act_step= act_prev= act_ph= act_left= act_down= act_at=
 act_start() {
@@ -127,6 +129,31 @@ act_end() {
   esac
   ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} ${act_down:+--down "$act_down"} ${act_at:+--at "$act_at"} 4>&- </dev/null >/dev/null 2>&1 || true
 }
+`
+}
+
+// oneLineEdit is the shell of an edit of a variables file written as one line (act_line, the
+// helpers of its kind defined before it), which --inherit's and --vars set's and unset's scripts
+// share, extra the writer's options of its own (shell words, each after a space): once ol_on is
+// set (from the start where armed, else where the script sets it, past its lock), every exit
+// writes the line in act_pre_end (NoExit255), by act_result, else by state (actByState), but
+// one after ol_written, which the script runs right after its file's mv: the line ok, with the
+// names in ol_changed and ol_same, set before it, never a value. Whatever ends the script after
+// it (a hint, its session gone) changes nothing of what it wrote.
+func oneLineEdit(armed bool, extra string) string {
+	on := ""
+	if armed {
+		on = "1"
+	}
+	return `ol_on=` + on + ` ol_done= ol_changed= ol_same=
+ol_line() { act_line "$1" --exit "$2"` + extra + ` ${ol_changed:+--changed "$ol_changed"} ${ol_same:+--same "$ol_same"}; }
+act_pre_end() {
+  [ -n "$ol_on" ] && [ -z "$ol_done" ] || return 0
+  if [ -z "$act_r" ]; then
+` + actByState + `  fi
+  ol_line "$act_r" "$1"
+}
+ol_written() { ol_done=1; ol_line ` + activity.ResultOK + ` 0; }
 `
 }
 

@@ -166,16 +166,26 @@ func ReadVarsOutput(out string) (VarsOutput, error) {
 // takes that level's own lock, which no release takes. stdin is gated (gated_read):
 // devopsy sends it once the lock is held. What it sends stays in a shell variable, never
 // in a file. After the file's path, one VarsKey line per key says what the edit did to
-// it. mode is set or unset.
-func varsEdit(mode string) string {
-	return gatedRead + `if [ -z "$plain" ]; then
+// it. mode is set or unset. Its activity is one line (oneLineEdit, armed once the lock is
+// held: a refusal or a wait given up before it writes none), on the edited file's environment
+// or level (varsEnv), right after the mv: the names it changed (added or changed, removed), and
+// those it left as they were (same, absent), never a value; at its exit before then, cancelled
+// for a session gone in the gated read, else by its exit.
+func varsEdit(t *Target, level *Level, mode string) string {
+	kind := activity.KindVarsSet
+	if mode == "unset" {
+		kind = activity.KindVarsUnset
+	}
+	return NoExit255 + activityHelpers(kind, varsEnv(t, level)) + oneLineEdit(false, "") + gatedRead + `if [ -z "$plain" ]; then
   ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
 fi
+ol_on=1
 umask 077
 [ -f "$file" ] || : > "$file"
 # What a link points to: the result goes beside it.
 t=$(readlink -f "$file")
-ve_in=$(gated_read)
+# gated_read runs in a subshell: its session gone sets no result there.
+ve_in=$(gated_read) || { act_result ` + activity.ResultCancelled + `; exit 1; }
 # awk's stdout is the new file, its stderr each key's outcome (names only).
 ve_keys=$(printf '%s\n' "$ve_in" | awk -v mode=` + mode + ` -v sq="'" '
   # closes: s has quote q unescaped, which ends a quoted value.
@@ -224,13 +234,28 @@ ve_keys=$(printf '%s\n' "$ve_in" | awk -v mode=` + mode + ` -v sq="'" '
     }
   }
 ' - "$file" 2>&1 > "$t.tmp") || { rm -f "$t.tmp"; printf '%s\n' "$ve_keys" >&2; exit 1; }
+# The names for the activity's line, by their outcome: changed (added, changed, removed), or
+# left as they were (same, absent).
+ve_changed=$(printf '%s\n' "$ve_keys" | awk -F '\t' '$2 == "added" || $2 == "changed" || $2 == "removed" { printf "%s ", $3 }')
+ve_same=$(printf '%s\n' "$ve_keys" | awk -F '\t' '$2 == "same" || $2 == "absent" { printf "%s ", $3 }')
 # Into place in one rename, with the file's mode, so nothing reads it
 # empty or cut, whoever owned it (nothing makes one another user's).
 chmod "$(stat -c %a "$t" 2>/dev/null || stat -f %Lp "$t")" "$t.tmp"
 mv -f "$t.tmp" "$t"
+ol_changed=$ve_changed ol_same=$ve_same
+ol_written
 printf '%s\n' "$file"
 printf '%s\n' "$ve_keys"
 `
+}
+
+// varsEnv is the env of a --vars script's activity: the level's directory form (<project>/,
+// <project>/<instance>/), else the environment's (a plain directory's as any).
+func varsEnv(t *Target, level *Level) string {
+	if level != nil {
+		return level.Dir + "/"
+	}
+	return t.Path
 }
 
 // VarsKey starts each line a --vars set or unset prints after the file's path: then a
@@ -261,13 +286,13 @@ var sharedTemporaries = []string{".env.tmp", InheritFile + ".tmp"}
 // VarsSetScript sets the KEY=value lines given on stdin, keys their
 // names.
 func VarsSetScript(t *Target, level *Level, keys []string) string {
-	return varsPrelude(t, level) + varsEdit("set") + varsTrace(t, level, keys) + varsApply(t, level)
+	return varsPrelude(t, level) + varsEdit(t, level, "set") + varsTrace(t, level, keys) + varsApply(t, level)
 }
 
 // VarsUnsetScript removes the keys given on stdin, one per line, keys
 // their names.
 func VarsUnsetScript(t *Target, level *Level, keys []string) string {
-	return varsPrelude(t, level) + varsEdit("unset") + varsTrace(t, level, keys) + varsApply(t, level)
+	return varsPrelude(t, level) + varsEdit(t, level, "unset") + varsTrace(t, level, keys) + varsApply(t, level)
 }
 
 // VarsTrace starts the lines a --vars set or unset prints after the
@@ -460,26 +485,17 @@ func InheritWriteScript(t *Target, takes []string, pendingID, parent string) str
 		ready = serverReady(t, ServerReadyRefuseWord)
 	}
 	// An --inherit's activity: its line once its file is in place, ok, naming the keys written,
-	// read from the file before the mv: whatever ends the script after (the takes lines on a
-	// session gone) changes nothing of what it wrote. Before then, at the exit, by its result,
-	// else by its exit (a lock given up busy, any other failure failed).
+	// read from the file before the mv (oneLineEdit, armed from the start): whatever ends the
+	// script after (the takes lines on a session gone) changes nothing of what it wrote.
 	act, refused, read := "", "", "iw_in=$(gated_read)\n"
 	written, logged := "", ""
 	if takes == nil && pendingID == "" {
-		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + `iw_written= iw_logged=
-act_pre_end() {
-  [ -z "$iw_logged" ] || return 0
-  if [ -z "$act_r" ]; then
-` + actByState + `  fi
-  act_line "$act_r" --exit "$1" --parent ` + Quote(parent) + ` ${iw_written:+--changed "$iw_written"}
-}
-`
+		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + oneLineEdit(true, " --parent "+Quote(parent))
 		refused = "act_result " + activity.ResultRefused + "; "
 		// gated_read runs in a subshell: its session gone sets no result there.
 		read = "iw_in=$(gated_read) || { act_result " + activity.ResultCancelled + "; exit 1; }\n"
-		written = "iw_written=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' " + target + ".tmp | tr '\\n' ' ')\n"
-		logged = "act_line " + activity.ResultOK + " --exit 0 --parent " + Quote(parent) + ` ${iw_written:+--changed "$iw_written"}; iw_logged=1
-`
+		written = "ol_changed=$(sed -n 's/^\\([A-Za-z_][A-Za-z0-9_]*\\)=.*/\\1/p' " + target + ".tmp | tr '\\n' ' ')\n"
+		logged = "ol_written\n"
 	}
 	if takes == nil {
 		// Checked before the lock, which then never makes $base, and again once it is held, as

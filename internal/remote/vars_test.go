@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -38,22 +39,23 @@ var varsBin = sync.OnceValues(func() (string, error) {
 	if err := testfile.Write(filepath.Join(bin, "flock"), []byte("#!/bin/sh\nexit 0\n"), 0o555); err != nil {
 		return "", err
 	}
-	settings := "#!/bin/sh\n" + sayCase() + "[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\n' \"$FAKE_ROOT\" \"$FAKE_ROOT\"\n"
+	// FAKE_FEATURES are the features it lists (features=), none without.
+	settings := "#!/bin/sh\n" + sayCase() + "[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\nfeatures=%s\\n' \"$FAKE_ROOT\" \"$FAKE_ROOT\" \"${FAKE_FEATURES:-}\"\n"
 	if err := testfile.Write(filepath.Join(bin, "devopsy"), []byte(settings), 0o555); err != nil {
 		return "", err
 	}
 	return bin, os.Chmod(bin, 0o555)
 })
 
-// runVarsRaw runs script with stdin as given.
-func runVarsRaw(t *testing.T, root, script, stdin string) (string, error) {
+// runVarsRaw runs script with stdin as given, env more of its environment.
+func runVarsRaw(t *testing.T, root, script, stdin string, env ...string) (string, error) {
 	t.Helper()
 	bin, err := varsBin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", "-c", script)
-	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
+	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -204,6 +206,133 @@ func TestVarsScripts(t *testing.T) {
 	}
 	if s, ok := ConfigSecrets([]byte("project: x\nnewer_key: 1\nsecrets: [A, \"*_KEY\"]\n")); !ok || strings.Join(s, " ") != "A *_KEY" {
 		t.Fatalf("ConfigSecrets: %q %v", s, ok)
+	}
+}
+
+// A --vars edit writes one line (vars-set, vars-unset) on the file's environment or level,
+// right after its mv, naming the keys it changed and those it left as they were, never a value;
+// one cut in its gated read is cancelled, one whose write fails failed, and one that fails after
+// its mv (its stdout gone) keeps its line ok. A server whose devopsy lacks activity-access
+// refuses the edit before anything changes (the line's need), and a lock given up writes none.
+func TestVarsEditLine(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	tg := &Target{Name: "prod", Host: "h", Path: "app/prod"}
+	file := filepath.Join(root, "app", "prod", "shared", ".env")
+	write(t, file, "A='old'\nB='same'\n")
+	lines := filepath.Join(t.TempDir(), "lines")
+	// The edit's lines, the sweep its lock runs aside, each emptied once read.
+	edits := func() []string {
+		t.Helper()
+		var got []string
+		for _, l := range strings.Split(strings.TrimSpace(readFile(lines)), "\n") {
+			if l != "" && !strings.HasPrefix(l, "sweep ") {
+				got = append(got, l)
+			}
+		}
+		os.Remove(lines)
+		return got
+	}
+	fake := "FAKE_ACTIVITY=" + lines
+	run := func(script, stdin string) (string, error) {
+		t.Helper()
+		return runVarsRaw(t, root, script, stdin, fake)
+	}
+	if out, err := run(VarsSetScript(tg, nil, nil), GatedInput("A='s3cret'\nB='same'\nC='n3w'\n")); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	got := edits()
+	if len(got) != 1 || !strings.HasPrefix(got[0], "line "+activity.KindVarsSet+" --env app/prod ") ||
+		!strings.Contains(got[0], "--result ok --exit 0 --changed A C  --same B") || strings.Contains(got[0], "s3cret") || strings.Contains(got[0], "n3w") {
+		t.Errorf("the set's line: %q", got)
+	}
+	if _, err := run(VarsUnsetScript(tg, nil, nil), GatedInput("C\nNONE\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := edits(); len(got) != 1 || !strings.HasPrefix(got[0], "line "+activity.KindVarsUnset+" ") || !strings.Contains(got[0], "--result ok --exit 0 --changed C  --same NONE") {
+		t.Errorf("the unset's line: %q", got)
+	}
+	// A level's file: its directory form.
+	level := &Level{Name: "project", Dir: "app", Link: "project.env"}
+	if _, err := run(VarsSetScript(tg, level, nil), GatedInput("P='1'\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := edits(); len(got) != 1 || !strings.Contains(got[0], " --env app/ ") || !strings.HasSuffix(got[0], "--changed P") {
+		t.Errorf("a level's line: %q", got)
+	}
+	// A plain directory's, which holds no lock: written as any.
+	if err := os.MkdirAll(filepath.Join(root, "traefik", "main", ".devopsy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(VarsSetScript(&Target{Name: "vm1-traefik", Host: "h", Path: "traefik/main"}, nil, nil), GatedInput("T='1'\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := edits(); len(got) != 1 || !strings.Contains(got[0], " --env traefik/main ") || !strings.HasSuffix(got[0], "--changed T") {
+		t.Errorf("a plain directory's line: %q", got)
+	}
+	// Cut before its end line: cancelled, nothing changed.
+	if _, err := run(VarsSetScript(tg, nil, nil), "A='cut'\n"); err == nil {
+		t.Error("a cut set exits 0")
+	}
+	if got := edits(); len(got) != 1 || !strings.Contains(got[0], "--result cancelled --exit 1") || strings.Contains(got[0], "--changed") {
+		t.Errorf("a cut set's line: %q", got)
+	}
+	// Its stdout gone after the mv: the edit is made, its line ok, and no other.
+	if _, err := run("exec 1</dev/null\n"+VarsSetScript(tg, nil, nil), GatedInput("A='late'\n")); err == nil || !strings.Contains(readFile(file), "A='late'") {
+		t.Errorf("a set failing after its mv (%v): %q", err, readFile(file))
+	}
+	if got := edits(); len(got) != 1 || !strings.HasSuffix(got[0], "--result ok --exit 0 --changed A") {
+		t.Errorf("a set failing after its mv: %q", got)
+	}
+	// Its result not written beside the file (shared/ read-only): failed, nothing changed.
+	if err := os.Chmod(filepath.Dir(file), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	_, err := run(VarsSetScript(tg, nil, nil), GatedInput("A='x'\n"))
+	os.Chmod(filepath.Dir(file), 0o755)
+	if got := edits(); err == nil || len(got) != 1 || !strings.Contains(got[0], "--result failed --exit 1") || strings.Contains(got[0], "--changed") {
+		t.Errorf("a set whose write failed (%v): %q", err, got)
+	}
+	// A server whose devopsy lacks the feature: refused before anything changes, no line.
+	before := readFile(file)
+	script := VarsSetScript(tg, nil, nil)
+	if out, err := run(needsLine(script)+script, GatedInput("A='x'\n")); err == nil || !strings.Contains(out, ActivityAccessFeature) || readFile(file) != before {
+		t.Errorf("an older server's set (%v): %q\n%s", err, readFile(file), out)
+	}
+	if out, err := runVarsRaw(t, root, needsLine(script)+script, GatedInput("A='y'\n"), fake, "FAKE_FEATURES="+FeaturesList()); err != nil || !strings.Contains(readFile(file), "A='y'") {
+		t.Errorf("a set on a server with the feature (%v):\n%s", err, out)
+	}
+	if got := edits(); len(got) != 1 {
+		t.Errorf("the lines of a refused set, then one let on: %q", got)
+	}
+}
+
+// A --vars edit whose lock wait is given up writes no line of its own (a lock-gave-up note is the
+// wait's), and exits 75.
+func TestVarsEditLockGivenUpWritesNoLine(t *testing.T) {
+	t.Parallel()
+	root, bin := t.TempDir(), t.TempDir()
+	tg := &Target{Name: "prod", Host: "h", Path: "app/prod"}
+	lines := filepath.Join(t.TempDir(), "lines")
+	// A lock always held: its wait gives up at once.
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 1\n")
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n"+sayCase()+"[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\n' \""+root+"\" \""+root+"\"\n")
+	for _, f := range []string{"flock", "devopsy"} {
+		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", VarsSetScript(tg, nil, nil))
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
+	cmd.Stdin = strings.NewReader(GatedInput("A='x'\n"))
+	out, _ := cmd.CombinedOutput()
+	if code := cmd.ProcessState.ExitCode(); code != LockGaveUpExit {
+		t.Errorf("exit %d, want %d:\n%s", code, LockGaveUpExit, out)
+	}
+	for _, l := range strings.Split(readFile(lines), "\n") {
+		if strings.HasPrefix(l, "line ") {
+			t.Errorf("a lock given up wrote %q", l)
+		}
 	}
 }
 

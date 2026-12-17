@@ -233,19 +233,20 @@ func activityNote(args []string) int {
 }
 
 // activityOneLine is --activity-write line <kind> --env <env> --pid <pid> [--result <result>]
-// [--exit <code>] [--parent <address>] [--changed <names>]: a line alone, its phase the
-// registry's: an operation's one line, an end with no start and no record, for an operation that
-// cannot be cut halfway (an --inherit's write, one mv under the lock), with its result; or a line
-// of what devopsy ran that a script writes (scriptLines: a --shell-host's), with none, through
-// the counter.
+// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>]: a line alone, its
+// phase the registry's: an operation's one line (oneLines), an end with no start and no record,
+// for an operation that cannot be cut halfway (an --inherit's write, a --vars edit, one mv under
+// the lock), with its result; or a line of what devopsy ran that a script writes (scriptLines: a
+// --shell-host's), with none, through the counter. A --vars edit's and an --inherit's names are
+// variables' names, a name that is none dropped.
 func activityOneLine(args []string) int {
-	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed")
+	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same")
 	if code >= 0 {
 		return code
 	}
 	k, ok := activity.KindOf(words[0])
 	switch {
-	case ok && k.Name == activity.KindInherit && validResult(opts["result"]):
+	case ok && slices.Contains(oneLines, k.Name) && validResult(opts["result"]):
 	case ok && slices.Contains(scriptLines, k.Name) && opts["result"] == "":
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line", Word: words[0], Usage: activityWriteUsage})
@@ -253,7 +254,10 @@ func activityOneLine(args []string) int {
 	l := activityLine(k.Name, k.Phase)
 	l.Env, l.Result = opts["env"], opts["result"]
 	setSides(&l, opts["parent"], "")
-	l.SetChanged(strings.Fields(opts["changed"]))
+	if slices.Contains(oneLines, k.Name) {
+		l.SetChanged(varNames(opts["changed"]))
+		l.Same = varNames(opts["same"])
+	}
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}
@@ -262,6 +266,21 @@ func activityOneLine(args []string) int {
 	}
 	activityLog().AppendCounted(l)
 	return 0
+}
+
+// oneLines are the operations of one line a script writes (activityOneLine): an --inherit's
+// write, a --vars edit.
+var oneLines = []string{activity.KindInherit, activity.KindVarsSet, activity.KindVarsUnset}
+
+// varNames are the variables' names in s, space-separated, a word that is none dropped.
+func varNames(s string) []string {
+	var names []string
+	for _, n := range strings.Fields(s) {
+		if remote.VarNameRe.MatchString(n) {
+			names = append(names, n)
+		}
+	}
+	return names
 }
 
 // scriptLines are the kinds of what devopsy ran that a script writes, as one line with no
