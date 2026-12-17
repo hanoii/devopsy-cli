@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -302,7 +303,9 @@ func TestActivityDataE2E(t *testing.T) {
 // an up with its services, an exec three times one line and its count once its hour is past
 // (moved back here, then written by the next release's sweep), a project command whose script
 // calls devopsy exec its own line alone, --env a read, a forward its line, a --shell-host with
-// its stdin closed its line on the environment; the releases' own pulls and ups none.
+// its stdin closed its line on the environment; the releases' own pulls and ups none. A --vars
+// set, list and unset write their lines by key, never a value, and a key added and removed on
+// the server its line each, by its fingerprint.
 func TestActivityAccessE2E(t *testing.T) {
 	activityLog(t)
 	t.Cleanup(func() { srv(t, "rm -f .config/devopsy/activity-counts") })
@@ -362,5 +365,48 @@ func TestActivityAccessE2E(t *testing.T) {
 	ls := exec("")
 	if len(ls) != len(want)+1 || ls[len(ls)-1].Kind != activity.KindCompose || ls[len(ls)-1].Verb != "exec" || ls[len(ls)-1].Count != 2 || ls[len(ls)-1].Hour != "2026-01-01T00:00:00Z" {
 		t.Errorf("after the next release: %+v", ls[len(want):])
+	}
+
+	// The variables: an edit's line by key, a listing's read, never a value.
+	run("LOG_LEVEL=e2e-s3cret-level devopsy @server:prod --vars set LOG_LEVEL")
+	run("devopsy @server:prod --vars >/dev/null")
+	run("devopsy @server:prod --vars unset LOG_LEVEL")
+	var vars []string
+	for _, e := range activityJSON(t, dir, "@server:prod") {
+		l := e.Line
+		switch {
+		case strings.Contains(e.Raw, "e2e-s3cret-level"):
+			t.Errorf("a value in the log: %s", e.Raw)
+		case l.Kind == activity.KindVarsSet || l.Kind == activity.KindVarsUnset:
+			vars = append(vars, l.Kind+" "+l.Result+" "+strings.Join(l.Changed, ","))
+		case l.Kind == activity.KindRead && l.What == activity.ReadVars:
+			vars = append(vars, "read vars")
+		}
+	}
+	if want := []string{"vars-set ok LOG_LEVEL", "read vars", "vars-unset ok LOG_LEVEL"}; !slices.Equal(vars, want) {
+		t.Errorf("the variables' lines: %q, want %q", vars, want)
+	}
+
+	// A key added and removed on the server: its line each, by its fingerprint.
+	if out, code := op(t, "/", "rm -f /tmp/accesse2e-key /tmp/accesse2e-key.pub && ssh-keygen -q -t ed25519 -N '' -C accesse2e@ci -f /tmp/accesse2e-key && ssh-keygen -lf /tmp/accesse2e-key.pub | cut -d' ' -f2"); code != 0 {
+		t.Fatalf("the key (%d): %s", code, out)
+	} else {
+		fp := strings.TrimSpace(out)
+		blob, _ := op(t, "/", "cut -d' ' -f2 /tmp/accesse2e-key.pub")
+		t.Cleanup(func() {
+			srv(t, "grep -v "+quote(strings.TrimSpace(blob))+" ~/.ssh/authorized_keys >~/.ssh/k.tmp; cat ~/.ssh/k.tmp >~/.ssh/authorized_keys; rm -f ~/.ssh/k.tmp")
+			op(t, "/", "rm -f /tmp/accesse2e-key /tmp/accesse2e-key.pub")
+		})
+		run("devopsy @server: --ssh-keys add /tmp/accesse2e-key.pub --restricted")
+		run("devopsy @server: --ssh-keys remove " + fp)
+		var keys []string
+		for _, e := range activityJSON(t, dir, "@server:") {
+			if l := e.Line; l.Kind == activity.KindSSHKeyAdded || l.Kind == activity.KindSSHKeyRemoved {
+				keys = append(keys, fmt.Sprintf("%s %s %s %v", l.Kind, l.Key, l.Comment, l.Restricted))
+			}
+		}
+		if want := []string{activity.KindSSHKeyAdded + " " + fp + " accesse2e@ci true", activity.KindSSHKeyRemoved + " " + fp + " accesse2e@ci true"}; !slices.Equal(keys, want) {
+			t.Errorf("the keys' lines: %q, want %q", keys, want)
+		}
 	}
 }
