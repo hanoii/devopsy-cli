@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -25,6 +28,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -584,7 +588,116 @@ func allScripts() map[string]string {
 		"activity follow": ActivityScript(tg, "7d", true),
 		"forward":         ForwardScript(tg, "app", "db", 5432),
 		"root user shell": RootUserShellScript(),
+		"activity root":   ActivityRootScript,
+		"boot id":         BootIDScript,
+		"claim write":     ClaimWriteScript("/srv/it's/app/prod", "1.2"),
+		"door host":       DoorHostScript("deploy"),
+		"door pieces":     DoorPiecesScript("deploy", "/opt/bin/devopsy"),
+		"instance exists": InstanceExistsScript(&Target{Name: "prod", Host: "h", Path: "app/a/prod", Instance: "a", Project: &Project{Name: "app", Instances: true}}),
+		"leftover":        LeftoverScript(&Target{Name: "prod", Host: "h", Path: "app/a/prod", Instance: "a", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}, false),
+		"leftover purge":  LeftoverScript(&Target{Name: "prod", Host: "h", Path: "app/a/prod", Instance: "a", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}, true),
+		"log read":        LogReadScript(tg, "2026"),
+		"log save":        LogSaveScript(tg, "20261005120000", false),
+		"log append":      LogSaveScript(tg, "20261005120000", true),
+		"parent inherit":  ParentInheritScript(tg),
+		"prepare":         PrepareScript,
+		"users setup":     ProjectUsersSetupScript,
+		"reboot":          RebootScript(&Target{Host: "h"}, "look"),
+		"snapshot look":   RestoreLookScript(tg, "app-prod", "20261025120000", true, false, false),
+		"server setup":    ServerSetupScript(&Target{Host: "h"}, []string{"--yes"}),
+		"setup root":      SetupRootScript,
+		"snapshot export": SnapshotExportScript(tg, "20261025120000"),
+		"snapshot import": SnapshotImportScript(tg, "app-prod"),
+		"version":         VersionScript(),
 	}
+}
+
+// notScripts are the package's exported string builders and values named like a script that are
+// none (a path), which allScripts need not hold (TestAllScriptsListsEveryScript).
+var notScripts = []string{"FirewallScript"}
+
+// allScripts holds every script the package builds: each exported function returning a string
+// and each exported string value whose name ends in Script or Shim is called in it, but those
+// notScripts names, so a new script is in every test that reads them all (its marked devopsy
+// calls, sh -n) without anyone adding it.
+func TestAllScriptsListsEveryScript(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	built, listed := map[string]bool{}, map[string]bool{}
+	for _, f := range sources.Go(t, true) {
+		if filepath.Dir(f.Path) != filepath.Join("internal", "remote") {
+			continue
+		}
+		af, err := parser.ParseFile(fset, f.Path, f.Data, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range af.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				switch {
+				case f.Test() && d.Name.Name == "allScripts":
+					ast.Inspect(d.Body, func(n ast.Node) bool {
+						if id, ok := n.(*ast.Ident); ok {
+							listed[id.Name] = true
+						}
+						return true
+					})
+				case !f.Test() && d.Recv == nil && d.Name.IsExported() && scriptName(d.Name.Name) && d.Type.Results != nil && len(d.Type.Results.List) == 1:
+					if id, ok := d.Type.Results.List[0].Type.(*ast.Ident); ok && id.Name == "string" {
+						built[d.Name.Name] = true
+					}
+				}
+			case *ast.GenDecl:
+				if f.Test() {
+					continue
+				}
+				for _, s := range d.Specs {
+					if vs, ok := s.(*ast.ValueSpec); ok {
+						for _, n := range vs.Names {
+							if n.IsExported() && scriptName(n.Name) {
+								built[n.Name] = true
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(built) < 50 {
+		t.Fatalf("the control: %d scripts found", len(built))
+	}
+	for name := range built {
+		if !listed[name] && !slices.Contains(notScripts, name) {
+			t.Errorf("allScripts does not call %s", name)
+		}
+	}
+}
+
+// withoutSubstitutions is s with each command substitution, $( to its closing parenthesis, left
+// out.
+func withoutSubstitutions(s string) string {
+	var b strings.Builder
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch {
+		case strings.HasPrefix(s[i:], "$("):
+			depth++
+			i++
+		case depth > 0 && s[i] == '(':
+			depth++
+		case depth > 0 && s[i] == ')':
+			depth--
+		case depth == 0:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+// scriptName says whether name is a script's, as TestAllScriptsListsEveryScript finds them.
+func scriptName(name string) bool {
+	return strings.HasSuffix(name, "Script") || strings.HasSuffix(name, "Shim")
 }
 
 // TestScriptsDevopsyCalls keeps every script's call of devopsy a command
@@ -614,11 +727,12 @@ func TestScriptsDevopsyCalls(t *testing.T) {
 	// A call by the head's function, at a command's start.
 	function := regexp.MustCompile(`(^|[;&|({]|\$\(|\bthen|\bdo|\belse|!)[ \t]*devopsy[ \t]`)
 	// muted says whether the command from line[i:] (up to a ;, &&, ||, | or a background &, a
-	// subshell's redirections included) sends its stderr to /dev/null.
+	// subshell's redirections included) sends its stderr to /dev/null: what a command
+	// substitution in its words does is that substitution's.
 	end := regexp.MustCompile(`;|&&|\|\|?|[^<>]&`)
 	devnull := regexp.MustCompile(`(^|\s)(2>/dev/null|>/dev/null 2>&1)(\s|\)|$)`)
 	muted := func(line string, i int) bool {
-		rest := line[i:]
+		rest := withoutSubstitutions(line[i:])
 		if j := end.FindStringIndex(rest); j != nil {
 			rest = rest[:j[0]+1]
 		}
@@ -1066,7 +1180,13 @@ func TestScriptsParse(t *testing.T) {
 func TestFeaturesCoverScripts(t *testing.T) {
 	t.Parallel()
 	have := " " + FeaturesList() + " "
+	// Scripts whose calls no feature gates: --version, which every release answers, and the
+	// door's pieces, which a root run writes on the host, calling the devopsy put with them.
+	ungated := []string{"version", "door pieces"}
 	for name, s := range allScripts() {
+		if slices.Contains(ungated, name) {
+			continue
+		}
 		for _, f := range flagsCalled(s) {
 			if !strings.Contains(have, " "+f+" ") {
 				t.Errorf("%s calls devopsy --%s, which is no feature (featureFlags)", name, f)
