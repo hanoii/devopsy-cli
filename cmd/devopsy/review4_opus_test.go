@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	encbin "encoding/binary"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -51,5 +55,40 @@ func TestReview4OpusGuardCountsALineSSHDRefuses(t *testing.T) {
 	write(t, authorized, "ssh-ed25519 "+keep+" admin\nrestricted ssh-ed25519 "+ci+" ci\n", 0o600)
 	if out, code := run("", "@prod", "--ssh-keys", "remove", keepFP); code == 0 || !strings.Contains(readString(authorized), keep) {
 		t.Errorf("the one key sshd lets anyone in by removed (%d):\n%s\n%q", code, out, readString(authorized))
+	}
+}
+
+// Review round 4 (Opus), a bug: a certificate's line is listed, warned about, offered for
+// removal and logged under a fingerprint no tool shows. Fingerprint hashes the certificate's
+// whole blob, and ssh-keygen -l prints a certificate's key's fingerprint (sshkey_fingerprint
+// hashes a certificate's key as its plain key's blob), so the certificate of a key shows under
+// another fingerprint than its key's: one key, two fingerprints. Tried for this review with
+// ssh-keygen 10.0p2 on every kind's certificate (ed25519, ECDSA's three curves, RSA): each
+// prints its key's fingerprint, devopsy another.
+func TestReview4OpusACertificateUnderItsKeysFingerprint(t *testing.T) {
+	t.Parallel()
+	run, tmp, authorized := sshKeysServer(t)
+	keep, _ := ed25519Key(1)
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519-cert-v01@openssh.com "+testEdCert+" me@laptop\n", 0o600)
+	// The certificate's key: its name, then its nonce, then its key's 32 bytes.
+	raw, err := base64.StdEncoding.DecodeString(testEdCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields [][]byte
+	for len(raw) >= 4 && len(fields) < 3 {
+		n := encbin.BigEndian.Uint32(raw)
+		fields, raw = append(fields, raw[4:4+n]), raw[4+n:]
+	}
+	plain := append([]byte{0, 0, 0, 11}, "ssh-ed25519\x00\x00\x00\x20"...)
+	sum := sha256.Sum256(append(plain, fields[2]...))
+	fp := "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:])
+	cert := filepath.Join(tmp, "cert.pub")
+	write(t, cert, "ssh-ed25519-cert-v01@openssh.com "+testEdCert+" me@laptop\n", 0o644)
+	if !keygenReads(t, cert, fp) {
+		t.Fatalf("the premise: ssh-keygen prints the certificate under %s", fp)
+	}
+	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || !strings.Contains(out, fp) {
+		t.Errorf("the certificate listed under another fingerprint than ssh-keygen's, %s (%d):\n%s", fp, code, out)
 	}
 }
