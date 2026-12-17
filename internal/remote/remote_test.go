@@ -1160,15 +1160,33 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 
 // The activity's optional lines are gated by a feature the server lists (act_try's first word,
 // one FeaturesList names), and activity-access is a script's need only for a --vars edit: a read,
-// a key's edit, a lock wait's note or any other script is never refused for the log.
+// a key's edit, a lock wait's note or any other script is never refused for the log. A kind
+// written through act_try anywhere is optional everywhere: no script writes it otherwise (a
+// writer's call, act_line, act_note), where a server's writer without it would fail the script.
 func TestActivityAccessGates(t *testing.T) {
 	t.Parallel()
 	tried := regexp.MustCompile(`act_try (\S+)`)
 	listed := strings.Fields(FeaturesList())
-	for name, s := range allScripts() {
+	scripts := allScripts()
+	optional := map[string]bool{}
+	for _, s := range scripts {
+		for _, m := range regexp.MustCompile(`act_try \S+ (?:line|note) ([a-z-]+)`).FindAllStringSubmatch(headDevopsy+s, -1) {
+			optional[m[1]] = true
+		}
+	}
+	if len(optional) < 4 {
+		t.Fatalf("optional kinds: %v", optional)
+	}
+	written := regexp.MustCompile(`(\S+ \S+ )?\b(?:line|note|act_line|act_note) ([a-z-]+)\b`)
+	for name, s := range scripts {
 		for _, m := range tried.FindAllStringSubmatch(headDevopsy+s, -1) {
 			if !slices.Contains(listed, m[1]) && m[1] != `"$1"` && !strings.HasPrefix(m[1], "<") {
 				t.Errorf("%s: act_try %s, no feature listed", name, m[1])
+			}
+		}
+		for _, m := range written.FindAllStringSubmatch(s, -1) {
+			if optional[m[2]] && !strings.HasPrefix(m[1], "act_try ") {
+				t.Errorf("%s: an optional kind written but through act_try: %q", name, m[0])
 			}
 		}
 		edit := name == "vars set" || name == "vars unset"

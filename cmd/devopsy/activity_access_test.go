@@ -135,7 +135,8 @@ func TestActivityKeyLineNamesTheKeySSHDReads(t *testing.T) {
 }
 
 // A project user's end is a note once it went through (project-user-ended), by its project,
-// whoever asked it, its pid the script's that ran it, and none for an end that failed. The user is no Unix user here: its end
+// whoever asked it, its pid the script's that ran it, and once its processes ended whatever
+// fails after; none for an end that failed. The user is no Unix user here: its end
 // has no process to end, and goes through.
 func TestActivityOfAProjectUsersEnd(t *testing.T) {
 	t.Parallel()
@@ -155,13 +156,22 @@ func TestActivityOfAProjectUsersEnd(t *testing.T) {
 	if len(ls) != 1 || ls[0].Kind != activity.KindProjectUserEnded || ls[0].Phase != activity.PhaseNote || ls[0].For != "shop" || ls[0].Env != "" || ls[0].Pid != os.Getpid() {
 		t.Fatalf("the end's note: %+v", ls)
 	}
-	// The door's directory a file: the sync keys' lock not taken, the end fails, no note.
+	// Its keys' renewal failing after its processes ended (the keys a directory): the end
+	// fails, and its note is written.
 	home := strings.TrimPrefix(env[2], "DEVOPSY_HOME=")
+	keys := filepath.Join(home, "door", "keys", "devopsy-shop")
+	if err := os.MkdirAll(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := end(); code == 0 || len(activityLines(t, host)) != 2 {
+		t.Errorf("an end whose renewal failed (%d): %+v\n%s", code, activityLines(t, host), out)
+	}
+	// The door's directory a file: the sync keys' lock not taken, the end fails, no note.
 	if err := os.RemoveAll(filepath.Join(home, "door")); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(home, "door"), "", 0o600)
-	if code, out := end(); code == 0 || len(activityLines(t, host)) != 1 {
+	if code, out := end(); code == 0 || len(activityLines(t, host)) != 2 {
 		t.Errorf("an end that failed (%d): %+v\n%s", code, activityLines(t, host), out)
 	}
 }
