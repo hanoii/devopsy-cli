@@ -964,7 +964,8 @@ too.
   runs any command its options allow as the deploy user, a shell
   without a pty included, so a leaked CI key with no `command=` is the
   deploy user, Docker included.
-- `--ssh-keys remove <fingerprint or comment>` removes a key. It refuses
+- `--ssh-keys remove <fingerprint or comment>` removes a key, every line
+  of it, its certificate's included. It refuses
   the last key, whose removal would lock everyone out, and a key that
   another line holds in a form ssh-keygen does not write, until that
   line is removed. `--ssh-keys remove <id>` removes a line the listing

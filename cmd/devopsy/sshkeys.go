@@ -223,11 +223,10 @@ func (o keyEditor) removeLine(l remote.OddLine) int {
 	return 0
 }
 
-// heldElsewhere is the refusal of a key's removal while odd lines (holding) hold it in a form
-// ssh-keygen does not write, matches the key's own lines' key if any: its fix removes those
+// heldElsewhere is the refusal of the removal of fp while odd lines (holding) hold it in a form
+// ssh-keygen does not write, key whether a key's own line holds it too: its fix removes those
 // lines by their ids, then the key.
-func (o keyEditor) heldElsewhere(holding []remote.OddLine, matches []remote.AuthorizedKey) *report.Failure {
-	fp, _ := holding[0].Key.Fingerprint()
+func (o keyEditor) heldElsewhere(holding []remote.OddLine, fp string, key bool) *report.Failure {
 	var at []string
 	var cmds []string
 	for _, l := range holding {
@@ -238,7 +237,7 @@ func (o keyEditor) heldElsewhere(holding []remote.OddLine, matches []remote.Auth
 	if len(holding) > 1 {
 		lines, hold, text = "lines ", " hold ", "remove the lines"
 	}
-	if len(matches) == 1 {
+	if key {
 		text += ", then the key"
 		cmds = append(cmds, o.removeCommand(fp))
 	}
@@ -390,53 +389,73 @@ func runSSHKeys(t *remote.Target, args []string) int {
 		if strings.TrimSpace(want) == "" {
 			return usage(t, cli.UsageError{Flag: "--ssh-keys remove", Needs: removeWord})
 		}
-		// One key's lines are one key; an odd line goes by its id alone, and a key that is on one
-		// goes only once that line went: devopsy says no key went that sshd still lets in.
-		var matches []remote.AuthorizedKey
-		var lines, holding []remote.OddLine
-		for _, k := range keys {
+		// The word names keys by their fingerprint, its start or their comment, odd lines' keys
+		// included: one fingerprint is one key, whatever lines hold it (a key and its certificate
+		// among them), and a word naming two is refused. An odd line goes by its id alone, and a
+		// key an odd line holds goes only once that line went: devopsy says no key went that sshd
+		// still lets in.
+		names := func(k remote.AuthorizedKey) (string, bool) {
 			fp, _ := k.Fingerprint()
-			if (strings.HasPrefix(strings.TrimPrefix(fp, "SHA256:"), want) || k.Comment == words[0]) && !slices.ContainsFunc(matches, func(m remote.AuthorizedKey) bool { return m.Blob == k.Blob }) {
+			return fp, strings.HasPrefix(strings.TrimPrefix(fp, "SHA256:"), want) || k.Comment == words[0]
+		}
+		var matches []remote.AuthorizedKey
+		var lines []remote.OddLine
+		var named []string
+		for _, k := range keys {
+			if fp, ok := names(k); ok {
 				matches = append(matches, k)
+				named = append(named, fp)
 			}
 		}
 		for _, l := range odd {
-			if l.ID == words[0] && remote.IsLineID(words[0]) && len(lines) == 0 {
+			if l.ID == words[0] && remote.IsLineID(words[0]) {
 				lines = append(lines, l)
 			}
 			if l.Key == nil {
 				continue
 			}
-			if fp, _ := l.Key.Fingerprint(); strings.HasPrefix(strings.TrimPrefix(fp, "SHA256:"), want) || l.Key.Comment == words[0] {
-				holding = append(holding, l)
+			if fp, ok := names(*l.Key); ok {
+				named = append(named, fp)
 			}
 		}
+		slices.Sort(named)
+		named = slices.Compact(named)
 		switch {
-		case len(lines) == 1 && len(matches) == 0:
+		case len(named)+min(len(lines), 1) > 1:
+			return fail(words[0] + " matches several keys: give more of the fingerprint")
+		case len(lines) > 0:
 			return ed.removeLine(lines[0])
-		case len(holding) > 0 && len(matches)+len(lines) <= 1:
-			return failErr(ed.heldElsewhere(holding, matches))
-		case len(matches)+len(lines) == 0:
+		case len(named) == 0:
 			lists := "--ssh-keys"
 			if user != "" {
 				lists += " --for " + project
 			}
 			return failErr(&report.Failure{Msg: words[0] + " matches none of " + whose + "'s keys" + on, Remedies: []report.Remedy{remote.SeeHint(targetRef(t), "them", lists)}})
-		case len(matches)+len(lines) > 1:
-			return fail(words[0] + " matches several keys: give more of the fingerprint")
 		}
-		k := matches[0]
-		fp, _ := k.Fingerprint()
+		fp := named[0]
+		var holding []remote.OddLine
+		for _, l := range odd {
+			if l.Key != nil {
+				if f, _ := l.Key.Fingerprint(); f == fp {
+					holding = append(holding, l)
+				}
+			}
+		}
+		if len(holding) > 0 {
+			return failErr(ed.heldElsewhere(holding, fp, len(matches) > 0))
+		}
 		// The server checks too (KeysRemoveScript), under its lock, by the ways in read here. A
 		// project user's last key goes: that is how its logins stop. A sync's key is no one's way
 		// in, and nor is a key sshd lets no one in by.
 		ways := remote.WaysIn(keys)
-		others := slices.ContainsFunc(ways, func(w remote.AuthorizedKey) bool { return w.Blob != k.Blob })
-		if user == "" && k.LetsIn() && !others {
+		gone := func(w remote.AuthorizedKey) bool {
+			return slices.ContainsFunc(matches, func(m remote.AuthorizedKey) bool { return m.Blob == w.Blob })
+		}
+		if user == "" && slices.ContainsFunc(ways, gone) && !slices.ContainsFunc(ways, func(w remote.AuthorizedKey) bool { return !gone(w) }) {
 			return fail(fp + " is " + t.Host + "'s last key: removing it would lock everyone out")
 		}
 		var buf bytes.Buffer
-		code, err = ed.run(remote.KeysRemoveScript(user, targetRef(t)), strings.NewReader(remote.KeysRemoveInput([]remote.AuthorizedKey{k}, ways)), &buf)
+		code, err = ed.run(remote.KeysRemoveScript(user, targetRef(t)), strings.NewReader(remote.KeysRemoveInput(matches, ways)), &buf)
 		if err == errSaid {
 			return 1
 		}
@@ -447,8 +466,14 @@ func runSSHKeys(t *remote.Target, args []string) int {
 			return code
 		}
 		what := "removed " + fp
-		if k.Comment != "" {
-			what += " (" + k.Comment + ")"
+		var comments []string
+		for _, m := range matches {
+			if m.Comment != "" && !slices.Contains(comments, m.Comment) {
+				comments = append(comments, m.Comment)
+			}
+		}
+		if len(comments) > 0 {
+			what += " (" + strings.Join(comments, ", ") + ")"
 		}
 		say(what + " from " + whose + "'s keys" + on + " (" + report.OnOneLine(buf.String()) + ")")
 		return 0

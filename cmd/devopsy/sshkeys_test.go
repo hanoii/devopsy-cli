@@ -132,7 +132,7 @@ func keygenReads(t *testing.T, path, fp string) bool {
 // listing names such a line's key by that fingerprint, as a line devopsy does not edit; adding
 // it is refused; and removing the key by its fingerprint is refused while such a line holds it,
 // its fix that line's removal by its id, then the key's: devopsy never says a key went that sshd
-// still lets in.
+// still lets in. An odd line's key the word names besides is another match.
 func TestSSHKeysOneKeyOneFingerprint(t *testing.T) {
 	t.Parallel()
 	run, tmp, authorized := sshKeysServer(t)
@@ -163,6 +163,13 @@ func TestSSHKeysOneKeyOneFingerprint(t *testing.T) {
 	}
 	if out, code := run("", "@prod", "--ssh-keys", "remove", fp); code != 0 || readString(authorized) != "ssh-ed25519 "+keep+" admin\n" || keygenReads(t, authorized, fp) {
 		t.Errorf("then the key (%d):\n%s\n%s", code, out, readString(authorized))
+	}
+	// A word naming a key and an odd line's key that is another (by a comment both lines have)
+	// names two keys: refused, the key kept, no command offered.
+	mine, _ := ed25519Key(2)
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519 "+mine+" laptop\nssh-rsa "+renamed+" laptop\n", 0o600)
+	if out, code := run("", "@prod", "--ssh-keys", "remove", "laptop"); code != 1 || !strings.Contains(readString(authorized), mine) || strings.Contains(out, "$ devopsy") {
+		t.Errorf("a word naming two keys (%d):\n%s\n%s", code, out, readString(authorized))
 	}
 }
 
@@ -195,7 +202,8 @@ const testEdCert = "AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIJKD2xxm
 // A line sshd lets no one in by is no way in: a certificate's (sshd checks a certificate only
 // against a cert-authority line's key, never one written in authorized_keys) and an ssh-dss
 // key's (OpenSSH 10 has no DSA). The listing shows such a key with a warning that it lets no one
-// in, a certificate under its key's fingerprint, as ssh-keygen prints it; an add of one is refused, a -cert.pub's fix the .pub beside it; and the last key's guard
+// in, a certificate under its key's fingerprint, as ssh-keygen prints it, the two removed
+// together by it; an add of one is refused, a -cert.pub's fix the .pub beside it; and the last key's guard
 // counts none, so the one key sshd lets anyone in by stays.
 func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 	t.Parallel()
@@ -238,6 +246,12 @@ func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 	}
 	if out, code := run("", "@prod", "--ssh-keys", "remove", blobFingerprint(dss)); code != 0 || strings.Contains(readString(authorized), dss) {
 		t.Errorf("a key that lets no one in, beside the last way in (%d):\n%s", code, out)
+	}
+	// A key and its certificate are one fingerprint: its removal takes both lines.
+	plain := base64.StdEncoding.EncodeToString(append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), fields[2]...))
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519 "+plain+" me\nssh-ed25519-cert-v01@openssh.com "+testEdCert+" me@laptop\n", 0o600)
+	if out, code := run("", "@prod", "--ssh-keys", "remove", certFP); code != 0 || readString(authorized) != "ssh-ed25519 "+keep+" admin\n" {
+		t.Errorf("a key and its certificate by their fingerprint (%d):\n%s\n%s", code, out, readString(authorized))
 	}
 }
 
