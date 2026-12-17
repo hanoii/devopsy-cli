@@ -659,7 +659,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 			log.Say(report.WarnLevel, movedWords(record.Commit, again.record.Commit), []string{movedDetail(t.Mode, commit)})
 		}
 		record.Dirty = record.Commit != "" && (again.record.Dirty || moved)
-		co.dirtyOutside = again.dirtyOutside
+		// As the first reading: changes outside .devopsy/ are said only beside a recorded commit,
+		// the one the release's images come from.
+		co.dirtyOutside = record.Dirty && again.dirtyOutside
 	}
 	// What a sync inherits, after the local before steps and before
 	// the upload: a first release's into shared/inherit.env, so the
