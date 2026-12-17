@@ -124,14 +124,33 @@ func TestFilesLeaveNestedGitOut(t *testing.T) {
 	}
 }
 
-// Build mode refuses, with its own remedies, a project in no repository (make it one), one in a
-// repository where git fails (git's words, never git init), and one its repository's list leaves
-// out whole, naming that repository's top, whether it is the project's or above it.
+// Build mode refuses, with its own remedies, a project in no repository (make it one, by a git
+// init that runs when copied), one in a repository where git fails (git's words, never git
+// init), and one its repository's list leaves out whole, naming that repository's top, whether
+// it is the project's or above it.
 func TestFilesBuildModeRefusals(t *testing.T) {
 	t.Parallel()
-	outside := t.TempDir()
-	if _, err := Files(repoAt(outside), ModeBuild); err == nil || !strings.Contains(err.Error(), "is in no git repository") || !slices.ContainsFunc(report.Remedies(err), func(r report.Remedy) bool { return slices.Contains(r.Cmds, "git init "+outside) }) {
-		t.Errorf("outside a repository: %v, %v", err, report.Remedies(err))
+	// Its git init, copied into a shell in any directory, makes the project a repository, a
+	// path a shell reads (a space) quoted.
+	outside := filepath.Join(t.TempDir(), "my app")
+	write(t, filepath.Join(outside, ".devopsy", "compose.yaml"), "services: {}\n")
+	_, err := Files(repoAt(outside), ModeBuild)
+	offered := ""
+	for _, r := range report.Remedies(err) {
+		for _, c := range r.Cmds {
+			if strings.HasPrefix(c, "git init ") {
+				offered = c
+			}
+		}
+	}
+	if err == nil || !strings.Contains(err.Error(), "is in no git repository") || offered == "" {
+		t.Fatalf("outside a repository: %v, %v", err, report.Remedies(err))
+	}
+	sh := exec.Command("sh", "-c", offered)
+	sh.Dir = t.TempDir()
+	sh.Env = testfile.GitEnv(os.Environ())
+	if out, err := sh.CombinedOutput(); !repoAt(outside).In() {
+		t.Errorf("%q, copied, left %s in no repository: %v\n%s", offered, outside, err, out)
 	}
 
 	broken := t.TempDir()
@@ -163,6 +182,25 @@ func TestFilesBuildModeRefusals(t *testing.T) {
 	write(t, filepath.Join(own, ".devopsy", "compose.yaml"), "services: {}\n")
 	if _, err := Files(repoAt(own), ModeBuild); err == nil || !strings.Contains(err.Error(), "the repository "+own+" ignores all of them") {
 		t.Errorf("ignored by its own repository: %v", err)
+	}
+}
+
+// A project reached by a path in another case than its directory's (a case-insensitive
+// filesystem, macOS's default) is its repository's top when its directory is: git spells the top
+// its own way, and its prefix, never the paths compared, says whether the project is the top.
+func TestRepositoryOfAPathInAnotherCase(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root := filepath.Join(base, "Shop")
+	write(t, filepath.Join(root, ".devopsy", "compose.yaml"), "services: {}\n")
+	typed := filepath.Join(base, "shop")
+	if _, err := os.Stat(typed); err != nil {
+		t.Skip("a case-sensitive filesystem")
+	}
+	testfile.Git(t, root, "init", "-q")
+	top, outer, err := RepositoryOf(repoAt(typed))
+	if err != nil || outer {
+		t.Errorf("%s, its repository's top typed in another case: top %s, outer %v, %v", typed, top, outer, err)
 	}
 }
 
@@ -321,6 +359,20 @@ func TestNewRecord(t *testing.T) {
 		if _, err := record(t, dir); err == nil || !strings.Contains(err.Error(), "git status failed") {
 			t.Errorf("%v", err)
 		}
+		// A tree above the project's that git cannot read (a corrupt repository, a partial clone
+		// that cannot fetch): git cannot tell whether the commit holds the project.
+		repo := t.TempDir()
+		app := filepath.Join(repo, "sites", "app")
+		write(t, filepath.Join(app, ".devopsy", "compose.yaml"), "services: {}\n")
+		testfile.Git(t, repo, "init", "-q")
+		commit(t, repo, "-A")
+		tree := strings.TrimSpace(testfile.Git(t, repo, "rev-parse", "HEAD:sites"))
+		if err := os.Remove(filepath.Join(repo, ".git", "objects", tree[:2], tree[2:])); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := record(t, app); err == nil {
+			t.Errorf("sites' tree unreadable: no error, recorded %+v", r)
+		}
 	})
 
 	t.Run("a commit that does not hold the project", func(t *testing.T) {
@@ -358,6 +410,8 @@ func TestNewRecord(t *testing.T) {
 			{"outside CI", vars(), ""},
 			{"GitHub, a branch", vars("GITHUB_ACTOR", "a", "GITHUB_REF_NAME", "main", "GITHUB_SHA", sha), "main"},
 			{"GitHub, a pull request", vars("GITHUB_ACTOR", "a", "GITHUB_HEAD_REF", "feature", "GITHUB_REF", "refs/pull/12/merge", "GITHUB_REF_NAME", "12/merge", "GITHUB_SHA", sha), "feature"},
+			// pull_request_target sets GITHUB_HEAD_REF too, its GITHUB_SHA the base branch's.
+			{"GitHub, a pull_request_target job", vars("GITHUB_ACTOR", "a", "GITHUB_EVENT_NAME", "pull_request_target", "GITHUB_REF", "refs/heads/main", "GITHUB_REF_NAME", "main", "GITHUB_BASE_REF", "main", "GITHUB_HEAD_REF", "feature", "GITHUB_SHA", sha), "main"},
 			{"GitHub, another commit", vars("GITHUB_ACTOR", "a", "GITHUB_REF_NAME", "main", "GITHUB_SHA", "0123"), ""},
 			{"GitLab, a branch or a tag", vars("GITLAB_USER_LOGIN", "a", "CI_COMMIT_REF_NAME", "v1.2.0", "CI_COMMIT_SHA", sha), "v1.2.0"},
 			{"GitLab, a merge request", vars("GITLAB_USER_LOGIN", "a", "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", "feature", "CI_COMMIT_REF_NAME", "main", "CI_COMMIT_SHA", sha), "feature"},

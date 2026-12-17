@@ -146,22 +146,27 @@ func head(t *testing.T, dir string) string {
 // A release reads git again after its local before steps: one that moved the project's commit
 // is warned of, in the saved log too, and the release goes on, recorded under the commit its
 // steps were given, dirty, its words naming DEVOPSY_RELEASE_COMMIT only by the value the
-// release gives it, a pin's.
+// release gives it, a pin's whole, and none without a commit, whatever the steps left changed.
 func TestReleaseBeforeStepsMovingTheCommit(t *testing.T) {
 	t.Parallel()
 	commit := "echo bump >>bump.txt && git add -A && git commit -qm bump"
 	for _, c := range []struct {
 		name, env string
-		// unborn: the repository has no commit before the step.
+		// unborn: the repository has no commit before the step, which leaves a change outside
+		// .devopsy/.
 		unborn bool
 	}{
 		{"a step that commits", "", false},
 		{"a first commit", "", true},
-		{"a pinned release", ", env: {DEVOPSY_RELEASE_COMMIT: pinned}", false},
+		{"a pinned release", ", env: {DEVOPSY_RELEASE_COMMIT: " + longPin + "}", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			s := gitSetup(t, "image", "bump", commit, c.env)
+			script := commit
+			if c.unborn {
+				script += " && echo x >index.php"
+			}
+			s := gitSetup(t, "image", "bump", script, c.env)
 			first := head(t, s.project)
 			if c.unborn {
 				first = ""
@@ -173,9 +178,9 @@ func TestReleaseBeforeStepsMovingTheCommit(t *testing.T) {
 				t.Fatalf("the release (%d):\n%s", code, out)
 			}
 			now := head(t, s.project)
-			want := "devopsy: warning: the local before steps changed the project's commit: it was " + cmp.Or(gitrepo.Short(first), "none") + ", now " + gitrepo.Short(now) + "\n"
-			if !strings.Contains(out, want) {
-				t.Errorf("no warning %q:\n%s", want, out)
+			want := []string{"devopsy: warning: the local before steps changed the project's commit: it was " + cmp.Or(gitrepo.Short(first), "none") + ", now " + gitrepo.Short(now)}
+			if got := warnings(out); !slices.Equal(got, want) {
+				t.Errorf("warnings %q, want %q:\n%s", got, want, out)
 			}
 			r, rel := s.releaseRecord()
 			if r.Commit != first || r.Dirty != (first != "") {
@@ -188,7 +193,7 @@ func TestReleaseBeforeStepsMovingTheCommit(t *testing.T) {
 			// without a commit.
 			images := gitrepo.Short(first)
 			if c.env != "" {
-				images = "pinned"
+				images = longPin
 			}
 			if images != "" && !strings.Contains(out, "DEVOPSY_RELEASE_COMMIT="+images+"\n") {
 				t.Errorf("DEVOPSY_RELEASE_COMMIT=%s not named:\n%s", images, out)
@@ -252,6 +257,10 @@ func TestReleaseBeforeStepsReadAgain(t *testing.T) {
 		}
 	})
 }
+
+// longPin is a pinned DEVOPSY_RELEASE_COMMIT longer than a commit's short form: a pin is any
+// value the env sets, named whole wherever the release names it.
+const longPin = "release-2026-12-17"
 
 // warnings are the lines devopsy said at the warning level in out.
 func warnings(out string) []string {
@@ -323,9 +332,30 @@ func TestReleaseReadingTheCommitNeedsOne(t *testing.T) {
 	}
 }
 
+// An environment's env setting DEVOPSY_RELEASE_COMMIT empty is no pin: the release gives the
+// record's commit, written once in devopsy-target.env, which the server reads.
+func TestReleaseEmptyCommitInEnvIsNoPin(t *testing.T) {
+	t.Parallel()
+	s := gitSetup(t, "image", "noop", ":", ", env: {DEVOPSY_RELEASE_COMMIT: ''}")
+	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+		t.Fatalf("the release (%d):\n%s", code, out)
+	}
+	_, rel := s.releaseRecord()
+	env := readString(filepath.Join(rel, remote.TargetEnvFile))
+	var last string
+	for _, l := range strings.Split(env, "\n") {
+		if v, ok := strings.CutPrefix(l, remote.TargetCommitLine+"="); ok {
+			last = v
+		}
+	}
+	if strings.Trim(last, `'"`) != head(t, s.project) {
+		t.Errorf("the server's DEVOPSY_RELEASE_COMMIT is %q, want %s:\n%s", last, head(t, s.project), env)
+	}
+}
+
 // In image mode, changes outside .devopsy/ are said to go unreleased, beside the commit the
-// release's images come from, a pin's when pinned, whether git was read once (no local before
-// step) or again after the steps.
+// release's images come from, a pin's whole when pinned, whether git was read once (no local
+// before step) or again after the steps.
 func TestReleaseImageModeWarningNamesTheImagesCommit(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -334,7 +364,7 @@ func TestReleaseImageModeWarningNamesTheImagesCommit(t *testing.T) {
 		steps bool
 	}{
 		{"read once", "", false},
-		{"read again, pinned", ", env: {DEVOPSY_RELEASE_COMMIT: pinned}", true},
+		{"read again, pinned", ", env: {DEVOPSY_RELEASE_COMMIT: " + longPin + "}", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -345,7 +375,7 @@ func TestReleaseImageModeWarningNamesTheImagesCommit(t *testing.T) {
 			}
 			images := gitrepo.Short(head(t, s.project))
 			if c.env != "" {
-				images = "pinned"
+				images = longPin
 			}
 			write(t, filepath.Join(s.project, "index.php"), "<?php\n", 0o644)
 			out, code := s.run(nil, "@prod", "--release")
@@ -422,5 +452,21 @@ func TestCommitlessSaysWhereTheProjectStands(t *testing.T) {
 				t.Errorf("fixes %v, want %v: %+v", kinds, c.fixes, fixes)
 			}
 		})
+	}
+}
+
+// The refusal's fix that sets the commit names the environment's key in its config as written:
+// a pattern's (pr-*) for an environment that matched it (@pr-12).
+func TestCommitlessNamesTheEnvironmentsKeyAsWritten(t *testing.T) {
+	t.Parallel()
+	project := filepath.Join(t.TempDir(), "app")
+	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+	target := &remote.Target{Name: "pr-12", Pattern: "pr-*", File: filepath.Join(project, ".devopsy", "config.yaml")}
+	fixes := report.Remedies(commitless(target, gitrepo.At(project, testfile.GitEnv(os.Environ()))))
+	if len(fixes) == 0 {
+		t.Fatal("no fix offered")
+	}
+	if last := fixes[len(fixes)-1]; !strings.Contains(last.Text, "pr-*") {
+		t.Errorf("the fix that sets the commit names no key of %s: %q, want its environments: key, pr-*", target.File, last.Text)
 	}
 }

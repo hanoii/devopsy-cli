@@ -18,8 +18,9 @@ func environ(more ...string) []string {
 }
 
 // A Repo runs git only in a repository, the git of its environment's PATH: outside one, and in
-// one with no git in that PATH, it fails in devopsy's words without running any; git failing
-// is an *Error carrying its code, its stderr the details under one message.
+// one with no git in that PATH, it fails in devopsy's words without running any; a lookup's exit
+// 1 is a no whatever git warns of on stderr; git failing is an *Error carrying its code, its
+// stderr the details under one message.
 func TestRepoMechanics(t *testing.T) {
 	t.Parallel()
 	outside := t.TempDir()
@@ -53,6 +54,15 @@ func TestRepoMechanics(t *testing.T) {
 	if ok, err := r.Has("rev-parse", "--verify", "--quiet", "HEAD:missing"); ok || err != nil {
 		t.Errorf("Has a missing file: %v, %v", ok, err)
 	}
+	// git warning on stderr of the operator's config (a setting deprecated since git 2.36),
+	// as it does on every command, or under GIT_TRACE: a no is still a no.
+	warned := At(sub, environ("GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_1=core.fsyncObjectFiles", "GIT_CONFIG_VALUE_1=true"))
+	if ok, err := warned.Has("rev-parse", "--verify", "--quiet", "HEAD:a"); !ok || err != nil {
+		t.Errorf("Has a committed file, git warning: %v, %v", ok, err)
+	}
+	if ok, err := warned.Has("rev-parse", "--verify", "--quiet", "HEAD:missing"); ok || err != nil {
+		t.Errorf("Has a missing file, git warning: %v, %v", ok, err)
+	}
 	// Not a quiet no: an error.
 	var e *Error
 	if ok, err := r.Has("cat-file", "-e", "HEAD:missing"); ok || !errors.As(err, &e) || e.Code != 128 || len(report.Details(err)) == 0 {
@@ -81,6 +91,47 @@ func TestRepoMechanics(t *testing.T) {
 	empty := t.TempDir()
 	if _, err := At(sub, environ("PATH="+empty)).Output("status"); !errors.As(err, &e) || e.Code != -1 || !strings.Contains(err.Error(), "git is not in PATH") {
 		t.Errorf("git not in PATH: %v", err)
+	}
+}
+
+// In walks the directory's physical path, its links resolved, as git run there does (getcwd),
+// never the path as written, which os.Getwd keeps from $PWD: a link to a repository's
+// subdirectory is in that repository, and a link from inside a repository (a home directory kept
+// in git) to a directory in none is in none.
+func TestInFollowsThePhysicalPath(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	sub := filepath.Join(repo, "projects", "app")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testfile.Git(t, repo, "init", "-q")
+	toSub := filepath.Join(t.TempDir(), "app")
+	if err := os.Symlink(sub, toSub); err != nil {
+		t.Fatal(err)
+	}
+	r := At(toSub, environ())
+	if !r.In() {
+		t.Errorf("%s, a link to %s, is in no repository", toSub, sub)
+	}
+	if out, err := r.Output("rev-parse", "--show-prefix"); err != nil || strings.TrimSpace(string(out)) != "projects/app/" {
+		t.Errorf("git through the link: %q, %v", out, err)
+	}
+
+	// A home directory kept in git, a link in it to a directory in no repository.
+	home := t.TempDir()
+	testfile.Git(t, home, "init", "-q")
+	elsewhere := filepath.Join(t.TempDir(), "site")
+	if err := os.Mkdir(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fromRepo := filepath.Join(home, "site")
+	if err := os.Symlink(elsewhere, fromRepo); err != nil {
+		t.Fatal(err)
+	}
+	if r := At(fromRepo, environ()); r.In() {
+		_, err := r.Output("status")
+		t.Errorf("%s, a link to %s in no repository, is in one, where git says: %v", fromRepo, elsewhere, err)
 	}
 }
 
