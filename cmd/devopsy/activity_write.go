@@ -1,10 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -268,8 +268,8 @@ func activityNote(args []string) int {
 // child), with none, through the counter. A --vars edit's and an --inherit's names are
 // variables' names, a name that is none dropped, and a read's what one a script reads
 // (scriptReads), else none. A key's edit (keyLines) takes --key-line: the authorized_keys lines
-// on its stdin, one line written for each key there, its fingerprint, comment and restrict
-// derived from the line (keyFields), never the session's word for them, a project user's by
+// on its stdin, one line written for each key sshd reads there (ParseAuthorizedKeys, an odd
+// line's key included), its fingerprint, comment and restrict derived from the line (keyFields), never the session's word for them, a project user's by
 // its project (setFor).
 func activityOneLine(args []string) int {
 	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown", "key-line", "for")
@@ -311,14 +311,18 @@ func activityOneLine(args []string) int {
 		return 0
 	}
 	setFor(&l, opts["for"])
-	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	for sc.Scan() {
-		if key, err := remote.ParseAuthorizedKey(sc.Text()); err == nil && key != nil {
-			kl := l
-			keyFields(&kl, *key)
-			g.AppendCounted(kl)
+	// Read whole, as the listing reads a file: sshd reads a line of any length.
+	data, _ := io.ReadAll(os.Stdin)
+	read, odd := remote.ParseAuthorizedKeys(string(data))
+	for _, o := range odd {
+		if o.Key != nil {
+			read = append(read, *o.Key)
 		}
+	}
+	for _, key := range read {
+		kl := l
+		keyFields(&kl, key)
+		g.AppendCounted(kl)
 	}
 	return 0
 }

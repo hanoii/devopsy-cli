@@ -63,9 +63,10 @@ func TestActivityOfVars(t *testing.T) {
 }
 
 // A key's line is derived on the server from the authorized_keys lines on the writer's stdin,
-// one line each: its fingerprint as ssh-keygen -l prints it, its comment cut to 100 bytes on a
-// character's edge, restrict among its options, a project user's by its project and that
-// project's id; no other option (a command= is a value) and nothing of what is no key.
+// one line each: its fingerprint as ssh-keygen -l prints it (a key in another form's too, by the
+// fingerprint sshd logs), its comment cut to 100 bytes on a character's edge, restrict among its
+// options, a project user's by its project and that project's id; no other option (a command=
+// is a value) and nothing of what is no key. A line of any length is read, as sshd reads one.
 func TestActivityWriteKeyLines(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -73,15 +74,20 @@ func TestActivityWriteKeyLines(t *testing.T) {
 	write(t, door.ProjectIDFileOf(filepath.Join(home, "door"), "shop"), "0123456789abcdef\n", 0o600)
 	const blob = "AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK"
 	long := strings.Repeat("é", 60)
-	stdin := `command="/usr/bin/s3cret-cmd",restrict ssh-ed25519 ` + blob + " ci@runner\n# a comment\nnot a key\nssh-ed25519 " + blob + " " + long + "\n"
+	next, nextFP := ed25519Key(2)
+	stdin := `command="/usr/bin/s3cret-cmd",restrict ssh-ed25519 ` + blob + " ci@runner\n# a comment\nnot a key\nssh-ed25519 " + blob + " " + long + "\n" +
+		"ssh-ed25519 " + next + " " + strings.Repeat("x", 1<<20+1) + "\nssh-rsa " + rsaVariant(t, "rsa-sha2-512", 0) + " old\n"
 	cmd := exec.Command(binary, remote.ActivityWriteFlag, "line", activity.KindSSHKeyRemoved, "--pid", "4242", "--result", activity.ResultOK, "--key-line", "--for", "shop")
 	cmd.Env, cmd.Stdin = env, strings.NewReader(stdin)
 	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("%v: %s", err, out)
 	}
 	ls := activityLines(t, host)
-	if len(ls) != 2 {
+	if len(ls) != 4 {
 		t.Fatalf("%d lines, want one a key: %+v", len(ls), ls)
+	}
+	if ls[2].Key != nextFP || ls[3].Key != blobFingerprint(testRSA) {
+		t.Errorf("the key past a mebibyte's line, %s, and the key in another form, %s: %+v", nextFP, blobFingerprint(testRSA), ls[2:])
 	}
 	const fp = "SHA256:JWuX0MgiZiCsZO7biwqhd+oQ7GXmXXSevM9C2H+WxIE"
 	if l := ls[0]; l.Kind != activity.KindSSHKeyRemoved || l.Phase != activity.PhaseEnd || l.Key != fp || l.Comment != "ci@runner" || !l.Restricted || l.For != "shop" || l.Project != "0123456789abcdef" || l.Env != "" || l.Pid != 4242 {
