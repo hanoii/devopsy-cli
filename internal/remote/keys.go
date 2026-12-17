@@ -866,7 +866,8 @@ awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b == "" || !(b in gone
 // KeysRemoveLineScript drops from user's keys ("" the deploy user's) the lines whose LineID is
 // the one on stdin (lineIDShell), under the keys' lock: none (exit 1). Only a line the operator
 // read as an OddLine has one asked: devopsy reads no way in there, so no guard stands, and a
-// project user's goes as KeysRemoveScript's do (keysDrop).
+// project user's goes as KeysRemoveScript's do (keysDrop). It prints the numbers of the lines it
+// dropped, space-separated, on a line before the file's path.
 func KeysRemoveLineScript(user, server string) string {
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_id") + `case $kr_id in ''|*[!0-9a-f]*) ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1 ;; esac
 [ ${#kr_id} = ` + fmt.Sprint(lineIDLen) + ` ] || { ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1; }
@@ -884,6 +885,7 @@ printf '%s\n' "$kr_at" >"$f.in"
 kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `(FNR in gone) { print keyline($0) }' "$f.in" "$f")
 awk '` + keysAskedAwk + `!(FNR in gone)' "$f.in" "$f" > "$f.tmp"
 rm -f "$f.in"
+printf '%s\n' "${kr_at# }"
 ` + keysDrop(user, server)
 }
 

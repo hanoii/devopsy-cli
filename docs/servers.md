@@ -971,7 +971,8 @@ too.
   the last key, whose removal would lock everyone out, and a key that
   another line holds in a form ssh-keygen does not write, until that
   line is removed. `--ssh-keys remove <id>` removes a line the listing
-  warned about, by the id the warning gives.
+  warned about, by the id the warning gives, and every copy of it,
+  naming each line it removed.
 - `--ssh-keys --for <project>`, with any of the above, edits a project
   user's keys instead, on a server with project users (below), logged in
   as the deploy user: they are kept in its config directory, out of the

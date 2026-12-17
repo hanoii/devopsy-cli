@@ -33,7 +33,7 @@ func ed25519Key(b byte) (blob, fingerprint string) {
 // in, never the one it quotes, which stays free to add and to remove on its own; and removing
 // the key sshd reads removes that line. ssh-keygen is the oracle where there is one. The listing
 // names by its number each line it reads no key in, a comment or a blank line none: a line read
-// otherwise by an sshd shows.
+// otherwise by an sshd shows, and goes by its id, each copy of it named.
 func TestSSHKeysReadAsSSHDReads(t *testing.T) {
 	t.Parallel()
 	run, tmp, authorized := sshKeysServer(t)
@@ -75,6 +75,11 @@ func TestSSHKeysReadAsSSHDReads(t *testing.T) {
 	// The line read as no key goes by the id its warning gave.
 	if out, code := run("", "@prod", "--ssh-keys", "remove", junk); code != 0 || readString(authorized) != "# admin\n\nssh-ed25519 "+keep+" admin\n" || !strings.Contains(out, "removed line 3 of ") {
 		t.Errorf("remove the line by its id (%d):\n%s\n%s", code, out, readString(authorized))
+	}
+	// Each line of the id goes, and is named.
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nsee ssh-ed25519 junk\n# note\nsee ssh-ed25519 junk\n", 0o600)
+	if out, code := run("", "@prod", "--ssh-keys", "remove", junk); code != 0 || readString(authorized) != "ssh-ed25519 "+keep+" admin\n# note\n" || !strings.Contains(out, "removed lines 2, 4 of ") {
+		t.Errorf("remove the lines of an id (%d):\n%s\n%s", code, out, readString(authorized))
 	}
 }
 

@@ -3,8 +3,6 @@ package main
 import (
 	"strings"
 	"testing"
-
-	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // Review round 4 (Opus), a bug: the last key's guard counts as a way in a line whose options
@@ -23,27 +21,5 @@ func TestReview4OpusGuardCountsALineSSHDRefuses(t *testing.T) {
 	write(t, authorized, "ssh-ed25519 "+keep+" admin\nrestricted ssh-ed25519 "+ci+" ci\n", 0o600)
 	if out, code := run("", "@prod", "--ssh-keys", "remove", keepFP); code == 0 || !strings.Contains(readString(authorized), keep) {
 		t.Errorf("the one key sshd lets anyone in by removed (%d):\n%s\n%q", code, out, readString(authorized))
-	}
-}
-
-// Review round 4 (Opus), a bug: --ssh-keys remove <id> says it removed one line when it removed
-// several. The server removes every line of the id (KeysRemoveLineScript), each copy of an odd
-// line, and the operator keeps the first odd line of the id only (len(lines) == 0), so its
-// line says "removed line 2" while line 4, which the listing warned about apart, went too.
-func TestReview4OpusRemoveLineSaysEachLine(t *testing.T) {
-	t.Parallel()
-	run, _, authorized := sshKeysServer(t)
-	keep, _ := ed25519Key(1)
-	const odd = "see ssh-ed25519 junk"
-	write(t, authorized, "ssh-ed25519 "+keep+" admin\n"+odd+"\n# note\n"+odd+"\n", 0o600)
-	out, code := run("", "@prod", "--ssh-keys", "remove", remote.LineID(odd))
-	if code != 0 || strings.Contains(readString(authorized), odd) {
-		t.Fatalf("remove by id (%d):\n%s\n%q", code, out, readString(authorized))
-	}
-	// What it says it removed, before the file it names: lines 2 and 4.
-	_, said, _ := strings.Cut(out, "devopsy: removed ")
-	said, _, _ = strings.Cut(said, " of ")
-	if !strings.Contains(said, "2") || !strings.Contains(said, "4") {
-		t.Errorf("two lines removed, %q said:\n%s", said, out)
 	}
 }

@@ -103,11 +103,18 @@ func (o keyEditor) removeCommand(word string) string {
 	return words + " remove " + word
 }
 
-// lineOf names line n of these keys, as whose and on (whose) say.
-func (o keyEditor) lineOf(n int) string {
+// linesOf names lines ns of these keys, as whose and on (whose) say.
+func (o keyEditor) linesOf(ns ...string) string {
 	whose, on := o.whose()
-	return "line " + strconv.Itoa(n) + " of " + whose + "'s authorized keys" + on
+	lines := "line "
+	if len(ns) > 1 {
+		lines = "lines "
+	}
+	return lines + strings.Join(ns, ", ") + " of " + whose + "'s authorized keys" + on
 }
+
+// lineOf is linesOf for line n alone.
+func (o keyEditor) lineOf(n int) string { return o.linesOf(strconv.Itoa(n)) }
 
 // oddWarning is the warning about an odd line of these keys (remote.OddLine), with the hint that
 // removes it by its id: a deploy user's line read as no key may still be one to an sshd that
@@ -236,7 +243,9 @@ func (o keyEditor) removeLine(l remote.OddLine) int {
 	if code != 0 {
 		return code
 	}
-	report.Info("removed " + o.lineOf(l.N) + " (" + report.OnOneLine(buf.String()) + ")")
+	// The lines the server dropped, which an edit since the listing may have moved, then the file.
+	at, file, _ := strings.Cut(buf.String(), "\n")
+	report.Info("removed " + o.linesOf(strings.Fields(at)...) + " (" + report.OnOneLine(file) + ")")
 	return 0
 }
 
@@ -251,20 +260,19 @@ func (o keyEditor) heldElsewhere(holding []remote.OddLine, fp string, key bool) 
 		at = append(at, strconv.Itoa(l.N))
 		cmds = append(cmds, o.removeCommand(l.ID))
 	}
-	lines, hold, text := "line ", " holds ", "remove the line"
+	hold, text := " holds ", "remove the line"
 	if len(holding) > 1 {
-		lines, hold, text = "lines ", " hold ", "remove the lines"
+		hold, text = " hold ", "remove the lines"
 	}
 	if key {
 		text += ", then the key"
 		cmds = append(cmds, o.removeCommand(fp))
 	}
-	whose, on := o.whose()
 	why := "sshd lets the key in by such a line, and devopsy removes one only by its id"
 	if o.user != "" {
 		why = "devopsy removes such a line only by its id"
 	}
-	return &report.Failure{Msg: lines + strings.Join(at, ", ") + " of " + whose + "'s authorized keys" + on + hold + fp + " in a form ssh-keygen does not write",
+	return &report.Failure{Msg: o.linesOf(at...) + hold + fp + " in a form ssh-keygen does not write",
 		Details: []string{why}, Remedies: []report.Remedy{report.Fix(text+":", cmds...)}}
 }
 
