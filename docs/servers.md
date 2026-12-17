@@ -762,6 +762,10 @@ you run may not need what the server's devopsy lacks.
   address or `~/.ssh/config` names another user (ssh's `-l root`). Root's
   `authorized_keys` needs your key.
 
+A `--shell-host` but root's, a `--shell`, a forward and what is typed on
+a target write a line in the server's activity log
+([What runs on a target](activity.md#what-runs-on-a-target)).
+
 Project commands on a server come from the current release. An
 environment's directory that is a plain `.devopsy/` directory without
 releases runs commands in place, and refuses releases.

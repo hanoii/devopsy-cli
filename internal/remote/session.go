@@ -49,6 +49,12 @@ const (
 	// CommandTargetEnv carries a `## Needs:` command's address to the devopsy that runs it
 	// (internal/cli), which gives the command no session's id or claims.
 	CommandTargetEnv = "DEVOPSY_INTERNAL_COMMAND_TARGET"
+	// NestedEnv set says a devopsy runs under another (a script's call, a step, a hook, a
+	// project command, a capability): it writes no line for what it execs or reads
+	// (internals/activity.md, "The nested marker"). Every devopsy sets it for what it starts, a
+	// script per call (headDevopsy, devopsyCommand), and every session's head unsets it, so a
+	// command typed at a target or in a host shell is first level there.
+	NestedEnv = "DEVOPSY_INTERNAL_NESTED"
 )
 
 // Op is this devopsy's invocation id (NewOp), set by main: what its sessions carry as OpEnv,
@@ -330,13 +336,15 @@ func TypedAddress(t *Target) string {
 	return cmp.Or(t.Typed, t.Address, t.Name)
 }
 
-// sessionExports is the head of a session's script on t: NO_COLOR with noColor (the operator's
+// sessionExports is the head of a session's script on t: the nested marker unset (NestedEnv),
+// NO_COLOR with noColor (the operator's
 // own, for a -t session's terminal on the server), Command,
 // t's address as typed for a server's command, and as typed and as a release's hint names it with its compose name,
 // unless t is a server named alone, which has no environment to name. Each value is one
 // quoted word of the script, whatever it holds.
 func sessionExports(t *Target, noColor bool) string {
-	s := ""
+	// A session is first level on its server, whatever opened it: what is typed there writes.
+	s := "unset " + NestedEnv + "\n"
 	// The operator's NO_COLOR: a -t session's terminal on the server, where its devopsy and
 	// compose color, would color what the operator asked plain.
 	if noColor {

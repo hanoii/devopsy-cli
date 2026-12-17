@@ -297,3 +297,70 @@ func TestActivityDataE2E(t *testing.T) {
 		t.Errorf("the snapshot imported as %q, from %s", imported, m[1])
 	}
 }
+
+// What is typed on a target writes its line on the server, and what devopsy runs on its own none:
+// an up with its services, an exec three times one line and its count once its hour is past
+// (moved back here, then written by the next release's sweep), a project command whose script
+// calls devopsy exec its own line alone, --env a read, a forward its line, a --shell-host with
+// its stdin closed its line on the environment; the releases' own pulls and ups none.
+func TestActivityAccessE2E(t *testing.T) {
+	activityLog(t)
+	t.Cleanup(func() { srv(t, "rm -f .config/devopsy/activity-counts") })
+	dir := project(t, "accesse2e", map[string]string{
+		".devopsy/config.yaml":     "project: accesse2e\nenvironments:\n  prod:\n    mode: image\n    release: {run: deploy}\n",
+		".devopsy/compose.yaml":    "services:\n  web:\n    image: busybox:1.37\n    command: [sleep, infinity]\n  db:\n    image: busybox:1.37\n    command: [sleep, infinity]\n",
+		".devopsy/commands/deploy": "#!/bin/sh\n## Description: starts\nexec devopsy up -d --wait\n",
+		".devopsy/commands/inner":  "#!/bin/sh\n## Description: runs a word in web\nexec devopsy exec -T web true\n",
+	})
+	exec := func(kind string) []activity.Line {
+		var ls []activity.Line
+		for _, e := range activityJSON(t, dir, "@server:prod") {
+			if e.Open == "" && e.Pending == "" && (e.Line.Phase == activity.PhaseExec || e.Line.Kind == activity.KindRead) && (kind == "" || e.Line.Kind == kind) {
+				ls = append(ls, e.Line)
+			}
+		}
+		return ls
+	}
+	run := func(command string) {
+		t.Helper()
+		if out, code := op(t, dir, command); code != 0 {
+			t.Fatalf("%s (%d):\n%s", command, code, out)
+		}
+	}
+	run("devopsy @server:prod --release")
+	if ls := exec(""); len(ls) != 0 {
+		t.Fatalf("a release's own calls: %+v", ls)
+	}
+	run("devopsy @server:prod up -d web db")
+	for range 3 {
+		run("devopsy @server:prod exec -T web true")
+	}
+	run("devopsy @server:prod inner")
+	run("devopsy @server:prod --env >/dev/null")
+	run("nohup devopsy @server:prod --forward 0:web:80 >/tmp/accesse2e-fwd 2>&1 </dev/null & echo $! >/tmp/accesse2e-fwd.pid")
+	t.Cleanup(func() { op(t, dir, "kill $(cat /tmp/accesse2e-fwd.pid) 2>/dev/null; rm -f /tmp/accesse2e-fwd.pid") })
+	eventually(t, time.Minute, "the forward's line", func() bool { return len(exec(activity.KindForward)) == 1 })
+	run("kill -INT $(cat /tmp/accesse2e-fwd.pid)")
+	run("devopsy @server:prod --shell-host </dev/null")
+	var got []string
+	for _, l := range exec("") {
+		w := l.Kind + " " + l.Verb + l.Command + l.What + " " + l.Service + strings.Join(l.Changed, ",")
+		if l.Env != "accesse2e/prod" || l.Release == "" && l.Kind != activity.KindShellHost {
+			t.Errorf("%s: env %q release %q", l.Msg, l.Env, l.Release)
+		}
+		got = append(got, w)
+	}
+	want := []string{"compose up web,db", "compose exec web", "command inner ", "read env ", "forward  web", "shell-host  "}
+	if strings.Join(got, "; ") != strings.Join(want, "; ") {
+		t.Errorf("the lines:\n%q\nwant:\n%q", got, want)
+	}
+	// Its hour moved back: the next release's sweep writes the count, and its own calls nothing.
+	if out, code := srv(t, `sed -i 's/"hour":"[^"]*"/"hour":"2026-01-01T00:00:00Z"/g' .config/devopsy/activity-counts`); code != 0 {
+		t.Fatalf("moving the counts' hour (%d): %s", code, out)
+	}
+	run("devopsy @server:prod --release")
+	ls := exec("")
+	if len(ls) != len(want)+1 || ls[len(ls)-1].Kind != activity.KindCompose || ls[len(ls)-1].Verb != "exec" || ls[len(ls)-1].Count != 2 || ls[len(ls)-1].Hour != "2026-01-01T00:00:00Z" {
+		t.Errorf("after the next release: %+v", ls[len(want):])
+	}
+}

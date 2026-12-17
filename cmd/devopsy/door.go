@@ -332,9 +332,16 @@ func doorRecord(what string) {
 
 var doorWho string
 
+// inDoor is set by runDoor first thing: this devopsy serves a door's request, and writes no line
+// of the activity log (activityLog).
+var inDoor bool
+
 // runDoor is the deploy user's side, from sudo: who asks comes from sudo and what
 // they may from this server's config, and every word of theirs is hostile.
 func runDoor(args []string) int {
+	// Nothing of the door's side of a request writes the activity log (activityLog): what the
+	// door serves is written as its own, never by its deploy user's lines.
+	inDoor = true
 	// Every refusal before the request is read kept the door from telling.
 	refusal := doorUntold(args)
 	// Before anything of the environment or a config is read: which user's config this is, is

@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -13,6 +14,9 @@ import (
 // Path, never a path from a variable.
 type Log struct {
 	Path, Unwritten string
+	// Counts is the counter's file (AppendCounted), beside Unwritten, "" for none: every counted
+	// line is then written in full.
+	Counts string
 }
 
 // reopenWait is how long an open of the log waits out a rotation (openPast).
@@ -24,19 +28,40 @@ const reopenWait = 100 * time.Millisecond
 // regular file opened to append without waiting (openRegular) and never made (the directory
 // is root's), synced: lines of writers at once never interleave, and the last ones before a
 // crash are kept. A server never set up has no Log (Path "").
-func (g Log) Append(l Line) {
-	if g.Path == "" {
-		return
+//
+// Several lines (a counter's flush) are one write and one sync, each line encoded alone: a line
+// that does not encode is counted unwritten, the others written. Whether the log took them (a
+// line that does not encode never will, and is no reason to try again).
+func (g Log) Append(ls ...Line) bool { return g.appendOwed(ls, 0) }
+
+// appendOwed is Append, the first owed of ls lines counted unwritten already (a counter's owed
+// counts, flushPast): a line not taken counts once, however often it is tried again.
+func (g Log) appendOwed(ls []Line, owed int) bool {
+	if g.Path == "" || len(ls) == 0 {
+		return false
 	}
-	b, err := Encode(l, time.Now(), MaxLine)
-	if err != nil {
-		g.unwritten()
-		return
+	var b []byte
+	n := 0
+	now := time.Now()
+	for i, l := range ls {
+		line, err := Encode(l, now, MaxLine)
+		switch {
+		case err != nil && i >= owed:
+			g.unwritten(1)
+		case err == nil:
+			b = append(b, line...)
+			if i >= owed {
+				n++
+			}
+		}
+	}
+	if len(b) == 0 {
+		return true
 	}
 	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
-		g.unwritten()
-		return
+		g.unwritten(n)
+		return false
 	}
 	_, err = f.Write(b)
 	if err == nil {
@@ -46,12 +71,13 @@ func (g Log) Append(l Line) {
 		err = cerr
 	}
 	if err != nil {
-		g.unwritten()
-		return
+		g.unwritten(n)
+		return false
 	}
 	if g.Unwritten != "" {
 		_ = os.Remove(g.Unwritten)
 	}
+	return true
 }
 
 // openPast opens the log at path with flag (openLog), its writer's or a reader's, waiting out
@@ -102,8 +128,8 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// unwritten counts a line the log did not take.
-func (g Log) unwritten() {
+// unwritten counts n lines the log did not take.
+func (g Log) unwritten(n int) {
 	if g.Unwritten == "" {
 		return
 	}
@@ -111,7 +137,7 @@ func (g Log) unwritten() {
 	if err != nil {
 		return
 	}
-	_, _ = f.Write([]byte{'x'})
+	_, _ = f.Write(bytes.Repeat([]byte{'x'}, n))
 	_ = f.Close()
 }
 

@@ -94,8 +94,9 @@ func runInPlace(root, phase string, a []string) int {
 	cmd := exec.Command(self, a...)
 	cmd.Dir = root
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	// A step is the project's: the session's token as a project's command gets it.
-	env, proof := handProof(os.Environ())
+	// A step is the project's: the session's token as a project's command gets it, and the
+	// nesting this devopsy found (a typed in-place release's words write their lines).
+	env, proof := handProof(handNested(os.Environ()))
 	defer proof.Close()
 	cmd.Env = env
 	if err := cmd.Run(); err != nil {
@@ -122,7 +123,8 @@ func runStep(args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	env, proof := handProof(os.Environ())
+	// Typed at a target, its words are typed ones: the nesting found, not the one set.
+	env, proof := handProof(handNested(os.Environ()))
 	err = syscall.Exec(self, append([]string{self}, args...), env)
 	runtime.KeepAlive(proof)
 	return failErr(err)
@@ -353,6 +355,9 @@ func destroyData(cwd string, step []string) int {
 	if err != nil {
 		return failErr(err)
 	}
+	// Before its step and anything it removes: a destroy in place has no operation of its own,
+	// and this line says it started.
+	destroyLine(projectDir)
 	root := filepath.Dir(projectDir)
 	if len(step) > 0 {
 		if code := runInPlace(root, "destroy", step); code != 0 {

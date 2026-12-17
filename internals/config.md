@@ -13,6 +13,7 @@ Code: `internal/remote/config.go` (the files, targets, aliases, patterns), `inte
 - The config is parsed as YAML nodes (`nullKeys`): a plain decode cannot tell `~` from absent.
 - `.env` is read with compose's parser (`LoadDotenv`), and the caller's environment wins over it.
 - A project command in `.devopsy/commands/` gets `DEVOPSY_PROJECT_DIR` and `DEVOPSY_COMMAND_NAME`, and `devopsy <its own name>` inside it reaches the compose command it wraps, never itself.
+- A project command, a capability and a compose word typed on a target write a line of the server's activity log, which a project command's inner `devopsy` calls never do (internals/activity.md, "What devopsy runs"): `Build` says what each plan runs (`Plan.Did`).
 - `--debug schema [--user]` prints `ProjectSchema` and `UserSchema`, checked by `TestSchemas`: a new key goes there too.
 - `--init` writes a new config and never touches an existing one.
 

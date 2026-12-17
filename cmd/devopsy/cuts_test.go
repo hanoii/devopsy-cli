@@ -183,7 +183,8 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 // happens: current is a whole release, and the next release settles what is
 // left and goes through with nothing left down, marked or cut; the activity
 // log has one end for each operation it started (a sync's holder and its
-// push each), its own or the next lock-taker's cut. A data operation is cut
+// push each), its own or the next lock-taker's cut, and no line of what devopsy ran or read,
+// its steps' calls being nested. A data operation is cut
 // the same way, a take's own cut ended by the next take, which holds the
 // snapshot lock its sweep needs, and so is a destroy, finished by the next
 // destroy, which ends its cut. Hundreds of runs, so only when

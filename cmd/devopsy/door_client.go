@@ -192,66 +192,10 @@ func doorAnswer(c *exec.Cmd, max int, r runCut) ([]byte, error) {
 }
 
 // composeAsksHelp says whether compose's arguments (its own flags, then its verb and what
-// follows) ask for compose's help: -h or --help among the flags before the verb, else as
-// composeHelp reads the verb's. The one test of compose's help, for a project user's compose
+// follows) ask for compose's help: -h or --help among compose's own flags, never a flag's value
+// (cli.ReadCompose). The one test of compose's help, for a project user's compose
 // (dockerCompose) and devopsy's own (run): a program's -h in a container is the program's.
-func composeAsksHelp(args []string) bool {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "-h" || a == "--help":
-			return true
-		case slices.Contains(cli.ComposeGlobalValueFlags, a) && i+1 < len(args):
-			i++
-		case !strings.HasPrefix(a, "-"):
-			return composeHelp(args[i:])
-		}
-	}
-	return false
-}
-
-// composeFlags calls each with the index in rest (a compose command, its verb first) of every
-// flag compose reads as its own, and whether it takes the next word as its value (the flags of
-// cli.ComposeValueFlags, but in their = form), until each says false: they stop at `--`, and for
-// exec and run at the service, what follows it being the service's command (`exec web df -h`),
-// as door.CheckVerb reads them.
-func composeFlags(rest []string, each func(i int, valued bool) bool) {
-	if len(rest) == 0 {
-		return
-	}
-	verb, flags := rest[0], cli.ComposeValueFlags[rest[0]]
-	for i := 1; i < len(rest); i++ {
-		a := rest[i]
-		if a == "--" {
-			return
-		}
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			if verb == "exec" || verb == "run" {
-				return
-			}
-			continue
-		}
-		valued := !strings.Contains(a, "=") && slices.Contains(flags, a)
-		if !each(i, valued) {
-			return
-		}
-		if valued {
-			i++
-		}
-	}
-}
-
-// composeHelp says whether a compose command (its verb first) asks for compose's help: -h or
-// --help among compose's own flags (composeFlags), never the service's command's (`run web drush
-// --help`).
-func composeHelp(rest []string) bool {
-	help := false
-	composeFlags(rest, func(i int, _ bool) bool {
-		help = rest[i] == "-h" || rest[i] == "--help"
-		return !help
-	})
-	return help
-}
+func composeAsksHelp(args []string) bool { return cli.ReadCompose(args).Help }
 
 // composeEnvNamed is rest (a compose command, its verb first) with each -e or --env of exec's
 // or run's that names a variable alone kept when lookup, compose's project environment
@@ -268,19 +212,18 @@ func composeEnvNamed(rest []string, lookup func(string) (string, bool)) (out []s
 	for i, w := range rest {
 		words[i] = []string{w}
 	}
-	composeFlags(rest, func(i int, valued bool) bool {
+	for _, f := range cli.ReadCompose(rest).Flags {
+		i := f.At
 		flag, key, inline := strings.Cut(rest[i], "=")
+		valued := flag == rest[i] && f.Next
 		if flag != "-e" && flag != "--env" || !valued && !inline {
-			return true
+			continue
 		}
 		if valued {
-			if i+1 == len(rest) {
-				return false
-			}
 			key = rest[i+1]
 		}
 		if key == "" || strings.Contains(key, "=") {
-			return true
+			continue
 		}
 		v, set := lookup(key)
 		switch {
@@ -294,8 +237,7 @@ func composeEnvNamed(rest []string, lookup func(string) (string, bool)) (out []s
 			}
 			values[key] = v
 		}
-		return true
-	})
+	}
 	return slices.Concat(words...), values
 }
 
@@ -447,10 +389,10 @@ type composeAsk struct {
 }
 
 // readComposeAsk reads compose's arguments args, environ its environment (COMPOSE_PROFILES)
-// and dir its working directory, for dockerCompose and --check-start alike; help, when they
-// ask compose's help among its global flags. A global flag the door does not take is an error:
-// the door gets the verb and what follows it, so it would run the command without.
-func readComposeAsk(args, environ []string, dir string) (a composeAsk, help bool, err error) {
+// and dir its working directory, for dockerCompose and --check-start alike, compose's help
+// asked before it (composeAsksHelp). A global flag the door does not take is an error: the door
+// gets the verb and what follows it, so it would run the command without.
+func readComposeAsk(args, environ []string, dir string) (a composeAsk, err error) {
 	a.profiles, a.dir = []string{}, dir
 	i := 0
 loop:
@@ -459,21 +401,19 @@ loop:
 		switch {
 		case arg == "--profile" && i+1 < len(args):
 			if err := a.profile(args[i+1]); err != nil {
-				return a, false, err
+				return a, err
 			}
 			i += 2
 		case slices.Contains(cli.ComposeGlobalValueFlags, arg) && i+1 < len(args):
 			a.globalValue(arg, args[i+1])
 			a.global = append(a.global, arg, args[i+1])
 			i += 2
-		case arg == "-h" || arg == "--help":
-			return a, true, nil
 		case strings.HasPrefix(arg, "-"):
 			name, value, valued := strings.Cut(arg, "=")
 			switch {
 			case valued && name == "--profile":
 				if err := a.profile(value); err != nil {
-					return a, false, err
+					return a, err
 				}
 			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
 				a.globalValue(name, value)
@@ -481,7 +421,7 @@ loop:
 			case !valued && slices.Contains(composeLone, arg):
 				a.global = append(a.global, arg)
 			default:
-				return a, false, errors.New("docker compose " + arg + ": not taken for a project user, whose door runs the command without it")
+				return a, errors.New("docker compose " + arg + ": not taken for a project user, whose door runs the command without it")
 			}
 			i++
 		default:
@@ -504,7 +444,7 @@ loop:
 		return v, ok
 	})
 	if envErr != nil {
-		return a, false, fmt.Errorf("the variables of docker compose: %w", envErr)
+		return a, fmt.Errorf("the variables of docker compose: %w", envErr)
 	}
 	// --profile replaces COMPOSE_PROFILES, as compose's WithDefaultProfiles does. With an
 	// environment that does not load (a .env that does not read or parse, a missing --env-file),
@@ -521,7 +461,7 @@ loop:
 			}
 		}
 	}
-	return a, false, nil
+	return a, nil
 }
 
 // profile takes a --profile's value, one name to compose, its commas included, which the door's
@@ -647,13 +587,13 @@ func dockerCompose(real string, args []string) int {
 	if composeAsksHelp(args) {
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
-	a, help, err := readComposeAsk(args, os.Environ(), dir)
+	a, err := readComposeAsk(args, os.Environ(), dir)
 	if err != nil {
 		report.Fail(err)
 		return 1
 	}
-	// No daemon behind these: compose's own help, and its version.
-	if help || (len(a.rest) > 0 && a.rest[0] == "version") {
+	// No daemon behind compose's version.
+	if len(a.rest) > 0 && a.rest[0] == "version" {
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
 	// A whole project by its name (composeDownProject): no file to render.

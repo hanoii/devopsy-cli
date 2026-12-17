@@ -258,7 +258,8 @@ func runActivityRead(args []string) int {
 }
 
 // activitySnapshot is what --activity shows of this server's log since age (readActivity), its
-// operations still open after its lines (openRecords), read so that no operation shows "no end
+// operations still open after its lines (openRecords), then its counts not yet written
+// (activity.PendingLines), read so that no operation shows "no end
 // written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
 // of which only the ends of starts read and not ended, or of records listed, are shown. A record is in place before its
 // start is written, and its taken name until its end is (Log.End), so a start read has its
@@ -303,6 +304,10 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 		if !ended[keyOf(e.Line)] {
 			shown = append(shown, e)
 		}
+	}
+	// Then the counts not yet written, the running hour's among them, read with no lock.
+	for _, p := range activity.PendingLines(activityLog().Counts) {
+		shown = append(shown, activity.Parse(activity.PendingLine(p)))
 	}
 	return shown, rest, pos, -1
 }
@@ -499,7 +504,7 @@ func activityOps(es []activity.Entry) []*activityOp {
 			}
 			rows = append(rows, &activityOp{end: e})
 		default:
-			if op := noteOwner(started[e.Line.Op], e.Line); op != nil {
+			if op := noteOwner(started[e.Line.Op], e.Line); op != nil && !rowAlone(*e) {
 				op.notes = append(op.notes, *e)
 				continue
 			}
@@ -507,6 +512,18 @@ func activityOps(es []activity.Entry) []*activityOp {
 		}
 	}
 	return rows
+}
+
+// rowAlone says whether e is always a row of its own, never under an operation of its op: a
+// line of what devopsy ran (PhaseExec), which a host shell's or a project command's op shares
+// with whatever else it ran; a counted line (its kind's count key in the registry), which stands
+// for every call of its key in its hour; and a count not yet written.
+func rowAlone(e activity.Entry) bool {
+	if e.Pending != "" || e.Line.Phase == activity.PhaseExec {
+		return true
+	}
+	k, ok := activity.KindOf(e.Line.Kind)
+	return ok && k.CountKey != nil
 }
 
 // noteOwner is the operation among ops (one invocation's, by its op) a note belongs to: the one
@@ -539,8 +556,8 @@ func (op *activityOp) cells(loc *time.Location) []string {
 }
 
 // lineCells are e's cells as a row of its own: its time in loc, the environment, its kind, its
-// result (else its phase, or an open record's state), took, who and its words; a line that does
-// not parse, its text alone.
+// result (else its phase, or an open record's state), took, who and its words, a count's times
+// in loc after them (activity.CountTimes); a line that does not parse, its text alone.
 func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells := make([]string, 7)
 	if !e.Parsed {
@@ -557,13 +574,17 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells[2] = l.Kind
 	cells[3] = l.Result
 	if l.Phase != activity.PhaseEnd {
-		cells[3] = cmp.Or(e.Open, l.Phase)
+		cells[3] = cmp.Or(e.Open, e.Pending, l.Phase)
 	}
 	if l.Took != nil {
 		cells[4] = report.Took(time.Duration(*l.Took) * time.Millisecond)
 	}
 	cells[5] = cmp.Or(l.By, l.User)
-	cells[6] = l.Msg
+	// A count's times in loc too, its words saying the count alone.
+	cells[6] = l.Msg + activity.CountTimes(l, loc)
+	if e.Pending == activity.PendingSoFar {
+		cells[6] += ", so far"
+	}
 	for i := range cells {
 		cells[i] = report.Copyable(cells[i])
 	}

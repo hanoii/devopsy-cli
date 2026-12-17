@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -88,6 +89,11 @@ type Plan struct {
 	StartsUIDs bool
 	UIDRoot    string
 	UIDOwner   uids.Owner
+	// Did is what it runs as the server's activity log names it (Did), nil for what writes no
+	// line (--dry-run, a compose word that only reads); Dir the project's .devopsy/, where main
+	// finds the release it runs in and its services.
+	Did *Did
+	Dir string
 }
 
 // startingCommands are compose's commands that start or create
@@ -102,74 +108,61 @@ var startingCommands = []string{"up", "start", "restart", "run", "create", "watc
 var ComposeGlobalValueFlags = []string{"--ansi", "--env-file", "-f", "--file", "--parallel", "--profile", "--progress", "-p", "--project-name", "--project-directory"}
 
 // composeCommand is the compose command in args (what follows docker
-// compose), past its global flags: "" without one.
-func composeCommand(args []string) string {
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case slices.Contains(ComposeGlobalValueFlags, a):
-			i++
-		case strings.HasPrefix(a, "-"):
-		default:
-			return a
-		}
-	}
-	return ""
-}
+// compose), past its global flags (ReadCompose): "" without one.
+func composeCommand(args []string) string { return ReadCompose(args).Verb }
+
+// ComposeVerbs are compose 5.5.0's commands (its --help), and convert, config's old name:
+// what the server's activity log keeps as a compose word's verb, from this table alone, so a
+// line says the same and counts the same whatever was typed before it. A verb compose adds
+// later is written as a compose command with no verb until it is added here.
+var ComposeVerbs = []string{"attach", "build", "commit", "config", "convert", "cp", "create", "down", "events", "exec",
+	"export", "images", "kill", "logs", "ls", "pause", "port", "ps", "publish", "pull", "push", "restart", "rm", "run",
+	"scale", "start", "stats", "stop", "top", "unpause", "up", "version", "volumes", "wait", "watch"}
 
 // ComposeValueFlags are the flags of compose's commands that take a value as the next
-// argument (compose 5.5's --help for each), the one table of them: dryRun never takes a value
-// for a flag (run --name --dry-run names the container --dry-run, and starts it), and a
-// project user's compose finds where exec's and run's service is (composeHelp: run -u root
-// --help is compose's help).
+// argument, from compose 5.5.0's source, its hidden flags (build --progress) and the names it
+// normalizes (run --volumes and --labels) included, the one table of them (ReadCompose): a flag's
+// value is never read as a flag (run --name --dry-run names the container --dry-run, and starts
+// it; build --build-arg --help builds), and a project user's compose finds where exec's and
+// run's service is (composeAsksHelp: run -u root --help is compose's help).
 var ComposeValueFlags = map[string][]string{
-	"up":      {"--attach", "--exit-code-from", "--no-attach", "--pull", "--scale", "-t", "--timeout", "--wait-timeout"},
-	"start":   {"--wait-timeout"},
-	"restart": {"-t", "--timeout"},
+	"attach":  {"--detach-keys", "--index"},
+	"build":   {"--build-arg", "--builder", "-m", "--memory", "--progress", "--provenance", "--sbom", "--ssh"},
+	"commit":  {"-a", "--author", "-c", "--change", "--index", "-m", "--message"},
+	"config":  {"--format", "--hash", "-o", "--output"},
+	"cp":      {"--index"},
 	"create":  {"--pull", "--scale"},
-	"run": {"--cap-add", "--cap-drop", "--entrypoint", "-e", "--env", "--env-from-file", "-l", "--label", "--name",
-		"-p", "--publish", "--pull", "-u", "--user", "-v", "--volume", "-w", "--workdir"},
-	"exec":   {"-e", "--env", "--index", "-u", "--user", "-w", "--workdir"},
-	"down":   {"--rmi", "-t", "--timeout"},
-	"stop":   {"-t", "--timeout"},
-	"kill":   {"-s", "--signal"},
-	"logs":   {"-n", "--tail", "--since", "--until", "--index"},
-	"ps":     {"--filter", "--format", "--status"},
-	"images": {"--format"},
+	"down":    {"--rmi", "-t", "--timeout"},
+	"events":  {"--since", "--until"},
+	"exec":    {"-e", "--env", "--index", "-u", "--user", "-w", "--workdir"},
+	"export":  {"--index", "-o", "--output"},
+	"images":  {"--format"},
+	"kill":    {"-s", "--signal"},
+	"logs":    {"--index", "--since", "-n", "--tail", "--until"},
+	"ls":      {"--filter", "--format"},
+	"port":    {"--index", "--protocol"},
+	"ps":      {"--filter", "--format", "--status"},
+	"publish": {"--oci-version"},
+	"pull":    {"--policy"},
+	"restart": {"-t", "--timeout"},
+	"run": {"--cap-add", "--cap-drop", "--entrypoint", "-e", "--env", "--env-from-file", "-l", "--label", "--labels",
+		"--name", "-p", "--publish", "--pull", "-u", "--user", "-v", "--volume", "--volumes", "-w", "--workdir"},
+	"start":   {"--wait-timeout"},
+	"stats":   {"--format"},
+	"stop":    {"-t", "--timeout"},
+	"up":      {"--attach", "--exit-code-from", "--no-attach", "--pull", "--scale", "-t", "--timeout", "--wait-timeout"},
+	"version": {"-f", "--format"},
+	"volumes": {"--format"},
 }
 
-// dryRun reports whether args (compose's command line) ask for
-// compose's --dry-run, a global flag that compose, as cobra parses its
-// flags, takes wherever its command's own flags go: before the command,
-// and after it up to a -- (up -d app --dry-run included), but for run
-// only before its service, past which everything is the container's
-// command (run --rm app composer update --dry-run starts app: checked
-// with Compose 5.5, review of 2026-10-23, round 4). Never a flag's value
-// (ComposeValueFlags, ComposeGlobalValueFlags, which compose takes after the
-// command too). The last one says, as a bool flag parses its value
-// (--dry-run=0 starts); a value compose cannot parse fails the command,
-// which starts nothing.
-func dryRun(args []string) bool {
-	dry, command := false, ""
-	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == "--":
-			return dry
-		case a == "--dry-run":
-			dry = true
-		case strings.HasPrefix(a, "--dry-run="):
-			v, err := strconv.ParseBool(strings.TrimPrefix(a, "--dry-run="))
-			dry = err != nil || v
-		case slices.Contains(ComposeGlobalValueFlags, a) || slices.Contains(ComposeValueFlags[command], a):
-			i++
-		case strings.HasPrefix(a, "-"):
-		case command == "":
-			command = a
-		case command == "run":
-			return dry
-		}
-	}
-	return dry
-}
+// dryRun reports whether args (compose's command line) ask for compose's --dry-run, read where
+// compose takes its own flags (ReadCompose): before the command, and after it up to a -- (up -d
+// app --dry-run included), but for exec and run only before their service, past which
+// everything is the container's command (run --rm app composer update --dry-run starts app:
+// checked with Compose 5.5). Never a flag's value. The last one says, as a bool flag parses its
+// value (--dry-run=0 starts); a value compose cannot parse fails the command, which starts
+// nothing.
+func dryRun(args []string) bool { return ReadCompose(args).DryRun }
 
 // starting sets plan.Starts for args, compose's command line after
 // docker compose (Plan.Starts). Every starting command reads the labels,
@@ -189,8 +182,14 @@ func (p *loadedProject) starting(plan *Plan, args []string) {
 	plan.UIDRoot, plan.UIDOwner = p.uidRoot, p.uidOwner
 }
 
-// Output is returned when devopsy only prints something to stdout.
-type Output struct{ Text string }
+// Output is returned when devopsy only prints something to stdout. Read is set where what it
+// prints is an environment's values (--env), a read the server's activity log names (Did); Dir
+// the project's .devopsy/.
+type Output struct {
+	Text string
+	Read *Did
+	Dir  string
+}
 
 func (o *Output) Error() string { return o.Text }
 
@@ -370,7 +369,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 			// Masked before quoting: quoting can escape a secret out of sight.
 			b.WriteString(DotenvLine(k, secrets.Value(k, v)) + "\n")
 		}
-		return nil, &Output{Text: b.String()}
+		return nil, &Output{Text: b.String(), Dir: p.dir, Read: &Did{Kind: activity.KindRead, What: activity.ReadEnv, Shown: len(args) > 1}}
 	case "--context-hash":
 		service := ""
 		if len(args) == 2 {
@@ -392,6 +391,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		// commands and the check for compose's commands.
 		plan := p.compose(args[1:])
 		p.starting(plan, args[1:])
+		plan.Did, plan.Dir = composeDid(args[1:]), p.dir
 		secrets := p.newSecrets()
 		plan.running(secrets)
 		plan.Verbose = maskAll(secrets, verbose)
@@ -419,6 +419,8 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 			Args:    cmdArgs,
 			Env:     env.Environ(),
 			Verbose: maskAll(secrets, append(verbose, "running '"+strings.Join(cmdArgs, " ")+"'")),
+			Did:     &Did{Kind: activity.KindCommand, Command: args[0]},
+			Dir:     p.dir,
 		}, nil
 	}
 
@@ -426,6 +428,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	// refused any other first, LoneUnknownFlag a lone flag of none's).
 	plan := p.compose(args)
 	p.starting(plan, args)
+	plan.Did, plan.Dir = composeDid(args), p.dir
 	plan.running(secrets)
 	plan.Verbose = maskAll(secrets, verbose)
 	return plan, nil
@@ -541,11 +544,19 @@ func capability(p *loadedProject, args []string) (*Plan, error) {
 	}
 	cmdArgs := append([]string{file}, args[2:]...)
 	secrets := p.newSecrets()
+	// The env capability prints the environment's values as it computes them, unmasked: a read
+	// in its line's place.
+	did := &Did{Kind: activity.KindCapability, Command: name + " " + action}
+	if name == "env" {
+		did = &Did{Kind: activity.KindRead, What: activity.ReadCapability, Shown: true}
+	}
 	return &Plan{
 		Path:    file,
 		Args:    cmdArgs,
 		Env:     p.env.Environ(),
 		Verbose: maskAll(secrets, append(p.verbose, "running '"+strings.Join(cmdArgs, " ")+"'")),
+		Did:     did,
+		Dir:     p.dir,
 	}, nil
 }
 

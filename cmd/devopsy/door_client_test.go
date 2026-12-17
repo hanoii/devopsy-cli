@@ -347,10 +347,10 @@ func TestSweepRenders(t *testing.T) {
 	}
 }
 
-// A project user's compose asks for compose's own help only by -h or --help among compose's
-// flags, the verb's (here) or the global ones before it (dockerCompose's loop): past exec's or
-// run's service they are the service's command's (`exec web df -h`), which goes to the door
-// like any command.
+// A project user's compose and devopsy's own ask for compose's own help only by -h or --help
+// among compose's flags, the verb's or the global ones before it, never as a flag's value
+// (build --build-arg --help, -p --help): past exec's or run's service they are the service's
+// command's (`exec web df -h`), which goes to the door like any command.
 func TestComposeHelpIsComposesOwn(t *testing.T) {
 	t.Parallel()
 	for args, want := range map[string]bool{
@@ -358,14 +358,17 @@ func TestComposeHelpIsComposesOwn(t *testing.T) {
 		"exec -T web df -h": false, "run --rm web drush --help": false, "exec -u 10001 web ls --help": false,
 		"exec -e A=-h web true": false, "run -u root --help": true, "run -u root web ls --help": false, "logs -f": false, "": false,
 	} {
-		if got := composeHelp(strings.Fields(args)); got != want {
+		if got := composeAsksHelp(strings.Fields(args)); got != want {
 			t.Errorf("%q: %v, want %v", args, got, want)
 		}
-	} // Compose's own flags before the verb, as devopsy's plans and a project user's compose
-	// give them (composeAsksHelp).
+	}
+	// Compose's own flags before the verb, as devopsy's plans and a project user's compose
+	// give them.
 	for args, want := range map[string]bool{
 		"-f a.yaml -p shop up --help": true, "--help": true, "-p shop -h": true, "--profile x exec web df -h": false,
 		"-f a.yaml -p shop exec -T web grep -h x": false, "--ansi never run --rm web echo --help": false, "-f a.yaml ps": false,
+		"build --build-arg --help web": false, "-p --help up": false, "-pshop up -h": true, "exec -Tu --help web sh": false,
+		"up -d=t --no-attach --help": false,
 	} {
 		if got := composeAsksHelp(strings.Fields(args)); got != want {
 			t.Errorf("%q: %v, want %v", args, got, want)
@@ -766,7 +769,7 @@ func TestDoorClientReadsAFileOfVariablesAsComposeDoes(t *testing.T) {
 // (composeEnvNamed, then door.CheckVerb) gives compose behind the door the variables compose
 // would have given the caller (a variable named alone its value, none when the caller has not
 // set it), none left for the door's environment to fill, and the same service, command and
-// other flags. Three readers walk these words (the client's composeFlags, the door's CheckVerb
+// other flags. Three readers walk these words (the client's cli.ReadCompose, the door's CheckVerb
 // and compose's pflag), and one that placed the service elsewhere would have the client change
 // a word of the container's command, or the door pass a flag compose reads otherwise.
 func TestDoorTakesARunsWordsAsComposeReadsThem(t *testing.T) {

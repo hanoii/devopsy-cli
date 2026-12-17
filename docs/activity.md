@@ -16,7 +16,10 @@ a pruning that failed, a mark written or cleared, services started
 again, what a destroy, a `--purge` or a pruning removed, a fetch cut
 off recovered); `--inherit`, one line;
 and `--server-setup` and `--upgrade`, a line each when their apply
-ends.
+ends. What is typed at a target or in a host shell writes a line as it
+runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
+a project command, a capability, `--shell`, `--shell-host`, `--forward`,
+a `--destroy` in place, and the reads of an environment's variables.
 
 ## Reading it
 
@@ -39,7 +42,10 @@ operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. An
 upload whose release stopped before its start, waiting for another
-release, is a row of its own. Under the view, the last release,
+release, is a row of its own, and so is each line of what ran on a
+target and each read. A counted line not yet written (Counted lines)
+is a row too, its result `so-far` while its hour runs and `due` once
+the hour is past. Under the view, the last release,
 rollback or restore that did not go live cleanly is named with the
 `--log` that shows why.
 
@@ -47,7 +53,8 @@ rollback or restore that did not go live cleanly is named with the
 interrupted; it ends on the server with its session. `--json` prints
 the lines as they are, one JSON object a line, for agents and log
 shippers, an operation still open as `{"open":<its start>,"state":"running"}`
-(or `"cut"`) after them; at a terminal, a control character in them
+(or `"cut"`) after them, then each count not yet written as
+`{"pending":<its line>,"state":"so-far"}` (or `"due"`); at a terminal, a control character in them
 shows escaped, as in everything devopsy prints. An environment of a
 project with instances needs its instance in the address.
 
@@ -68,7 +75,7 @@ Its keys come in this order, each where it has a value:
 | `t` | the server's clock, UTC, to the millisecond |
 | `op` | the invocation's id, the same in every session one devopsy opens, and the sync's id: a sync's lines on both servers carry it |
 | `kind` | what it was, one of the kinds below |
-| `phase` | `start`, `end`, or `note` (a line within an operation); an operation of one line has its `end` alone |
+| `phase` | `start`, `end`, `note` (a line within an operation, or a read), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
 | `at` | on a `cut` end, and on a destroy's `ok` end as below: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's, by its own progress, `before` (before it took anything down: before its gate let it on, its lock waits included, or with no environment before it removed what was left of one), `destroying` (past its gate, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory, or with no environment what was left of one), `moved-aside` (the same, what was left of the directory still moved aside beside where it was) or `removed` (once it went, its uid's claim perhaps left); and on a destroy's `ok` end, `made-again` (the environment made again while it ran, a release since, which keeps its uid) |
@@ -83,7 +90,16 @@ Its keys come in this order, each where it has a value:
 | `role` | on a role's note, the role |
 | `prev` | on an end that went `rolled-back` or `rolled-back-down`, the release current again, and on a cut at its `restart`, the release restarted |
 | `down` | on a `left-down` note and the end after it, the services that did not start again |
-| `changed` | what it changed, by name, at most 20, the rest counted in `more` |
+| `changed` | what it changed, by name, at most 20, the rest counted in `more`; on a compose line, its services when it names more than one |
+| `verb` | on a compose line, compose's command, where compose's own list of commands has it |
+| `command` | on a project command's line, its name, and on a capability's, its name and action |
+| `redirected` | on a compose line, compose's flags before its command that pointed it at another project or files (`-p`, `--project-name`, `-f`, `--file`, `--project-directory`, `--workdir`, `--env-file`), by name |
+| `interactive` | on a `--shell` line, a shell with no command |
+| `tty` | on an `exec` line, whether its stdin was a terminal |
+| `port` | on a forward's line, the service's port |
+| `what` | on a read, what it read: `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
+| `shown` | on a read, values shown unmasked: `--show`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false` |
+| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
 | `from` | the client's address and port, as the session's SSH connection says |
@@ -286,6 +302,14 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `fetch-recovered` | a note, when a release whose fetch was cut off is marked failed, what it fetched bookmarked | `the fetch of release <release> was cut off: the release marked failed, what it fetched bookmarked` |
 | `moved-removed` | a note, when a `--destroy` removes what one cut off left moved aside | `what a destroy cut off left moved aside removed` |
 | `leftover-removed` | a note, when `--destroy --purge` removes a project's or an instance's directory left with no environment, its `env` that level (`<project>/`, `<project>/<instance>/`), its `changed` what it held (`.env`, `images-left`) | `<level> removed with its .env: no environment is left in it` |
+| `compose` | `exec`, a compose word typed on a target | `compose <verb> ran on <services>`, `a compose command ran` for a word compose does not list, and `, pointed elsewhere by <flags>` |
+| `command` | `exec`, a project command typed on a target | `project command <name> ran` |
+| `capability` | `exec`, a `--capability <name> <action>` typed on a target | `capability <name> <action> ran` |
+| `shell` | `exec`, a `--shell` on a target | `an interactive shell opened on <service>`, `a command ran on <service> through --shell`, or `a shell opened through the project's shell capability` |
+| `shell-host` | `exec`, a `--shell-host`, on its environment or on the server | `a shell opened on the host, in the environment`, or `in the release root` |
+| `forward` | `exec`, a `--forward` | `a forward opened to <service>'s port <port>` |
+| `destroy-in-place` | `exec`, a `--destroy` or `--destroy-data` typed in a release, before anything goes | `a destroy in place started, of this environment's containers, volumes, built images and data` |
+| `read` | a note of its own, an environment's variables read (`what`) | `the environment's variables printed`, `the variables' definitions printed`, `the variables' definitions printed by --debug env`, `the release's imported values printed by --debug labels`, `the imported values of the host's projects printed by --debug imports`, `the env capability's variables printed` or `compose's resolved config printed`, with `, values shown` |
 | `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
@@ -293,6 +317,49 @@ example `kernel settings`, `daemon.json's logs`, `Docker's restart`).
 
 A reader shows the words of a kind it does not know, from a rotated file
 of another version.
+
+## What runs on a target
+
+What is typed at a target (`devopsy @prod exec web sh`), in a
+`--shell-host` or in a plain `ssh` to the server writes its line on the
+server, right before it runs: compose's words but those that only read
+(`ps`, `logs`, `images`, `top`, `wait` but with `--down-project`, and
+the like), a project command, a
+capability, `--shell`, a forward, a read of the variables. A
+`--shell-host` writes its line as its shell opens.
+
+What devopsy runs on its own writes nothing of its own: a release's,
+a restore's or a sync's compose calls, its steps' words, and what a
+project command or a hook calls through `devopsy` are under the
+operation or the command that ran them. A project command typed at a
+target writes its own line, and none for the `devopsy` calls in it.
+
+Nothing is written for `--dry-run`, compose's `--help`, a plain
+`docker compose`, a word typed in a directory that is no release,
+`--shell-host --root`, for a project user, or on a server
+`--server-setup` never set up; a line never holds a variable's value.
+A command typed in a shell a project command or the `shell` capability
+opened is that command's own, and writes none. A `--release` or a
+`--reload` typed in place in a host shell writes its compose words, and
+no operation of its own. Every command typed in one `--shell-host`
+shell carries that shell's `op`, so its lines are found by it.
+
+A `--destroy` typed in a release, with no target, writes
+`destroy-in-place` before it removes anything; one run as
+`devopsy @prod --destroy` is the `destroy` operation alone.
+
+### Counted lines
+
+compose's `exec`, `run`, `cp`, `attach` and `export`, a `--shell` with a
+command, a forward and a read are counted: the first of an hour writes
+its line at once, and the same again in that hour (the same
+environment, release, verb, service, terminal or not, and who) adds one
+to a count, written as one line once the hour is past, by the next
+counted line or the next command that sweeps the log, its `count`,
+`hour` and `last` set. `--activity` shows a count not yet written
+(Reading it), and a count's hour and last time in the operator's zone,
+as its other times. The counts are kept in `activity-counts` beside the deploy
+user's `server.yaml`; past 1000 at once, a new one is written whole.
 
 ## The file
 

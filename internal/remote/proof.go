@@ -47,9 +47,35 @@ func proofHead(tty bool) string {
 	}
 	// Its variable unset first: a shell keeps the export of a name its environment had across an
 	// assignment.
-	return "unset " + ProofVar + "\n" + token + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
-`
+	return "unset " + ProofVar + "\n" + token + headDevopsy
 }
+
+// headDevopsy is the head's devopsy function, the one text proofHead, ProofTaken and ProofRead
+// define it by: each devopsy a script calls by name gets the session's token and the nested
+// marker (NestedEnv) for that call alone, so devopsy's own calls write no line of what they
+// exec or read (devopsyCommand marks the calls that pass the function by). With it, act_try
+// <feature> <writer's words>...: an optional line of the activity log, the writer run where
+// the server lists the feature ($server_features, basePrelude's) and nothing run where it does
+// not, its output and failure dropped, closing what a script holds (the record's fd 4, the
+// keys' fd 9, its stdin), bounded (actTryBound, SIGKILL, the writer ignoring the others) where
+// coreutils' timeout is there: a writer that hangs never keeps a way in closed (the group's
+// stderr /dev/null too: a shell says a job it waited for was killed). It carries no
+// token, since it says nothing, and its own devopsy --activity-write is no script's need, the
+// head being put in front once the needs were read (Call.Run).
+const headDevopsy = `devopsy() { ` + NestedEnv + `=1 ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
+act_try() {
+  case " ${server_features-} " in *" $1 "*) ;; *) return 0 ;; esac
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    { timeout -s KILL ` + actTryBound + ` devopsy ` + ActivityWriteFlag + ` "$@" 4>&- 9>&- </dev/null >/dev/null; } 2>/dev/null || true
+  else
+    command devopsy ` + ActivityWriteFlag + ` "$@" 4>&- 9>&- </dev/null >/dev/null 2>&1 || true
+  fi
+}
+`
+
+// actTryBound is act_try's bound on its writer, in seconds.
+const actTryBound = "3"
 
 // ProofTaken starts a script a devopsy runs itself with a token it made (a sync child's request,
 // a root run), in the script's environment as ProofEnv: taken into the head's variable and out of
@@ -68,10 +94,9 @@ func ProofRead() string {
 }
 
 // proofKept is the end of ProofTaken and ProofRead: the token in the head's variable kept only
-// as 32 hex digits, with the head's dv_frames and devopsy function.
+// as 32 hex digits, with the head's dv_frames and devopsy function (headDevopsy).
 func proofKept() string {
-	return tokenKept("") + frameFunction + `devopsy() { ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
-`
+	return tokenKept("") + frameFunction + headDevopsy
 }
 
 // tokenKept is the one check of a token a script holds: the head's variable kept only as 32 hex

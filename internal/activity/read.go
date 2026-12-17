@@ -27,6 +27,9 @@ type Entry struct {
 	Line   Line
 	Parsed bool
 	Open   string
+	// Pending is a pending count's state (PendingSoFar, PendingDue), for an entry that is no
+	// line of the log but a count not yet written as the reader prints it (PendingLine).
+	Pending string
 }
 
 // An open record's state as the reader finds it: its lock held, its operation runs; free, the
@@ -344,6 +347,11 @@ func Parse(raw string) Entry {
 	var o openLine
 	if json.Unmarshal([]byte(raw), &o) == nil && o.Open != nil && (o.State == OpenRunning || o.State == OpenCut) {
 		e.Line, e.Parsed, e.Open = *o.Open, true, o.State
+		return e
+	}
+	var p pendingLine
+	if json.Unmarshal([]byte(raw), &p) == nil && p.Pending != nil && (p.State == PendingSoFar || p.State == PendingDue) {
+		e.Line, e.Parsed, e.Pending = *p.Pending, true, p.State
 		return e
 	}
 	e.Parsed = json.Unmarshal([]byte(raw), &e.Line) == nil
