@@ -425,7 +425,9 @@ func removeLine(t *testing.T, home, id string) int {
 	if err := os.Chmod(filepath.Join(bin, "flock"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sha256Shim(t, bin)
+	if err := testfile.Sha256Sum(bin); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveLineScript("", ""))
 	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
 	cmd.Stdin = strings.NewReader(id + "\n")
@@ -433,20 +435,6 @@ func removeLine(t *testing.T, home, id string) int {
 		t.Logf("%s", out)
 	}
 	return cmd.ProcessState.ExitCode()
-}
-
-// sha256Shim gives bin a sha256sum where /usr/bin and /bin have none (macOS's is in /sbin, or
-// shasum): the line's id's script (lineIDShell) runs GNU coreutils' on a server.
-func sha256Shim(t *testing.T, bin string) {
-	t.Helper()
-	for _, d := range []string{"/usr/bin", "/bin"} {
-		if _, err := os.Stat(filepath.Join(d, "sha256sum")); err == nil {
-			return
-		}
-	}
-	if err := testfile.Write(filepath.Join(bin, "sha256sum"), []byte("#!/bin/sh\nexec shasum -a 256 \"$@\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // testReblob is blob's key with name as the type name inside the blob (its first string), and

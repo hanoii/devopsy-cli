@@ -2002,12 +2002,8 @@ func sshKeysServer(t *testing.T) (run func(stdin string, args ...string) (string
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n", 0o755)
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n", 0o755)
-	// A line's id's sha256sum, GNU coreutils' on a server, where /usr/bin and /bin have none
-	// (macOS's is in /sbin, or shasum).
-	if _, err := os.Stat("/usr/bin/sha256sum"); err != nil {
-		if _, err := os.Stat("/bin/sha256sum"); err != nil {
-			write(t, filepath.Join(bin, "sha256sum"), "#!/bin/sh\nexec shasum -a 256 \"$@\"\n", 0o755)
-		}
+	if err := testfile.Sha256Sum(bin); err != nil {
+		t.Fatal(err)
 	}
 	project := filepath.Join(tmp, "app")
 	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
@@ -2865,12 +2861,8 @@ func TestSSHKeysShownEscaped(t *testing.T) {
 	bin := t.TempDir()
 	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n", 0o755)
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n", 0o755)
-	// A line's id's sha256sum, GNU coreutils' on a server, where /usr/bin and /bin have none
-	// (macOS's is in /sbin, or shasum).
-	if _, err := os.Stat("/usr/bin/sha256sum"); err != nil {
-		if _, err := os.Stat("/bin/sha256sum"); err != nil {
-			write(t, filepath.Join(bin, "sha256sum"), "#!/bin/sh\nexec shasum -a 256 \"$@\"\n", 0o755)
-		}
+	if err := testfile.Sha256Sum(bin); err != nil {
+		t.Fatal(err)
 	}
 	project := filepath.Join(tmp, "app")
 	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
