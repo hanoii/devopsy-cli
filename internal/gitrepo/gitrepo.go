@@ -31,16 +31,22 @@ func At(dir string, environ []string) Repo {
 func (r Repo) Dir() string { return r.dir }
 
 // In reports whether the directory is in a repository: a .git (a directory, or a file as a
-// worktree's or a submodule's) in it or a parent, or GIT_DIR set. Outside one git never runs. It
-// is no copy of git's own discovery: an empty or invalid .git directory, GIT_CEILING_DIRECTORIES,
-// a filesystem boundary and a relative GIT_DIR from a subdirectory each make a repository here
-// where git then fails, in its own words.
+// worktree's or a submodule's) in it or a parent, or GIT_DIR set. Outside one git never runs. The
+// walk follows the directory's physical path, its links resolved, as git run in it does (getcwd):
+// a project reached through a link has the parents git sees, never those of the path as written.
+// It is no copy of git's own discovery: an empty or invalid .git directory,
+// GIT_CEILING_DIRECTORIES, a filesystem boundary and a relative GIT_DIR from a subdirectory each
+// make a repository here where git then fails, in its own words.
 func (r Repo) In() bool {
 	if getenv(r.environ, "GIT_DIR") != "" {
 		return true
 	}
-	dir, err := filepath.Abs(r.dir)
+	// A path that cannot be resolved (gone, unreadable) is walked as written.
+	dir, err := filepath.EvalSymlinks(r.dir)
 	if err != nil {
+		dir = r.dir
+	}
+	if dir, err = filepath.Abs(dir); err != nil {
 		return false
 	}
 	for {
