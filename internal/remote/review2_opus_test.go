@@ -54,3 +54,22 @@ func TestReview2SSHDKeyTypeNamesAreKeys(t *testing.T) {
 		t.Errorf("a removal of a key sshd lets in: exit %d, the key still there", code)
 	}
 }
+
+// Bug (review 2): a key's line ending in \r with no comment after its blob (a file saved with
+// CRLF) is a key sshd lets in (its base64 decoder skips the \r; sshd 10.0p2 logs in by it) and
+// the listing shows (ParseAuthorizedKey trims it), yet keyblob reads its blob with the \r, so
+// --ssh-keys remove of the key it listed says "that key is not authorized" and leaves it. Before
+// keyBlobAwk the removal's grep -F found it.
+func TestReview2KeysRemoveACRLFLine(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	write(t, keys, "ssh-ed25519 "+review2Ed+" laptop\r\nssh-ed25519 "+review2Ed2+"\r\n")
+	listed := ParseAuthorizedKeys(readFile(keys))
+	if len(listed) != 2 || listed[1].Blob != review2Ed2 {
+		t.Fatalf("the listing: %+v", listed)
+	}
+	if code := review2Remove(t, home, listed[1].Blob); code != 0 || strings.Contains(readFile(keys), review2Ed2) {
+		t.Errorf("a removal of a listed key: exit %d, file %q", code, readFile(keys))
+	}
+}
