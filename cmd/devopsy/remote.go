@@ -1103,12 +1103,18 @@ func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	}
 	// The commit released, for image tags: in image mode, compose.yaml can
 	// use the image CI built from that commit, so each release, and each
-	// rollback, runs its own image.
-	if commit, pinned := releaseCommit(t, commit); commit != "" && !pinned {
+	// rollback, runs its own image. One key, one line: a pin is the env's,
+	// written below with its origin, and an env's empty value is no pin,
+	// left out so the line read last on the server is the commit.
+	commit, pinned := releaseCommit(t, commit)
+	if commit != "" && !pinned {
 		b.WriteString(cli.DotenvLine(remote.TargetCommitLine, commit) + "\n")
 	}
 	keys := make([]string, 0, len(t.Env))
 	for k := range t.Env {
+		if k == remote.TargetCommitLine && !pinned {
+			continue
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
