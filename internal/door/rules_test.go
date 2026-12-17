@@ -156,6 +156,27 @@ func TestCheckFileLeavesNoVariableToTheDoorsEnvironment(t *testing.T) {
 	}
 }
 
+// A shutdown priority is the admin's to give, as a role is: the one given passes, however the
+// number is written, and any other value refuses, a number or not.
+func TestCheckFileShutdownPriorityAsGiven(t *testing.T) {
+	t.Parallel()
+	p, given := testPolicy, 100
+	p.ShutdownPriority = &given
+	file := func(v string) map[string]any {
+		return parse(t, `{"name":"shop-prod","services":{"web":`+safe(`,"labels":{"devopsy.shutdown.priority":"`+v+`"}`)+`}}`)
+	}
+	for _, v := range []string{"100", "+100"} {
+		if errs := CheckFile(file(v), p, "up", &fakePaths{}); len(errs) != 0 {
+			t.Errorf("%s, the priority given: refused, %v", v, errs)
+		}
+	}
+	for _, v := range []string{"99", "200", "high", ""} {
+		if errs := CheckFile(file(v), p, "up", &fakePaths{}); !anyHolds(errs, "the shutdown priority") {
+			t.Errorf("%s, not the priority given: %v, want a refusal", v, errs)
+		}
+	}
+}
+
 // Each is a way a compose file reaches past its project, and what refuses it.
 func TestCheckFileRefuses(t *testing.T) {
 	t.Parallel()
@@ -192,6 +213,7 @@ func TestCheckFileRefuses(t *testing.T) {
 		{"devopsy's container label", svc(`,"labels":{"devopsy.env":"other-prod"}`), "label devopsy.env"},
 		{"the door's label", svc(`,"labels":{"devopsy.door":"devopsy-shop"}`), "label devopsy.door"},
 		{"a role not given", svc(`,"labels":{"devopsy.role":"proxy"}`), "the role proxy"},
+		{"a shutdown priority not given", svc(`,"labels":{"devopsy.shutdown.priority":"100"}`), "the shutdown priority 100"},
 		{"a bind mount of type npipe", svc(`,"volumes":[{"type":"npipe","source":"x"}]`), "a mount of type npipe"},
 		{"a bind of the host", svc(`,"volumes":[{"type":"bind","source":"/","target":"/h"}]`), "a host path"},
 		{"a bind of the socket", svc(`,"volumes":[{"type":"bind","source":"/var/run/docker.sock","target":"/s"}]`), "a host path"},

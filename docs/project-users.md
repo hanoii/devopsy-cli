@@ -820,11 +820,16 @@ the deploy user may extend (`devopsy --debug schema` lists its keys):
 project: shop
 joinable: [traefik]
 roles: [app]
+shutdown-priority: 100
 ```
 
 `joinable` lists the shared networks the project may join, Traefik's
 for example. `roles` lists the roles its services may claim
-([Roles](roles.md)).
+([Roles](roles.md)). `shutdown-priority` is the only value its
+`devopsy.shutdown.priority` label may take, and the priority the
+server's shutdown gives the project
+([Shutdown](servers.md#shutdown)). Without it, the label is refused,
+and the project stops with those at 0, never waited for.
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in

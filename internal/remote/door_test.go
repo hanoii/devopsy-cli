@@ -30,7 +30,7 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 		}
 	}
 	entry := filepath.Join("door", "users", "devopsy-blog.yaml")
-	write(entry, "project: blog\njoinable: [tunnel]\n")
+	write(entry, "project: blog\njoinable: [tunnel]\nshutdown-priority: 100\n")
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "no door:") {
 		t.Errorf("an entry with no door: %v", err)
 	}
@@ -42,8 +42,11 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if u.Project != "blog" || u.Space != "/space" || !slices.Equal(u.Joinable, []string{"tunnel"}) || !slices.Contains(u.Others, "shop") || !slices.Equal(u.Labels, []string{"org.opencontainers.*"}) {
 		t.Errorf("the entry's user: %+v", u)
 	}
-	if u, err := DoorSettingsOf("devopsy-shop"); err != nil || !slices.Contains(u.Others, "blog") {
-		t.Errorf("config.yaml's user, beside the entry's: %+v %v", u, err)
+	if u.ShutdownPriority == nil || *u.ShutdownPriority != 100 {
+		t.Errorf("the entry's shutdown priority: %v, want 100", u.ShutdownPriority)
+	}
+	if u, err := DoorSettingsOf("devopsy-shop"); err != nil || !slices.Contains(u.Others, "blog") || u.ShutdownPriority != nil {
+		t.Errorf("config.yaml's user, beside the entry's, with no priority given: %+v %v", u, err)
 	}
 	write(filepath.Join("door", "users", "devopsy-shop.yaml"), "project: shop\n")
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "too") {

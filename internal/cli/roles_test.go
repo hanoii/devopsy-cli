@@ -62,6 +62,13 @@ func TestProjectRoles(t *testing.T) {
 		t.Errorf("labels by merge and by alias: %q %+v (%v)", role, imports, err)
 	}
 
+	// A shutdown priority on two services, the two differing, is no error: a server's
+	// shutdown takes the highest of those running.
+	root = project(t, "priorities", map[string]string{"compose.yaml": "services:\n  web:\n    labels:\n      devopsy.shutdown.priority: \"100\"\n  worker:\n    labels: [devopsy.shutdown.priority=-5]\n"})
+	if _, _, err := ProjectRoles(filepath.Join(root, ProjectDirName)); err != nil {
+		t.Errorf("two priorities: %v, want them taken", err)
+	}
+
 	for name, labels := range map[string]string{
 		"bad role":         "devopsy.role: ${ROLE}",
 		"bad import":       "devopsy.import.X: proxy",
@@ -122,7 +129,7 @@ func TestComposeBinaryRefusedOnlyInWhatDevopsyReads(t *testing.T) {
 }
 
 // Every label of a role or an import the project wrote wrong (a bad role or import, two roles,
-// one variable imported from two sources) is the check's refusal (report.Refusal), which
+// one variable imported from two sources), and a shutdown priority that is no number, is the check's refusal (report.Refusal), which
 // --prepare-release exits remote.CheckRefusedExit for, so a release's activity ends refused,
 // never failed as for a check that could not tell.
 func TestProjectRolesLabelErrorsAreRefusals(t *testing.T) {
@@ -132,6 +139,7 @@ func TestProjectRolesLabelErrorsAreRefusals(t *testing.T) {
 		"bad import":     "devopsy.import.X: proxy",
 		"two roles":      "devopsy.role: a\n      devopsy.import.Y: b/c\n  other:\n    labels:\n      devopsy.role: b",
 		"imported twice": "devopsy.import.X: a/K\n  other:\n    labels:\n      devopsy.import.X: b/K",
+		"bad priority":   "devopsy.shutdown.priority: high",
 	} {
 		root := project(t, "bad", map[string]string{"compose.yaml": "services:\n  web:\n    labels:\n      " + labels + "\n"})
 		if _, _, err := ProjectRoles(filepath.Join(root, ProjectDirName)); err == nil || !errors.As(err, new(*report.Refusal)) {

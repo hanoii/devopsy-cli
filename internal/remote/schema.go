@@ -209,6 +209,10 @@ door:
       joinable: [tunnel]
       # Roles it was given.
       roles: []
+      # The shutdown priority it was given (devopsy.shutdown.priority):
+      # the only one its labels may say. Default: none, its projects
+      # stopping with those at 0 and never waited for.
+      shutdown-priority: 100
 
 # Settings for releases landing on this machine: on a server, its own
 # file. Never from a project.

@@ -56,6 +56,9 @@ type DoorUser struct {
 	Joinable []string `yaml:"joinable"`
 	// Roles are the roles it was given.
 	Roles []string `yaml:"roles"`
+	// ShutdownPriority is the shutdown priority it was given (shutdown.PriorityLabel), none
+	// when nil: the only one its labels may say, and the one a server's shutdown takes for it.
+	ShutdownPriority *int `yaml:"shutdown-priority"`
 	// Space, Vets, Labels, Others and Users are the server's, filled in by DoorSettingsOf.
 	Space  string    `yaml:"-"`
 	Vets   []DoorVet `yaml:"-"`
@@ -137,7 +140,7 @@ func decodeDoorUser(name string, n yaml.Node) (DoorUser, error) {
 	if err := n.Decode(&fields); err != nil {
 		return DoorUser{}, fmt.Errorf("%s: %w", name, err)
 	}
-	if err := knownKeys(n, "project", "tree", "joinable", "roles"); err != nil {
+	if err := knownKeys(n, "project", "tree", "joinable", "roles", "shutdown-priority"); err != nil {
 		return DoorUser{}, fmt.Errorf("%s: %w", name, err)
 	}
 	var u DoorUser

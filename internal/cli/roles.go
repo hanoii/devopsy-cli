@@ -18,6 +18,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
 
 // Labels for sharing facts between projects on a host, read like
@@ -150,7 +151,8 @@ func (i Import) String() string {
 
 // ProjectRoles reads the project's role and imports from its compose files
 // (projectDir is its .devopsy/), raw: they must not depend on the
-// environment.
+// environment. It also refuses a shutdown priority that is no number, which a
+// server's shutdown would read as 0.
 func ProjectRoles(projectDir string) (role string, imports []Import, err error) {
 	labels, err := DevopsyLabels(projectDir)
 	if err != nil {
@@ -188,6 +190,10 @@ func ProjectRoles(projectDir string) (role string, imports []Import, err error) 
 					return "", nil, report.Refused(fmt.Errorf("%s is imported twice: %s and %s", imp.Var, prev, imp))
 				}
 				byVar[imp.Var] = imp
+			case k == shutdown.PriorityLabel:
+				if _, err := shutdown.ParsePriority(v); err != nil {
+					return "", nil, report.Refused(fmt.Errorf("%s: %s=%s: %w", service, k, v, err))
+				}
 			}
 		}
 	}
