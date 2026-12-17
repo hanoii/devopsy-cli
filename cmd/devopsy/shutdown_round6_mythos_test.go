@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -215,5 +216,103 @@ func TestRebootAskedAndCutOpensTheGateOnAServerStillUp(t *testing.T) {
 	_ = cmd.Wait()
 	if gateClosed(gate) {
 		t.Errorf("the shutdown's gate left closed by a reboot asked that did not come, its act ended by a signal on a server still up")
+	}
+}
+
+// healthWait is fakeShutdownDocker whose compose start of what waits on a dependency's health
+// until a change began in its environment (begun), then fails as compose does when that change
+// stops the dependency; with none begun (kept), it starts as any other.
+type healthWait struct {
+	*fakeShutdownDocker
+	what        string
+	begun, kept <-chan struct{}
+}
+
+func (f healthWait) run(ctx context.Context, args ...string) error {
+	if strings.Join(args, " ") != f.what {
+		return f.fakeShutdownDocker.run(ctx, args...)
+	}
+	select {
+	case <-f.begun:
+		f.mu.Lock()
+		f.events = append(f.events, "begin "+f.what, "failed "+f.what)
+		f.mu.Unlock()
+		return errors.New("dependency failed to start: container blog-prod-db-1 exited (0)")
+	case <-f.kept:
+		return f.fakeShutdownDocker.run(ctx, args...)
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Review round 6 (Mythos), a bug: the start decides how a project starts on one read of its
+// environment (no cut, its lock free), then lets the lock go and starts it through compose,
+// which waits on a dependency's health for as long as it takes, and where compose fails it
+// starts the project's recorded containers by their ids, reading nothing again. Since the gate
+// opens once the deploy user's projects started, a project user's own change waiting for it (a
+// sync or an import into that environment, a restore) begins while the start still starts that
+// user's project: it stops the database and copies, compose, waiting on that database's health,
+// fails on its exit, and the start starts the database by id under the copy. Before the gate
+// opened early, nothing began until that start ended. The same holds for any project at a later
+// start, the gate open all along.
+//
+// Here blog-prod's compose start waits on its database's health; the gate opens once
+// whoami-prod started, and a sync into blog-prod, which waited for it, takes blog-prod's lock
+// and stops the database: bd must not start by id while that sync holds the lock.
+func TestShutdownStartStartsNothingByIdUnderAChangeBegunSince(t *testing.T) {
+	t.Parallel()
+	f := &fakeShutdownDocker{cs: []*shutdown.Container{
+		sc("e1", "whoami-prod", "whoami", "unless-stopped"),
+		sc("b1", "blog-prod", "web", "unless-stopped", "devopsy.door=devopsy-blog"),
+		sc("bd", "blog-prod", "db", "unless-stopped", "devopsy.door=devopsy-blog"),
+	}}
+	s, out, _ := shutdownSetup(t, f)
+	bases := cutEnvs(t, t.TempDir(), map[string]string{"whoami-prod": ""})
+	blog := cutEnvs(t, t.TempDir(), map[string]string{"blog-prod": ""})["blog-prod"]
+	s.bases = func() (map[string]string, error) { return bases, nil }
+	s.cutAs = func(context.Context, string, string) (string, error) { return envCut(blog) }
+	s.stop(context.Background())
+	// The sync into blog-prod: it waits for the gate, then holds blog-prod's lock while it copies;
+	// a gate that stays closed while blog-prod starts lets that start go after two seconds.
+	begun, kept, done, ended := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(done); <-ended })
+	go func() {
+		defer close(ended)
+		for deadline := time.Now().Add(2 * time.Second); gateClosed(s.gate); {
+			if time.Now().After(deadline) {
+				close(kept)
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		l, err := pathlock.Take(filepath.Join(blog, ".lock"), "blog", syscall.LOCK_EX, nil)
+		if err != nil {
+			close(kept)
+			return
+		}
+		defer l.Close()
+		close(begun)
+		<-done
+	}()
+	f.mu.Lock()
+	f.events = nil
+	f.mu.Unlock()
+	s.docker = healthWait{f, "compose -p blog-prod start -- db web", begun, kept}
+	s.start(context.Background())
+	f.mu.Lock()
+	events := slices.Clone(f.events)
+	f.mu.Unlock()
+	if !slices.Contains(events, "begin compose -p blog-prod start -- db web") {
+		t.Fatalf("the start: want blog-prod started through compose, its database first: %v\n%s", events, out.String())
+	}
+	if slices.ContainsFunc(events, func(e string) bool {
+		w := strings.Fields(e)
+		return len(w) > 2 && w[0] == "begin" && w[1] == "start" && slices.Contains(w[2:], "bd")
+	}) {
+		t.Errorf("blog-prod's database started by id under the sync that stopped it, begun once the gate opened while blog-prod still started: %v\n%s", events, out.String())
 	}
 }
