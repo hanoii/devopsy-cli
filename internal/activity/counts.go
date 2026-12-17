@@ -77,6 +77,15 @@ func (g Log) appendCounted(l Line, now time.Time) {
 	name := countKey(key)
 	e, have := c[name]
 	switch {
+	case have && e.Hour != hour:
+		// Its past hour's count not yet taken (flushPast): kept under its hour's name, owed, and
+		// this run the first of its own hour.
+		c[name+" "+e.Hour] = e
+		delete(c, name)
+		if g.Append(l) {
+			c[name] = &countEntry{Line: key, Hour: hour}
+		}
+		changed = true
 	case have:
 		if l.T == "" {
 			l.T = Time(now)
@@ -87,12 +96,15 @@ func (g Log) appendCounted(l Line, now time.Time) {
 	case len(c) >= MaxCounted:
 		g.Append(l)
 	default:
-		g.Append(l)
-		c[name] = &countEntry{Line: key, Hour: hour}
-		changed = true
+		// Counted from its first line on only once the log took that line: one it did not is
+		// written in full again by the next run.
+		if g.Append(l) {
+			c[name] = &countEntry{Line: key, Hour: hour}
+			changed = true
+		}
 	}
 	if changed {
-		writeCounts(f, c)
+		g.writeCounts(f, c)
 	}
 }
 
@@ -111,7 +123,7 @@ func (g Log) flush(now time.Time) {
 	}
 	defer f.Close()
 	if g.flushPast(c, now.UTC().Format(HourFormat)) {
-		writeCounts(f, c)
+		g.writeCounts(f, c)
 	}
 }
 
@@ -155,7 +167,8 @@ func parseCounts(b []byte) counts {
 }
 
 // flushPast appends the count line of every entry in c whose hour is not hour, the running one,
-// in one Append, then drops those entries; an entry counted once has no line. Whether c changed.
+// in one Append, then drops those entries once the log took them, else keeps them owed for the
+// next flush; an entry counted once has no line, and goes. Whether c changed.
 func (g Log) flushPast(c counts, hour string) bool {
 	var names []string
 	for name, e := range c {
@@ -173,26 +186,33 @@ func (g Log) flushPast(c counts, hour string) bool {
 			ls = append(ls, c[name].countLine())
 		}
 	}
-	g.Append(ls...)
+	taken := len(ls) == 0 || g.Append(ls...)
+	changed := false
 	for _, name := range names {
-		delete(c, name)
+		if taken || c[name].Count == 0 {
+			delete(c, name)
+			changed = true
+		}
 	}
-	return true
+	return changed
 }
 
 // writeCounts rewrites f, the Counts file under its lock, with c: one write from its start, then
 // cut to its length, never emptied first, so a read without the lock finds the old value, the
-// new one, or for a moment one that does not parse.
-func writeCounts(f *os.File, c counts) {
+// new one, or for a moment one that does not parse. A write that fails (a disk full) loses what
+// changed since the file's last write, so it counts a line not taken (Unwritten), which the
+// server's checks warn of.
+func (g Log) writeCounts(f *os.File, c counts) {
 	b, err := json.Marshal(c)
+	if err == nil {
+		b = append(b, '\n')
+		if _, err = f.WriteAt(b, 0); err == nil {
+			err = f.Truncate(int64(len(b)))
+		}
+	}
 	if err != nil {
-		return
+		g.unwritten(1)
 	}
-	b = append(b, '\n')
-	if _, err := f.WriteAt(b, 0); err != nil {
-		return
-	}
-	_ = f.Truncate(int64(len(b)))
 }
 
 // PendingLines are the counts in the Counts file at path not yet written, each as the line it

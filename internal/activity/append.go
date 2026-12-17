@@ -30,10 +30,11 @@ const reopenWait = 100 * time.Millisecond
 // crash are kept. A server never set up has no Log (Path "").
 //
 // Several lines (a counter's flush) are one write and one sync, each line encoded alone: a line
-// that does not encode is counted unwritten, the others written.
-func (g Log) Append(ls ...Line) {
+// that does not encode is counted unwritten, the others written. Whether the log took them (a
+// line that does not encode never will, and is no reason to try again).
+func (g Log) Append(ls ...Line) bool {
 	if g.Path == "" || len(ls) == 0 {
-		return
+		return false
 	}
 	var b []byte
 	now := time.Now()
@@ -46,13 +47,13 @@ func (g Log) Append(ls ...Line) {
 		b = append(b, line...)
 	}
 	if len(b) == 0 {
-		return
+		return true
 	}
 	n := bytes.Count(b, []byte{'\n'})
 	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		g.unwritten(n)
-		return
+		return false
 	}
 	_, err = f.Write(b)
 	if err == nil {
@@ -63,11 +64,12 @@ func (g Log) Append(ls ...Line) {
 	}
 	if err != nil {
 		g.unwritten(n)
-		return
+		return false
 	}
 	if g.Unwritten != "" {
 		_ = os.Remove(g.Unwritten)
 	}
+	return true
 }
 
 // openPast opens the log at path with flag (openLog), its writer's or a reader's, waiting out

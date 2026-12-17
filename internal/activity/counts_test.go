@@ -319,3 +319,42 @@ func TestKindsPhases(t *testing.T) {
 		}
 	}
 }
+
+// A count is never lost to a log that does not take a line (a rotation outlasting the writer's
+// wait, a disk full for a moment): a flush the log did not take keeps its counts owed, a run of
+// the same key in the next hour leaves them owed under their hour and is written in full, and
+// counted from only once the log took it; the next flush the log takes writes them.
+func TestCountsOwedWhileTheLogTakesNone(t *testing.T) {
+	t.Parallel()
+	g, lines := countedLog(t)
+	h := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	for i := range 5 {
+		g.appendCounted(execOn("web", "ana@laptop", false), h.Add(time.Duration(i)*time.Minute))
+	}
+	if got := len(lines()); got != 1 {
+		t.Fatalf("five execs in an hour wrote %d lines, want the first alone", got)
+	}
+	away := g.Path + ".1"
+	if err := os.Rename(g.Path, away); err != nil {
+		t.Fatal(err)
+	}
+	g.flush(h.Add(time.Hour + time.Minute))
+	g.appendCounted(execOn("web", "ana@laptop", false), h.Add(time.Hour+2*time.Minute))
+	if err := os.Rename(away, g.Path); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(lines()); got != 1 || UnwrittenCount(g.Unwritten) == 0 {
+		t.Fatalf("with the log away: %d lines, %d counted not taken", got, UnwrittenCount(g.Unwritten))
+	}
+	// The log back: the next run writes the past hour's count, then its own line in full.
+	g.appendCounted(execOn("web", "ana@laptop", false), h.Add(time.Hour+3*time.Minute))
+	g.appendCounted(execOn("web", "ana@laptop", false), h.Add(time.Hour+4*time.Minute))
+	ls := lines()
+	if len(ls) != 3 || ls[1].Count != 4 || ls[1].Service != "web" || ls[1].Hour != "2026-12-01T14Z" || ls[2].Count != 0 {
+		t.Errorf("the log back: %+v\nwant the first line, its hour's count of 4, then the next hour's first", ls)
+	}
+	g.flush(h.Add(2*time.Hour + time.Minute))
+	if ls := lines(); len(ls) != 4 || ls[3].Count != 1 || ls[3].Hour != "2026-12-01T15Z" {
+		t.Errorf("the next hour's count: %+v", ls[3:])
+	}
+}
