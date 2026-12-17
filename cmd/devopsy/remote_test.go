@@ -9,11 +9,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
@@ -329,5 +331,55 @@ func TestReleaseImageModeWarningNamesThePin(t *testing.T) {
 	out, code := s.run(nil, "@prod", "--release")
 	if code != 0 || !strings.Contains(out, "devopsy: warning: uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=pinned)\n") {
 		t.Errorf("(%d):\n%s", code, out)
+	}
+}
+
+// The refusal of a release reading the commit with none offers the ways out where the project
+// stands in git: in no repository, making it one; in its own repository with no commit yet,
+// committing; in an outer repository, a repository of its own first, then keeping it in the
+// outer one, which it names; and in each, setting the commit in the environment's env, last.
+func TestCommitlessSaysWhereTheProjectStands(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		// repo makes the project's repository, given the project and the directory above it.
+		repo func(t *testing.T, project, above string)
+		// init: the first fix offers git init; top: a fix names the outer repository.
+		init, top bool
+		fixes     int
+	}{
+		{"no repository", func(*testing.T, string, string) {}, true, false, 2},
+		{"its own, no commit yet", func(t *testing.T, project, _ string) { testfile.Git(t, project, "init", "-q") }, false, false, 2},
+		{"an outer repository", func(t *testing.T, _, above string) {
+			testfile.Git(t, above, "init", "-q")
+			write(t, filepath.Join(above, ".gitignore"), "/*\n!/.gitignore\n", 0o644)
+			testfile.Git(t, above, "add", ".gitignore")
+			testfile.Git(t, above, "commit", "-qm", "c")
+		}, true, true, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			above, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			project := filepath.Join(above, "app")
+			write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
+			c.repo(t, project, above)
+			target := &remote.Target{Name: "prod", File: filepath.Join(project, ".devopsy", "config.yaml")}
+			fixes := report.Remedies(commitless(target, gitrepo.At(project, testfile.GitEnv(os.Environ()))))
+			if len(fixes) != c.fixes {
+				t.Fatalf("fixes %+v, want %d", fixes, c.fixes)
+			}
+			if init := slices.Equal(fixes[0].Cmds, []string{"git init " + project}); init != c.init {
+				t.Errorf("git init offered first: %v: %+v", init, fixes)
+			}
+			if c.top && (!strings.Contains(fixes[1].Text, above+" ") || len(fixes[1].Cmds) != 0) {
+				t.Errorf("the outer repository %s not the second fix: %+v", above, fixes)
+			}
+			if last := fixes[len(fixes)-1]; !strings.Contains(last.Text, remote.TargetCommitLine) || !strings.Contains(last.Text, target.File) {
+				t.Errorf("setting the commit not the last fix: %+v", fixes)
+			}
+		})
 	}
 }

@@ -240,15 +240,31 @@ type Record struct {
 	Restore string `json:"restore,omitempty"`
 }
 
+// RepositoryOf is where repo's directory, a project's root, stands in git: top is "" in no
+// repository, else its repository's top, and outer says that top is above the root (a home
+// directory kept in git, a larger repository), where the project is the repository's own
+// otherwise. A refusal for the project's place in git builds its words from this.
+func RepositoryOf(repo gitrepo.Repo) (top string, outer bool, err error) {
+	if !repo.In() {
+		return "", false, nil
+	}
+	out, err := repo.Output("rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", false, err
+	}
+	top = strings.TrimSpace(string(out))
+	return top, !sameDir(top, repo.Dir()), nil
+}
+
 // ignoredProject is build mode's refusal of a project whose repository lists none of its files:
 // its own top's .gitignore, or an outer repository's, leaves it all out.
 func ignoredProject(repo gitrepo.Repo) error {
-	out, err := repo.Output("rev-parse", "--show-toplevel")
+	top, outer, err := RepositoryOf(repo)
 	if err != nil {
 		return err
 	}
-	top, root := strings.TrimSpace(string(out)), repo.Dir()
-	if sameDir(top, root) {
+	root := repo.Dir()
+	if !outer {
 		return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and the repository %s ignores all of them", root),
 			Remedies: []report.Remedy{report.Fix("take its files out of what the repository ignores (its .gitignore, .git/info/exclude)")}}
 	}

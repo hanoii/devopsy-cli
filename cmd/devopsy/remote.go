@@ -964,14 +964,27 @@ func releaseCommit(t *remote.Target, recorded string) (commit string, pinned boo
 
 // commitless is the refusal of a release of t, from repo's project, whose compose files read
 // DEVOPSY_RELEASE_COMMIT with no commit to give them: its images would take the files'
-// fallback, the same every release.
+// fallback, the same every release. Its fixes follow where the project stands in git
+// (remote.RepositoryOf), setting the commit in the env last.
 func commitless(t *remote.Target, repo gitrepo.Repo) error {
 	root := repo.Dir()
-	why := "no commit holds " + root + " yet in the repository it is in"
-	fixes := []report.Remedy{report.Fix("commit the project's files in the repository it is in")}
-	if !repo.In() {
+	top, outer, err := remote.RepositoryOf(repo)
+	if err != nil {
+		return fmt.Errorf("%w: nothing changed", err)
+	}
+	var why string
+	var fixes []report.Remedy
+	switch {
+	case top == "":
 		why = root + " is in no git repository"
 		fixes = []report.Remedy{remote.GitInitFix("make the project a repository, then commit its files:", root)}
+	case outer:
+		why = root + " is in the repository " + top + " and not committed there"
+		fixes = []report.Remedy{remote.GitInitFix("make "+root+" a repository of its own, then commit its files:", root),
+			report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude), then commit its files there")}
+	default:
+		why = "no commit holds " + root + " yet in the repository it is in"
+		fixes = []report.Remedy{report.Fix("commit the project's files in the repository it is in")}
 	}
 	fixes = append(fixes, report.Fix("pin the commit in "+t.Name+"'s env: in "+cmp.Or(t.File, "the project's config")+", set "+remote.TargetCommitLine))
 	return &report.Failure{Msg: "the compose files read " + remote.TargetCommitLine + ", and the release has no commit to give it: nothing changed",
