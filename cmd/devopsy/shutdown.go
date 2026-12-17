@@ -132,29 +132,49 @@ func (s shutdownStep) stop(ctx context.Context) {
 			return
 		}
 	}
-	if err := s.writeRecord(shutdown.Record(running, earlier)); err != nil {
+	recorded := shutdown.Record(running, earlier)
+	if err := s.writeRecord(recorded); err != nil {
 		refuse("the record of what to start again was not written: " + s.log.Words(err))
 		return
 	}
+	// Before each group, what started since the last read joins the record: a release's up
+	// recreating a container, which the group's own stop would then stop by hand.
+	since := func(ctx context.Context) {
+		now, err := s.docker.containers(ctx, nil)
+		if err != nil {
+			return
+		}
+		more := false
+		for _, id := range shutdown.Record(now, nil) {
+			if !slices.Contains(recorded, id) {
+				recorded, more = append(recorded, id), true
+			}
+		}
+		if more {
+			if err := s.writeRecord(recorded); err != nil {
+				s.log.Warn("the record of what to start again was not updated: " + s.log.Words(err))
+			}
+		}
+	}
 	groups, loose := shutdown.Plan(running, s.given, func(shutdown.Container) bool { return true })
-	r := s.each(ctx, groups, "stop", func(ctx context.Context, p shutdown.Project) error {
+	r := s.each(ctx, groups, "stop", since, func(ctx context.Context, p shutdown.Project) error {
 		return s.docker.run(ctx, "compose", "-p", p.Name, "stop")
 	})
 	if len(loose) > 0 {
 		if err := s.docker.run(ctx, append([]string{"stop"}, loose...)...); err != nil {
 			s.log.Warn("containers of no compose project did not stop: " + s.log.Words(err))
-			r.failed(shortIDs(loose)...)
+			r.failed(nil, shortIDs(loose)...)
 		} else {
 			r.did(shortIDs(loose)...)
 		}
 	}
-	stopped, left := r.wait()
+	stopped, left, _ := r.wait()
 	l.Result = activity.ResultOK
 	if len(left) > 0 {
 		l.Result = activity.ResultFailed
 	}
 	l.SetChanged(stopped)
-	l.Down = left
+	l.SetDown(left)
 	took()
 	s.line(l)
 }
@@ -162,12 +182,14 @@ func (s shutdownStep) stop(ctx context.Context) {
 // start starts again what the last stop recorded, group by group, the lowest priority first,
 // each project's down services by its compose order, going on to the next group once the
 // group's starts ended and none of what they started is starting, or at most s.wait after the
-// group began, a start still under way then waited for at the end. A project compose refuses
-// to start is started container by container, as Docker's policy would have. The record then
-// keeps what is still down, for the next start of Docker or --server-setup (W0017), and goes
-// when nothing is. With no record it does nothing, and an empty one it removes; with Docker not
-// answering it keeps the record for its next start; cut by a shutdown, it leaves it to that
-// stop, which merges it.
+// group began, the waits together never past what leaves the last groups a try (waitBudget),
+// a start still under way then waited for at the end. A project compose refuses to start is
+// started container by container, as Docker's policy would have. The record then keeps what
+// the step did not start (a start that failed, or one its bound or a cut never reached) and
+// goes when that is nothing: what it started is Docker's policy's again, whatever it does next.
+// With no record it does nothing, and an empty one it removes; with Docker not answering, or
+// cut (a shutdown, Docker's stop), it keeps the record whole, for the next start of Docker or
+// that shutdown's stop, which merges it. Each run that found a record writes its line.
 func (s shutdownStep) start(ctx context.Context) {
 	ids, there := s.readRecord()
 	if !there {
@@ -177,23 +199,30 @@ func (s shutdownStep) start(ctx context.Context) {
 		s.removeRecord()
 		return
 	}
+	l := activityLine(activity.KindBoot, activity.PhaseEnd)
+	took := s.took(&l)
+	end := func(result string) {
+		l.Result = result
+		took()
+		s.line(l)
+	}
 	bounded, cancel := context.WithTimeout(ctx, s.bound)
 	defer cancel()
 	if d := s.docker.info(bounded); !dockerHere(d) {
 		s.log.Info("nothing started again after the server's shutdown: Docker does not answer as this server's", setup.BootUnit+" tries again at Docker's next start")
+		end(activity.ResultRefused)
 		return
 	}
-	l := activityLine(activity.KindBoot, activity.PhaseEnd)
-	took := s.took(&l)
 	recorded, err := s.docker.containers(bounded, ids)
 	if err != nil {
 		s.log.Warn("nothing started again after the server's shutdown: " + s.log.Words(err))
+		end(activity.ResultFailed)
 		return
 	}
 	groups, loose := shutdown.Plan(recorded, s.given, func(c shutdown.Container) bool { return !c.Running })
 	slices.Reverse(groups)
-	r := s.each(bounded, groups, "start", func(ctx context.Context, p shutdown.Project) error {
-		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start"}, p.Services...)...)
+	r := s.each(bounded, groups, "start", nil, func(ctx context.Context, p shutdown.Project) error {
+		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, p.Services...)...)
 		if err != nil && ctx.Err() == nil {
 			// Compose refuses a project whose dependency fails its healthcheck, and leaves the
 			// rest down: its containers started one by one, as Docker's policy would have.
@@ -207,57 +236,42 @@ func (s shutdownStep) start(ctx context.Context) {
 	if len(loose) > 0 {
 		if err := s.docker.run(bounded, append([]string{"start"}, loose...)...); err != nil {
 			s.log.Warn("containers of no compose project did not start: " + s.log.Words(err))
-			r.failed(shortIDs(loose)...)
+			r.failed(loose, shortIDs(loose)...)
 		} else {
 			r.did(shortIDs(loose)...)
 		}
 	}
-	started, left := r.wait()
+	started, left, kept := r.wait()
+	l.SetChanged(started)
+	l.SetDown(left)
 	if ctx.Err() != nil {
-		s.log.Info("the start was cut by a shutdown, whose stop keeps the record of what to start again")
+		s.log.Info("the start after the server's shutdown was cut: its record stays whole, for the next start of Docker")
+		end(activity.ResultCut)
 		return
 	}
-	// What is still down of what was recorded, read again past the bound if it ended.
-	check, done := context.WithTimeout(context.Background(), shutdownGrace)
-	defer done()
-	var down []string
-	if now, err := s.docker.containers(check, ids); err != nil {
-		down = ids
-	} else {
-		for _, c := range now {
-			if !c.Running {
-				down = append(down, c.ID)
-			}
-		}
-	}
-	if len(down) == 0 {
-		s.removeRecord()
-	} else if err := s.writeRecord(down); err != nil {
+	if err := s.writeRecord(kept); err != nil {
 		s.log.Warn("the record of the server's shutdown was not updated to what is still down: " + s.log.Words(err))
-	} else {
-		s.log.Warn("containers still down after the server's shutdown: "+strings.Join(shortIDs(down), ", "),
+	} else if len(kept) > 0 {
+		s.log.Warn("containers still down after the server's shutdown: "+strings.Join(shortIDs(kept), ", "),
 			"the shutdown's record keeps them, and the next start of Docker, or --server-setup, tries to start them again")
 	}
-	l.Result = activity.ResultOK
-	if len(left) > 0 || len(down) > 0 {
-		l.Result = activity.ResultFailed
+	if len(left) > 0 {
+		end(activity.ResultFailed)
+		return
 	}
-	l.SetChanged(started)
-	l.Down = left
-	for _, id := range shortIDs(down) {
-		if !slices.Contains(l.Down, id) {
-			l.Down = append(l.Down, id)
-		}
-	}
-	took()
-	s.line(l)
+	end(activity.ResultOK)
 }
 
-// progress is what each did and did not, filled in as its projects end.
+// waitBudget is how long a start's waits between groups may take together: its bound but two
+// groups' waits, so the last groups (the proxy, a tunnel) always get a try.
+func (s shutdownStep) waitBudget() time.Duration { return max(s.bound-2*s.wait, s.wait) }
+
+// progress is what each did and did not, filled in as its projects end: names for the line,
+// and the ids of what it did not (kept, a start's record).
 type progress struct {
-	mu         sync.Mutex
-	done, left []string
-	all        sync.WaitGroup
+	mu               sync.Mutex
+	done, left, kept []string
+	all              sync.WaitGroup
 }
 
 func (r *progress) did(names ...string) {
@@ -266,30 +280,37 @@ func (r *progress) did(names ...string) {
 	r.done = append(r.done, names...)
 }
 
-func (r *progress) failed(names ...string) {
+func (r *progress) failed(ids []string, names ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.left = append(r.left, names...)
+	r.kept = append(r.kept, ids...)
 }
 
-// wait waits for every project each began, then gives what was done and what was not.
-func (r *progress) wait() (done, left []string) {
+// wait waits for every project each began, then gives what was done and what was not, by name,
+// and the ids of what was not.
+func (r *progress) wait() (done, left, kept []string) {
 	r.all.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return slices.Clone(r.done), slices.Clone(r.left)
+	return slices.Clone(r.done), slices.Clone(r.left), slices.Clone(r.kept)
 }
 
 // each runs act (the verb its failure says) on every project of groups, a group's at once, and
 // returns before the projects not waited for end, for its caller to act on the loose
 // containers first, then wait (progress.wait). A stop waits for a group's waited projects
 // before the next group; a start, until they ended and, after each group but the last, none of
-// what they started is starting, at most s.wait from the group's beginning.
-func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb string, act func(context.Context, shutdown.Project) error) *progress {
+// what they started is starting, at most s.wait from the group's beginning and, all its waits
+// together, s.waitBudget. before, when set, runs before each group begins.
+func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb string, before func(context.Context), act func(context.Context, shutdown.Project) error) *progress {
 	r := &progress{}
+	budget := newSharedBound(s.waitBudget())
 	for i, g := range groups {
 		var waited sync.WaitGroup
-		deadline := time.Now().Add(s.wait)
+		if before != nil && i > 0 {
+			before(ctx)
+		}
+		group := newSharedBound(s.wait)
 		for _, p := range g.Projects {
 			r.all.Add(1)
 			if p.Waited {
@@ -302,14 +323,14 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb st
 				}
 				if err := act(ctx, p); err != nil {
 					s.log.Warn(p.Name + " did not " + verb + ": " + s.log.Words(err))
-					r.failed(p.Name)
+					r.failed(p.IDs, p.Name)
 					return
 				}
 				r.did(p.Name)
 			}()
 		}
 		if verb == "start" {
-			s.settle(ctx, g, &waited, deadline, i < len(groups)-1)
+			s.settle(ctx, g, &waited, group.within(budget.within(0)), i < len(groups)-1)
 		} else {
 			waited.Wait()
 		}
@@ -318,10 +339,10 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb st
 }
 
 // settle waits until g's waited projects' starts ended and, with health, no container of
-// theirs is starting (its healthcheck not yet decided), at most until deadline: an unhealthy
-// one ends the wait as a healthy one does, and a start compose holds on a dependency's health
-// goes on past it, so one broken project never holds the others back for longer.
-func (s shutdownStep) settle(ctx context.Context, g shutdown.Group, waited *sync.WaitGroup, deadline time.Time, health bool) {
+// theirs is starting (its healthcheck not yet decided), at most bound: an unhealthy one ends
+// the wait as a healthy one does, and a start compose holds on a dependency's health goes on
+// past it, so one broken project never holds the others back for longer.
+func (s shutdownStep) settle(ctx context.Context, g shutdown.Group, waited *sync.WaitGroup, bound time.Duration, health bool) {
 	var names []string
 	for _, p := range g.Projects {
 		if p.Waited {
@@ -350,18 +371,10 @@ func (s shutdownStep) settle(ctx context.Context, g shutdown.Group, waited *sync
 			return c.Health == "starting" && slices.Contains(names, c.Project())
 		}), nil
 	}
-	w := boundedWait{what: strings.Join(names, ", ") + " to start", bound: min(time.Until(deadline), time.Until(deadlineOf(ctx))), every: s.every}
+	w := boundedWait{what: strings.Join(names, ", ") + " to start", bound: bound, every: s.every}
 	if err := w.wait(ctx, s.log, settled); err != nil {
 		s.log.Info("going on to the next priority: " + s.log.Words(err))
 	}
-}
-
-// deadlineOf is ctx's deadline, far ahead without one.
-func deadlineOf(ctx context.Context) time.Time {
-	if d, ok := ctx.Deadline(); ok {
-		return d
-	}
-	return time.Now().Add(24 * time.Hour)
 }
 
 // took returns what sets l's Took from now.

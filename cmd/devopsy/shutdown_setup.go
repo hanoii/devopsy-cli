@@ -77,7 +77,7 @@ func applyShutdown(h setupHost, f setup.Facts, rd setupRead, level string) (bool
 		report.Info("started " + setup.ShutdownUnit + ": the next shutdown stops the projects in order")
 	}
 	if hasLine(o, remote.ShutdownQueued) {
-		report.Info("started "+setup.BootUnit+", which starts again what the last shutdown stopped", "it goes on after this setup ends, for up to 14 minutes")
+		report.Info("started "+setup.BootUnit+", which starts again what the last shutdown stopped", "it goes on after this setup ends, for up to "+boundWords(shutdownStartBound))
 	}
 	return installed || hasLine(o, remote.ShutdownStarted) || hasLine(o, remote.ShutdownQueued), err
 }

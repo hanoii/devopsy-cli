@@ -61,9 +61,9 @@ func TestShutdownStartKeepsOnlyWhatDidNotStart(t *testing.T) {
 	s.stop(context.Background())
 	// A writer the step's goroutines may write at once.
 	s.log = report.New(&lockedBuffer{}, false, 0)
-	s.docker = endingShutdownDocker{f, "compose -p job-prod start job", []string{"b1"}}
+	s.docker = endingShutdownDocker{f, "compose -p job-prod start -- job", []string{"b1"}}
 	s.start(context.Background())
-	if !slices.Contains(f.events, "end compose -p job-prod start job") {
+	if !slices.Contains(f.events, "end compose -p job-prod start -- job") {
 		t.Fatalf("the job's start did not go through: %v", f.events)
 	}
 	if data, err := os.ReadFile(s.record); err == nil {
@@ -132,7 +132,7 @@ func TestShutdownStartSaysItsWaitInWords(t *testing.T) {
 	s.log = report.New(&out, false, 0)
 	release := make(chan struct{})
 	f.mu.Lock()
-	f.hold = map[string]chan struct{}{"compose -p shared-prod start db": release}
+	f.hold = map[string]chan struct{}{"compose -p shared-prod start -- db": release}
 	f.mu.Unlock()
 	done := make(chan struct{})
 	go func() { s.start(context.Background()); close(done) }()
@@ -170,7 +170,7 @@ func TestShutdownLineFitsTheLogWhateverItLeft(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s.stop(ctx)
-	if len(*lines) != 1 || len((*lines)[0].Down)+len((*lines)[0].Changed)+(*lines)[0].More != 300 {
+	if len(*lines) != 1 || len((*lines)[0].Down)+(*lines)[0].DownMore+len((*lines)[0].Changed)+(*lines)[0].More != 300 {
 		t.Fatalf("the stop's line: %+v, want the 300 projects left", *lines)
 	}
 	if _, err := activity.Encode((*lines)[0], time.Now(), activity.MaxLine); err != nil {

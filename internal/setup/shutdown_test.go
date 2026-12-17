@@ -20,7 +20,7 @@ func TestShutdownUnitTexts(t *testing.T) {
 	}{
 		{"stop", stop, []string{Header + "\n", "After=docker.service\n", "RefuseManualStop=yes\n", "RemainAfterExit=yes\n", "User=deploy\n",
 			"Environment=DEVOPSY_HOME=/srv/devopsy\n", "ExecStop=/usr/local/bin/devopsy --step stop\n", "WantedBy=multi-user.target\n"}},
-		{"start", start, []string{Header + "\n", "After=docker.service " + ShutdownUnit + "\n", "User=deploy\n",
+		{"start", start, []string{Header + "\n", "After=docker.service " + ShutdownUnit + "\n", "PartOf=docker.service\n", "User=deploy\n",
 			"Environment=DEVOPSY_HOME=/srv/devopsy\n", "ExecStart=/usr/local/bin/devopsy --step start\n", "WantedBy=docker.service\n"}},
 	} {
 		for _, w := range c.want {

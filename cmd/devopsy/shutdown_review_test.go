@@ -99,7 +99,7 @@ func TestShutdownLooseNotHeldByAProjectUser(t *testing.T) {
 		s.stop(context.Background())
 		release := make(chan struct{})
 		f.mu.Lock()
-		f.events, f.hold = nil, map[string]chan struct{}{"compose -p blog-prod start web": release}
+		f.events, f.hold = nil, map[string]chan struct{}{"compose -p blog-prod start -- web": release}
 		f.mu.Unlock()
 		done := make(chan struct{})
 		go func() { s.start(context.Background()); close(done) }()
@@ -130,14 +130,14 @@ func TestShutdownStartTakesARunningContainersPriority(t *testing.T) {
 	release := make(chan struct{})
 	f.mu.Lock()
 	f.cs[0].Running = true // Docker brings back an always container at its start
-	f.events, f.hold = nil, map[string]chan struct{}{"compose -p app-prod start app": release}
+	f.events, f.hold = nil, map[string]chan struct{}{"compose -p app-prod start -- app": release}
 	f.mu.Unlock()
 	done := make(chan struct{})
 	go func() { s.start(context.Background()); close(done) }()
-	awaitEvent(f, "begin compose -p proxy-prod start sidecar", time.Second)
+	awaitEvent(f, "begin compose -p proxy-prod start -- sidecar", time.Second)
 	close(release)
 	<-done
-	if ia, ip := f.at("end compose -p app-prod start app"), f.at("begin compose -p proxy-prod start sidecar"); ia < 0 || ip < 0 || ip < ia {
+	if ia, ip := f.at("end compose -p app-prod start -- app"), f.at("begin compose -p proxy-prod start -- sidecar"); ia < 0 || ip < 0 || ip < ia {
 		t.Errorf("the proxy's project started before the apps it stopped after: %v", f.events)
 	}
 }

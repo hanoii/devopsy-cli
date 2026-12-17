@@ -82,7 +82,7 @@ func (f *fakeShutdownDocker) run(ctx context.Context, args ...string) error {
 		case len(args) > 3 && args[0] == "compose" && c.Project() == args[2] && !c.Loose():
 			if args[3] == "stop" {
 				c.Running = false
-			} else if slices.Contains(args[4:], c.Labels["com.docker.compose.service"]) {
+			} else if services := args[4:]; slices.Contains(services, c.Labels["com.docker.compose.service"]) && services[0] == "--" {
 				c.Running, c.Health = true, f.starting
 			}
 		case args[0] == "stop" && slices.Contains(args[1:], c.ID):
@@ -116,14 +116,15 @@ func sc(id, project, service, restart string, labels ...string) *shutdown.Contai
 }
 
 // shutdownSetup is a step on f, its boot unit enabled, with what it said and the lines it wrote.
-func shutdownSetup(t *testing.T, f *fakeShutdownDocker) (*shutdownStep, *strings.Builder, *[]activity.Line) {
+func shutdownSetup(t *testing.T, f *fakeShutdownDocker) (*shutdownStep, *lockedBuffer, *[]activity.Line) {
 	t.Helper()
 	dir := t.TempDir()
 	link := filepath.Join(dir, "boot.service")
 	if err := testfile.Write(link, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var out strings.Builder
+	// A writer the step's goroutines, one a project, may write at once.
+	var out lockedBuffer
 	var mu sync.Mutex
 	var lines []activity.Line
 	hundred := 100
@@ -273,11 +274,11 @@ func TestShutdownStartsBackwards(t *testing.T) {
 			t.Errorf("%q not before %q: %v", a, b, f.events)
 		}
 	}
-	before("end compose -p shared-prod start db", "begin compose -p app-prod start app database")
-	before("end compose -p app-prod start app database", "begin compose -p traefik-prod start traefik")
-	before("end compose -p traefik-prod start traefik", "begin compose -p cloudflared-prod start cloudflared")
-	before("end compose -p cloudflared-prod start cloudflared", "begin start 1c")
-	if f.at("begin compose -p app-prod start app database") < 0 || f.reads < 3 {
+	before("end compose -p shared-prod start -- db", "begin compose -p app-prod start -- app database")
+	before("end compose -p app-prod start -- app database", "begin compose -p traefik-prod start -- traefik")
+	before("end compose -p traefik-prod start -- traefik", "begin compose -p cloudflared-prod start -- cloudflared")
+	before("end compose -p cloudflared-prod start -- cloudflared", "begin start 1c")
+	if f.at("begin compose -p app-prod start -- app database") < 0 || f.reads < 3 {
 		t.Errorf("no wait for health between groups: %d reads, %v", f.reads, f.events)
 	}
 	if slices.ContainsFunc(f.events, func(e string) bool { return strings.Contains(e, "cron") || strings.Contains(e, " e0") }) {
@@ -308,11 +309,11 @@ func TestShutdownStartKeepsTheRecord(t *testing.T) {
 		t.Errorf("Docker not answering: the record went, %v", err)
 	}
 	f.notHere = false
-	f.hold = map[string]chan struct{}{"compose -p app-prod start app database": make(chan struct{})}
+	f.hold = map[string]chan struct{}{"compose -p app-prod start -- app database": make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		deadline := time.Now().Add(startWait)
-		for f.at("begin compose -p app-prod start app database") < 0 && time.Now().Before(deadline) {
+		for f.at("begin compose -p app-prod start -- app database") < 0 && time.Now().Before(deadline) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		cancel()

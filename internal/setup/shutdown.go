@@ -92,6 +92,7 @@ WantedBy=multi-user.target
 [Unit]
 Description=devopsy: the projects stopped at shutdown started again
 After=docker.service ` + ShutdownUnit + `
+PartOf=docker.service
 
 [Service]
 Type=oneshot

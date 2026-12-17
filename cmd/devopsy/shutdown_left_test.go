@@ -23,12 +23,12 @@ import (
 //
 // A container the stop stopped is never left down with nothing to start it again: a project
 // compose refuses to start is started container by container, as Docker's policy would have,
-// and what still does not start stays in the record (W0017), the line failed naming it.
+// and what still does not start stays in the record (W0017), the line failed naming its project.
 func TestShutdownStartLeavesNoneDownForGood(t *testing.T) {
 	t.Parallel()
 	for name, fails := range map[string][]string{
-		"compose refuses":      {"compose -p app-prod start app database"},
-		"each container fails": {"compose -p app-prod start app database", "start a1 ad"},
+		"compose refuses":      {"compose -p app-prod start -- app database"},
+		"each container fails": {"compose -p app-prod start -- app database", "start a1 ad"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -47,8 +47,8 @@ func TestShutdownStartLeavesNoneDownForGood(t *testing.T) {
 				t.Errorf("the app's container running %v, the record %v: want it running or kept", app[0].Running, kept)
 			}
 			boot := (*lines)[len(*lines)-1]
-			if !app[0].Running && (boot.Result != activity.ResultFailed || !slices.Contains(boot.Down, "a1")) {
-				t.Errorf("the boot line: %+v, want failed naming a1", boot)
+			if !app[0].Running && (boot.Result != activity.ResultFailed || !slices.Contains(boot.Down, "app-prod")) {
+				t.Errorf("the boot line: %+v, want failed naming app-prod", boot)
 			}
 		})
 	}
@@ -82,13 +82,13 @@ func TestShutdownStartNotHeldByOneProject(t *testing.T) {
 	s, _, _ := shutdownSetup(t, f)
 	s.stop(context.Background())
 	hung := make(chan struct{})
-	f.hold = map[string]chan struct{}{"compose -p app-prod start app database": hung}
+	f.hold = map[string]chan struct{}{"compose -p app-prod start -- app database": hung}
 	s.docker = endedShutdownDocker{f}
 	s.wait, s.bound = 20*time.Millisecond, 2*time.Second
 	ended := make(chan struct{})
 	go func() {
 		defer close(hung)
-		for f.at("begin compose -p traefik-prod start traefik") < 0 {
+		for f.at("begin compose -p traefik-prod start -- traefik") < 0 {
 			select {
 			case <-ended:
 				return

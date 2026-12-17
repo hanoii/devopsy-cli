@@ -34,7 +34,7 @@ func TestShutdownStartWritesItsLineHoweverItEnds(t *testing.T) {
 		f := shutdownServer()
 		s, _, lines := shutdownSetup(t, f)
 		s.stop(context.Background())
-		hold := "compose -p app-prod start app database"
+		hold := "compose -p app-prod start -- app database"
 		f.mu.Lock()
 		f.hold = map[string]chan struct{}{hold: make(chan struct{})}
 		f.mu.Unlock()
