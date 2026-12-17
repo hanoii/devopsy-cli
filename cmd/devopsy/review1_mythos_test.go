@@ -136,3 +136,33 @@ func TestReview1ComposeFlagsBeforeTheVerb(t *testing.T) {
 		}
 	}
 }
+
+// Review round 1 (Mythos), bug: composeFlags reads compose's global value flags after the verb
+// as compose's own, with a value, on the premise that compose takes them there. Compose 5.5.0
+// takes none: `up -f x`, `ps -p x`, `config --profile x` and every other global value flag after
+// a verb are refused as unknown, --dry-run alone being taken there, and the few it takes are the
+// verb's own (rm -f, run -p, build --progress, and --parallel, a flag of pull's and build's with
+// no value). So a redirected read after the verb is only ever of a command compose refused, and
+// where a verb's own flag has a global's name its next word is dropped as a value: pull's
+// service here.
+func TestReview1VerbsOwnFlagWithAGlobalsName(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	anyCompose(t, s)
+	release := strings.TrimPrefix(s.current("prod"), "releases/")
+	for _, c := range [][]string{
+		// The control, with no flag.
+		{"pull", "app"},
+		{"pull", "--parallel", "app"},
+	} {
+		before := len(activityLines(t, host))
+		if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, append([]string{"@prod"}, c...)...); code != 0 {
+			t.Errorf("%v (%d):\n%s", c, code, out)
+			continue
+		}
+		if got := strings.Join(execSummary(t, activityLines(t, host)[before:], "shop/prod", release), "\n"); got != "compose pull app" {
+			t.Errorf("%v: %q, want %q", c, got, "compose pull app")
+		}
+	}
+}
