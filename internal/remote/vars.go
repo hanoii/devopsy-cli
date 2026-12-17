@@ -62,9 +62,12 @@ const eachEnv = `each_env() {
 // before its first release, and the trace of every variable its current
 // release (or plain directory) gets, devopsy's own --env-trace: what
 // --vars get gives and the listing counts. A trace that fails is left
-// out (the env capability failing): get falls back to the files.
-func VarsReadScript(t *Target, level *Level) string {
-	s := varsPrelude(t, level) + `printf '%s\n' "$file"
+// out (the env capability failing): get falls back to the files. Its read is a line of the
+// activity log, written before anything of it is sent (readLine, optional): on the file's
+// environment or level, shown where the operator will print a value unmasked (get, list
+// --show), its claim.
+func VarsReadScript(t *Target, level *Level, shown bool) string {
+	s := varsPrelude(t, level) + readLine(activity.ReadVars, varsEnv(t, level), "", shown) + `printf '%s\n' "$file"
 emit() { printf '%s %s\n' "$1" "$(wc -c < "$2" | tr -d ' ')"; cat "$2"; }
 if [ -f "$file" ]; then emit env "$file"; fi
 `
@@ -247,6 +250,21 @@ ol_written
 printf '%s\n' "$file"
 printf '%s\n' "$ve_keys"
 `
+}
+
+// readLine is a script's read of an environment's values (what, activity.ReadVars or
+// ReadInherit) as a line of the activity log, on env, naming child for a parent's read: optional
+// (act_try), so a read is never refused for the log, and nothing on a server whose writer lacks
+// the kind.
+func readLine(what, env, child string, shown bool) string {
+	s := "act_try " + ActivityAccessFeature + " line " + activity.KindRead + " --pid $$ --what " + what + " --env " + Quote(env)
+	if child != "" {
+		s += " --child " + Quote(child)
+	}
+	if shown {
+		s += " --shown"
+	}
+	return s + "\n"
 }
 
 // varsEnv is the env of a --vars script's activity: the level's directory form (<project>/,
@@ -543,11 +561,13 @@ func ParseInheritWritten(out string) (takes, shadowed []string) {
 
 // ParentReadScript prints the variables of the parent's current release
 // as its own devopsy loads them (--env-trace: what the keys its inherit:
-// names are, by level), for what a child takes from its parent's server.
-func ParentReadScript(t *Target) string {
+// names are, by level), for what a child takes from its parent's server, child its
+// address as the operator named it: the read is a line of the parent's activity log, written
+// before the trace (readLine, optional), naming the child.
+func ParentReadScript(t *Target, child string) string {
 	// Only a parent with a current release: one destroyed, or a name that
 	// reaches another server, fails the read.
 	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
-cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `
+` + readLine(activity.ReadInherit, t.Path, child, false) + `cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `
 `
 }

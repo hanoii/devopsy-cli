@@ -57,7 +57,8 @@ func runActivityWrite(args []string) int {
 }
 
 // activityArgs reads --activity-write's options after its words (words of them): each
-// --<name> <value>, an exit code where they do not read (-1 else).
+// --<name> <value>, or --<name> alone for one of activityBools (its value "1"), an exit code
+// where they do not read (-1 else).
 func activityArgs(word string, args []string, words int, names ...string) ([]string, map[string]string, int) {
 	bad := func(w string) int {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " " + word, Word: w, Usage: activityWriteUsage})
@@ -68,6 +69,11 @@ func activityArgs(word string, args []string, words int, names ...string) ([]str
 	opts := map[string]string{}
 	for i := words; i < len(args); i += 2 {
 		name, ok := cutFlag(args[i], names)
+		if ok && slices.Contains(activityBools, name) {
+			opts[name] = "1"
+			i--
+			continue
+		}
 		if !ok || i+1 >= len(args) {
 			return nil, nil, bad(args[i])
 		}
@@ -75,6 +81,9 @@ func activityArgs(word string, args []string, words int, names ...string) ([]str
 	}
 	return args[:words], opts, -1
 }
+
+// activityBools are the writer's options that take no value: a read's values shown unmasked.
+var activityBools = []string{"shown"}
 
 // cutFlag is arg's name without its dashes when it is one of names.
 func cutFlag(arg string, names []string) (string, bool) {
@@ -233,14 +242,16 @@ func activityNote(args []string) int {
 }
 
 // activityOneLine is --activity-write line <kind> --env <env> --pid <pid> [--result <result>]
-// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>]: a line alone, its
-// phase the registry's: an operation's one line (oneLines), an end with no start and no record,
-// for an operation that cannot be cut halfway (an --inherit's write, a --vars edit, one mv under
-// the lock), with its result; or a line of what devopsy ran that a script writes (scriptLines: a
-// --shell-host's), with none, through the counter. A --vars edit's and an --inherit's names are
-// variables' names, a name that is none dropped.
+// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>] [--what <what>
+// --child <address> --shown]: a line alone, its phase the registry's: an operation's one line
+// (oneLines), an end with no start and no record, for an operation that cannot be cut halfway
+// (an --inherit's write, a --vars edit, one mv under the lock), with its result; or a line of
+// what devopsy ran or read that a script writes (scriptLines: a --shell-host's, a read of the
+// variables files or of a parent's for its child), with none, through the counter. A --vars
+// edit's and an --inherit's names are variables' names, a name that is none dropped, and a
+// read's what one a script reads (scriptReads), else none.
 func activityOneLine(args []string) int {
-	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same")
+	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown")
 	if code >= 0 {
 		return code
 	}
@@ -253,10 +264,16 @@ func activityOneLine(args []string) int {
 	}
 	l := activityLine(k.Name, k.Phase)
 	l.Env, l.Result = opts["env"], opts["result"]
-	setSides(&l, opts["parent"], "")
+	setSides(&l, opts["parent"], opts["child"])
 	if slices.Contains(oneLines, k.Name) {
 		l.SetChanged(varNames(opts["changed"]))
 		l.Same = varNames(opts["same"])
+	}
+	if k.Name == activity.KindRead {
+		if slices.Contains(scriptReads, opts["what"]) {
+			l.What = opts["what"]
+		}
+		l.Shown = opts["shown"] != ""
 	}
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
@@ -283,9 +300,14 @@ func varNames(s string) []string {
 	return names
 }
 
-// scriptLines are the kinds of what devopsy ran that a script writes, as one line with no
-// result: a --shell-host's, the one way in that runs no devopsy after it.
-var scriptLines = []string{activity.KindShellHost}
+// scriptLines are the kinds of what devopsy ran or read that a script writes, as one line with
+// no result: a --shell-host's, the one way in that runs no devopsy after it, and a read a
+// script makes itself (scriptReads).
+var scriptLines = []string{activity.KindShellHost, activity.KindRead}
+
+// scriptReads are the reads a script writes: the variables files (--vars list and get), a
+// parent's variables for its child's inherit.
+var scriptReads = []string{activity.ReadVars, activity.ReadInherit}
 
 // activitySweep is --activity-write sweep <base> [--self <record>], run by whatever takes an
 // environment's release lock exclusively, once it holds it, on its base (sweepHeld), its own

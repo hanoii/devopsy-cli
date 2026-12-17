@@ -47,14 +47,15 @@ var varsBin = sync.OnceValues(func() (string, error) {
 	return bin, os.Chmod(bin, 0o555)
 })
 
-// runVarsRaw runs script with stdin as given, env more of its environment.
+// runVarsRaw runs script with stdin as given, env more of its environment, behind a session's
+// head as Call.Run puts it (its act_try).
 func runVarsRaw(t *testing.T, root, script, stdin string, env ...string) (string, error) {
 	t.Helper()
 	bin, err := varsBin()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", "-c", script)
+	cmd := exec.Command("sh", "-c", proofHead(true)+script)
 	cmd.Env = append([]string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}, env...)
 	cmd.Stdin = strings.NewReader(stdin)
 	out, err := cmd.CombinedOutput()
@@ -143,7 +144,7 @@ func TestVarsScripts(t *testing.T) {
 		t.Errorf("unset's outcomes %v\n%s", keys, out)
 	}
 
-	out = runVarsScript(t, root, VarsReadScript(tg, nil), "")
+	out = runVarsScript(t, root, VarsReadScript(tg, nil, false), "")
 	read, err := ReadVarsOutput(out)
 	if err != nil || read.File != file || read.Content != string(got) || len(read.Configs) != 0 {
 		t.Fatalf("read %q: %+v (%v)", out, read, err)
@@ -168,7 +169,7 @@ func TestVarsScripts(t *testing.T) {
 
 	// Reading a target with nothing yet creates nothing.
 	empty := filepath.Join(root, "new")
-	if out := runVarsScript(t, root, VarsReadScript(&Target{Path: "new"}, nil), ""); out != empty+"/shared/.env\n" {
+	if out := runVarsScript(t, root, VarsReadScript(&Target{Path: "new"}, nil, false), ""); out != empty+"/shared/.env\n" {
 		t.Fatalf("read empty %q", out)
 	}
 	if _, err := os.Stat(empty); err == nil {
@@ -196,11 +197,11 @@ func TestVarsScripts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, level), ""))
+	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, level, false), ""))
 	if err != nil || read.Content != "SHARED='1'\n" || strings.Join(read.Configs, "") != "secrets: [A]\nsecrets: [B]\n" {
 		t.Fatalf("level read: %+v (%v)", read, err)
 	}
-	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, nil), ""))
+	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, nil, false), ""))
 	if err != nil || strings.Join(read.Configs, "") != "secrets: [A]\n" {
 		t.Fatalf("own read: %+v (%v)", read, err)
 	}
@@ -304,6 +305,44 @@ func TestVarsEditLine(t *testing.T) {
 	}
 	if got := edits(); len(got) != 1 {
 		t.Errorf("the lines of a refused set, then one let on: %q", got)
+	}
+}
+
+// A --vars read (list, get) and a parent's read for its child are a line each, optional:
+// written where the server lists activity-access, on the file's environment or level, shown as
+// the operator asks (get, list --show), the parent's naming its child; none where it does not,
+// the read the same.
+func TestVarsReadLine(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	tg := &Target{Name: "prod", Host: "h", Path: "app/prod"}
+	write(t, filepath.Join(root, "app", "prod", "shared", ".env"), "A='s3cret'\n")
+	if err := os.MkdirAll(filepath.Join(root, "app", "prod", "current", ".devopsy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := filepath.Join(t.TempDir(), "lines")
+	with := []string{"FAKE_ACTIVITY=" + lines, "FAKE_FEATURES=" + FeaturesList()}
+	level := &Level{Name: "project", Dir: "app", Link: "project.env"}
+	for _, c := range []struct {
+		script string
+		want   string
+	}{
+		{VarsReadScript(tg, nil, false), "line read --pid * --what vars --env app/prod"},
+		{VarsReadScript(tg, nil, true), "line read --pid * --what vars --env app/prod --shown"},
+		{VarsReadScript(tg, level, false), "line read --pid * --what vars --env app/"},
+		{ParentReadScript(tg, "vm2:dev"), "line read --pid * --what inherit --env app/prod --child vm2:dev"},
+	} {
+		plain, err := runVarsRaw(t, root, c.script, "", "FAKE_ACTIVITY="+lines)
+		if got := readFile(lines); got != "" {
+			t.Errorf("a server without the feature: %q", got)
+		}
+		out, err2 := runVarsRaw(t, root, c.script, "", with...)
+		got := strings.TrimSpace(readFile(lines))
+		os.Remove(lines)
+		// The fake's trace is its settings, which name its features: the output's start the same.
+		if ok, _ := filepath.Match(c.want, got); !ok || (err == nil) != (err2 == nil) || !strings.HasPrefix(out, plain[:strings.Index(plain, "\n")+1]) || strings.Contains(got, "s3cret") {
+			t.Errorf("the read's line %q, want %q (%v, %v)\n%s", got, c.want, err, err2, out)
+		}
 	}
 }
 
@@ -513,7 +552,7 @@ func TestVarsReadLevelListsEachEnv(t *testing.T) {
 	write(t, filepath.Join(base, "prod", "shared", "current", ".devopsy", "config.yaml"), "project: app\nsecrets: [OF_SHARED]\n")
 	write(t, filepath.Join(base, ".env"), "A='1'\n")
 	level := &Level{Name: "project", Dir: "app", Link: "project.env"}
-	out, err := runVarsRaw(t, root, VarsReadScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, level), "")
+	out, err := runVarsRaw(t, root, VarsReadScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, level, false), "")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

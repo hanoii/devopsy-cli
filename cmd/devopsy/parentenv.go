@@ -20,14 +20,15 @@ type parentVars struct {
 	levels map[string]map[string]string
 }
 
-// readParent reads p's parentVars in one session: it runs p's devopsy,
-// env capability included, and needs its current release.
-func readParent(ctx context.Context, p *remote.Target) (parentVars, error) {
+// readParent reads p's parentVars in one session for the child at the address child, which
+// p's activity log names: it runs p's devopsy, env capability included, and needs its current
+// release.
+func readParent(ctx context.Context, p *remote.Target, child string) (parentVars, error) {
 	var out bytes.Buffer
 	// A parent out of reach fails in seconds (SSHOptions' connect
 	// timeout).
 	var seen atomic.Bool
-	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p), Stdin: bytes.NewReader(nil), Stdout: &out, ErrorSeen: &seen}.Run(ctx)
+	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p, child), Stdin: bytes.NewReader(nil), Stdout: &out, ErrorSeen: &seen}.Run(ctx)
 	if err != nil {
 		return parentVars{}, err
 	}
@@ -89,7 +90,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	var read parentVars
 	if len(job.inherit) > 0 {
 		var err error
-		if read, err = readParent(ctx, p); err != nil {
+		if read, err = readParent(ctx, p, c.Address); err != nil {
 			return err
 		}
 	}

@@ -147,6 +147,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - `--forward` writes its line before the relay runs (`forwardLine`), though its script's call is marked: the forward is the operator's own.
 - `destroyData` writes `destroy-in-place` when typed, not nested (`destroyLine`), before anything goes, by `Append` alone, never counted.
 - `--shell-host`'s line is the script's, last before its shell's exec, through `act_try`, which writes only where the server's devopsy lists the feature (`activity-exec`, `optionalFeatures`, never needed), bounded by 3 s under `timeout -s KILL`, with fds 4 and 9 and stdin closed and its output dropped: a writer that hangs or a server without the feature never keeps a way in closed. `--shell-host --root` writes none.
+- A script's read is its line through `act_try activity-access` (`readLine`), before anything of it is sent: `--vars` and `--vars get` (`VarsReadScript`) on the file's environment or level, `shown` passed by the operator's devopsy where it prints a value unmasked (`get`, `list --show`), its claim; a parent's read for its child (`ParentReadScript`, given the child's address by `readParent`) on the parent, naming the `child`, before its `--env-trace`, which is nested as every script's call. The writer's `line` takes a script's `read` with `--what` one of `scriptReads`, else none.
 - Inside a door's request nothing is written (`inDoor`, set first in `runDoor`, read by `activityLog`): the door runs as the deploy user, and what it serves is the door's to write.
 
 ## The counter
