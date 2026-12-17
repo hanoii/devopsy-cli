@@ -587,14 +587,24 @@ fi
 
 // KeysReadScript prints the keys of user ("" the deploy user), if any. server is the address
 // its refusal over a destroy offers the destroy by ("" for words), as the keys scripts' are.
+// The deploy user's ~/.ssh/authorized_keys2, which sshd reads too unless its AuthorizedKeysFile
+// says otherwise, is warned about when it holds a line neither blank nor a comment: devopsy
+// neither lists nor edits it. A project user's sshd reads no file of its own home
+// (AuthorizedKeysFile none, doorDropIn).
 func KeysReadScript(user, server string) string {
-	settle := ""
+	settle, second := "", ""
 	if user != "" {
 		settle = `if [ -e "$f.ending" ] || [ -e "$f.removing" ] || [ -e "$f.destroying" ]; then
 ` + keysLock + keysSettle(user, server) + `fi
 `
+	} else {
+		second = `if grep -q '^[[:blank:]]*[^#[:space:]]' "$HOME/.ssh/authorized_keys2" 2>/dev/null; then
+  ` + echoDetailed(report.WarnLevel, "~/.ssh/authorized_keys2 holds keys too", []string{"sshd reads that file as well, and --ssh-keys neither lists nor removes the keys in it"},
+			report.Fix("on the server, move the keys into ~/.ssh/authorized_keys, then remove ~/.ssh/authorized_keys2")) + `
+fi
+`
 	}
-	return keysPrelude(user) + settle + `[ ! -f "$f" ] || cat "$f"
+	return keysPrelude(user) + settle + second + `[ ! -f "$f" ] || cat "$f"
 `
 }
 

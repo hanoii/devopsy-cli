@@ -949,6 +949,8 @@ too.
     list, and does not count when it refuses to remove the last key, or
     a line another sshd may read a key in.
   - a certificate or an ssh-dss key, by which sshd lets no one in.
+  - `~/.ssh/authorized_keys2` when it holds keys, since sshd reads that
+    file too: move the keys into `authorized_keys`.
 - `--ssh-keys add <file>` authorizes a public key, `add -` one pasted on
   stdin. It refuses a certificate (add the public key it certifies), an
   ssh-dss key and a key in a form ssh-keygen does not write.

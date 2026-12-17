@@ -224,6 +224,30 @@ func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 	}
 }
 
+// sshd reads ~/.ssh/authorized_keys2 too where its AuthorizedKeysFile is its default: a listing
+// of the deploy user's keys, and a removal, warn when that file holds a line neither blank nor a
+// comment, devopsy neither listing nor removing its keys. A file of comments alone is no
+// warning.
+func TestSSHKeysWarnsOfAuthorizedKeys2(t *testing.T) {
+	t.Parallel()
+	run, tmp, authorized := sshKeysServer(t)
+	keep, _ := ed25519Key(1)
+	other, otherFP := ed25519Key(2)
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519 "+other+" laptop\n", 0o600)
+	second := filepath.Join(tmp, ".ssh", "authorized_keys2")
+	write(t, second, "# old keys\n\n", 0o600)
+	if out, _ := run("", "@prod", "--ssh-keys"); strings.Contains(out, "authorized_keys2") {
+		t.Errorf("a file of comments warned about:\n%s", out)
+	}
+	write(t, second, "# old keys\n  ssh-ed25519 "+other+" laptop\n", 0o600)
+	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || !strings.Contains(out, "warning: ~/.ssh/authorized_keys2 holds keys") {
+		t.Errorf("the listing (%d):\n%s", code, out)
+	}
+	if out, code := run("", "@prod", "--ssh-keys", "remove", otherFP); code != 0 || !strings.Contains(out, "warning: ~/.ssh/authorized_keys2 holds keys") {
+		t.Errorf("the removal (%d):\n%s", code, out)
+	}
+}
+
 // A pair's name when none is given: CI's with --restricted, its project user's CI key with
 // --for too, the project user's own with --for alone, and none with neither, a name then being
 // required. A CI key's name is never a project user's login (door.IsProjectUser): that is the
