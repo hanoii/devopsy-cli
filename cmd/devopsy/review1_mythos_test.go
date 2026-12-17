@@ -1,0 +1,48 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// Review round 1 (Mythos), bug: a typed word writes no line in an environment whose directory,
+// or its project's, was moved to another disk and linked back, a layout the server's listing
+// takes as an environment (envDirs). releasePlace reads the release's real path, and envPathOf
+// takes a base only under the release root or the root's own real path: a link below the root
+// leaves the base outside both, and every exec line, read and destroy-in-place there is dropped
+// in silence, while the environment's releases and syncs still write theirs.
+func TestReview1ExecLineInALinkedEnvironment(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	anyCompose(t, s)
+	release := strings.TrimPrefix(s.current("prod"), "releases/")
+	// The control: the environment in place writes its line.
+	before := len(activityLines(t, host))
+	if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "up", "-d"); code != 0 {
+		t.Fatalf("up in place (%d):\n%s", code, out)
+	}
+	if got := execSummary(t, activityLines(t, host)[before:], "shop/prod", release); len(got) != 1 {
+		t.Fatalf("the control, in place: %q", got)
+	}
+	// The project's directory on another disk, linked back.
+	disk := filepath.Join(filepath.Dir(s.root), "disk")
+	if err := os.Mkdir(disk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(s.root, "shop"), filepath.Join(disk, "shop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(disk, "shop"), filepath.Join(s.root, "shop")); err != nil {
+		t.Fatal(err)
+	}
+	before = len(activityLines(t, host))
+	if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "up", "-d"); code != 0 {
+		t.Fatalf("up through the link (%d):\n%s", code, out)
+	}
+	if got := execSummary(t, activityLines(t, host)[before:], "shop/prod", release); len(got) != 1 || got[0] != "compose up -" {
+		t.Errorf("a typed up in an environment linked from another disk wrote %q, want its one line", got)
+	}
+}
