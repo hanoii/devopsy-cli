@@ -171,3 +171,63 @@ func TestShutdownGateNotMarkedOverEnvironmentsNotRead(t *testing.T) {
 		t.Errorf("app-prod's database started by id on the half copy of a sync the stop did not wait for, the gate marked: %v\n%s", f.events, out.String())
 	}
 }
+
+// Review round 6 (Opus), a bug: the start opens the gate once the deploy user's projects
+// started, though a project user's cut may not be read yet: its read (the user's tree listed,
+// then --door-read cut, each through sudo) runs beside the deploy user's starts, and nothing
+// orders it before the gate. That user's release waiting for the gate then takes its lock, the
+// read finds it held (envCut) and the project stays down and in the record: W0017 with no start
+// under way, the project down unless the change under way starts it. TestShutdownGateE2E has
+// this race (the project user's release waits for the gate while its project's cut is read).
+//
+// Here blog-prod's cut is read once whoami-prod, the deploy user's project beside it, started,
+// and blog-prod's release waits for the gate: blog-prod must start.
+func TestShutdownGateOpensAfterTheProjectUsersReads(t *testing.T) {
+	t.Parallel()
+	f := &fakeShutdownDocker{cs: []*shutdown.Container{
+		sc("e1", "whoami-prod", "whoami", "unless-stopped"),
+		sc("b1", "blog-prod", "web", "unless-stopped", "devopsy.door=devopsy-blog"),
+	}}
+	s, out, _ := shutdownSetup(t, f)
+	bases := cutEnvs(t, t.TempDir(), map[string]string{"whoami-prod": ""})
+	blog := cutEnvs(t, t.TempDir(), map[string]string{"blog-prod": ""})["blog-prod"]
+	s.bases = func() (map[string]string, error) { return bases, nil }
+	s.stop(context.Background())
+	// The release of blog-prod, begun during the shutdown, waits for the gate, then holds its
+	// lock while it runs.
+	held, done, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(done); <-ended })
+	go func() {
+		defer close(ended)
+		for gateClosed(s.gate) {
+			select {
+			case <-done:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		l, err := pathlock.Take(filepath.Join(blog, ".lock"), "blog", syscall.LOCK_EX, nil)
+		if err != nil {
+			return
+		}
+		defer l.Close()
+		close(held)
+		<-done
+	}()
+	// The read as devopsy-blog, through sudo, slower than whoami-prod's start; a gate that stays
+	// closed lets it go after two seconds.
+	s.cutAs = func(context.Context, string, string) (string, error) {
+		awaitEvent(f, "end compose -p whoami-prod start -- whoami", startWait)
+		select {
+		case <-held:
+		case <-time.After(2 * time.Second):
+		}
+		return envCut(blog)
+	}
+	f.events = nil
+	s.start(context.Background())
+	if c, _ := f.containers(context.Background(), []string{"b1"}); len(c) != 1 || !c[0].Running {
+		data, _ := os.ReadFile(s.record)
+		t.Errorf("blog-prod down after the start, its own release let in by the gate before its cut was read: the record %v, %v\n%s", shutdown.ParseRecord(data), f.events, out.String())
+	}
+}
