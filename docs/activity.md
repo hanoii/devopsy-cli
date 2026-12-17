@@ -98,7 +98,7 @@ Its keys come in this order, each where it has a value:
 | `tty` | on an `exec` line, whether its stdin was a terminal |
 | `port` | on a forward's line, the service's port |
 | `what` | on a read, what it read: `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
-| `shown` | on a read, values shown unmasked: `--show`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`) |
+| `shown` | on a read, values shown unmasked: `--show`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false` |
 | `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour (UTC, `2026-12-01T14Z`), and the last one's time |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |

@@ -14,10 +14,10 @@ import (
 // What Build says a plan runs (Plan.Did), for the server's activity log: a compose word's verb
 // past compose's global flags (an attached value and the hidden --workdir among them), its words
 // past its flags and their values (a short flag's = ending its cluster, the hidden and the
-// normalized value flags among them), exec's service alone and never its command's --dry-run, and
-// the redirecting globals before it by name; none for --dry-run or a word that only reads, wait
-// but with --down-project; config and convert a read with --dry-run too, its values shown but
-// when it lists names or validates; a project command and
+// normalized value flags among them), exec's service alone and never its command's --dry-run,
+// and the redirecting globals before it by name; none for --dry-run or a word that only reads,
+// wait but with --down-project on; config and convert a read with --dry-run too, its values
+// shown but when it lists names or validates, by a listing flag that is on; a project command and
 // a capability by name, the env capability a read; --shell with its service, interactive with no
 // command after --, through the project's own shell capability with none; --env a read, shown
 // with --show.
@@ -46,6 +46,7 @@ func TestPlanDid(t *testing.T) {
 		{"exec -d=false web sh", &Did{Kind: activity.KindCompose, Verb: "exec", Operands: []string{"web"}}},
 		{"build --progress plain web", &Did{Kind: activity.KindCompose, Verb: "build", Operands: []string{"web"}}},
 		{"run --volumes /srv:/x web ls", &Did{Kind: activity.KindCompose, Verb: "run", Operands: []string{"web"}}},
+		{"-- wait --down-project=false web", nil},
 		{"up --dry-run", nil},
 		{"--dry-run up", nil},
 		{"ps", nil},
@@ -55,6 +56,9 @@ func TestPlanDid(t *testing.T) {
 		{"config --dry-run", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
 		{"config --services", &Did{Kind: activity.KindRead, What: activity.ReadConfig}},
 		{"config -q", &Did{Kind: activity.KindRead, What: activity.ReadConfig}},
+		{"config --quiet=false", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
+		{"config --services=false", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
+		{"config -q=false", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
 		{"-- convert", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
 		{"deploy now", &Did{Kind: activity.KindCommand, Command: "deploy"}},
 		{"--capability x do a", &Did{Kind: activity.KindCapability, Command: "x do"}},

@@ -51,7 +51,7 @@ func composeDid(args []string) *Did {
 		return &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: configShown(c)}
 	case c.DryRun:
 		return nil
-	case c.Verb == "wait" && slices.ContainsFunc(c.Flags, func(f ComposeFlag) bool { return f.Name == "--down-project" }):
+	case c.Verb == "wait" && slices.ContainsFunc(c.Flags, func(f ComposeFlag) bool { return f.Name == "--down-project" && f.On }):
 	case slices.Contains(ReadOnlyVerbs, c.Verb):
 		return nil
 	}
@@ -66,7 +66,7 @@ func composeDid(args []string) *Did {
 var configListing = []string{"--services", "--volumes", "--networks", "--images", "--profiles", "--models", "--hash", "-q", "--quiet"}
 
 // configShown says whether compose's config, read in c, prints the values it resolved: not when
-// it only lists names or validates.
+// it only lists names or validates, by a listing flag that is on.
 func configShown(c ComposeArgs) bool {
-	return !slices.ContainsFunc(c.Flags, func(f ComposeFlag) bool { return slices.Contains(configListing, f.Name) })
+	return !slices.ContainsFunc(c.Flags, func(f ComposeFlag) bool { return f.On && slices.Contains(configListing, f.Name) })
 }

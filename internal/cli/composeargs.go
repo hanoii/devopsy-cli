@@ -29,11 +29,13 @@ type ComposeArgs struct {
 }
 
 // ComposeFlag is one of compose's own flags after the verb: its index, its name (`-e` for
-// `-eFOO`, `--env` for `--env=FOO`), and whether it takes the next word as its value (Next).
+// `-eFOO`, `--env` for `--env=FOO`), whether it takes the next word as its value (Next), and
+// its value as a bool's (On), false only when written off (`--quiet=false`, `-q=false`).
 type ComposeFlag struct {
 	At   int
 	Name string
 	Next bool
+	On   bool
 }
 
 // composeHiddenGlobalValueFlags are compose's global flags that take a value and are hidden from
@@ -64,7 +66,7 @@ func ReadCompose(args []string) ComposeArgs {
 				// compose takes no verb after it: what follows is no command of its own.
 				return c
 			}
-			name, next := c.flag(a, globals)
+			name, next, _ := c.flag(a, globals)
 			if slices.Contains(RedirectFlags, name) && !slices.Contains(c.Redirected, name) {
 				c.Redirected = append(c.Redirected, name)
 			}
@@ -91,8 +93,8 @@ func ReadCompose(args []string) ComposeArgs {
 			}
 			continue
 		}
-		name, next := c.flag(a, ComposeValueFlags[c.Verb])
-		c.Flags = append(c.Flags, ComposeFlag{At: i, Name: name, Next: next && i+1 < len(args)})
+		name, next, on := c.flag(a, ComposeValueFlags[c.Verb])
+		c.Flags = append(c.Flags, ComposeFlag{At: i, Name: name, Next: next && i+1 < len(args), On: on})
 		if next {
 			i++
 		}
@@ -100,22 +102,20 @@ func ReadCompose(args []string) ComposeArgs {
 	return c
 }
 
-// flag reads the flag word a, valued its flags that take a value: its name, and whether its
-// value is the next word. -h, --help and --dry-run are noted on c.
-func (c *ComposeArgs) flag(a string, valued []string) (name string, next bool) {
+// flag reads the flag word a, valued its flags that take a value: its name, whether its value
+// is the next word, and its value as a bool's (boolValue). -h, --help and --dry-run are noted on
+// c.
+func (c *ComposeArgs) flag(a string, valued []string) (name string, next, on bool) {
 	if strings.HasPrefix(a, "--") {
 		name, value, inline := strings.Cut(a, "=")
+		on = !inline || boolValue(value)
 		switch {
 		case name == "--help" && !inline:
 			c.Help = true
 		case name == "--dry-run":
-			c.DryRun = !inline
-			if inline {
-				v, err := strconv.ParseBool(value)
-				c.DryRun = err != nil || v
-			}
+			c.DryRun = on
 		}
-		return name, !inline && slices.Contains(valued, name)
+		return name, !inline && slices.Contains(valued, name), on
 	}
 	// A cluster of short flags, as pflag reads it: each a letter, until one followed by =, whose
 	// value is what follows the =, or one that takes a value, whose value is the rest of the
@@ -126,14 +126,21 @@ func (c *ComposeArgs) flag(a string, valued []string) (name string, next bool) {
 			name = short
 		}
 		if j+1 < len(a) && a[j+1] == '=' {
-			return short, false
+			return short, false, boolValue(a[j+2:])
 		}
 		if short == "-h" && len(a) == 2 {
 			c.Help = true
 		}
 		if slices.Contains(valued, short) {
-			return short, j+1 == len(a)
+			return short, j+1 == len(a), true
 		}
 	}
-	return name, false
+	return name, false, true
+}
+
+// boolValue is a bool flag's written value as compose takes it, true for what does not parse
+// (compose refuses it, and nothing then runs).
+func boolValue(v string) bool {
+	b, err := strconv.ParseBool(v)
+	return err != nil || b
 }
