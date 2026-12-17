@@ -8,6 +8,9 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // review3RSA is a 2048-bit RSA public key's blob as ssh-keygen writes it (its name ssh-rsa, e
@@ -101,5 +104,27 @@ func TestReview3OpusNULEndsALineForSSHD(t *testing.T) {
 	out, code := run("", "@prod", "--ssh-keys", "remove", goneFP)
 	if code == 0 && strings.Contains(readString(authorized), gone) {
 		t.Errorf("removed %s (%d), and a line sshd lets it in by stayed (ssh-keygen reads it: %v):\n%s\n%q", goneFP, code, review3KeygenReads(t, authorized, goneFP), out, readString(authorized))
+	}
+}
+
+// Review round 3 (Opus), a bug: a key's line over 1 MiB is no line of the activity log. sshd
+// reads a line of any length (getline), and the operator's devopsy and the keys' scripts add and
+// remove one, but the writer reads its stdin's lines with a bufio.Scanner capped at 1 MiB
+// (activityOneLine): the scan stops there, so neither that key's line nor any after it is
+// written, and a key added with a long comment or option leaves no ssh-key-added.
+func TestReview3OpusKeyLineOverAMebibyte(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	long, longFP := ed25519Key(1)
+	next, nextFP := ed25519Key(2)
+	stdin := "ssh-ed25519 " + long + " " + strings.Repeat("x", 1<<20+1) + "\nssh-ed25519 " + next + " next\n"
+	cmd := exec.Command(binary, remote.ActivityWriteFlag, "line", activity.KindSSHKeyRemoved, "--pid", "4242", "--result", activity.ResultOK, "--key-line")
+	cmd.Env, cmd.Stdin = env, strings.NewReader(stdin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	ls := activityLines(t, host)
+	if len(ls) != 2 || ls[0].Key != longFP || ls[1].Key != nextFP {
+		t.Errorf("%d lines, want the long line's key %s and the next %s: %+v", len(ls), longFP, nextFP, ls)
 	}
 }
