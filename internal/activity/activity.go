@@ -484,13 +484,13 @@ var Kinds = []Kind{
 		w := "started again after the server's shutdown: " + listWords(l)
 		switch {
 		case l.Result == ResultRefused:
-			return "nothing started again after the server's shutdown: Docker did not answer, and its next start tries again"
+			return "nothing started again after the server's shutdown: Docker did not answer; devopsy-boot.service tries again at Docker's next start"
 		case l.Result == ResultCut && len(l.Changed) == 0:
-			return "the start after the server's shutdown was cut before it started anything"
+			return "nothing started again after the server's shutdown: the start was cut"
 		case l.Result == ResultCut:
-			return w + ", then it was cut"
+			return w + "; then the start was cut"
 		case len(l.Changed) == 0 && len(l.Down) == 0 && l.Result == ResultFailed:
-			return "nothing started again after the server's shutdown: what its record lists did not read"
+			return "nothing started again after the server's shutdown: the containers in the shutdown's record could not be read from Docker"
 		case len(l.Changed) == 0 && len(l.Down) == 0:
 			return "nothing was down to start again after the server's shutdown"
 		case len(l.Down) == 0:

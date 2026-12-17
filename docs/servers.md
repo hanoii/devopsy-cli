@@ -722,9 +722,9 @@ server's devopsy as the deploy user, which:
   deploy user's `server.yaml`, before it stops any;
 - stops the projects by their priority, the highest first: the projects
   of one priority together, each with `docker compose stop`, which
-  keeps the project's `depends_on` order, and the next priority once
-  they all stopped, adding to the record before each priority what
-  started since (a release finishing);
+  keeps the project's `depends_on` order, then the next priority once
+  they all stopped. Before each priority, it adds to the record the
+  containers that started since (for example a release finishing);
 - then stops the containers that belong to no project, and waits for
   the project users' projects given no priority to stop, which no
   priority waited for;
@@ -752,12 +752,12 @@ unhealthy), it starts the project container by container, as Docker
 would have. The next priority starts once this one's starts ended and
 none of what they started is still `starting` by its healthcheck, or
 2 minutes after this one began, whichever comes first; a start still
-under way then is waited for at the end, and the waits all together
-leave the last priorities a try. The service ends within 14 minutes
-and keeps in the record only what it could not start, removing the
-record when there is nothing. A restart of Docker while it runs cuts
-it, and Docker's next start runs it again. With no record, it does
-nothing.
+under way then is waited for at the end, and the waits together leave
+time to try the last priorities. The service ends within 14 minutes
+and keeps in the record only what it could not start, or removes the
+record when nothing is left. A restart of Docker while the service
+runs cuts it, and Docker's next start runs the service again. With no
+record, the service does nothing.
 
 Each run writes a line to the activity log, `shutdown` or `boot`
 ([Activity](activity.md)). A record left with no start under way

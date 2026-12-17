@@ -128,13 +128,13 @@ func (s shutdownStep) stop(ctx context.Context) {
 	var earlier []shutdown.Container
 	if ids, _ := s.readRecord(); len(ids) > 0 {
 		if earlier, err = s.docker.containers(ctx, ids); err != nil {
-			refuse("the record of an earlier shutdown did not read: " + s.log.Words(err))
+			refuse("the shutdown's record did not read: " + s.log.Words(err))
 			return
 		}
 	}
 	recorded := shutdown.Record(running, earlier)
 	if err := s.writeRecord(recorded); err != nil {
-		refuse("the record of what to start again was not written: " + s.log.Words(err))
+		refuse("the shutdown's record was not written: " + s.log.Words(err))
 		return
 	}
 	// Before each group, what started since the last read joins the record: a release's up
@@ -152,7 +152,7 @@ func (s shutdownStep) stop(ctx context.Context) {
 		}
 		if more {
 			if err := s.writeRecord(recorded); err != nil {
-				s.log.Warn("the record of what to start again was not updated: " + s.log.Words(err))
+				s.log.Warn("the shutdown's record was not updated: "+s.log.Words(err), "a container that started since it was written stops, and does not start again")
 			}
 		}
 	}
@@ -245,12 +245,12 @@ func (s shutdownStep) start(ctx context.Context) {
 	l.SetChanged(started)
 	l.SetDown(left)
 	if ctx.Err() != nil {
-		s.log.Info("the start after the server's shutdown was cut: its record stays whole, for the next start of Docker")
+		s.log.Info("the start after the server's shutdown was cut", "the shutdown's record stays whole, and "+setup.BootUnit+" tries again at Docker's next start")
 		end(activity.ResultCut)
 		return
 	}
 	if err := s.writeRecord(kept); err != nil {
-		s.log.Warn("the record of the server's shutdown was not updated to what is still down: " + s.log.Words(err))
+		s.log.Warn("the shutdown's record was not updated to what is still down: " + s.log.Words(err))
 	} else if len(kept) > 0 {
 		s.log.Warn("containers still down after the server's shutdown: "+strings.Join(shortIDs(kept), ", "),
 			"the shutdown's record keeps them, and the next start of Docker, or --server-setup, tries to start them again")
@@ -392,7 +392,7 @@ func (s shutdownStep) readRecord() (ids []string, there bool) {
 	data, err := os.ReadFile(s.record)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			s.log.Warn("the record of the server's shutdown did not read: " + s.log.Words(err))
+			s.log.Warn("the shutdown's record did not read: " + s.log.Words(err))
 		}
 		return nil, false
 	}
@@ -414,7 +414,7 @@ func (s shutdownStep) writeRecord(ids []string) error {
 // removeRecord removes the record, saying a failure.
 func (s shutdownStep) removeRecord() {
 	if err := s.writeRecord(nil); err != nil {
-		s.log.Warn("the record of the server's shutdown was not removed: " + s.log.Words(err))
+		s.log.Warn("the shutdown's record was not removed: " + s.log.Words(err))
 	}
 }
 

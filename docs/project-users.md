@@ -830,7 +830,9 @@ for example. `roles` lists the roles its services may claim
 `devopsy.shutdown.priority` label may take, and the priority the
 server's shutdown gives the project
 ([Shutdown](servers.md#shutdown)). Without it, the label is refused,
-and the project stops with those at 0, never waited for.
+and the project stops with those at 0, never waited for. With it, the
+shutdown waits for the project's stop as for the deploy user's, its
+`stop_grace_period` included, before the lower priorities stop.
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in
