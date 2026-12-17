@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	encbin "encoding/binary"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -126,5 +127,31 @@ func TestReview3OpusKeyLineOverAMebibyte(t *testing.T) {
 	ls := activityLines(t, host)
 	if len(ls) != 2 || ls[0].Key != longFP || ls[1].Key != nextFP {
 		t.Errorf("%d lines, want the long line's key %s and the next %s: %+v", len(ls), longFP, nextFP, ls)
+	}
+}
+
+// review3EdCert is an ed25519 key's certificate as ssh-keygen -s writes it (its -cert.pub).
+const review3EdCert = "AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIJKD2xxmfkL79CO+0LEGe691fQBTzYmVaT+PIktRSIdXAAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFKAAAAAAAAAAAAAAABAAAAAWMAAAAFAAAAAXUAAAAAaVXjMAAAAABpVzSwAAAAAAAAAIIAAAAVcGVybWl0LVgxMS1mb3J3YXJkaW5nAAAAAAAAABdwZXJtaXQtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcGVybWl0LXBvcnQtZm9yd2FyZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAAOcGVybWl0LXVzZXItcmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgro6GT6WvfLR7ZJYJyCX4+73izmuz90wMarfXVyn0z4QAAABTAAAAC3NzaC1lZDI1NTE5AAAAQB6/5MHA77wpcB/35uBvKdiv3UuZjhhqPR1FbV9DcGS+/cldR01CUiuzF8SH4BIpybg4RaniQIWiWC+RFbilCQY="
+
+// Review round 3 (Opus), a bug: a certificate's line is read as a way in. sshd lets no one in
+// by a certificate written in authorized_keys (auth_check_authkey_line compares a plain key with
+// the line's key of its exact type, and a certificate only with a cert-authority line's), but
+// keyTypes holds the certificate names for every reader: --ssh-keys add of a -cert.pub, an easy
+// pick beside the .pub, says it authorized a key no login is let in by, and the last key's
+// guard counts that line, so the one key sshd lets in goes and everyone is locked out.
+func TestReview3OpusCertificateLetsNoOneIn(t *testing.T) {
+	t.Parallel()
+	run, tmp, authorized := sshKeysServer(t)
+	keep, keepFP := ed25519Key(1)
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\n", 0o600)
+	pub := filepath.Join(tmp, "id_ed25519-cert.pub")
+	write(t, pub, "ssh-ed25519-cert-v01@openssh.com "+review3EdCert+" me@laptop\n", 0o644)
+	out, code := run("", "@prod", "--ssh-keys", "add", pub)
+	if code == 0 {
+		t.Errorf("a certificate authorized (%d):\n%s", code, out)
+	}
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519-cert-v01@openssh.com "+review3EdCert+" me@laptop\n", 0o600)
+	if out, code := run("", "@prod", "--ssh-keys", "remove", keepFP); code == 0 {
+		t.Errorf("the last key sshd lets anyone in by removed (%d):\n%s\n%s", code, out, readString(authorized))
 	}
 }
