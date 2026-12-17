@@ -167,6 +167,10 @@ func TestVarsScripts(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(plain, "shared")); err == nil {
 		t.Fatal("plain directory got a shared/")
 	}
+	// Its lock is its .devopsy/ itself: a file there would go with its next release.
+	if entries, _ := os.ReadDir(filepath.Join(plain, ".devopsy")); len(entries) != 1 {
+		t.Fatalf("a plain directory's .devopsy/ after an edit: %v", entries)
+	}
 
 	// Reading a target with nothing yet creates nothing.
 	empty := filepath.Join(root, "new")
@@ -262,7 +266,7 @@ func TestVarsEditLine(t *testing.T) {
 	if got := edits(); len(got) != 1 || !strings.Contains(got[0], " --env app/ ") || !strings.HasSuffix(got[0], "--changed P") {
 		t.Errorf("a level's line: %q", got)
 	}
-	// A plain directory's, which holds no lock: written as any.
+	// A plain directory's, under the lock on its .devopsy/: written as any.
 	if err := os.MkdirAll(filepath.Join(root, "traefik", "main", ".devopsy"), 0o755); err != nil {
 		t.Fatal(err)
 	}

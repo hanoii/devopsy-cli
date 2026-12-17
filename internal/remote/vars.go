@@ -166,11 +166,12 @@ func ReadVarsOutput(out string) (VarsOutput, error) {
 // lines (compose's parser reads them) is its key's, all of it. Comments, blank lines and
 // everything else stay as they are. An environment's edit takes its release lock, so it
 // never interleaves with a deploy writing its own secrets; an instance's or a project's
-// takes that level's own lock, which no release takes. stdin is gated (gated_read):
+// takes that level's own lock, which no release takes, and a plain directory's a lock on its
+// .devopsy/ itself (varsLock). stdin is gated (gated_read):
 // devopsy sends it once the lock is held. What it sends stays in a shell variable, never
 // in a file. After the file's path, one VarsKey line per key says what the edit did to
-// it. mode is set or unset. Its activity is one line (oneLineEdit, armed once the lock is
-// held: a refusal or a wait given up before it writes none), on the edited file's environment
+// it. mode is set or unset. Its activity is one line (oneLineEdit, armed before the lock, past
+// the prelude's refusals, which write none: a wait given up is its note, then the line busy), on the edited file's environment
 // or level (varsEnv), right after the mv: the names it changed (added or changed, removed), and
 // those it left as they were (same, absent), never a value; at its exit before then, cancelled
 // for a session gone in the gated read, else by its exit.
@@ -249,17 +250,17 @@ printf '%s\n' "$ve_keys"
 }
 
 // varsLock is a --vars edit's lock: an environment's release lock, $file in its shared/ made
-// then; a level's own lock in its directory, and a plain directory's beside its .env in its
-// .devopsy/, each named by its file, which only its edits take (lockOn): two edits at once would
-// share $t.tmp and lose one.
+// then; a level's own lock in its directory, named by its file, which only its edits take; a
+// plain directory's on its .devopsy/ itself (lockDir), which leaves no file in the checkout for
+// its next release to carry (lockOn): two edits at once would share $t.tmp and lose one.
 func varsLock(level *Level) string {
 	if level != nil {
-		return lockOn(`"$base/.lock"`, `mkdir -p "$base"`, "another edit of $file", false)
+		return lockOn(lockFile, `"$base/.lock"`, `mkdir -p "$base"`, "another edit of $file", false)
 	}
 	return `if [ -z "$plain" ]; then
   ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
 else
-` + indent(lockOn(`"$base/.devopsy/.env.lock"`, `[ -d "$base/.devopsy" ] || { devopsy --say error "$base/.devopsy is gone"; exit 1; }`, "another edit of $file", false), "  ") + `fi
+` + indent(lockOn(lockDir, `"$base/.devopsy"`, `[ -d "$base/.devopsy" ] || { devopsy --say error "$base/.devopsy is gone"; exit 1; }`, "another edit of $file", false), "  ") + `fi
 `
 }
 

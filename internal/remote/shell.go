@@ -266,26 +266,34 @@ func releaseLock(shared, create bool) string {
 	if shared {
 		held = staleHolders
 	}
-	return lockOn(`"$base/.lock"`, mk, "the release running on ${env_on:-$base}", shared) + held
+	return lockOn(lockFile, `"$base/.lock"`, mk, "the release running on ${env_on:-$base}", shared) + held
 }
 
 // lockOn takes the lock of file (a shell word) on fd 9, an environment's (activity.LockRelease:
 // its release lock, a level's or a plain directory's own), shared or exclusive, held the wait's
-// words for what holds it (lockWait), running mk first each time round. A lock taken on a file
-// removed while it waited is no lock (whoever opens the path next locks another file), so it
-// opens the path again. /dev/fd names the open file on Linux, not on macOS (where -ef is always
-// false): checked on the file just opened, compared after the wait only where it can, so the
-// loop never spins.
-func lockOn(file, mk, held string, shared bool) string {
+// words for what holds it (lockWait), running mk first each time round. open is how file opens:
+// lockFile, made when missing, or lockDir, a directory locked itself, which makes nothing in it.
+// A lock taken on a file removed while it waited is no lock (whoever opens the path next locks
+// another file), so it opens the path again. /dev/fd names the open file on Linux, not on macOS
+// (where -ef is always false): checked on the file just opened, compared after the wait only
+// where it can, so the loop never spins.
+func lockOn(open, file, mk, held string, shared bool) string {
 	return `while :; do
   ` + mk + `
-  exec 9>` + file + `
+  exec 9` + open + file + `
   if [ /dev/fd/9 -ef ` + file + ` ]; then rl_check=1; else rl_check=; fi
   ` + lockWait(9, activity.LockRelease, shared, held) + `
   if [ -z "$rl_check" ] || [ /dev/fd/9 -ef ` + file + ` ]; then break; fi
 done
 `
 }
+
+// lockFile and lockDir are lockOn's ways to open what it locks: a file, made when missing, or a
+// directory itself, opened for reading.
+const (
+	lockFile = ">"
+	lockDir  = "<"
+)
 
 // removeBase removes $base under its release lock (releaseLock): moved
 // aside first, so another session opening $base/.lock while rm -rf runs
