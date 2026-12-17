@@ -100,3 +100,39 @@ func TestReview1HatchExecWithNoCacheIsCounted(t *testing.T) {
 		t.Errorf("three `-- exec app true` on a server that never cached compose's commands wrote:\n%s\nwant one line, compose exec app, the rest counted", got)
 	}
 }
+
+// Review round 1 (Mythos), bug: compose's flags before its verb are read by a table and a form
+// that miss what compose takes (Compose 5.5.0). A short flag with its value attached (-pother,
+// -fother.yaml) is read as a flag with no value: the command runs on another project or file,
+// and the line names this release's services with no redirected. A value flag the table lacks
+// (--workdir, the old name of --project-directory, which compose still takes) leaves its value
+// read as the verb: with a word that only reads there (ps), no line is written for the up that
+// ran.
+func TestReview1ComposeFlagsBeforeTheVerb(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	anyCompose(t, s)
+	release := strings.TrimPrefix(s.current("prod"), "releases/")
+	// A plain word first, so that the verbs below are kept (the cache, the bug of the test
+	// above).
+	if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "up", "-d"); code != 0 {
+		t.Fatalf("up (%d):\n%s", code, out)
+	}
+	for _, c := range [][]string{
+		// The control, the flag and its value apart.
+		{"--", "-p", "other", "up", "app"},
+		{"--", "-pother", "up", "app"},
+		{"--", "-fother.yaml", "up", "app"},
+		{"--", "--workdir", "ps", "up", "app"},
+	} {
+		before := len(activityLines(t, host))
+		if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, append([]string{"@prod"}, c...)...); code != 0 {
+			t.Errorf("%v (%d):\n%s", c, code, out)
+			continue
+		}
+		if got := execSummary(t, activityLines(t, host)[before:], "shop/prod", release); len(got) != 1 || !strings.HasPrefix(got[0], "compose up - redirected=") {
+			t.Errorf("%v: %q, want one line of an up that names no service and says redirected", c, got)
+		}
+	}
+}
