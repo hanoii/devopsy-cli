@@ -355,7 +355,7 @@ func TestNewRecord(t *testing.T) {
 		}{
 			{"outside CI", vars(), ""},
 			{"GitHub, a branch", vars("GITHUB_ACTOR", "a", "GITHUB_REF_NAME", "main", "GITHUB_SHA", sha), "main"},
-			{"GitHub, a pull request", vars("GITHUB_ACTOR", "a", "GITHUB_HEAD_REF", "feature", "GITHUB_REF_NAME", "12/merge", "GITHUB_SHA", sha), "feature"},
+			{"GitHub, a pull request", vars("GITHUB_ACTOR", "a", "GITHUB_HEAD_REF", "feature", "GITHUB_REF", "refs/pull/12/merge", "GITHUB_REF_NAME", "12/merge", "GITHUB_SHA", sha), "feature"},
 			{"GitHub, another commit", vars("GITHUB_ACTOR", "a", "GITHUB_REF_NAME", "main", "GITHUB_SHA", "0123"), ""},
 			{"GitLab, a branch or a tag", vars("GITLAB_USER_LOGIN", "a", "CI_COMMIT_REF_NAME", "v1.2.0", "CI_COMMIT_SHA", sha), "v1.2.0"},
 			{"GitLab, a merge request", vars("GITLAB_USER_LOGIN", "a", "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", "feature", "CI_COMMIT_REF_NAME", "main", "CI_COMMIT_SHA", sha), "feature"},

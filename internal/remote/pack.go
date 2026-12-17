@@ -396,14 +396,20 @@ func whoami(lookup func(string) string) string {
 type ciRun struct{ user, host, ref, sha string }
 
 // ciOf is the CI job the variables lookup gives describe, none outside CI. On GitHub a pull
-// request's checkout is its merge commit, GITHUB_SHA, so its record reads
-// <source branch>@<merge commit>.
+// request's checkout is its merge commit, GITHUB_SHA under GITHUB_REF refs/pull/<n>/merge, so its
+// record reads <source branch>@<merge commit>; GITHUB_HEAD_REF names the source branch for
+// pull_request_target too, whose GITHUB_SHA is the base branch's commit, so it is taken only
+// under a pull request's own ref, GITHUB_REF_NAME otherwise.
 func ciOf(lookup func(string) string) ciRun {
 	if v := lookup("GITLAB_USER_LOGIN"); v != "" {
 		return ciRun{v, "gitlab-ci", cmp.Or(lookup("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"), lookup("CI_COMMIT_REF_NAME")), lookup("CI_COMMIT_SHA")}
 	}
 	if v := lookup("GITHUB_ACTOR"); v != "" {
-		return ciRun{v, "github-actions", cmp.Or(lookup("GITHUB_HEAD_REF"), lookup("GITHUB_REF_NAME")), lookup("GITHUB_SHA")}
+		ref := lookup("GITHUB_REF_NAME")
+		if strings.HasPrefix(lookup("GITHUB_REF"), "refs/pull/") {
+			ref = cmp.Or(lookup("GITHUB_HEAD_REF"), ref)
+		}
+		return ciRun{v, "github-actions", ref, lookup("GITHUB_SHA")}
 	}
 	return ciRun{}
 }
