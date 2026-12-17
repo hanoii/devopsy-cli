@@ -999,13 +999,13 @@ func commitless(t *remote.Target, repo gitrepo.Repo) error {
 		why = root + " is in the repository " + top + " and not committed there"
 		fixes = remote.OuterFixes(root, top, ignored, true)
 	default:
-		why = root + " is not committed yet in the repository it is in"
+		why = "the repository " + root + " has no commit yet"
 		fixes = []report.Remedy{report.Fix("commit the project's files")}
 	}
 	// The environment's key as the config writes it: a pattern's for an environment it matched.
 	fixes = append(fixes, report.Fix("to name the commit yourself, set "+remote.TargetCommitLine+" in "+cmp.Or(t.Pattern, t.Name)+"'s env, in "+cmp.Or(t.File, "the project's config")))
 	return &report.Failure{Msg: "the compose files read " + remote.TargetCommitLine + ", and this release has no commit: nothing changed",
-		Details: []string{why, "without a commit, its images get the same tag every release"}, Remedies: fixes}
+		Details: []string{why, "without a commit, the project's images get the same tag every release"}, Remedies: fixes}
 }
 
 // movedWords is the warning of local before steps that changed the project's commit from first,
