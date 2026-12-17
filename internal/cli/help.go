@@ -785,7 +785,7 @@ releases are not waited for, and one under way is cut. It is refused
 too when Docker does not answer or is not this host's, or systemd is
 not its init: reboot it as root then.
 
-The containers with a restart policy come back once Docker starts;
+Containers with a restart policy come back once Docker starts.
 --server-info shows the server once it is back.
 
 Options:
@@ -835,7 +835,7 @@ Then it shows what is not as devopsy wants it, and asks:
                         instance's credentials there
   ordered shutdown      systemd units that stop the projects by their
                         priority (devopsy.shutdown.priority) before
-                        Docker stops, and start them again after it
+                        Docker stops, and start them again once it starts
 
 Docker takes daemon.json when it restarts: it asks to restart it now,
 and does if Docker still has it to take once it holds its lock, which

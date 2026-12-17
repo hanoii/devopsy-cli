@@ -375,9 +375,9 @@ user, the reason and the request.
   the shared network, so without this rule one project could take
   another's names.
 - A service holds none of compose's labels (`com.docker.compose.*`) or
-  the ones devopsy sets on what it runs, a role (`devopsy.role`) only
-  one given to the project, and a shutdown priority
-  (`devopsy.shutdown.priority`) only the one given to it.
+  the ones devopsy sets on what it runs, no role (`devopsy.role`) but
+  one given to the project, and no shutdown priority
+  (`devopsy.shutdown.priority`) but the one given to the project.
 - A service that starts (`up`, `create`, `run`) holds only labels
   under `devopsy.`, a vet's, ones the admin lets through
   (`door: labels:`) and image metadata ([Shared networks, roles and

@@ -480,7 +480,7 @@ func shuttingDown() bool {
 // rebootFix is the fix of what waits for a reboot: --reboot on ref, the server as an address
 // names it, its placeholder with none known.
 func rebootFix(ref string) report.Remedy {
-	return report.Offer(report.Fix, "reboot the server at a quiet time (its containers come back once Docker starts):", remote.ServerCommand(ref, "--reboot"))
+	return report.Offer(report.Fix, "reboot the server at a quiet time (its containers with a restart policy come back once Docker starts):", remote.ServerCommand(ref, "--reboot"))
 }
 
 // rebootFlag is the system's restart flag under root (remote.RebootRequired, "" the host's):

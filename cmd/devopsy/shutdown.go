@@ -88,7 +88,7 @@ func runShutdownStep(args []string) int {
 func givenPriorities() func(user string) *int {
 	d, err := remote.ServerDoor()
 	if err != nil {
-		report.Default().Warn("the project users' entries did not read, so their projects have priority 0: " + report.Default().Words(err))
+		report.Default().Warn("the project users' entries did not read: "+report.Default().Words(err), "their projects have priority 0")
 		return func(string) *int { return nil }
 	}
 	if d == nil {
@@ -233,10 +233,10 @@ func (s shutdownStep) start(ctx context.Context) {
 	if len(down) == 0 {
 		s.removeRecord()
 	} else if err := s.writeRecord(down); err != nil {
-		s.log.Warn("the record of what is still down was not written: " + s.log.Words(err))
+		s.log.Warn("the record of the server's shutdown was not updated to what is still down: " + s.log.Words(err))
 	} else {
-		s.log.Warn("containers the server's shutdown stopped are still down: "+strings.Join(shortIDs(down), ", "),
-			"the record keeps them, and the next start of Docker, or --server-setup, starts them again")
+		s.log.Warn("containers still down after the server's shutdown: "+strings.Join(shortIDs(down), ", "),
+			"the shutdown's record keeps them, and the next start of Docker, or --server-setup, tries to start them again")
 	}
 	l.Result = activity.ResultOK
 	if len(left) > 0 || len(down) > 0 {
