@@ -319,10 +319,11 @@ what `config.yaml` sets.
   its activity log (releases, rollbacks, restores, reloads, `--server-setup`
   and `--upgrade`, and what was typed on a target: compose's words, project
   commands, shells, forwards, reads of the variables; `--vars` edits, by
-  key and never a value), an operation a row
+  key and never a value; SSH keys added and removed, by fingerprint; lock
+  waits that gave up), an operation a row
   with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--follow` then each
   line as it is written, `--json` the lines as they are; an environment's
-  address lists its lines alone. A project user's is refused.
+  address lists its lines and its project's and instance's. A project user's is refused.
 - What a server keeps that nothing of devopsy removes (old exited one-off
   containers, unused build cache, release snapshots of releases gone,
   names a project's record left, old util images, dangling images) goes with
