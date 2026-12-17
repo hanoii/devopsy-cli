@@ -29,9 +29,10 @@ const waitEvery = 100 * time.Millisecond
 // bound is waitBound, a zero every waitEvery. quiet, for a wait that most often ends soon (a
 // vet's run), is how long it goes on saying nothing, within its bound. done, for what can say
 // it ended (a process waited for), makes the wait try again the moment it is closed, never
-// later by every.
+// later by every. lock, for a wait on a lock (activity.Locks), names it: its bound ending the
+// wait writes a lock-gave-up note first (noteGaveUp), before anything is said or returned.
 type boundedWait struct {
-	what, held          string
+	what, held, lock    string
 	bound, every, quiet time.Duration
 	done                <-chan struct{}
 }
@@ -89,6 +90,9 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 			return nil
 		}
 		if time.Now().After(deadline) {
+			if w.lock != "" {
+				noteGaveUp(w.lock, cmp.Or(w.held, w.what))
+			}
 			say()
 			return w.ended(bound)
 		}
@@ -204,8 +208,8 @@ func takeLock(path string, how int, w boundedWait, log *report.Logger) (*pathloc
 	return pathlock.Take(path, w.what, how, w.waiter(log))
 }
 
-// waiter is w as pathlock's wait (pathlock.Take, uids.Store.Wait), said on log: its what, else
-// the one the lock names.
+// waiter is w as pathlock's wait (pathlock.Take), said on log: its what, else the one the lock
+// names.
 func (w boundedWait) waiter(log *report.Logger) func(what string, try func() (bool, error)) error {
 	return func(what string, try func() (bool, error)) error {
 		w := w

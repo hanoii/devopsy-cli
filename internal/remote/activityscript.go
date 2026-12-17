@@ -38,7 +38,8 @@ import (
 //     through with services left down (LeftDownExit): their names from LeftDownFile into
 //     act_down, which the end carries, and a left-down note at once; false for any other exit.
 //
-// act_kind is the kind, which a lock wait the script gives up names as what asked (act_gave_up).
+// act_kind is the kind, which a lock wait the script gives up names as what asked, and act_env the
+// environment, the note's (act_gave_up).
 //
 // activityWrite is a script's call of --activity-write, its stderr /dev/null at each site: no
 // token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
@@ -58,7 +59,7 @@ func activityHelpers(kind, env string) string {
 // base for every operation but a destroy, which removes it (DestroyScript): no directory there,
 // act_start writes nothing.
 func activityHelpersIn(kind, env, dir string) string {
-	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$ act_kind=` + kind + `
+	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$ act_kind=` + kind + ` act_env=` + Quote(env) + `
 ` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
 act_started= act_r= act_step= act_prev= act_ph= act_left= act_down= act_at=
 act_start() {

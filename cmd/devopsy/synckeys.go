@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -176,7 +177,7 @@ func keysLockFile(file string) string {
 // takeKeysLock takes the lock beside file (keysLockFile) exclusive: a minute, as the --ssh-keys
 // scripts wait for the same lock, its wait naming the file as keysName does.
 func takeKeysLock(file string) (*pathlock.Lock, error) {
-	return takeLock(keysLockFile(file), syscall.LOCK_EX, boundedWait{what: "another edit of " + keysName(file), bound: time.Minute}, report.Default())
+	return takeLock(keysLockFile(file), syscall.LOCK_EX, boundedWait{what: "another edit of " + keysName(file), lock: activity.LockKeys, bound: time.Minute}, report.Default())
 }
 
 // keysName is file, a keys file, as a wait for its lock names it: a project user's keys or sync

@@ -292,7 +292,8 @@ func TestAppendSeveralLinesAtOnce(t *testing.T) {
 	}
 }
 
-// Every kind says its phase in the registry, and only a kind that can be counted has a key.
+// Every kind says its phase in the registry, only a kind that can be counted has a key, and
+// only a lock given up belongs to an operation open around it alone (OpenOnly), a note.
 func TestKindsPhases(t *testing.T) {
 	t.Parallel()
 	for _, k := range Kinds {
@@ -300,6 +301,9 @@ func TestKindsPhases(t *testing.T) {
 		case PhaseStart, PhaseEnd, PhaseNote, PhaseExec:
 		default:
 			t.Errorf("%s: phase %q", k.Name, k.Phase)
+		}
+		if k.OpenOnly != (k.Name == KindLockGaveUp) || k.OpenOnly && k.Phase != PhaseNote {
+			t.Errorf("%s: open only %v", k.Name, k.OpenOnly)
 		}
 	}
 	for _, name := range []string{KindCompose, KindShell, KindForward, KindRead} {

@@ -202,6 +202,16 @@ func TestRecordKeptFromOthers(t *testing.T) {
 	}
 }
 
+// matchLine says whether one of got's lines matches pattern (filepath.Match).
+func matchLine(got, pattern string) bool {
+	for _, l := range strings.Split(got, "\n") {
+		if ok, _ := filepath.Match(pattern, l); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // act_try, the head's optional line: where the server lists the feature, the writer runs with
 // the words after it, its stdin /dev/null (but for --key-line, whose lines come on it) and the
 // script's fd 4 and 9 closed, its failure and its output dropped; where it does not, no writer
@@ -254,6 +264,15 @@ func TestActTry(t *testing.T) {
 	}
 	if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", "line ssh-key-added --key-line"); !strings.HasPrefix(got, ActivityWriteFlag+"|line|ssh-key-added|--key-line|stdin(a session's input) \n") {
 		t.Errorf("--key-line's stdin: %q", got)
+	}
+	// act_gave_up: its lock and words, what asked (the operation's kind, else the script's
+	// act_asked) and the environment, each left out when empty.
+	gaveUp := "server_features=' " + ActivityAccessFeature + " '\nact_env=shop/prod act_asked=--ssh-keys\n"
+	if got := run(t, gaveUp+"act_kind=vars-set\n", "line shell-host\nact_gave_up release 'the release running on @prod'"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|release|--held|the release running on @prod|--asked|vars-set|--env|shop/prod|--pid|*|") {
+		t.Errorf("act_gave_up under an operation: %q", got)
+	}
+	if got := run(t, gaveUp+"act_env=\n", "line shell-host\nact_gave_up keys"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|keys|--asked|--ssh-keys|--pid|*|") {
+		t.Errorf("act_gave_up with none: %q", got)
 	}
 	if _, err := exec.LookPath("timeout"); err == nil {
 		if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", line, "FAKE_HANG=1"); !strings.HasPrefix(got, ActivityWriteFlag) {

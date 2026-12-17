@@ -173,10 +173,10 @@ func devopsyWith(env, projectName string, args []string, exec bool) string {
 	return env + "command devopsy " + quoteAll(args)
 }
 
-// lockWait takes the lock on fd (shared with -s): at once, or saying what
-// it waits for, up to 10 minutes, then giving up with LockGaveUpExit.
-func lockWait(fd int, shared bool, what string) string {
-	return lockWaitOr(fd, shared, what, lockGaveUpExit)
+// lockWait takes the lock named lock (activity.Locks) on fd (shared with -s): at once, or saying
+// what it waits for, up to 10 minutes, then giving up with LockGaveUpExit.
+func lockWait(fd int, lock string, shared bool, what string) string {
+	return lockWaitOr(fd, lock, shared, what, lockGaveUpExit)
 }
 
 // lockGaveUpExit is lockWait's way out of a wait that ended.
@@ -184,13 +184,14 @@ var lockGaveUpExit = "exit " + strconv.Itoa(LockGaveUpExit)
 
 // lockWaitOr is lockWait running timeout when the wait ends: an
 // activation's not_live, so a release that waited in vain is failed, not
-// left pending.
-func lockWaitOr(fd int, shared bool, what, timeout string) string {
+// left pending. A wait its bound ended is a lock-gave-up note first
+// (act_gave_up), one a signal ended (flock's status above 128) none.
+func lockWaitOr(fd int, lock string, shared bool, what, timeout string) string {
 	opt := ""
 	if shared {
 		opt = "-s "
 	}
-	return fmt.Sprintf(`%s || { %sdevopsy --say info "waiting for %s, up to 10 minutes"; flock %s-w 600 %d || { devopsy --say error "%s did not end in 10 minutes"; %s; }; %s}`, lockNow(fd, opt), timerStart("lw_t"), what, opt, fd, what, timeout, sayTook("lw_t", `"done waiting for `+what+`"`))
+	return fmt.Sprintf(`%s || { %sdevopsy --say info "waiting for %s, up to 10 minutes"; lw_s=0; flock %s-w 600 %d || lw_s=$?; [ "$lw_s" = 0 ] || { [ "$lw_s" -gt 128 ] || act_gave_up %s "%s"; devopsy --say error "%s did not end in 10 minutes"; %s; }; %s}`, lockNow(fd, opt), timerStart("lw_t"), what, opt, fd, lock, what, what, timeout, sayTook("lw_t", `"done waiting for `+what+`"`))
 }
 
 // lockNow takes the lock on fd without waiting, opt its flock options (-s, shared, with
@@ -261,7 +262,7 @@ func releaseLock(shared, create bool) string {
   ` + mk + `
   exec 9>"$base/.lock"
   if [ /dev/fd/9 -ef "$base/.lock" ]; then rl_check=1; else rl_check=; fi
-  ` + lockWait(9, shared, "the release running on ${env_on:-$base}") + `
+  ` + lockWait(9, activity.LockRelease, shared, "the release running on ${env_on:-$base}") + `
   if [ -z "$rl_check" ] || [ /dev/fd/9 -ef "$base/.lock" ]; then break; fi
 done
 ` + held
@@ -324,6 +325,7 @@ images_dir=$(setting images)
 keep=$(setting keep)
 max_keep=$(setting max_keep)
 base="$root"/` + Quote(t.Path) + `
+act_env=` + Quote(t.Path) + `
 # Where this environment's snapshots go: the server's snapshot root, by
 # the same path, else its own snapshots/.
 snap_root=$(setting snapshot_root)

@@ -202,11 +202,13 @@ func keysPrelude(user string) string {
 	if user == "" {
 		return `set -eu
 umask 077
+act_asked=--ssh-keys
 ` + deployUserGate + `f=$HOME/.ssh/authorized_keys
 `
 	}
 	return `set -eu
 umask 077
+act_asked=--ssh-keys
 ` + askedAsProjectUser + deployUserGate + `id -u ` + Quote(user) + ` >/dev/null 2>&1 || { ` + echoLine(report.ErrorLevel, "no project user "+user+" here") + `; exit 1; }
 ` + doorDirShell + `
 f=$door/keys/` + user + `
@@ -222,12 +224,19 @@ else door=$HOME/.config/devopsy/door
 fi`
 
 // keysLock is a lock beside the file: two edits at once would lose one. The --ssh-keys
-// scripts say their lines with echoLine, since they need nothing of the server's devopsy.
+// scripts say their lines with echoLine, since they need nothing of the server's devopsy. A wait
+// given up is a lock-gave-up note first (act_gave_up), one a signal ended none.
 var keysLock = `d=$(dirname "$f")
 mkdir -p "$d"
 chmod 700 "$d"
 exec 9>"$d/.$(basename "$f").lock"
-flock -w 60 9 || { ` + echoLine(report.ErrorLevel, "another edit of $f did not end in a minute") + `; exit ` + strconv.Itoa(LockGaveUpExit) + `; }
+kl_s=0
+flock -w 60 9 || kl_s=$?
+if [ "$kl_s" != 0 ]; then
+  [ "$kl_s" -gt 128 ] || act_gave_up ` + activity.LockKeys + ` "another edit of $f"
+  ` + echoLine(report.ErrorLevel, "another edit of $f did not end in a minute") + `
+  exit ` + strconv.Itoa(LockGaveUpExit) + `
+fi
 `
 
 // keysSettle, under keysLock, finishes what a project user's key's removal or the user's own

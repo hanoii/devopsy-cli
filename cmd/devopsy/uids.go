@@ -41,7 +41,9 @@ func claimUIDs(root string, env uids.Owner) (uint32, uint32, string, error) {
 // host's own ids never taken.
 func claimsStore(root string) uids.Store {
 	s := uids.StoreAt(root)
-	s.Wait = boundedWait{}.waiter(report.Default())
+	s.Wait = func(lock, what string, try func() (bool, error)) error {
+		return boundedWait{lock: lock}.waiter(report.Default())(what, try)
+	}
 	return s
 }
 
@@ -59,8 +61,8 @@ func claimsStoreUnder(root string, b *sharedBound) uids.Store {
 		return claimsStore(root)
 	}
 	s := uids.StoreAt(root)
-	s.Wait = func(what string, try func() (bool, error)) error {
-		return b.wait(boundedWait{what: what}, context.Background(), report.Default(), try)
+	s.Wait = func(lock, what string, try func() (bool, error)) error {
+		return b.wait(boundedWait{what: what, lock: lock}, context.Background(), report.Default(), try)
 	}
 	return s
 }

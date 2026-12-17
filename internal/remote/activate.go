@@ -191,7 +191,10 @@ func (a *activation) head() string {
 	// One stream: nothing an activation prints is a result, and on two
 	// pipes a line on stdout could reach the log after SwitchMarker on
 	// stderr and be cut from it.
-	s := prelude(a.t, false) + "exec 1>&2\n" + NoExit255
+	// Its kind is what asked a lock wait its prelude gives up, before its helpers set act_kind.
+	var s string
+	s += "act_asked=" + a.kind.word() + "\n"
+	s += prelude(a.t, false) + "exec 1>&2\n" + NoExit255
 	// The activity's start, once the lock is held and before the watcher, which takes the record
 	// when it takes the session for gone.
 	s += activityHelpers(a.kind.word(), a.t.Path)

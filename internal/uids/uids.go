@@ -21,6 +21,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 )
 
@@ -244,8 +245,10 @@ type Store struct {
 	// Taken says whether a uid is the host's (a user or group, a subordinate range): a slot
 	// a claim never takes. Nil takes none.
 	Taken func(uid uint32) bool
-	// Wait waits, announced and bounded, until try takes what it waits for; what names it.
-	Wait func(what string, try func() (bool, error)) error
+	// Wait waits, announced and bounded, until try takes what it waits for; what names it, and
+	// lock is its name among the server's locks (activity.LockUIDs for the claims' lock,
+	// activity.LockStart for a start lock), the store's own, never read from what.
+	Wait func(lock, what string, try func() (bool, error)) error
 
 	// span, when not zero, narrows every range to its first span slots: tests make owners
 	// collide with it.
@@ -375,19 +378,27 @@ func (s Store) lockDir() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.wait("the uid claims' lock", f, syscall.LOCK_EX); err != nil {
+	if err := s.wait(activity.LockUIDs, "the uid claims' lock", f, syscall.LOCK_EX); err != nil {
 		f.Close()
 		return nil, err
 	}
 	return func() { pathlock.Release(f) }, nil
 }
 
-func (s Store) wait(what string, f *os.File, how int) error {
+// waitOn is s's Wait for the lock named lock, as pathlock.Take waits (nil with none).
+func (s Store) waitOn(lock string) func(what string, try func() (bool, error)) error {
+	if s.Wait == nil {
+		return nil
+	}
+	return func(what string, try func() (bool, error)) error { return s.Wait(lock, what, try) }
+}
+
+func (s Store) wait(lock, what string, f *os.File, how int) error {
 	try := func() (bool, error) { return pathlock.TryFlock(f, how) }
 	if s.Wait == nil {
 		return syscall.Flock(int(f.Fd()), how)
 	}
-	return s.Wait(what, try)
+	return s.Wait(lock, what, try)
 }
 
 // List is every claim in the directory, sorted by name; an entry that is no claim is listed
@@ -442,7 +453,7 @@ func (s Store) LockStart(o Owner, how int) (*Lock, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	l, err := pathlock.Take(filepath.Join(dir, o.String()), "the start lock of "+o.String(), how, s.Wait)
+	l, err := pathlock.Take(filepath.Join(dir, o.String()), "the start lock of "+o.String(), how, s.waitOn(activity.LockStart))
 	if err != nil {
 		return nil, err
 	}

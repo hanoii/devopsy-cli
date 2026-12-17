@@ -100,6 +100,7 @@ Its keys come in this order, each where it has a value:
 | `port` | on a forward's line, the service's port |
 | `what` | on a read, what it read: `vars` (`--vars` and `--vars get`, the environment's or a level's files), `inherit` (a parent's variables, read for its child's `--inherit`, sync or first release), `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
 | `shown` | on a read, values shown unmasked: `--show`, `--vars get`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false`; for `--vars`, what the operator's devopsy says it will print |
+| `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether its options hold `restrict`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `for`, `project` | on a project user's lines, its project by name, and that project's id where the server keeps one |
 | `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone |
@@ -141,10 +142,11 @@ and one `end`, whoever is left to write it:
 the operation itself on any exit; the session's watcher, `cancelled`,
 when the session drops before the switch; or, for one killed outright,
 the next command that locks the environment, `cut`. A refusal before the
-lock (another release running, a wait for it given up) writes nothing:
-a release that stops there has its upload's note alone; its holder's wait
-given up ends it `busy`; the wait of its inherited variables' write,
-before it, writes nothing (exit 75). In the rare case
+lock (another release running, a wait for it given up) writes no
+operation: a release that stops there has its upload's note and, for a
+wait given up, its `lock-gave-up` note alone; its holder's wait given
+up ends it `busy`; the wait of its inherited variables' write, before
+it, writes its note alone (exit 75). In the rare case
 of a writer killed while it writes the end, the operation keeps its
 `start` and no end, which the view says.
 
@@ -199,7 +201,17 @@ one line, `vars-set` or `vars-unset`, written as its file is in place,
 value; whatever fails after it (the hints, the session gone) leaves it
 `ok`. Before that it ends `cancelled` when its session went before its
 values came, else `failed`, nothing changed. A refusal before its lock
-and a wait for its lock given up write no line of their own (exit 75).
+writes no line, and a wait for its lock given up (exit 75) only its
+`lock-gave-up` note.
+
+A wait for a lock that gave up (`waiting for ..., up to 10 minutes`,
+then `... did not end`) is a `lock-gave-up` note, written before the
+error: which lock, what held it in the wait's words, and what asked
+for it (the operation's kind, devopsy's own flag or the compose word).
+The view shows it under the operation still open around it, and as a
+row of its own where none is (a `--vars set` or a typed `up` that
+waited for a release, a setup waiting for another). A wait that
+Ctrl-C or the session's end cut short writes none.
 
 A key's edit (`--ssh-keys add`, `remove`, `--for`) writes a line for
 each key it added or removed, on the server, once the keys file is in
@@ -304,6 +316,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `vars-unset` | one line, as a `--vars unset` ends, on the same | `variables removed: <keys>`, with `; <keys> not there`, `nothing changed`, or how it ended |
 | `ssh-key-added` | one line, as `--ssh-keys add` (or `--ssh-keys-generate` on a server) authorizes a key, on the server, `for` a project user's | `key <fingerprint> (<comment>) authorized`, `for project <project>'s user`, `, restricted` |
 | `ssh-key-removed` | one line for each line of the keys file `--ssh-keys remove` dropped | `key <fingerprint> (<comment>) removed`, as above |
+| `lock-gave-up` | a note, where a wait for a lock gave up, before its error | `<asked> gave up waiting for the <lock> lock (<held>)` |
 | `project-user-ended` | a note, once a project user's processes were ended, after a key of its removed or by `--project-users remove` | `the processes of project <project>'s user ended` |
 | `marked` | a note, when an environment's data is marked as not complete | `marked: <why>`, for example `the copy from <parent> did not complete` |
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |

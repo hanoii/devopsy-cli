@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -346,8 +347,8 @@ func TestVarsReadLine(t *testing.T) {
 	}
 }
 
-// A --vars edit whose lock wait is given up writes no line of its own (a lock-gave-up note is the
-// wait's), and exits 75.
+// A --vars edit whose lock wait is given up writes no line of its own, only the wait's
+// lock-gave-up note, the edit's kind as what asked, and exits 75.
 func TestVarsEditLockGivenUpWritesNoLine(t *testing.T) {
 	t.Parallel()
 	root, bin := t.TempDir(), t.TempDir()
@@ -355,23 +356,21 @@ func TestVarsEditLockGivenUpWritesNoLine(t *testing.T) {
 	lines := filepath.Join(t.TempDir(), "lines")
 	// A lock always held: its wait gives up at once.
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 1\n")
-	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n"+sayCase()+"[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\n' \""+root+"\" \""+root+"\"\n")
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n"+sayCase()+"[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\nfeatures="+ActivityAccessFeature+"\\n' \""+root+"\" \""+root+"\"\n")
 	for _, f := range []string{"flock", "devopsy"} {
 		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", VarsSetScript(tg, nil, nil))
+	cmd := exec.Command("sh", "-c", proofHead(true)+VarsSetScript(tg, nil, nil))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
 	cmd.Stdin = strings.NewReader(GatedInput("A='x'\n"))
 	out, _ := cmd.CombinedOutput()
 	if code := cmd.ProcessState.ExitCode(); code != LockGaveUpExit {
 		t.Errorf("exit %d, want %d:\n%s", code, LockGaveUpExit, out)
 	}
-	for _, l := range strings.Split(readFile(lines), "\n") {
-		if strings.HasPrefix(l, "line ") {
-			t.Errorf("a lock given up wrote %q", l)
-		}
+	if got := readFile(lines); !regexp.MustCompile("^note " + activity.KindLockGaveUp + " --lock release --held the release running on " + regexp.QuoteMeta(root) + "/app/prod --asked vars-set --env app/prod --pid [0-9]+\n$").MatchString(got) {
+		t.Errorf("a lock given up wrote:\n%s", got)
 	}
 }
 
@@ -431,7 +430,7 @@ func TestVarsEditInPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n")
-	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n"+sayCase()+"[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\n' \""+root+"\" \""+root+"\"\n")
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n"+sayCase()+"[ \"$1\" != --stdin-guard ] || exec cat\nprintf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\nfeatures="+ActivityAccessFeature+"\\n' \""+root+"\" \""+root+"\"\n")
 	// cat fails on the edit's result, as a full disk would.
 	write(t, filepath.Join(bin, "cat"), "#!/bin/sh\ncase \"$*\" in *.tmp) exit 1 ;; esac\nexec /bin/cat \"$@\"\n")
 	for _, f := range []string{"flock", "devopsy", "cat"} {

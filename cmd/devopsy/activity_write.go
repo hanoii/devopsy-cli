@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -212,11 +213,23 @@ func validResult(r string) bool {
 // script's): an upload's, its fields from the release's record in <dir>; a switch's; a failed
 // prune's; a role's; services left down; a sync's mark written; what a destroy cut off left moved
 // aside removed; a level left with no environment removed or emptied (its env the level's,
-// <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages).
+// <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages); a
+// lock wait given up (--lock <name> [--held <words>] [--asked <what>], gaveUpLine).
 func activityNote(args []string) int {
-	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed")
+	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed", "lock", "held", "asked")
 	if code >= 0 {
 		return code
+	}
+	if words[0] == activity.KindLockGaveUp {
+		l, ok := gaveUpLine(opts["env"], opts["lock"], opts["held"], opts["asked"])
+		if !ok {
+			return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note " + words[0], Word: opts["lock"], Usage: activityWriteUsage})
+		}
+		if pid := activityPid(opts["pid"]); pid != 0 {
+			l.Pid = pid
+		}
+		activityLog().Append(l)
+		return 0
 	}
 	switch words[0] {
 	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked,
@@ -323,16 +336,39 @@ var (
 // options hold restrict; no other option, since a command= or a from= is a value.
 func keyFields(l *activity.Line, k remote.AuthorizedKey) {
 	l.Key, _ = k.Fingerprint()
-	c := k.Comment
-	if len(c) > activity.MaxComment {
-		n := activity.MaxComment
-		for n > 0 && !utf8.RuneStart(c[n]) {
-			n--
-		}
-		c = c[:n]
-	}
-	l.Comment, l.Restricted = c, k.Restricted()
+	l.Comment, l.Restricted = cutText(k.Comment, activity.MaxComment), k.Restricted()
 }
+
+// cutText is s cut to n bytes at most, on a character's edge.
+func cutText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// gaveUpLine is a lock-gave-up note on env, a script's (activityNote) or Go's (noteGaveUp): the
+// lock by its name, false for one that is none (activity.Locks), the wait's words for what held
+// it cut to activity.MaxHeld, what asked only where it reads as a kind, a flag or a verb
+// (askedWord), never an argument.
+func gaveUpLine(env, lock, held, asked string) (activity.Line, bool) {
+	if !slices.Contains(activity.Locks, lock) {
+		return activity.Line{}, false
+	}
+	l := activityLine(activity.KindLockGaveUp, activity.PhaseNote)
+	l.Env, l.Lock, l.Held = env, lock, cutText(held, activity.MaxHeld)
+	if askedWord.MatchString(asked) {
+		l.Asked = asked
+	}
+	return l, true
+}
+
+// askedWord is what a lock-gave-up's asked keeps: an operation's kind, a compose verb or one of
+// devopsy's flags, by name.
+var askedWord = regexp.MustCompile(`^(--)?[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // setFor fills l's for, the project a project user is of, only where it reads as a project's
 // name (remote.ValidName), and its project's id where the server keeps one (readProjectID):

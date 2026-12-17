@@ -1125,12 +1125,14 @@ func TestScriptsOfferCommandsAsRemedies(t *testing.T) {
 }
 
 // A lock wait says its time once it ends, and nothing when there was no
-// wait, or when the wait gave up, which says its error.
+// wait, or when the wait gave up, which says its error after its note
+// (act_gave_up, the lock by its name and the wait's words); a wait a signal
+// ended writes no note.
 func TestLockWaitSaysItsTime(t *testing.T) {
 	t.Parallel()
 	run := func(flock string) string {
 		t.Helper()
-		out, _ := exec.Command("sh", "-c", "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { "+flock+"; }\n"+lockWaitOr(9, false, "x", "exit 75")).CombinedOutput()
+		out, _ := exec.Command("sh", "-c", "set -eu\ndevopsy() { echo \"$*\"; }\nact_gave_up() { echo \"gave up $*\"; }\nflock() { "+flock+"; }\n"+lockWaitOr(9, activity.LockRelease, false, "x", "exit 75")).CombinedOutput()
 		return string(out)
 	}
 	if out := run("true"); out != "" {
@@ -1140,15 +1142,59 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 	if out := run(`[ "$1" != -n ]`); !waited.MatchString(out) {
 		t.Errorf("a wait that ended said:\n%s", out)
 	}
-	if out := run("false"); strings.Contains(out, "done waiting") || !strings.Contains(out, "x did not end in 10 minutes") {
+	if out := run("false"); out != "--say info waiting for x, up to 10 minutes\ngave up release x\n--say error x did not end in 10 minutes\n" {
 		t.Errorf("a wait that gave up said:\n%s", out)
+	}
+	if out := run(`[ "$1" != -n ] || return 1; return 130`); strings.Contains(out, "gave up") || !strings.Contains(out, "did not end") {
+		t.Errorf("a wait a signal ended:\n%s", out)
 	}
 	// A wait on an environment's lock names it by the session's address, which the operator
 	// knows it by, else by its directory.
 	for address, want := range map[string]string{"prod": "waiting for a snapshot of @prod,", "": "waiting for a snapshot of /srv/shop/prod,"} {
-		script := "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { [ \"$1\" != -n ]; }\nbase=/srv/shop/prod\n" + AddressEnv + "=" + Quote(address) + "\n" + envOn + lockWait(6, false, "a snapshot of ${env_on:-$base}")
+		script := "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { [ \"$1\" != -n ]; }\nbase=/srv/shop/prod\n" + AddressEnv + "=" + Quote(address) + "\n" + envOn + lockWait(6, activity.LockSnapshot, false, "a snapshot of ${env_on:-$base}")
 		if out, _ := exec.Command("sh", "-c", script).CombinedOutput(); !strings.Contains(string(out), want) {
 			t.Errorf("a wait, the session's address %q:\n%s", address, out)
+		}
+	}
+}
+
+// The activity's optional lines are gated by a feature the server lists (act_try's first word,
+// one FeaturesList names), and activity-access is a script's need only for a --vars edit: a read,
+// a key's edit, a lock wait's note or any other script is never refused for the log.
+func TestActivityAccessGates(t *testing.T) {
+	t.Parallel()
+	tried := regexp.MustCompile(`act_try (\S+)`)
+	listed := strings.Fields(FeaturesList())
+	for name, s := range allScripts() {
+		for _, m := range tried.FindAllStringSubmatch(headDevopsy+s, -1) {
+			if !slices.Contains(listed, m[1]) && m[1] != `"$1"` && !strings.HasPrefix(m[1], "<") {
+				t.Errorf("%s: act_try %s, no feature listed", name, m[1])
+			}
+		}
+		edit := name == "vars set" || name == "vars unset"
+		if slices.Contains(Needs(s), ActivityAccessFeature) != edit {
+			t.Errorf("%s: needs %v", name, Needs(s))
+		}
+	}
+}
+
+// Every lock wait of a script names its lock (activity.Locks) to act_gave_up: the release lock,
+// the snapshot and sync locks, the server's images, a keys file's.
+func TestScriptsNameTheirLocks(t *testing.T) {
+	t.Parallel()
+	gaveUp := regexp.MustCompile(`act_gave_up (\S+)`)
+	seen := map[string]bool{}
+	for name, s := range allScripts() {
+		for _, m := range gaveUp.FindAllStringSubmatch(s, -1) {
+			if !slices.Contains(activity.Locks, m[1]) && m[1] != `"$1"` {
+				t.Errorf("%s: act_gave_up %s", name, m[1])
+			}
+			seen[m[1]] = true
+		}
+	}
+	for _, l := range []string{activity.LockRelease, activity.LockSnapshot, activity.LockSync, activity.LockImages, activity.LockKeys} {
+		if !seen[l] {
+			t.Errorf("no script gives up the %s lock with a note", l)
 		}
 	}
 }
@@ -3285,6 +3331,24 @@ func TestRebookmark(t *testing.T) {
 	run(cfgJSON("ghcr.io/y/app:1"))
 	if bs := bookmarks(); len(bs) != 1 || bs[0] != "ghcr.io_y_app:devopsy-app-prod-1" {
 		t.Errorf("bookmarks after the listing changed: %v", bs)
+	}
+}
+
+// image_lock's wait given up is a lock-gave-up note with its holders, before its error; one a
+// signal ended none, returning 130.
+func TestImageLockGaveUpNote(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for s, want := range map[string]string{
+		"1":   "gave up images another release\n--say error the server's images are still held by another release after 10 minutes\nrc 75\n",
+		"130": "rc 130\n",
+	} {
+		c := exec.Command("sh", "-c", "set -u\nroot=$R\nimages_dir=$R\nact_gave_up() { echo \"gave up $*\"; }\ndevopsy() { [ \"$2\" = info ] || echo \"$*\"; }\nflock() { [ \"$1\" != -n ] || return 1; return "+s+"; }\n"+
+			releaseImages("shop", &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}})+"image_lock shared fetching && echo took || echo \"rc $?\"\n")
+		c.Env = []string{"PATH=/usr/bin:/bin", "R=" + root}
+		if out, _ := c.CombinedOutput(); string(out) != want {
+			t.Errorf("flock exiting %s:\n%s", s, out)
+		}
 	}
 }
 

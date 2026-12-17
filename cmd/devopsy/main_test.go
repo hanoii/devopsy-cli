@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -79,6 +80,20 @@ func TestMain(m *testing.M) {
 			_, err = f.WriteString(who + "\n")
 			return err
 		}))
+	}
+	// A wait in Go that never gets what it waits for, on the lock named in DEVOPSY_TEST_GAVE_UP
+	// ("-" for none), its bound a millisecond, its context cancelled first with
+	// DEVOPSY_TEST_GAVE_UP_CANCEL: an interrupt (TestGoWaitGaveUpNote).
+	if lock := os.Getenv("DEVOPSY_TEST_GAVE_UP"); lock != "" {
+		ctx, cancel := context.WithCancel(context.Background())
+		if os.Getenv("DEVOPSY_TEST_GAVE_UP_CANCEL") != "" {
+			cancel()
+		}
+		w := boundedWait{what: "another edit", lock: strings.TrimPrefix(lock, "-"), bound: time.Millisecond, every: 50 * time.Millisecond}
+		err := w.wait(ctx, report.Default(), func() (bool, error) { return false, nil })
+		cancel()
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 	// A claim's guard ended with a signal already waiting (TestDoorClaimEndKeepsALateSignal).
 	if space := os.Getenv("DEVOPSY_TEST_CLAIM_END"); space != "" {

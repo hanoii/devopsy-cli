@@ -537,7 +537,7 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 		case !ok:
 			return nil, errImagesBusy
 		}
-	} else if err := (boundedWait{what: "the server's images", held: held, bound: l.bound}).wait(ctx, log, try); err != nil {
+	} else if err := (boundedWait{what: "the server's images", held: held, lock: activity.LockImages, bound: l.bound}).wait(ctx, log, try); err != nil {
 		return nil, err
 	}
 	if l.how == syscall.LOCK_EX && exec.CommandContext(ctx, cmp.Or(l.docker, "docker"), "version").Run() != nil {

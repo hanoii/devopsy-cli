@@ -70,7 +70,7 @@ func snapshotLock(stdin bool) string { return snapshotLockOr(stdin, "") }
 // snapshotLockOr is snapshotLock running timeout when the wait ends ("" for lockWait's exit).
 func snapshotLockOr(shared bool, timeout string) string {
 	return `exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWaitOr(6, shared, "a snapshot of ${env_on:-$base}", cmp.Or(timeout, lockGaveUpExit)) + `
+` + lockWaitOr(6, activity.LockSnapshot, shared, "a snapshot of ${env_on:-$base}", cmp.Or(timeout, lockGaveUpExit)) + `
 rm -f "$base/` + SnapshotHoldingFile + `"
 `
 }
@@ -82,7 +82,7 @@ rm -f "$base/` + SnapshotHoldingFile + `"
 // then the images' (image_lock).
 func syncLock(what, timeout string) string {
 	return `exec 5>"$base/` + SyncLockFile + `"
-` + lockWaitOr(5, false, cmp.Or(what, syncLockHolders), cmp.Or(timeout, lockGaveUpExit)) + "\n"
+` + lockWaitOr(5, activity.LockSync, false, cmp.Or(what, syncLockHolders), cmp.Or(timeout, lockGaveUpExit)) + "\n"
 }
 
 // syncLockHolders is what syncLock waits for by default.
@@ -144,7 +144,7 @@ trap - INT TERM HUP
 	}
 	step := func(word string, shellArgs ...string) string { return stepOf(word, false, shellArgs...) }
 	snapLock := `exec 6>"$base/` + SnapshotLockFile + `"
-` + lockWait(6, false, "another snapshot of ${env_on:-$base}") + `
+` + lockWait(6, activity.LockSnapshot, false, "another snapshot of ${env_on:-$base}") + `
 : >"$base/` + SnapshotHoldingFile + `"
 `
 	s := "set -eu\n" + basePrelude(t) + "exec 1>&2\n" + NoExit255

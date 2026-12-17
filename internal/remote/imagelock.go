@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -65,7 +66,8 @@ func leftPath(t *Target) string {
 //     server's image lock (ImagesLock) on fd 8, always taken after the
 //     release lock (fd 9). With now it never waits; otherwise up to 10
 //     minutes, naming the holders (image_holders). Returns LockGaveUpExit when it
-//     could not take it in time (now: at once), 130 when a signal ended its wait,
+//     could not take it in time (now: at once), its wait given up a lock-gave-up note
+//     first (act_gave_up), 130 when a signal ended its wait,
 //     and 1 when Docker does not answer a removal's take (removals need it, or
 //     every image would look gone), $il_busy saying why. A flock ends with its
 //     processes, so a holder that dies frees it; a fetch's children keep
@@ -121,10 +123,12 @@ image_lock() {
     il_s=0
     flock -w 600 $il_opt 8 || il_s=$?
     if [ "$il_s" -ne 0 ]; then
-      il_busy="the server's images are still held by $(image_holders)"
+      il_held=$(image_holders)
+      il_busy="the server's images are still held by $il_held"
       exec 8>&-
-      # Above 128, a signal ended the wait (Ctrl-C), not the 10 minutes: an interrupt.
+      # Above 128, a signal ended the wait (Ctrl-C), not the 10 minutes: an interrupt, no note.
       [ "$il_s" -le 128 ] || return 130
+      act_gave_up ` + activity.LockImages + ` "$il_held"
       devopsy --say error "$il_busy after 10 minutes"
       return ` + strconv.Itoa(LockGaveUpExit) + `
     fi

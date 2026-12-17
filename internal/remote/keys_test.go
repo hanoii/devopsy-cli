@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -141,7 +142,7 @@ func TestKeysLines(t *testing.T) {
 	calls := filepath.Join(bin, "calls")
 	const one, two = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd"
 	for name, body := range map[string]string{
-		"flock": "exit 0",
+		"flock": `exit "${FAKE_FLOCK:-0}"`,
 		"id":    `case "$1" in -nG) echo devopsy ;; -u) [ "$2" = devopsy-shop ] && echo 10002 || /usr/bin/id -u ;; *) exit 1 ;; esac`,
 		"devopsy": `case "$1" in
   --release-settings) echo "features=${FAKE_FEATURES:-}" ;;
@@ -159,13 +160,20 @@ esac`,
 		cmd.Env = append([]string{"HOME=" + home, "DEVOPSY_HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "FAKE_FEATURES=a " + ActivityAccessFeature}, env...)
 		cmd.Stdin = strings.NewReader(stdin)
 		out, _ := cmd.CombinedOutput()
-		if cmd.ProcessState.ExitCode() > 1 {
+		if c := cmd.ProcessState.ExitCode(); c > 1 && c != LockGaveUpExit {
 			t.Errorf("exit %d:\n%s", cmd.ProcessState.ExitCode(), out)
 		}
 		return cmd.ProcessState.ExitCode(), readFile(calls)
 	}
 	deploy := filepath.Join(home, ".ssh", "authorized_keys")
 	write(t, deploy, two+" laptop\n")
+	// Its lock given up: a note before its error, none for a wait a signal ended.
+	if code, got := run(KeysAddScript("", ""), one+" ci\n", "FAKE_FLOCK=1"); code != LockGaveUpExit || !regexp.MustCompile("^note "+activity.KindLockGaveUp+" --lock keys --held another edit of "+regexp.QuoteMeta(deploy)+" --asked --ssh-keys --pid [0-9]+\n$").MatchString(got) {
+		t.Errorf("its lock given up (%d): %q", code, got)
+	}
+	if code, got := run(KeysAddScript("", ""), one+" ci\n", "FAKE_FLOCK=130"); code != LockGaveUpExit || got != "" {
+		t.Errorf("its wait a signal ended (%d): %q", code, got)
+	}
 	if code, got := run(KeysAddScript("", ""), "restrict "+one+" ci\n"); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "", "restrict "+one+" ci\n") {
 		t.Errorf("an add (%d): %q", code, got)
 	}

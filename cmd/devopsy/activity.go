@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -81,6 +82,62 @@ func setService(l *activity.Line, name string) {
 	if serviceName.MatchString(name) {
 		l.Service = name
 	}
+}
+
+// noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
+// lock-gave-up note: lock by its name, held the wait's words, its environment the release this
+// devopsy runs in (waitEnv), what asked (goAsked). None where this server writes no log, a
+// project user's or inside a door's request among them (activityLog).
+func noteGaveUp(lock, held string) {
+	g := activityLog()
+	if g.Path == "" {
+		return
+	}
+	if l, ok := gaveUpLine(waitEnv(), lock, held, goAsked()); ok {
+		g.Append(l)
+	}
+}
+
+// waitEnv is the environment of the release this devopsy runs in, by its working directory's
+// project (releasePlace), "" in none.
+func waitEnv() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	dir, err := cli.FindProjectDir(wd)
+	if err != nil {
+		return ""
+	}
+	env, _ := releasePlace(dir)
+	return env
+}
+
+// askedDid is what main runs, a compose word's verb or the kind of what it execs (cli.Plan.Did),
+// kept before its start locks: what asked a wait for them.
+var askedDid string
+
+// goAsked is what asked a wait this process gave up: the kind of the operation it has open
+// (opStopper, startOp's), else what main runs (askedDid), else the word devopsy was run with
+// where it is a flag (os.Args past -v and --ssh-option), never an argument.
+func goAsked() string {
+	if r, ok := activity.ParseRecordName(activity.RecordPrefix + opStopper); opStopper != "" && ok {
+		return r.Kind
+	}
+	if askedDid != "" {
+		return askedDid
+	}
+	args := os.Args[1:]
+	for n := cli.GlobalWord(args); n > 0; n = cli.GlobalWord(args) {
+		args = args[n:]
+	}
+	if len(args) > 0 && strings.HasPrefix(args[0], "@") {
+		args = args[1:]
+	}
+	if len(args) > 0 && strings.HasPrefix(args[0], "--") {
+		return args[0]
+	}
+	return ""
 }
 
 // invocationOp is the id this devopsy's lines carry: its session's, else its own.

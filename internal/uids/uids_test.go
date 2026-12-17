@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"golang.org/x/sys/unix"
 )
 
@@ -298,18 +299,18 @@ func TestBadEntriesHoldTheirUIDs(t *testing.T) {
 }
 
 // TestStartLock keeps the start lock shared among starts, exclusive against a free, waited
-// for through Wait, and close-on-exec until KeepAcrossExec.
+// for through Wait, by its name (activity.LockStart), and close-on-exec until KeepAcrossExec.
 func TestStartLock(t *testing.T) {
 	t.Parallel()
 	s := store(t)
 	o := env(t, "shop", "", "prod")
 	waited := ""
-	s.Wait = func(what string, try func() (bool, error)) error {
+	s.Wait = func(lock, what string, try func() (bool, error)) error {
 		ok, err := try()
 		if err != nil || ok {
 			return err
 		}
-		waited = what
+		waited = lock + ": " + what
 		return syscall.EWOULDBLOCK
 	}
 	a, err := s.LockStart(o, syscall.LOCK_SH)
@@ -320,7 +321,7 @@ func TestStartLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a second start refused: %v", err)
 	}
-	if _, err := s.LockStart(o, syscall.LOCK_EX); err == nil || waited == "" {
+	if _, err := s.LockStart(o, syscall.LOCK_EX); err == nil || waited != activity.LockStart+": the start lock of "+o.String() {
 		t.Fatalf("exclusive taken beside starts: %v, waited %q", err, waited)
 	}
 	flags, err := unix.FcntlInt(a.Fd(), unix.F_GETFD, 0)
@@ -382,9 +383,38 @@ func TestStartLockAfterFree(t *testing.T) {
 	if st, ok := now.Sys().(*syscall.Stat_t); err != nil || !ok || uint64(st.Dev) != uint64(held.Dev) || st.Ino != held.Ino {
 		t.Fatalf("the start holds a removed file: %v", err)
 	}
-	s.Wait = func(string, func() (bool, error)) error { return syscall.EWOULDBLOCK }
+	s.Wait = func(string, string, func() (bool, error)) error { return syscall.EWOULDBLOCK }
 	if _, err := s.LockStart(o, syscall.LOCK_EX); err == nil {
 		t.Fatal("a second free took the lock beside the start")
+	}
+}
+
+// TestClaimsLockNamed keeps the claims' lock waited for through Wait by its name
+// (activity.LockUIDs), which a wait given up notes.
+func TestClaimsLockNamed(t *testing.T) {
+	t.Parallel()
+	s := store(t)
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(s.Dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	waited := ""
+	s.Wait = func(lock, what string, try func() (bool, error)) error {
+		if ok, err := try(); ok || err != nil {
+			return err
+		}
+		waited = lock + ": " + what
+		return syscall.EWOULDBLOCK
+	}
+	if _, _, err := s.LookupPair(env(t, "shop", "", "prod")); err == nil || waited != activity.LockUIDs+": the uid claims' lock" {
+		t.Errorf("%v, waited %q", err, waited)
 	}
 }
 

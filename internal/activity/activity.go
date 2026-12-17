@@ -171,6 +171,12 @@ type Line struct {
 	Restricted bool   `json:"restricted,omitempty"`
 	For        string `json:"for,omitempty"`
 	Project    string `json:"project,omitempty"`
+	// Lock, Held and Asked are a lock wait's that gave up: the lock, by its fixed name (Locks);
+	// the wait's own words for what held it, at most MaxHeld bytes; what asked for it, an
+	// operation's kind, devopsy's own flag or a compose verb, never an argument.
+	Lock  string `json:"lock,omitempty"`
+	Held  string `json:"held,omitempty"`
+	Asked string `json:"asked,omitempty"`
 	// Count, Hour and Last are a counted line's count (AppendCounted): how many more of its key
 	// ran in the clock hour starting at Hour (HourFormat, RFC 3339 in UTC) after the one written
 	// in full, the last at Last (TimeFormat); its words say the count alone (countWords).
@@ -226,7 +232,32 @@ type Kind struct {
 	// CountKey is a counted kind's key for a line (AppendCounted): the line's fields its count
 	// goes by, and false where this line is not counted; nil for a kind never counted.
 	CountKey func(Line) (Line, bool)
+	// OpenOnly is a note's that belongs only to an operation still open where it is (its start
+	// before it, its end after it or not there), else is a row of its own: a lock wait given up
+	// happens inside the operation that waits, or in none.
+	OpenOnly bool
 }
+
+// The locks a wait gives up on (Line.Lock): an environment's release, snapshot and sync locks,
+// the server's images', a keys file's, the server's setup's, the uid claims', a start lock, the
+// project users' records'.
+const (
+	LockRelease      = "release"
+	LockSnapshot     = "snapshot"
+	LockSync         = "sync"
+	LockImages       = "images"
+	LockKeys         = "keys"
+	LockSetup        = "setup"
+	LockUIDs         = "uids"
+	LockStart        = "start"
+	LockProjectUsers = "project-users"
+)
+
+// Locks are the locks' names, the only ones a line keeps.
+var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers}
+
+// MaxHeld caps a lock-gave-up's Held.
+const MaxHeld = 200
 
 // The kinds.
 const (
@@ -260,6 +291,8 @@ const (
 	KindSSHKeyAdded      = "ssh-key-added"
 	KindSSHKeyRemoved    = "ssh-key-removed"
 	KindProjectUserEnded = "project-user-ended"
+	// A lock wait that gave up, a note under the operation open around it, else a row alone.
+	KindLockGaveUp = "lock-gave-up"
 	// Notes of what marks and settles an environment: a mark written and removed, services an
 	// operation cut off left stopped started again, an import's writer left running ended.
 	KindMarked       = "marked"
@@ -437,6 +470,16 @@ var Kinds = []Kind{
 	{Name: KindSSHKeyRemoved, Phase: PhaseEnd, Words: keyWords},
 	{Name: KindProjectUserEnded, Phase: PhaseNote, Words: func(l Line) string {
 		return "the processes of " + forWords(l) + " ended"
+	}},
+	{Name: KindLockGaveUp, Phase: PhaseNote, OpenOnly: true, Words: func(l Line) string {
+		w := "gave up waiting for the " + l.Lock + " lock"
+		if l.Asked != "" {
+			w = l.Asked + " " + w
+		}
+		if l.Held != "" {
+			w += " (" + l.Held + ")"
+		}
+		return w
 	}},
 	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
 	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
