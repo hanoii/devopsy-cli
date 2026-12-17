@@ -24,12 +24,9 @@ func serverReady(t *Target, words ...string) string {
 // refused here, under the lock, before LockedMarker: devopsy sends no tar
 // and no release is left, with no session of its own to find the mark.
 // One that syncs goes on: the sync is the fix (partialGuard refuses the
-// rest at activation).
-func UploadScript(t *Target, syncs bool) string {
-	asked := activity.KindRelease
-	if syncs {
-		asked = activity.KindSync
-	}
+// rest at activation). asked is the job's kind (basePrelude), a release's whether it syncs or
+// not.
+func UploadScript(t *Target, asked string, syncs bool) string {
 	guard := ""
 	if !syncs {
 		guard = `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then

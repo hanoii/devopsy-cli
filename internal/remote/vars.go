@@ -500,8 +500,9 @@ const InheritFile = "inherit.env"
 // instead, which it reads and moves into place on go. An --inherit's (takes nil, no pendingID)
 // writes its one activity line right after its file's mv, ok, from parent (its resolved address),
 // naming the keys written, else at its exit by its result; a sync's and a first release's write
-// is theirs and writes none.
-func InheritWriteScript(t *Target, takes []string, pendingID, parent string) string {
+// is theirs and writes none. asked is the job's kind (basePrelude): an --inherit's, a sync's,
+// a reset's or a release's.
+func InheritWriteScript(t *Target, takes []string, pendingID, parent, asked string) string {
 	target := `"$base/shared/` + InheritFile + `"`
 	if pendingID != "" {
 		target = `"$base"/` + Quote(SyncInheritPending(pendingID))
@@ -535,7 +536,7 @@ func InheritWriteScript(t *Target, takes []string, pendingID, parent string) str
 `
 		names = current + releaseInherit("iw_takes", InheritTakesWord)
 	}
-	return "set -eu\n" + basePrelude(t, activity.KindInherit) + act + ready + `if ` + plainDir + `; then
+	return "set -eu\n" + basePrelude(t, asked) + act + ready + `if ` + plainDir + `; then
   ` + refused + `devopsy --say error "$base is a plain directory: nothing of a parent's goes into it"
   exit 1
 fi
@@ -575,11 +576,12 @@ func ParseInheritWritten(out string) (takes, shadowed []string) {
 // as its own devopsy loads them (--env-trace: what the keys its inherit:
 // names are, by level), for what a child takes from its parent's server, child its
 // address as the operator named it: the read is a line of the parent's activity log, written
-// before the trace (readLine, optional), naming the child.
-func ParentReadScript(t *Target, child string) string {
+// before the trace (readLine, optional), naming the child. asked is the job's kind
+// (basePrelude): its trace may wait for the claims' lock.
+func ParentReadScript(t *Target, child, asked string) string {
 	// Only a parent with a current release: one destroyed, or a name that
 	// reaches another server, fails the read.
-	return "set -eu\n" + basePrelude(t, "") + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
+	return "set -eu\n" + basePrelude(t, asked) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release"; exit 1; }
 ` + readLine(activity.ReadInherit, t.Path, child, false) + `cd "$base/current" && ` + devopsyCall(t.ComposeName(), []string{envTraceFlag}, false) + `
 `
 }

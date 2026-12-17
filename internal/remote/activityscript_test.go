@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -288,7 +289,9 @@ func TestActTry(t *testing.T) {
 // Every script devopsy sends runs here on a released environment with a lock always held: each
 // note a wait given up writes names what asked, set once where the script's prelude is built
 // (basePrelude's AskedEnv), before any wait: a wait that gives up before an operation's helpers
-// writes no operation, and its note is all the log holds of it.
+// writes no operation, and its note is all the log holds of it. A script a job builds names
+// the job's kind, whichever job it is part of (a sync's, a reset's, a release's, an
+// --inherit's): the job passes it to each.
 func TestEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
 	t.Parallel()
 	bin := t.TempDir()
@@ -301,17 +304,10 @@ func TestEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	scripts := allScripts()
-	var names []string
-	for name := range scripts {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	note := regexp.MustCompile(`^note ` + activity.KindLockGaveUp + ` `)
-	asked := regexp.MustCompile(` --asked [a-z-]+ `)
-	notes := 0
-	for _, name := range names {
-		// The environment of allScripts' target, released, with a snapshot.
+	note := regexp.MustCompile(`^note ` + activity.KindLockGaveUp + ` .* --asked ([a-z-]+) `)
+	// asked runs script on allScripts' target, released, with a snapshot: the word each note
+	// names, "" for a note that names none.
+	asked := func(script string) []string {
 		root := t.TempDir()
 		base := filepath.Join(root, "it's app", "prod")
 		for _, d := range []string{"releases/20261005120000/code/.devopsy", "shared", "snapshots/20261025120000"} {
@@ -324,24 +320,53 @@ func TestEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
 		}
 		lines := filepath.Join(root, "lines")
 		ctx, cancel := context.WithTimeout(context.Background(), startWait)
-		cmd := exec.CommandContext(ctx, "sh", "-c", proofHead(true)+scripts[name])
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "sh", "-c", proofHead(true)+script)
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + root, "FAKE_ROOT=" + root, "FAKE_ACTIVITY=" + lines}
 		cmd.Stdin = strings.NewReader("")
 		cmd.WaitDelay = time.Second
 		_ = cmd.Run()
-		cancel()
+		var words []string
 		for _, l := range strings.Split(readFile(lines), "\n") {
-			if !note.MatchString(l) {
-				continue
+			if strings.HasPrefix(l, "note "+activity.KindLockGaveUp+" ") {
+				m := note.FindStringSubmatch(l + " ")
+				words = append(words, append(m, "", "")[1])
 			}
+		}
+		return words
+	}
+	scripts := allScripts()
+	var names []string
+	for name := range scripts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	notes := 0
+	for _, name := range names {
+		for _, w := range asked(scripts[name]) {
 			notes++
-			if !asked.MatchString(l + " ") {
-				t.Errorf("%s: its wait given up names nothing that asked: %s", name, l)
+			if w == "" {
+				t.Errorf("%s: its wait given up names nothing that asked", name)
 			}
 		}
 	}
 	// Most scripts start by a wait: fewer notes is a harness that ran none of them.
 	if notes < 30 {
 		t.Errorf("%d notes of %d scripts", notes, len(names))
+	}
+	tg := &Target{Name: "prod", Host: "h", Path: "it's app/prod", Mode: ModeImage}
+	for _, job := range []string{activity.KindSync, activity.KindReset, activity.KindRelease, activity.KindInherit} {
+		built := map[string]string{
+			"inherit write":   InheritWriteScript(tg, nil, "", "vm1:prod", job),
+			"inherit pending": InheritWriteScript(tg, nil, "1.2", "vm1:prod", job),
+			"inherit first":   InheritWriteScript(tg, []string{"A"}, "", "vm1:prod", job),
+			"holder":          HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod", ID: "1.2", Reset: job == activity.KindReset}, false, job),
+			"upload":          UploadScript(tg, job, true),
+		}
+		for name, script := range built {
+			if got := asked(script); len(got) == 0 || slices.ContainsFunc(got, func(w string) bool { return w != job }) {
+				t.Errorf("a %s's %s: its waits given up name %q", job, name, got)
+			}
+		}
 	}
 }

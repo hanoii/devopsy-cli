@@ -331,7 +331,7 @@ func TestVarsReadLine(t *testing.T) {
 		{VarsReadScript(tg, nil, false), "line read --pid * --what vars --env app/prod"},
 		{VarsReadScript(tg, nil, true), "line read --pid * --what vars --env app/prod --shown"},
 		{VarsReadScript(tg, level, false), "line read --pid * --what vars --env app/"},
-		{ParentReadScript(tg, "vm2:dev"), "line read --pid * --what inherit --env app/prod --child vm2:dev"},
+		{ParentReadScript(tg, "vm2:dev", activity.KindInherit), "line read --pid * --what inherit --env app/prod --child vm2:dev"},
 	} {
 		plain, err := runVarsRaw(t, root, c.script, "", "FAKE_ACTIVITY="+lines)
 		if got := readFile(lines); got != "" {
@@ -371,7 +371,7 @@ func TestOneLineEditLockGivenUp(t *testing.T) {
 			"line vars-set --env app/ --pid ([0-9]+) --result busy --exit 75\n"},
 		"vars plain": {VarsSetScript(&Target{Name: "qa", Host: "h", Path: "app/qa"}, nil, nil), "note " + activity.KindLockGaveUp + " --lock release --held another edit of " + regexp.QuoteMeta(root) + "/app/qa/.devopsy/.env --asked vars-set --env app/qa --pid ([0-9]+)\n" +
 			"line vars-set --env app/qa --pid ([0-9]+) --result busy --exit 75\n"},
-		"inherit": {InheritWriteScript(tg, nil, "", "vm1:app/dev"), "note " + activity.KindLockGaveUp + " --lock release --held the release running on " + prod + " --asked inherit --env app/prod --pid ([0-9]+)\n" +
+		"inherit": {InheritWriteScript(tg, nil, "", "vm1:app/dev", activity.KindInherit), "note " + activity.KindLockGaveUp + " --lock release --held the release running on " + prod + " --asked inherit --env app/prod --pid ([0-9]+)\n" +
 			"line inherit --env app/prod --pid ([0-9]+) --result busy --exit 75 --parent vm1:app/dev\n"},
 	} {
 		// A plain directory, its edits' own lock beside its .env.
@@ -419,7 +419,7 @@ func TestInheritWriteMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", "umask 022\n"+InheritWriteScript(tg, []string{"A"}, "", "vm1:prod"))
+	cmd := exec.Command("sh", "-c", "umask 022\n"+InheritWriteScript(tg, []string{"A"}, "", "vm1:prod", activity.KindSync))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	cmd.Stdin = strings.NewReader(GatedInput("A='secret'\n"))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -640,7 +640,7 @@ func TestInheritWriteFailsWhenTakesCannotBeRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		cmd := exec.Command("sh", "-c", InheritWriteScript(tg, nil, pending, "vm1:prod"))
+		cmd := exec.Command("sh", "-c", InheritWriteScript(tg, nil, pending, "vm1:prod", activity.KindSync))
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 		cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
 		out, err := cmd.CombinedOutput()
@@ -677,7 +677,7 @@ func TestInheritLineFollowsItsWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", "exec 1</dev/null\n"+InheritWriteScript(tg, nil, "", "vm1:prod"))
+	cmd := exec.Command("sh", "-c", "exec 1</dev/null\n"+InheritWriteScript(tg, nil, "", "vm1:prod", activity.KindInherit))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
 	cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
 	out, err := cmd.CombinedOutput()
@@ -701,7 +701,7 @@ func TestInheritLineFollowsItsWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Remove(lines)
-	cmd = exec.Command("sh", "-c", InheritWriteScript(tg, nil, "", "vm1:prod"))
+	cmd = exec.Command("sh", "-c", InheritWriteScript(tg, nil, "", "vm1:prod", activity.KindInherit))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
 	cmd.Stdin = strings.NewReader(GatedInput("A='newer'\n"))
 	out, err = cmd.CombinedOutput()

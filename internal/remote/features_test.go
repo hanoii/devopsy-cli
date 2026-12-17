@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // A feature a release's project needs (projectFeatures) is one the server's devopsy reports,
@@ -31,10 +33,10 @@ func TestProjectFeatures(t *testing.T) {
 func TestServerReadyRefuseIsANamedFeature(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "dev", Host: "vm1", Path: "shop/dev"}
-	if needs := Needs(InheritWriteScript(tg, []string{"KEY"}, "", "vm1:prod")); !slices.Contains(needs, ServerReadyRefuseFeature) {
+	if needs := Needs(InheritWriteScript(tg, []string{"KEY"}, "", "vm1:prod", activity.KindSync)); !slices.Contains(needs, ServerReadyRefuseFeature) {
 		t.Errorf("a first release's write needs %v, not %s", needs, ServerReadyRefuseFeature)
 	}
-	if needs := Needs(UploadScript(tg, true)); slices.Contains(needs, ServerReadyRefuseFeature) {
+	if needs := Needs(UploadScript(tg, activity.KindRelease, true)); slices.Contains(needs, ServerReadyRefuseFeature) {
 		t.Errorf("the upload needs %s: %v", ServerReadyRefuseFeature, needs)
 	}
 }

@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -620,7 +621,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				if t.ParentErr != nil {
 					return failParent(t)
 				}
-				if job, err = syncPreflight(t, p, projectName, false, &cur); err != nil {
+				if job, err = syncPreflight(t, p, projectName, activity.KindRelease, &cur); err != nil {
 					return failErr(fmt.Errorf("%w: nothing changed", err), report.Fix("release without the parent's data:", "devopsy @"+remote.HintAddress(t)+" --release-no-sync"))
 				}
 				job.first = first
@@ -732,7 +733,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	upNeeds := append(remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, syncOpts)), projectNeeds...)
 	// Its stderr alone is logged: its stdout is the server's answer, a result.
-	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: report.Sinks(progress.before(errOut), rlog),
+	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, activity.KindRelease, job != nil), Stdin: pr, Stdout: &idOut, Stderr: report.Sinks(progress.before(errOut), rlog),
 		AlsoNeeds: upNeeds, Gate: true, GateOpened: gate, NoInterrupt: true}.Run(upCtx)
 	id := strings.TrimSpace(idOut.String())
 	pr.Close()

@@ -1199,14 +1199,10 @@ var trimSyncLog = fmt.Sprintf(`{ [ ! -f "$base/.devopsy-sync.log" ] || [ "$(wc -
 // parent's address). Its activity is the sync's or the reset's, its
 // parent o.From, written into the script (SyncFromTargetEnv is exported
 // only once it is disarmed), started before its lock: a lock given up is
-// busy.
-func HolderScript(t *Target, projectName string, o *SyncOptions, run bool) string {
-	kind := activity.KindSync
-	if o.Reset {
-		kind = activity.KindReset
-	}
+// busy. kind is the job's (activity.KindSync or KindReset), what asked its waits too.
+func HolderScript(t *Target, projectName string, o *SyncOptions, run bool, kind string) string {
 	refuse := `{ act_checked $?; ` + saidOutcome("nothing changed") + `; exit "$act_cx"; }`
-	s := "set -eu\n" + NoExit255 + basePrelude(t, activity.KindSync) + `if ` + plainDir + `; then
+	s := "set -eu\n" + NoExit255 + basePrelude(t, kind) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: nothing to sync into"
   exit 1
 fi
@@ -1493,9 +1489,9 @@ if id -nG | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then echo projectuser; fi
 // ParentCheckScript is CurrentExistsScript for a sync's parent, then its
 // data's windows (images.Set.ParentData: lines starting data and ran),
 // which the child's side checks and takes over (images.SyncImagesEnv),
-// and the keys its inherit: names (inheritKeys).
-func ParentCheckScript(t *Target, projectName string, extra []string) string {
-	return currentExists(t, activity.KindSync, extra) + releaseImages(projectName, t) + `if [ -d "$base/current/.devopsy" ]; then
+// and the keys its inherit: names (inheritKeys). asked is the job's kind (basePrelude).
+func ParentCheckScript(t *Target, projectName, asked string, extra []string) string {
+	return currentExists(t, asked, extra) + releaseImages(projectName, t) + `if [ -d "$base/current/.devopsy" ]; then
   pc_rel=$(readlink "$base/current")
   img data "$base" "$base/${pc_rel%/` + CodeDir + `}"
 fi
@@ -1503,9 +1499,9 @@ fi
 }
 
 // ParentInheritScript is CurrentExistsScript for --inherit's parent, then
-// the keys its inherit: names (inheritKeys).
-func ParentInheritScript(t *Target) string {
-	return currentExists(t, activity.KindInherit, nil) + inheritKeys
+// the keys its inherit: names (inheritKeys). asked is the job's kind (basePrelude).
+func ParentInheritScript(t *Target, asked string) string {
+	return currentExists(t, asked, nil) + inheritKeys
 }
 
 // InheritTakesWord is --release-inherit's word for the keys a release takes from its parent
