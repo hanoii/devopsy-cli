@@ -198,8 +198,15 @@ esac`,
 		t.Errorf("a removal on a server without the feature (%d): %q", code, got)
 	}
 	write(t, deploy, two+" laptop\n")
+	// Its fakes but devopsy: macOS has no flock of its own.
+	bare := t.TempDir()
+	for _, f := range []string{"flock", "id"} {
+		if err := os.Link(filepath.Join(bin, f), filepath.Join(bare, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmd := exec.Command("sh", "-c", proofHead(true)+KeysAddScript("", ""))
-	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bare + ":/usr/bin:/bin"}
 	cmd.Stdin = strings.NewReader(one + " ci\n")
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(readFile(deploy), "ci") {
 		t.Errorf("an add on a server with no devopsy (%v):\n%s", err, out)
