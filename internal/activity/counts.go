@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -20,12 +21,14 @@ const MaxCounted = 1000
 type counts map[string]*countEntry
 
 // countEntry is one key's count in its hour: the key's fields (Line), the hour, how many more
-// than the first ran in it, and the last one's time.
+// than the first ran in it, the last one's time, and whether its line is owed, counted unwritten
+// once already at a flush the log did not take (flushPast).
 type countEntry struct {
 	Line  Line   `json:"line"`
 	Hour  string `json:"hour"`
 	Count int    `json:"count,omitempty"`
 	Last  string `json:"last,omitempty"`
+	Owed  bool   `json:"owed,omitempty"`
 }
 
 // countLine is the line e's count is written as: the key's fields with its count, hour and last.
@@ -167,8 +170,9 @@ func parseCounts(b []byte) counts {
 }
 
 // flushPast appends the count line of every entry in c whose hour is not hour, the running one,
-// in one Append, then drops those entries once the log took them, else keeps them owed for the
-// next flush; an entry counted once has no line, and goes. Whether c changed.
+// in one write, then drops those entries once the log took them, else keeps them owed for the
+// next flush, each counted unwritten at the first flush that did not take it alone
+// (appendOwed); an entry counted once has no line, and goes. Whether c changed.
 func (g Log) flushPast(c counts, hour string) bool {
 	var names []string
 	for name, e := range c {
@@ -179,18 +183,35 @@ func (g Log) flushPast(c counts, hour string) bool {
 	if len(names) == 0 {
 		return false
 	}
-	slices.Sort(names)
+	// The owed first, in order: appendOwed counts none of them again.
+	slices.SortFunc(names, func(a, b string) int {
+		if c[a].Owed != c[b].Owed {
+			if c[a].Owed {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
 	var ls []Line
+	owed := 0
 	for _, name := range names {
-		if c[name].Count > 0 {
-			ls = append(ls, c[name].countLine())
+		if e := c[name]; e.Count > 0 {
+			ls = append(ls, e.countLine())
+			if e.Owed {
+				owed++
+			}
 		}
 	}
-	taken := len(ls) == 0 || g.Append(ls...)
+	taken := len(ls) == 0 || g.appendOwed(ls, owed)
 	changed := false
 	for _, name := range names {
-		if taken || c[name].Count == 0 {
+		switch e := c[name]; {
+		case taken || e.Count == 0:
 			delete(c, name)
+			changed = true
+		case !e.Owed:
+			e.Owed = true
 			changed = true
 		}
 	}

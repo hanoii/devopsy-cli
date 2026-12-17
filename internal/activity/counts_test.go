@@ -321,9 +321,10 @@ func TestKindsPhases(t *testing.T) {
 }
 
 // A count is never lost to a log that does not take a line (a rotation outlasting the writer's
-// wait, a disk full for a moment): a flush the log did not take keeps its counts owed, a run of
-// the same key in the next hour leaves them owed under their hour and is written in full, and
-// counted from only once the log took it; the next flush the log takes writes them.
+// wait, a disk full for a moment): a flush the log did not take keeps its counts owed, counted
+// not taken once however often tried again, a run of the same key in the next hour leaves them
+// owed under their hour and is written in full, and counted from only once the log took it; the
+// next flush the log takes writes them.
 func TestCountsOwedWhileTheLogTakesNone(t *testing.T) {
 	t.Parallel()
 	g, lines := countedLog(t)
@@ -343,8 +344,15 @@ func TestCountsOwedWhileTheLogTakesNone(t *testing.T) {
 	if err := os.Rename(away, g.Path); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(lines()); got != 1 || UnwrittenCount(g.Unwritten) == 0 {
-		t.Fatalf("with the log away: %d lines, %d counted not taken", got, UnwrittenCount(g.Unwritten))
+	// Tried again with the log still away, its directory gone so no open waits out a rotation.
+	gone := g
+	gone.Path = filepath.Join(filepath.Dir(g.Path), "gone", "activity.log")
+	for i := range 3 {
+		gone.flush(h.Add(time.Hour + time.Duration(5+i)*time.Second))
+	}
+	// The owed count and the run's own line, each counted once.
+	if got := len(lines()); got != 1 || UnwrittenCount(g.Unwritten) != 2 {
+		t.Fatalf("with the log away: %d lines, %d counted not taken, want 1 and 2", got, UnwrittenCount(g.Unwritten))
 	}
 	// The log back: the next run writes the past hour's count, then its own line in full.
 	g.appendCounted(execOn("web", "ana@laptop", false), h.Add(time.Hour+3*time.Minute))

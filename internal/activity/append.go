@@ -32,24 +32,32 @@ const reopenWait = 100 * time.Millisecond
 // Several lines (a counter's flush) are one write and one sync, each line encoded alone: a line
 // that does not encode is counted unwritten, the others written. Whether the log took them (a
 // line that does not encode never will, and is no reason to try again).
-func (g Log) Append(ls ...Line) bool {
+func (g Log) Append(ls ...Line) bool { return g.appendOwed(ls, 0) }
+
+// appendOwed is Append, the first owed of ls lines counted unwritten already (a counter's owed
+// counts, flushPast): a line not taken counts once, however often it is tried again.
+func (g Log) appendOwed(ls []Line, owed int) bool {
 	if g.Path == "" || len(ls) == 0 {
 		return false
 	}
 	var b []byte
+	n := 0
 	now := time.Now()
-	for _, l := range ls {
+	for i, l := range ls {
 		line, err := Encode(l, now, MaxLine)
-		if err != nil {
+		switch {
+		case err != nil && i >= owed:
 			g.unwritten(1)
-			continue
+		case err == nil:
+			b = append(b, line...)
+			if i >= owed {
+				n++
+			}
 		}
-		b = append(b, line...)
 	}
 	if len(b) == 0 {
 		return true
 	}
-	n := bytes.Count(b, []byte{'\n'})
 	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		g.unwritten(n)
