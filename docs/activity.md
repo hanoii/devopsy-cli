@@ -256,7 +256,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `restore` | as a full restore (a release made from a snapshot) starts and ends | `the restore of snapshot <snapshot> as <release> started`, `went live`, or how it ended |
 | `restore-data` | as a `--no-code` restore starts and ends | `the restore of snapshot <snapshot>'s data started`, `done`, or how it ended |
 | `reload` | as a reload starts and ends | `the reload of <release> started`, `done`, or how it ended |
-| `upload` | a note, once a release's upload is in place | `release <release> uploaded (<mode> mode), from <branch> at <commit>`, and whether it had changes not committed |
+| `upload` | a note, once a release's upload is in place | `release <release> uploaded (<mode> mode), from <branch> at <commit>` (the commit alone without a branch, `with no git commit` without one), and whether it had changes not committed |
 | `switch` | a note, at an activation's switch | `current is now <release>` |
 | `role` | a note, at the switch of a release that takes a role no running container held | `role <role> taken by <env>` |
 | `prune` | a note, when pruning after a release failed: the release stays live | `pruning after release <release> failed` |

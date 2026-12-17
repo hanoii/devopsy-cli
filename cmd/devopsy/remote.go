@@ -671,7 +671,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	src := record.Mode
 	if record.Commit != "" {
-		src += ", " + record.Branch + "@" + record.Commit[:min(10, len(record.Commit))]
+		src += ", " + record.CommitWords()
 		if record.Dirty {
 			src += " with uncommitted changes"
 		}
@@ -690,7 +690,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	if co.dirtyOutside {
 		log.Warn(fmt.Sprintf("uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=%s)",
-			record.Commit[:min(10, len(record.Commit))]))
+			gitrepo.Short(record.Commit)))
 	}
 
 	// The upload's progress, on a terminal only; the log gets its

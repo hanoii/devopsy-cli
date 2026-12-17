@@ -132,7 +132,7 @@ func (r Release) State() string {
 
 // cells are the release as --releases lists it, quoted as they show
 // (report.Copyable): * for the current one and its id, who, mode,
-// branch@commit, a restore's snapshot, and its state.
+// its commit (Record.CommitWords), a restore's snapshot, and its state.
 func (r Release) cells() []string {
 	mark := " "
 	if r.Current {
@@ -140,11 +140,7 @@ func (r Release) cells() []string {
 	}
 	src := r.Record.Mode
 	if r.Record.Commit != "" {
-		short := r.Record.Commit
-		if len(short) > 10 {
-			short = short[:10]
-		}
-		src += " " + r.Record.Branch + "@" + short
+		src += " " + r.Record.CommitWords()
 		if r.Record.Dirty {
 			src += "+dirty"
 		}

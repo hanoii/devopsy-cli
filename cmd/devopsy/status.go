@@ -391,11 +391,7 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 		line := h.id
 		if h.record != nil {
 			if h.record.Commit != "" {
-				short := h.record.Commit
-				if len(short) > 10 {
-					short = short[:10]
-				}
-				line += "  " + h.record.Branch + "@" + short
+				line += "  " + h.record.CommitWords()
 				if h.record.Dirty {
 					line += "+dirty"
 				}

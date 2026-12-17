@@ -421,6 +421,9 @@ files sit beside it, outside the project's tree, so a build context sees
 only the project:
 
 - `devopsy-release.json`: the commit, branch and who made the release;
+  from a CI job's detached checkout, the branch is CI's name for the
+  commit it checked out (a branch, a pull or merge request's source
+  branch, or a tag), and none when the job checked out another commit;
 - `devopsy-target.env`: its environment;
 - `devopsy-images`: its images, with each one's digest and version;
 - `devopsy-tools`: the tools it pulled under a profile, each tagged for

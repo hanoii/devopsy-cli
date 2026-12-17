@@ -2,6 +2,7 @@ package remote
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
@@ -222,6 +223,8 @@ type Record struct {
 	Time   string `json:"time"`
 	By     string `json:"by"`
 	Commit string `json:"commit,omitempty"`
+	// Branch is the branch HEAD is on, or for a detached HEAD the name CI gives the commit it
+	// checked out (ciOf): a branch's, a pull or merge request's source branch, or a tag's.
 	Branch string `json:"branch,omitempty"`
 	Dirty  bool   `json:"dirty,omitempty"`
 	// Restore is the snapshot a restore made the release from.
@@ -302,7 +305,28 @@ func NewRecord(repo gitrepo.Repo, mode string, lookup func(string) string) (Reco
 		return r, err
 	}
 	r.Commit, r.Branch, r.Dirty = oid, head, dirty
+	// A detached HEAD (CI checks out a commit) takes CI's name for it only when CI's commit is
+	// HEAD: a job that switched to another commit never names a branch it is not on.
+	if head == "(detached)" {
+		r.Branch = ""
+		if ci := ciOf(lookup); ci.sha == oid {
+			r.Branch = ci.ref
+		}
+	}
 	return r, nil
+}
+
+// CommitWords names r's commit as devopsy shows it: branch@commit, the commit alone without a
+// branch, its first 10 characters (gitrepo.Short); "" with no commit. A caller adds its own
+// words for a dirty tree.
+func (r Record) CommitWords() string {
+	if r.Commit == "" {
+		return ""
+	}
+	if r.Branch == "" {
+		return gitrepo.Short(r.Commit)
+	}
+	return r.Branch + "@" + gitrepo.Short(r.Commit)
 }
 
 // Stamp gives r the time it was made, for display only.
@@ -322,17 +346,32 @@ func Whoami() string { return whoami(os.Getenv) }
 
 // whoami is Whoami from the variables lookup gives.
 func whoami(lookup func(string) string) string {
+	if ci := ciOf(lookup); ci.user != "" {
+		return ci.user + "@" + ci.host
+	}
 	user := lookup("USER")
 	if user == "" {
 		user = lookup("LOGNAME")
 	}
 	host, _ := os.Hostname()
-	if v := lookup("GITLAB_USER_LOGIN"); v != "" {
-		user, host = v, "gitlab-ci"
-	} else if v := lookup("GITHUB_ACTOR"); v != "" {
-		user, host = v, "github-actions"
-	}
 	return user + "@" + host
+}
+
+// ciRun is what a CI job's variables say of it: who started it, the word for that CI in place of
+// a host, and the name of the ref it checked out, with that ref's commit.
+type ciRun struct{ user, host, ref, sha string }
+
+// ciOf is the CI job the variables lookup gives describe, none outside CI. On GitHub a pull
+// request's checkout is its merge commit, GITHUB_SHA, so its record reads
+// <source branch>@<merge commit>.
+func ciOf(lookup func(string) string) ciRun {
+	if v := lookup("GITLAB_USER_LOGIN"); v != "" {
+		return ciRun{v, "gitlab-ci", cmp.Or(lookup("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"), lookup("CI_COMMIT_REF_NAME")), lookup("CI_COMMIT_SHA")}
+	}
+	if v := lookup("GITHUB_ACTOR"); v != "" {
+		return ciRun{v, "github-actions", cmp.Or(lookup("GITHUB_HEAD_REF"), lookup("GITHUB_REF_NAME")), lookup("GITHUB_SHA")}
+	}
+	return ciRun{}
 }
 
 // JSON encodes a record.

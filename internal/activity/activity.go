@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/update"
 )
 
@@ -312,11 +313,11 @@ var Kinds = []Kind{
 		}
 		switch {
 		case l.Commit == "":
-			return w + ", not from a git checkout"
+			return w + ", with no git commit"
 		case l.Branch != "":
-			w += ", from " + l.Branch + " at " + short(l.Commit)
+			w += ", from " + l.Branch + " at " + gitrepo.Short(l.Commit)
 		default:
-			w += ", from " + short(l.Commit)
+			w += ", from " + gitrepo.Short(l.Commit)
 		}
 		if l.Dirty {
 			w += ", with changes not committed"
@@ -658,14 +659,6 @@ func syncWords(l Line) string {
 		w += ", " + strings.Join(l.Down, ", ") + " did not start again"
 	}
 	return w
-}
-
-// short is a commit's first 12 characters.
-func short(commit string) string {
-	if len(commit) > 12 {
-		return commit[:12]
-	}
-	return commit
 }
 
 // subject names an operation's line in words, from its kind and fields: release <id>, the

@@ -314,6 +314,38 @@ func TestNewRecord(t *testing.T) {
 		}
 	})
 
+	t.Run("a detached HEAD", func(t *testing.T) {
+		t.Parallel()
+		root := gitProject(t)
+		sha := head(root)
+		testfile.Git(t, root, "checkout", "-q", "--detach")
+		vars := func(kv ...string) func(string) string {
+			m := map[string]string{}
+			for i := 0; i < len(kv); i += 2 {
+				m[kv[i]] = kv[i+1]
+			}
+			return func(k string) string { return m[k] }
+		}
+		for _, c := range []struct {
+			name   string
+			lookup func(string) string
+			want   string
+		}{
+			{"outside CI", vars(), ""},
+			{"GitHub, a branch", vars("GITHUB_ACTOR", "a", "GITHUB_REF_NAME", "main", "GITHUB_SHA", sha), "main"},
+			{"GitHub, a pull request", vars("GITHUB_ACTOR", "a", "GITHUB_HEAD_REF", "feature", "GITHUB_REF_NAME", "12/merge", "GITHUB_SHA", sha), "feature"},
+			{"GitHub, another commit", vars("GITHUB_ACTOR", "a", "GITHUB_REF_NAME", "main", "GITHUB_SHA", "0123"), ""},
+			{"GitLab, a branch or a tag", vars("GITLAB_USER_LOGIN", "a", "CI_COMMIT_REF_NAME", "v1.2.0", "CI_COMMIT_SHA", sha), "v1.2.0"},
+			{"GitLab, a merge request", vars("GITLAB_USER_LOGIN", "a", "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", "feature", "CI_COMMIT_REF_NAME", "main", "CI_COMMIT_SHA", sha), "feature"},
+			{"GitLab, another commit", vars("GITLAB_USER_LOGIN", "a", "CI_COMMIT_REF_NAME", "main", "CI_COMMIT_SHA", "0123"), ""},
+		} {
+			r, err := NewRecord(repoAt(root), ModeBuild, c.lookup)
+			if err != nil || r.Commit != sha || r.Branch != c.want {
+				t.Errorf("%s: %+v, %v, want branch %q", c.name, r, err, c.want)
+			}
+		}
+	})
+
 	t.Run("a commit that holds the project", func(t *testing.T) {
 		t.Parallel()
 		// An allowlist at the top, the project there.
@@ -337,6 +369,27 @@ func TestNewRecord(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A record's commit is its branch's and its first 10 characters, the commit alone without a
+// branch, as --releases shows it, a dirty tree's mark its own.
+func TestRecordCommitWords(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		r          Record
+		words, src string
+	}{
+		{Record{Mode: ModeImage}, "", "image"},
+		{Record{Mode: ModeImage, Commit: "0123456789abcdef", Branch: "main"}, "main@0123456789", "image main@0123456789"},
+		{Record{Mode: ModeBuild, Commit: "0123456789abcdef", Dirty: true}, "0123456789", "build 0123456789+dirty"},
+	} {
+		if got := c.r.CommitWords(); got != c.words {
+			t.Errorf("%+v: %q, want %q", c.r, got, c.words)
+		}
+		if got := (Release{ID: "1", Record: c.r}).cells()[2]; got != c.src {
+			t.Errorf("%+v in --releases: %q, want %q", c.r, got, c.src)
+		}
+	}
 }
 
 // A new release is newer than every release there: the server's second,
