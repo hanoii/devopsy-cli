@@ -746,29 +746,29 @@ wait for it.
 After each start of Docker, `devopsy-boot.service` starts what that
 record lists and is down, the lowest priority first. It starts each
 project's services with `docker compose start`, which starts their
-dependencies first, a one-off such as a migration included. When
-compose does not start a project (for example a dependency is
-unhealthy), it starts the project container by container, as Docker
-would have. Before it starts anything, it takes the release lock of every
-environment it will start, a project user's included, and holds them
-until it ends: a release or a sync begun meanwhile waits for it. A
-project whose lock is busy starts once the lock is free, and only what
-is still down then; one whose lock stays busy for the whole start stays
-down, and stays in the record. In an environment where `--status`
-shows an operation cut (a sync, an import, a restore, a release or a
-rollback), it starts the project container by container: compose would
-also start the services that operation stopped, which the running ones
-depend on, and `--status` says how to settle the cut. If that operation
-began after the server started, while the lock was busy, the project
-stays down and in the record instead. The next priority starts once this one's starts ended and
-none of what they started is still `starting` by its healthcheck, or
-2 minutes after this one began, whichever comes first; a start still
-under way then is waited for at the end, and the waits together leave
-time to try the last priorities. The service ends within 14 minutes
-and keeps in the record only what it could not start, or removes the
-record when nothing is left. A restart of Docker while the service
-runs cuts it, and Docker's next start runs the service again. With no
-record, the service does nothing.
+dependencies first, a one-off such as a migration included. When compose
+does not start a project (for example a dependency is unhealthy), it
+starts the project container by container, as Docker would have. Before
+it starts anything, it takes the release lock of every environment it
+will start, a project user's included, and holds them until it ends: a
+release or a sync begun meanwhile waits until then. A project whose lock
+is busy starts once the lock is free, and only what is still down then;
+one whose lock stays busy for the whole start stays down, and stays in
+the record. In an environment where `--status` shows an operation cut (a
+sync, an import, a restore, a release or a rollback), it starts the
+project container by container: compose would also start the services
+that operation stopped, as dependencies of the ones it starts.
+`--status` says how to settle the cut. If that operation began after the
+server started, while the lock was busy, the project stays down and in
+the record instead. The next priority starts once this one's starts
+ended and none of what they started is still `starting` by its
+healthcheck, or 2 minutes after this one began, whichever comes first; a
+start still under way then is waited for at the end, and the waits
+together leave time to try the last priorities. The service ends within
+14 minutes and keeps in the record only what it could not start, or
+removes the record when nothing is left. A restart of Docker while the
+service runs cuts it, and Docker's next start runs the service again.
+With no record, the service does nothing.
 
 Each run writes a line to the activity log, `shutdown` or `boot`
 ([Activity](activity.md)). A record left with no start under way

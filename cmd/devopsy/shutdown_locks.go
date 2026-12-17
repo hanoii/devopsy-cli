@@ -35,7 +35,8 @@ type startEnv struct{ base, user string }
 // the project's start (wait): what a cut operation left there (a cutKind), whether the lock was
 // held by another when first asked for (waited), the error that left it untaken (err, the
 // project then kept down), or why no hold was possible at all (unheld, the project then started
-// container by container).
+// container by container, errHoldUnheld when it has no cause of its own to say), and whether
+// that is because no environment of the project's user was found for it (noEnv).
 type envHold struct {
 	done    chan struct{}
 	release func()
@@ -43,6 +44,7 @@ type envHold struct {
 	waited  bool
 	err     error
 	unheld  error
+	noEnv   bool
 }
 
 // wait waits for h's lock, or ctx's end.
@@ -101,7 +103,7 @@ func (s shutdownStep) holdEnvs(ctx context.Context, groups []shutdown.Group, env
 				if p.User != "" {
 					// A project user's with no environment of that user's: nothing to lock, and
 					// nothing to read of what a cut left, so started as Docker's policy would.
-					h := &envHold{done: make(chan struct{}), unheld: errors.New("no environment of " + p.User + "'s answered for it")}
+					h := &envHold{done: make(chan struct{}), unheld: errHoldUnheld, noEnv: true}
 					close(h.done)
 					holds[p.Name] = h
 				}
@@ -278,9 +280,12 @@ func doorHoldAs(ctx context.Context, env startEnv, w boundedWait, log *report.Lo
 	case exitCode(exit) == doorHoldBusy || (h.waited && errors.As(err, new(waitEnded))):
 		h.err = waitEnded(w.what + " still held by " + w.held + " after " + boundWords(w.bound-10*time.Second))
 	default:
-		h.unheld = fmt.Errorf("its release lock could not be held as %s", env.user)
+		h.unheld = errHoldUnheld
 	}
 }
+
+// errHoldUnheld is a lock the start could not hold, with no cause of its own to say.
+var errHoldUnheld = errors.New("not held")
 
 // errHoldEnded is a hold that ended before it said it held its lock.
 var errHoldEnded = errors.New("the hold ended")

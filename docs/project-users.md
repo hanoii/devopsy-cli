@@ -833,10 +833,9 @@ server's shutdown gives the project
 and the project stops with those at 0, never waited for. With it, the
 shutdown waits for the project's stop as for the deploy user's, its
 `stop_grace_period` included, before the lower priorities stop. After
-the shutdown, the start takes the project's release lock as the
-project user, as it does the deploy user's
-([Shutdown](servers.md#shutdown)); where it cannot, it starts the
-project container by container.
+a shutdown, the start takes the project's release lock too, as the
+project user ([Shutdown](servers.md#shutdown)); where it cannot, it
+starts the project container by container.
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in

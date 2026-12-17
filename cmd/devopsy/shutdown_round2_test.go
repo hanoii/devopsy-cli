@@ -136,12 +136,12 @@ func TestShutdownStartSaysItsWaitInWords(t *testing.T) {
 	f.mu.Unlock()
 	done := make(chan struct{})
 	go func() { s.start(context.Background()); close(done) }()
-	for deadline := time.Now().Add(startWait); !strings.Contains(out.String(), "waiting for shared-prod to start") && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(startWait); !strings.Contains(out.String(), "waiting for the start of shared-prod") && time.Now().Before(deadline); {
 		time.Sleep(10 * time.Millisecond)
 	}
 	close(release)
 	<-done
-	words := regexp.MustCompile(`waiting for shared-prod to start, up to (a minute|a second|[0-9]+ (minutes|seconds))\n`)
+	words := regexp.MustCompile(`waiting for the start of shared-prod, up to (a minute|a second|[0-9]+ (minutes|seconds))\n`)
 	if said := out.String(); !words.MatchString(said) {
 		t.Errorf("the wait's bound, a minute here, is not said in words:\n%s", said)
 	}

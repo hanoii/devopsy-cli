@@ -267,20 +267,30 @@ func (s shutdownStep) start(ctx context.Context) {
 			if ids, services = downOf(cs); len(ids) == 0 {
 				return errNothingDown
 			}
+			settle := "--status of that environment says how to settle the cut"
 			if h.cut != "" && h.waited {
-				return stillDown{ids, errors.New(cutKindWords(h.cut) + " while the start waited for its release lock")}
+				return stillDown{ids, &report.Failure{Msg: cutKindWords(h.cut) + " while the start waited for its release lock", Details: []string{settle}}}
 			}
-			why := ""
-			if h.cut != "" {
-				why = cutKindWords(h.cut) + ": compose would also have started the services it left stopped"
-			} else if h.unheld != nil {
-				why = h.unheld.Error() + ", so what a cut left there is not known"
+			var why []string
+			var hints []report.Remedy
+			unknown := ", so whether an operation was cut there is not known"
+			switch {
+			case h.cut != "":
+				why = []string{cutKindWords(h.cut) + ": compose would also have started the services it left stopped", settle}
+			case h.noEnv:
+				why = []string{"no environment of " + p.User + "'s was found for " + p.Name + unknown}
+			case h.unheld != nil:
+				why = []string{p.Name + "'s release lock could not be taken as " + p.User + unknown}
+				if !errors.Is(h.unheld, errHoldUnheld) {
+					why = append(why, s.log.Words(h.unheld))
+				}
+				hints = append(hints, report.Offer(report.Hint, "if this server's project users were set up before this version, this writes the sudo rule the lock is taken through:", remote.ServerCommand(sessionServer(), "--project-users setup")))
 			}
-			if why != "" {
+			if len(why) > 0 {
 				if err := s.docker.run(ctx, append([]string{"start"}, ids...)...); err != nil {
 					return stillDown{ids, err}
 				}
-				s.log.Info(p.Name+": started container by container", why)
+				s.log.Say(report.InfoLevel, p.Name+": started container by container", why, hints...)
 				return nil
 			}
 		}
@@ -428,7 +438,7 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb st
 						r.did(p.Name)
 						return
 					}
-					s.log.Warn(p.Name + " did not " + verb + ": " + s.log.Words(err))
+					s.log.SayErr(report.WarnLevel, report.Wrapf(nil, "%s did not %s: %w", p.Name, verb, err))
 					r.failed(ids, p.Name)
 					return
 				}
@@ -480,7 +490,7 @@ func (s shutdownStep) settle(ctx context.Context, g shutdown.Group, waited *sync
 			return c.Health == "starting" && slices.Contains(names, c.Project())
 		}), nil
 	}
-	w := boundedWait{what: strings.Join(names, ", ") + " to start", bound: bound, every: s.every}
+	w := boundedWait{what: "the start of " + strings.Join(names, ", "), bound: bound, every: s.every}
 	if err := w.wait(ctx, s.log, settled); err != nil {
 		next := "going on to the next priority: "
 		if !health {

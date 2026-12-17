@@ -35,7 +35,7 @@ After upgrading devopsy on a server, run `--server-setup` there. It installs two
 devopsy @devopsy@vm1: --server-setup
 ```
 
-On a server with project users, run `--project-users setup` there too. It adds the sudo rule through which the start after a shutdown takes a project user's release lock. Until then, that start starts project users' projects container by container. For example:
+On a server with project users, run `--project-users setup` there too. It adds the sudo rule the start after a shutdown needs to take a project user's release lock. Until then, project users' projects start container by container after a shutdown. For example:
 
 ```sh
 devopsy @devopsy@vm1: --project-users setup
