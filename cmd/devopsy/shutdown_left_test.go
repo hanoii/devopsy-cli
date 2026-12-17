@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
@@ -37,5 +38,58 @@ func TestShutdownStartLeavesNoneDownForGood(t *testing.T) {
 	}
 	if !app[0].Running && !slices.Contains(kept, "a1") {
 		t.Errorf("the app's container is down after the start and no record names it (%v): nothing starts it again", kept)
+	}
+}
+
+// endedShutdownDocker is fakeShutdownDocker refusing a command whose context has ended, as
+// exec.CommandContext does: the fake alone runs one all the same.
+type endedShutdownDocker struct{ *fakeShutdownDocker }
+
+func (f endedShutdownDocker) run(ctx context.Context, args ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return f.fakeShutdownDocker.run(ctx, args...)
+}
+
+// Review round 1 (Mythos), a bug: the wait between groups is bounded (settle, two minutes),
+// but a group's own compose commands are not, and "compose -p <name> start <services>" waits
+// itself on a dependency's health for as long as it stays starting (seen with Docker by hand: a
+// healthcheck failing inside a long start_period). One project of the deploy user whose start
+// waits so holds its group to the step's bound, the groups after it (the proxy, which starts
+// last) are then never started, and the record is removed: every site stays down after the
+// boot for one project's database, where Docker's policy alone started each whatever the
+// others did.
+//
+// One project whose start hangs never keeps the groups after it from starting: the proxy runs
+// once the start ended. The hung start is let go as soon as the proxy's began.
+func TestShutdownStartNotHeldByOneProject(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, _, _ := shutdownSetup(t, f)
+	s.stop(context.Background())
+	hung := make(chan struct{})
+	f.hold = map[string]chan struct{}{"compose -p app-prod start app database": hung}
+	s.docker = endedShutdownDocker{f}
+	s.wait, s.bound = 20*time.Millisecond, 2*time.Second
+	ended := make(chan struct{})
+	go func() {
+		defer close(hung)
+		for f.at("begin compose -p traefik-prod start traefik") < 0 {
+			select {
+			case <-ended:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	s.start(context.Background())
+	close(ended)
+	proxy, err := f.containers([]string{"7f"})
+	if err != nil || len(proxy) != 1 {
+		t.Fatalf("the proxy's container: %+v, %v", proxy, err)
+	}
+	if !proxy[0].Running {
+		t.Errorf("the proxy is down after a start in which another project's start hung to the bound: %v", f.events)
 	}
 }
