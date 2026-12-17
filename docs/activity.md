@@ -26,7 +26,7 @@ a `--destroy` in place, and the reads of an environment's variables.
 ```sh
 devopsy @vm1: --activity               # the last day
 devopsy @vm1: --activity --since 7d    # the last week, the rotated files included
-devopsy @prod --activity               # the lines of that environment alone
+devopsy @prod --activity               # that environment's lines, its project's and instance's
 devopsy @vm1: --activity --follow      # then each line as it is written, until Ctrl-C
 devopsy @vm1: --activity --json        # the lines as the log holds them
 ```
@@ -37,7 +37,11 @@ the operator's zone, the environment (`(server)` for the server's own),
 the kind, its result, how long it took, who ran it and its words. Its
 notes on its environment (the upload, the switch, a role, a mark
 written or cleared) follow it, indented, with no environment of their
-own; `--json` gives each line's. An
+own; `--json` gives each line's. An operation of one line (a `--vars`
+edit, a key's) takes the notes its command wrote after it, such as the
+`project-user-ended` of the key that ended them. A `lock-gave-up`
+follows only an operation still open where it was written, and is
+otherwise a row of its own. An
 operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. An
