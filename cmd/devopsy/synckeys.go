@@ -177,20 +177,21 @@ func keysLockFile(file string) string {
 // takeKeysLock takes the lock beside file (keysLockFile) exclusive: a minute, as the --ssh-keys
 // scripts wait for the same lock, its wait naming the file as keysName does.
 func takeKeysLock(file string) (*pathlock.Lock, error) {
-	return takeLock(keysLockFile(file), syscall.LOCK_EX, boundedWait{what: "another edit of " + keysName(file), lock: activity.LockKeys, bound: time.Minute}, report.Default())
+	return takeLock(keysLockFile(file), syscall.LOCK_EX, boundedWait{what: remote.KeysHeld(keysName(file)), lock: activity.LockKeys, bound: time.Minute}, report.Default())
 }
 
-// keysName is file, a keys file, as a wait for its lock names it: a project user's keys or sync
-// keys (remote.DoorKeysFile, remote.DoorSyncKeysFile) by that user, never by their path in the
-// door's directory, since the door says a wait's words to the project user (waitLine); any other
-// (the deploy user's own authorized_keys) by its path.
+// keysName is file, a keys file, as a wait for its lock names it (remote.KeysHeld): a project
+// user's keys or sync keys (remote.DoorKeysFile, remote.DoorSyncKeysFile) by that user
+// (remote.UserKeysName), never by their path in the door's directory, since the door says a
+// wait's words to the project user (waitLine); any other (the deploy user's own authorized_keys)
+// by its path.
 func keysName(file string) string {
 	user := filepath.Base(file)
 	switch file {
 	case remote.DoorSyncKeysFile(user):
-		return user + "'s sync keys"
+		return remote.UserSyncKeysName(user)
 	case remote.DoorKeysFile(user):
-		return user + "'s keys"
+		return remote.UserKeysName(user)
 	}
 	return file
 }

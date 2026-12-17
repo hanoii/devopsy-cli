@@ -171,6 +171,10 @@ esac`,
 	if code, got := run(KeysAddScript("", ""), addInput(one+" ci"), "FAKE_FLOCK=1"); code != LockGaveUpExit || !regexp.MustCompile("^note "+activity.KindLockGaveUp+" --lock keys --held another edit of "+regexp.QuoteMeta(deploy)+" --asked --ssh-keys --pid [0-9]+\n$").MatchString(got) {
 		t.Errorf("its lock given up (%d): %q", code, got)
 	}
+	// A project user's keys by that user, as Go's wait on them names them (KeysHeld).
+	if code, got := run(KeysAddScript("devopsy-shop", ""), addInput(one+" ci"), "FAKE_FLOCK=1"); code != LockGaveUpExit || !strings.Contains(got, " --held "+KeysHeld(UserKeysName("devopsy-shop"))+" --asked ") {
+		t.Errorf("a project user's lock given up (%d): %q", code, got)
+	}
 	if code, got := run(KeysAddScript("", ""), addInput(one+" ci"), "FAKE_FLOCK=130"); code != 130 || got != "" {
 		t.Errorf("its wait a signal ended (%d): %q", code, got)
 	}

@@ -33,7 +33,11 @@ const waitEvery = 100 * time.Millisecond
 // wait writes a lock-gave-up note first (noteGaveUp), before anything is said or returned, on
 // env, the environment the wait is for where its site knows it (an activity line's env), else
 // the release this devopsy runs in.
+//
+// heldBy, where what holds it changes while it waits (the image lock's holders), is held read
+// when it is said: the first line, the note and the last.
 type boundedWait struct {
+	heldBy                func() string
 	what, held, lock, env string
 	bound, every, quiet   time.Duration
 	done                  <-chan struct{}
@@ -51,6 +55,9 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 	bound := w.bound
 	if bound == 0 {
 		bound = waitBound
+	}
+	if w.heldBy != nil {
+		w.held = w.heldBy()
 	}
 	start := "waiting for " + w.what
 	if w.held != "" {
@@ -92,6 +99,9 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 			return nil
 		}
 		if time.Now().After(deadline) {
+			if w.heldBy != nil {
+				w.held = w.heldBy()
+			}
 			if w.lock != "" {
 				noteGaveUp(w.lock, cmp.Or(w.held, w.what), w.env)
 			}

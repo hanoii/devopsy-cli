@@ -141,18 +141,14 @@ act_end() {
 
 // oneLineEdit is the shell of an edit of a variables file written as one line (act_line, the
 // helpers of its kind defined before it), which --inherit's and --vars set's and unset's scripts
-// share, extra the writer's options of its own (shell words, each after a space): once ol_on is
-// set (from the start where armed, else where the script sets it, past its lock), every exit
-// writes the line in act_pre_end (NoExit255), by act_result, else by state (actByState), but
-// one after ol_written, which the script runs right after its file's mv: the line ok, with the
-// names in ol_changed and ol_same, set before it, never a value. Whatever ends the script after
-// it (a hint, its session gone) changes nothing of what it wrote.
-func oneLineEdit(armed bool, extra string) string {
-	on := ""
-	if armed {
-		on = "1"
-	}
-	return `ol_on=` + on + ` ol_done= ol_changed= ol_same=
+// share, extra the writer's options of its own (shell words, each after a space): from where it
+// is set up, past the script's prelude and its refusals and before its lock, every exit writes
+// the line in act_pre_end (NoExit255), by act_result, else by state (actByState: a lock given
+// up busy, after its note), but one after ol_written, which the script runs right after its
+// file's mv: the line ok, with the names in ol_changed and ol_same, set before it, never a value.
+// Whatever ends the script after it (a hint, its session gone) changes nothing of what it wrote.
+func oneLineEdit(extra string) string {
+	return `ol_on=1 ol_done= ol_changed= ol_same=
 ol_line() { act_line "$1" --exit "$2"` + extra + ` ${ol_changed:+--changed "$ol_changed"} ${ol_same:+--same "$ol_same"}; }
 act_pre_end() {
   [ -n "$ol_on" ] && [ -z "$ol_done" ] || return 0

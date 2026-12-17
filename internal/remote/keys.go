@@ -223,14 +223,29 @@ umask 077
 `
 	if user == "" {
 		return head + deployUserGate + `f=$HOME/.ssh/authorized_keys
+kl_name=$f
 `
 	}
 	return head + askedAsProjectUser + deployUserGate + `id -u ` + Quote(user) + ` >/dev/null 2>&1 || { ` + echoLine(report.ErrorLevel, "no project user "+user+" here") + `; exit 1; }
 ` + doorDirShell + `
 f=$door/keys/` + user + `
 sf=$door/sync-keys/` + user + `
+kl_name=` + Quote(UserKeysName(user)) + `
 `
 }
+
+// KeysHeld is what a wait for a keys file's lock names as its holder, in a script (keysLock,
+// $kl_name) and in Go alike: another edit of the file by its name, a project user's keys by
+// that user (UserKeysName), never by their path in the door's directory, which the door would
+// say to the project user; the deploy user's own authorized_keys by its path.
+func KeysHeld(name string) string { return "another edit of " + name }
+
+// UserKeysName and UserSyncKeysName are a project user's keys and sync keys (DoorKeysFile,
+// DoorSyncKeysFile) as a wait for their lock names them (KeysHeld).
+func UserKeysName(user string) string { return user + "'s keys" }
+
+// UserSyncKeysName is UserKeysName's for the sync keys.
+func UserSyncKeysName(user string) string { return user + "'s sync keys" }
 
 // doorDirShell sets $door to DoorDir in a script that runs without the server's devopsy (the
 // --ssh-keys scripts): the same rule, kept in step by TestDoorDirShell.
@@ -249,7 +264,7 @@ exec 9>"$d/.$(basename "$f").lock"
 kl_s=0
 flock -w 60 9 || kl_s=$?
 if [ "$kl_s" != 0 ]; then
-  ` + waitEnded("kl_s", activity.LockKeys, "another edit of $f", echoLine(report.ErrorLevel, "another edit of $f did not end in a minute"), lockGaveUpExit) + `
+  ` + waitEnded("kl_s", activity.LockKeys, KeysHeld("$kl_name"), echoLine(report.ErrorLevel, KeysHeld("$kl_name")+" did not end in a minute"), lockGaveUpExit) + `
 fi
 `
 

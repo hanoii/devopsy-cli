@@ -179,8 +179,7 @@ func varsEdit(t *Target, level *Level, mode string) string {
 	if mode == "unset" {
 		kind = activity.KindVarsUnset
 	}
-	return NoExit255 + activityHelpers(kind, varsEnv(t, level)) + oneLineEdit(false, "") + gatedRead + varsLock(level) + `ol_on=1
-umask 077
+	return NoExit255 + activityHelpers(kind, varsEnv(t, level)) + oneLineEdit("") + gatedRead + varsLock(level) + `umask 077
 [ -f "$file" ] || : > "$file"
 # What a link points to: the result goes beside it.
 t=$(readlink -f "$file")
@@ -512,12 +511,12 @@ func InheritWriteScript(t *Target, takes []string, pendingID, parent string) str
 		ready = serverReady(t, ServerReadyRefuseWord)
 	}
 	// An --inherit's activity: its line once its file is in place, ok, naming the keys written,
-	// read from the file before the mv (oneLineEdit, armed from the start): whatever ends the
+	// read from the file before the mv (oneLineEdit): whatever ends the
 	// script after (the takes lines on a session gone) changes nothing of what it wrote.
 	act, refused, read := "", "", "iw_in=$(gated_read)\n"
 	written, logged := "", ""
 	if takes == nil && pendingID == "" {
-		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + oneLineEdit(true, " --parent "+Quote(parent))
+		act = NoExit255 + activityHelpers(activity.KindInherit, t.Path) + oneLineEdit(" --parent "+Quote(parent))
 		refused = "act_result " + activity.ResultRefused + "; "
 		// gated_read runs in a subshell: its session gone sets no result there.
 		read = "iw_in=$(gated_read) || { act_result " + activity.ResultCancelled + "; exit 1; }\n"

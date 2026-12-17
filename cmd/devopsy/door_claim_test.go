@@ -972,12 +972,13 @@ func TestDoorClaimHoldsItsImage(t *testing.T) {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
+	write(t, filepath.Join(dir, remote.ImagesHolders, strconv.Itoa(os.Getpid())), remote.HolderLine(time.Now(), "shop-prod", "removing"), 0o600)
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := side.claim(private+":1", filepath.Join(dir, "none.json"))
 		done <- err
 	}()
-	for start := time.Now(); !strings.Contains(readString(said.Name()), "waiting for the server's images, held by a removal"); time.Sleep(50 * time.Millisecond) {
+	for start := time.Now(); !strings.Contains(readString(said.Name()), "waiting for the server's images, held by shop-prod (removing, "); time.Sleep(50 * time.Millisecond) {
 		if time.Since(start) > startWait {
 			t.Fatalf("the claim never waited for the removal:\n%s\n%s", readString(said.Name()), readString(calls))
 		}

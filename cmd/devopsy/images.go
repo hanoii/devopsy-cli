@@ -524,11 +524,6 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 		unlock = u
 		return ok, err
 	}
-	// A shared take waits only for a removal, the one exclusive holder.
-	held := "a removal"
-	if l.how == syscall.LOCK_EX {
-		held = "a release, a claim or a removal"
-	}
 	if l.now {
 		ok, err := try()
 		switch {
@@ -537,7 +532,7 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 		case !ok:
 			return nil, errImagesBusy
 		}
-	} else if err := (boundedWait{what: "the server's images", held: held, lock: activity.LockImages, bound: l.bound}).wait(ctx, log, try); err != nil {
+	} else if err := (boundedWait{what: "the server's images", heldBy: func() string { return imageHolders(l.root, time.Now()) }, lock: activity.LockImages, bound: l.bound}).wait(ctx, log, try); err != nil {
 		return nil, err
 	}
 	if l.how == syscall.LOCK_EX && exec.CommandContext(ctx, cmp.Or(l.docker, "docker"), "version").Run() != nil {
@@ -545,6 +540,36 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 		return nil, errors.New("Docker is not answering")
 	}
 	return unlock, nil
+}
+
+// imageHolders is who holds the server's image lock in root, as the scripts' image_holders says
+// it, its wait's held words in either: each live holder's file in remote.ImagesHolders
+// (remote.HolderLine) as "<who> (<what>, <time held>)", joined, else "another release".
+func imageHolders(root string, now time.Time) string {
+	entries, _ := os.ReadDir(filepath.Join(root, remote.ImagesHolders))
+	var held []string
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || !e.Type().IsRegular() || syscall.Kill(pid, 0) == syscall.ESRCH {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, remote.ImagesHolders, e.Name()))
+		f := strings.SplitN(strings.TrimSuffix(string(data), "\n"), " ", 3)
+		since, serr := strconv.ParseInt(f[0], 10, 64)
+		if err != nil || len(f) < 3 || serr != nil {
+			continue
+		}
+		s := max(int64(0), now.Unix()-since)
+		t := fmt.Sprintf("%ds", s)
+		if s >= 60 {
+			t = fmt.Sprintf("%dm%ds", s/60, s%60)
+		}
+		held = append(held, f[1]+" ("+f[2]+", "+t+")")
+	}
+	if len(held) == 0 {
+		return "another release"
+	}
+	return strings.Join(held, ", ")
 }
 
 // imagesLockAt takes the server's image lock in root (remote.ImagesLock) shared or

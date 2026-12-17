@@ -205,8 +205,8 @@ one line, `vars-set` or `vars-unset`, written as its file is in place,
 value; whatever fails after it (the hints, the session gone) leaves it
 `ok`. Before that it ends `cancelled` when its session went before its
 values came, else `failed`, nothing changed. A refusal before its lock
-writes no line, and a wait for its lock given up (exit 75) only its
-`lock-gave-up` note.
+writes no line, and a wait for its lock given up (exit 75) its
+`lock-gave-up` note, then its line `busy`, as an `--inherit`'s does.
 
 A wait for a lock that gave up (`waiting for ..., up to 10 minutes`,
 then `... did not end`) is a `lock-gave-up` note, written before the
