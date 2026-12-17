@@ -97,6 +97,33 @@ func TestFilesBuildMode(t *testing.T) {
 	}
 }
 
+// A nested repository's .git stays out of a release, a directory or a file (a submodule's, a
+// worktree's), at any depth, .devopsy/'s in image mode too: git lists an untracked nested
+// repository as one directory, which the release walks whole.
+func TestFilesLeaveNestedGitOut(t *testing.T) {
+	t.Parallel()
+	root := gitProject(t)
+	inner := filepath.Join(root, "inner")
+	testfile.Git(t, root, "init", "-q", inner)
+	write(t, filepath.Join(inner, "lib.php"), "<?php\n")
+	write(t, filepath.Join(root, ".devopsy", "tool", ".git"), "gitdir: /elsewhere\n")
+	write(t, filepath.Join(root, ".devopsy", "tool", "run"), "#!/bin/sh\n")
+	for _, mode := range []string{ModeBuild, ModeImage} {
+		got, err := Files(repoAt(root), mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range got {
+			if slices.Contains(strings.Split(f, "/"), ".git") {
+				t.Errorf("%s mode uploads %s", mode, f)
+			}
+		}
+		if !slices.Contains(got, ".devopsy/tool/run") || mode == ModeBuild && !slices.Contains(got, "inner/lib.php") {
+			t.Errorf("%s mode: %q", mode, got)
+		}
+	}
+}
+
 // Build mode refuses, with its own remedies, a project in no repository (make it one), one in a
 // repository where git fails (git's words, never git init), and one its repository's list leaves
 // out whole, naming that repository's top, whether it is the project's or above it.

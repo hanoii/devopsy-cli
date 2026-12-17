@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,11 +24,13 @@ import (
 // record.
 
 // excluded reports whether a path, relative to the project root, stays out of
-// a release: server-side state that lives in shared/ instead.
+// a release: a .git at any depth (git lists an untracked nested repository as
+// one directory, and a submodule as one path, which Files walks whole), and
+// server-side state that lives in shared/ instead.
 func excluded(rel string) bool {
 	rel = filepath.ToSlash(rel)
 	switch {
-	case rel == ".git" || strings.HasPrefix(rel, ".git/"):
+	case slices.Contains(strings.Split(rel, "/"), ".git"):
 		return true
 	case rel == ".devopsy/.env",
 		rel == ".devopsy/"+LocalConfigFile,

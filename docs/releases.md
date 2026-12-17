@@ -357,11 +357,11 @@ pruning removes it.
 - Build mode, the default, uploads the project as git sees it, including
   uncommitted changes, and builds on the server before the release goes
   live. It needs a git repository: git's ignore rules decide what goes
-  (`vendor/`, dumps and local secrets stay behind), and a project its
-  repository ignores whole is refused, naming that repository. A
-  rollback runs the image its release built, built again from its code
-  when a build argument changed since (`--vars set APP_UID`), before it
-  goes live.
+  (`vendor/`, dumps and local secrets stay behind, as does the `.git` of
+  a repository inside the project), and a project its repository
+  ignores whole is refused, naming that repository. A rollback runs the
+  image its release built, built again from its code when a build
+  argument changed since (`--vars set APP_UID`), before it goes live.
 - Image mode uploads `.devopsy/` only, and the images come from a
   registry. devopsy pulls them before the release goes live, so build
   and push them first, as a local `before` step for example. Tag them
