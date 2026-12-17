@@ -184,10 +184,11 @@ func onServer(s *syncSetup, host, dir string, env []string, args ...string) (str
 }
 
 // A line's env and release are the release's wherever in it a command runs (releasePlace): from
-// a subdirectory through current, from releases/<id>/code, and with the release root reached
-// through a link. The cost's order: a word that only reads and a nested call never reach the
-// append (with the log's path one no append opens, the count of lines not written stays), where a
-// word that writes does.
+// a subdirectory through current, from releases/<id>/code, with the release root reached
+// through a link, and with the project's directory moved to another disk and linked back, as
+// the server's listing takes an environment. The cost's order: a word that only reads and a
+// nested call never reach the append (with the log's path one no append opens, the count of
+// lines not written stays), where a word that writes does.
 func TestExecLinePlaceAndCost(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -221,6 +222,23 @@ func TestExecLinePlaceAndCost(t *testing.T) {
 		if got := execSummary(t, activityLines(t, host)[before:], "shop/prod", id); len(got) != 1 {
 			t.Errorf("%s %v: %q", c.dir, c.env, got)
 		}
+	}
+	disk := filepath.Join(filepath.Dir(s.root), "disk")
+	if err := os.Mkdir(disk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(s.root, "shop"), filepath.Join(disk, "shop")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(disk, "shop"), filepath.Join(s.root, "shop")); err != nil {
+		t.Fatal(err)
+	}
+	before := len(activityLines(t, host))
+	if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "up", "-d"); code != 0 {
+		t.Fatalf("up through the link (%d):\n%s", code, out)
+	}
+	if got := execSummary(t, activityLines(t, host)[before:], "shop/prod", id); len(got) != 1 {
+		t.Errorf("an up in a project linked from another disk: %q", got)
 	}
 	log := filepath.Join(host, activity.Path)
 	if err := os.Rename(log, log+".aside"); err != nil {

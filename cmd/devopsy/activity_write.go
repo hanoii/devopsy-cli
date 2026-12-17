@@ -737,24 +737,44 @@ func endEarlier(g activity.Log, record string) {
 
 // envPathOf is the environment at base in its directory form (an activity line's env): base
 // made relative to this server's release root, the deploy user's releases: (never a variable,
-// which a caller could set), or to that root's real path (a root reached through a link, for a
-// base read from a real path: releasePlace), "" for a base outside both.
+// which a caller could set), or to that root's real path (a root reached through a link); else,
+// for a base read from a real path (releasePlace), the environment under the root whose real
+// path it is, a project or an environment moved to another disk and linked back (envBases, as
+// the server's listing finds it); "" for a base that is none of them.
 func envPathOf(base string) string {
 	settings, err := remote.ReleaseSettings()
 	if err != nil {
 		return ""
 	}
+	base = filepath.Clean(base)
 	roots := []string{filepath.Clean(settings.Root)}
-	if real, err := filepath.EvalSymlinks(settings.Root); err == nil && real != roots[0] {
+	real, err := filepath.EvalSymlinks(settings.Root)
+	if err == nil && real != roots[0] {
 		roots = append(roots, real)
 	}
 	for _, root := range roots {
-		rel, err := filepath.Rel(root, filepath.Clean(base))
-		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+		if rel, ok := under(root, base); ok {
 			return rel
 		}
 	}
+	// Linked below the root: looked for only here, the cheaper ways having failed.
+	projects, _ := envDirs(roots[0], roots[0])
+	for _, p := range projects {
+		bases, _ := envBases(roots[0], p)
+		for _, b := range bases {
+			if r, err := filepath.EvalSymlinks(b); err == nil && r == base {
+				rel, _ := under(roots[0], b)
+				return rel
+			}
+		}
+	}
 	return ""
+}
+
+// under is path relative to root, and whether it is below it.
+func under(root, path string) (string, bool) {
+	rel, err := filepath.Rel(root, path)
+	return rel, err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../")
 }
 
 // end ends op with result, its step, the exit where it is not ok, the services it left down;
