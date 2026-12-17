@@ -435,12 +435,8 @@ func runSSHKeys(t *remote.Target, args []string) int {
 		if user == "" && k.LetsIn() && !others {
 			return fail(fp + " is " + t.Host + "'s last key: removing it would lock everyone out")
 		}
-		blobs := make([]string, len(ways))
-		for i, w := range ways {
-			blobs[i] = w.Blob
-		}
 		var buf bytes.Buffer
-		code, err = ed.run(remote.KeysRemoveScript(user, targetRef(t)), strings.NewReader(k.Blob+"\n"+strings.Join(blobs, " ")+"\n"), &buf)
+		code, err = ed.run(remote.KeysRemoveScript(user, targetRef(t)), strings.NewReader(remote.KeysRemoveInput([]remote.AuthorizedKey{k}, ways)), &buf)
 		if err == errSaid {
 			return 1
 		}

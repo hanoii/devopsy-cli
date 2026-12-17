@@ -188,7 +188,7 @@ func TestRemovalCuts(t *testing.T) {
 		},
 		"a listing of its keys": func(c *removalCut) string { return c.script(remote.KeysReadScript(who, ""), "") },
 		"a key's removal": func(c *removalCut) string {
-			return c.script(remote.KeysRemoveScript(who, ""), "AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd\n")
+			return c.script(remote.KeysRemoveScript(who, ""), "AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd\n\n")
 		},
 	}
 	for n := 1; n <= len(userRemovalSteps); n++ {

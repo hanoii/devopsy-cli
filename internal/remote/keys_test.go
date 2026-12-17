@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"os"
@@ -57,14 +58,10 @@ func TestAuthorizedKeys(t *testing.T) {
 }
 
 // removeInput is KeysRemoveScript's stdin for blob from the keys in content, as the operator's
-// devopsy sends it: the blob, then the ways in it read (WaysIn).
+// devopsy sends it (KeysRemoveInput): the blob, then the ways in it read (WaysIn).
 func removeInput(content, blob string) string {
 	keys, _ := ParseAuthorizedKeys(content)
-	var ways []string
-	for _, k := range WaysIn(keys) {
-		ways = append(ways, k.Blob)
-	}
-	return blob + "\n" + strings.Join(ways, " ") + "\n"
+	return KeysRemoveInput([]AuthorizedKey{{Blob: blob}}, WaysIn(keys))
 }
 
 // A commented-out key is no key: removing the last real one is refused.
@@ -76,13 +73,14 @@ func TestKeysRemoveLast(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := filepath.Join(home, ".ssh", "authorized_keys")
-	remove := func(blob string) int {
+	removeAsked := func(in string) int {
 		cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript("", ""))
 		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
-		cmd.Stdin = strings.NewReader(removeInput(readFile(keys), blob))
+		cmd.Stdin = strings.NewReader(in)
 		_ = cmd.Run()
 		return cmd.ProcessState.ExitCode()
 	}
+	remove := func(blob string) int { return removeAsked(removeInput(readFile(keys), blob)) }
 	write(t, keys, "ssh-ed25519 "+testEd+" laptop\n# ssh-ed25519 AAAAold retired\n")
 	if code := remove(testEd); code != 1 || !strings.Contains(readFile(keys), testEd) {
 		t.Errorf("last key beside a comment: exit %d, file %q", code, readFile(keys))
@@ -98,8 +96,47 @@ func TestKeysRemoveLast(t *testing.T) {
 		t.Errorf("last key beside a key cut short: exit %d, file %q", code, readFile(keys))
 	}
 	write(t, keys, "ssh-ed25519 "+testEd+" laptop\nssh-ed25519 "+testEd2+" ci\n")
+	// The ways in cut short, by a session that dropped while sending them, never read as fewer:
+	// the removal is refused, nothing changed.
+	for _, cut := range []string{removeInput(readFile(keys), testEd)[:len(testEd)+1+len(testEd)/2], testEd + "\n", testEd} {
+		if code := removeAsked(cut); code != 1 || readFile(keys) != "ssh-ed25519 "+testEd+" laptop\nssh-ed25519 "+testEd2+" ci\n" {
+			t.Errorf("the ways cut short (%q): exit %d, file %q", cut, code, readFile(keys))
+		}
+	}
 	if code := remove(testEd); code != 0 || strings.Contains(readFile(keys), testEd) {
 		t.Errorf("one of two keys: exit %d, file %q", code, readFile(keys))
+	}
+}
+
+// The ways in reach the guard through a file, never an argument, which Linux bounds at 128 KiB
+// (MAX_ARG_STRLEN): with more than fit (some 180 RSA keys of 4096 bits), a way in's removal
+// among the others goes through.
+func TestKeysRemoveAmongManyWaysIn(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	var content strings.Builder
+	var first string
+	for i := range 200 {
+		// An RSA key of 4096 bits as ssh-keygen writes it: e 65537, n with its first bit set.
+		var n []byte
+		for j := 0; len(n) < 512; j++ {
+			sum := sha256.Sum256([]byte(strconv.Itoa(i) + "." + strconv.Itoa(j)))
+			n = append(n, sum[:]...)
+		}
+		n[0] |= 0x80
+		blob := base64.StdEncoding.EncodeToString(mpint(mpint(sshString(nil, []byte("ssh-rsa")), []byte{1, 0, 1}), n))
+		if k := (AuthorizedKey{Type: "ssh-rsa", Blob: blob}); !k.Standard() || !k.LetsIn() {
+			t.Fatalf("key %d is no way in as devopsy reads it", i)
+		}
+		if i == 0 {
+			first = blob
+		}
+		content.WriteString("ssh-rsa " + blob + " key" + strconv.Itoa(i) + "\n")
+	}
+	write(t, keys, content.String())
+	if code := removeKey(t, home, first); code != 0 || strings.Contains(readFile(keys), first) {
+		t.Errorf("one way in of 200 removed: exit %d, the key still there %v; want it gone, 199 ways in being left", code, strings.Contains(readFile(keys), first))
 	}
 }
 
@@ -128,7 +165,7 @@ func TestKeysRemoveEndsTheUsersProcesses(t *testing.T) {
 		os.Remove(calls)
 		cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript(user, ""))
 		cmd.Env = []string{"HOME=" + home, "DEVOPSY_HOME=" + filepath.Join(home), "PATH=" + bin + ":/usr/bin:/bin"}
-		cmd.Stdin = strings.NewReader(blob + "\n")
+		cmd.Stdin = strings.NewReader(blob + "\n\n")
 		out, _ := cmd.CombinedOutput()
 		got, _ := os.ReadFile(calls)
 		return cmd.ProcessState.ExitCode(), string(out) + string(got)
@@ -220,7 +257,7 @@ esac`,
 		t.Errorf("a project user's add (%d): %q", code, got)
 	}
 	// Without the feature, or with no devopsy on the server: the edit, no line.
-	if code, got := run(KeysRemoveScript("devopsy-shop", ""), strings.Fields(one)[1]+"\n", "FAKE_FEATURES=a b"); code != 0 || got != "" || strings.Contains(readFile(keys), "ci") {
+	if code, got := run(KeysRemoveScript("devopsy-shop", ""), strings.Fields(one)[1]+"\n\n", "FAKE_FEATURES=a b"); code != 0 || got != "" || strings.Contains(readFile(keys), "ci") {
 		t.Errorf("a removal on a server without the feature (%d): %q", code, got)
 	}
 	write(t, deploy, two+" laptop\n")
@@ -538,8 +575,10 @@ func TestKeysLeftOneRule(t *testing.T) {
 		f := filepath.Join(dir, "keys")
 		write(t, f, content)
 		// The ways in the operator read, and a blob a quoted option holds, which is none.
-		ways := strings.TrimSpace(strings.SplitN(removeInput(content, ""), "\n", 2)[1]) + " " + testEd2
-		shell := exec.Command("sh", "-c", keysLeft(`"$1"`, `$2`), "sh", f, ways).Run() == nil
+		keys, _ := ParseAuthorizedKeys(content)
+		in := filepath.Join(dir, "in")
+		write(t, in, KeysRemoveInput(nil, append(WaysIn(keys), AuthorizedKey{Blob: testEd2})))
+		shell := exec.Command("sh", "-c", keysLeft(`"$1"`, `"$2"`), "sh", in, f).Run() == nil
 		if got := KeysLeft(f); got != want || shell != want {
 			t.Errorf("%q: KeysLeft %v, the script's %v, want %v", content, got, shell, want)
 		}
@@ -619,7 +658,7 @@ func TestKeysRemoveEndIsAskedAgain(t *testing.T) {
 		os.Remove(calls)
 		cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript("devopsy-shop", ""))
 		cmd.Env = []string{"HOME=" + home, "DEVOPSY_HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
-		cmd.Stdin = strings.NewReader(blob + "\n")
+		cmd.Stdin = strings.NewReader(blob + "\n\n")
 		out, _ := cmd.CombinedOutput()
 		got, _ := os.ReadFile(calls)
 		return cmd.ProcessState.ExitCode(), string(out) + string(got)

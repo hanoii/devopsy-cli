@@ -766,9 +766,37 @@ func awkPairs(pairs [][2]string) string {
 	return s + " "
 }
 
-// blobCheck refuses a blob read from stdin into $blob that is empty or no base64 (exit 1):
-// keyblob is "" for every line that is no key, which an empty blob would match.
-var blobCheck = `case $blob in ''|*[!A-Za-z0-9+/=]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
+// keysAsked reads a --ssh-keys script's stdin, lines whose values the script passes on in
+// "$f.in", never as an argument (a key's blob, the ways in, any number of them, would pass
+// Linux's bound on one): each line named by vars read whole, its newline included, or the
+// script refuses, nothing changed (exit 1). A line cut short, by a session that dropped while
+// sending it, never reads as fewer ways in.
+func keysAsked(vars ...string) string {
+	reads := make([]string, len(vars))
+	for i, v := range vars {
+		reads[i] = "IFS= read -r " + v
+	}
+	return `if ! { ` + strings.Join(reads, " && ") + `; }; then
+  ` + echoLine(report.ErrorLevel, "what devopsy sent was cut short: nothing changed") + `
+  exit 1
+fi
+`
+}
+
+// blobCheck refuses $kr_blobs, blobs read from stdin, space-separated, when it holds none or
+// what is no base64 (exit 1): keyblob is "" for every line that is no key.
+var blobCheck = `case $kr_blobs in *[A-Za-z0-9+/=]*) ;; *) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
+case $kr_blobs in *[!A-Za-z0-9+/=\ ]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
+`
+
+// keysAskedAwk reads "$f.in", the first file an awk of the keys' scripts is given, as the script
+// wrote it (keysAsked): gone the words its first line names (blobs, or a line's numbers), way
+// those its second does.
+const keysAskedAwk = `FNR == NR {
+  kn = split($0, kw, " ")
+  for (ki = 1; ki <= kn; ki++) if (FNR == 1) gone[kw[ki]] = 1; else if (FNR == 2) way[kw[ki]] = 1
+  next
+}
 `
 
 // KeysAddScript appends to user's keys ("" the deploy user's) the authorized_keys line on the
@@ -777,13 +805,14 @@ var blobCheck = `case $blob in ''|*[!A-Za-z0-9+/=]*) ` + echoLine(report.ErrorLe
 // a key there already (exit 1). It prints the file's path, its line in the activity log written
 // before it (keyLines).
 func KeysAddScript(user, server string) string {
-	return keysPrelude(user) + keysLock + keysSettle(user, server) + `IFS= read -r blob || blob=
-IFS= read -r line || line=
-` + blobCheck + `[ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "$blob" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
-if [ -f "$f" ] && awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b { found = 1 } END { exit !found }' "$f"; then
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_blobs", "line") + blobCheck + `[ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "$kr_blobs" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
+printf '%s\n' "$kr_blobs" >"$f.in"
+if [ -f "$f" ] && awk '` + keyBlobAwk + keysAskedAwk + `(keyblob($0) in gone) { found = 1 } END { exit !found }' "$f.in" "$f"; then
+  rm -f "$f.in"
   ` + echoLine(report.ErrorLevel, "that key is authorized already") + `
   exit 1
 fi
+rm -f "$f.in"
 { [ ! -f "$f" ] || awk 1 "$f"; printf '%s\n' "$line"; } > "$f.tmp"
 mv -f "$f.tmp" "$f"
 printf '%s\n' "$line" | ` + keyLines(activity.KindSSHKeyAdded, user) + `
@@ -791,10 +820,23 @@ printf '%s\n' "$f"
 `
 }
 
-// KeysRemoveScript drops from user's keys ("" the deploy user's) the lines whose key is the
-// blob on stdin's first line, as sshd reads each (keyblob): none (exit 1). The deploy user's
+// KeysRemoveInput is KeysRemoveScript's stdin: the blobs of the key's lines to remove (gone),
+// then those of the ways in the operator read (WaysIn), each line space-separated.
+func KeysRemoveInput(gone, ways []AuthorizedKey) string {
+	blobs := func(keys []AuthorizedKey) string {
+		b := make([]string, len(keys))
+		for i, k := range keys {
+			b[i] = k.Blob
+		}
+		return strings.Join(b, " ")
+	}
+	return blobs(gone) + "\n" + blobs(ways) + "\n"
+}
+
+// KeysRemoveScript drops from user's keys ("" the deploy user's) the lines whose key is one of
+// the blobs on stdin's first line, as sshd reads each (keyblob): none (exit 1). The deploy user's
 // last way in stays (exit 1: it would lock everyone out), the blobs the operator read as ways in
-// (WaysIn) on stdin's second line, space-separated: a key that is none goes whatever is left. A
+// (WaysIn) on stdin's second line (KeysRemoveInput): a key that is none goes whatever is left. A
 // project user's last key goes, which is how its logins stop, and its sync keys with it
 // (DoorSyncKeysFile). Any removal of a project user's key ends every process it runs and its
 // linger (EndProjectUserFlag): a key removed is one no longer trusted, and what it may have
@@ -804,23 +846,21 @@ printf '%s\n' "$f"
 func KeysRemoveScript(user, server string) string {
 	last := ""
 	if user == "" {
-		last = `case " $kr_ways " in *" $blob "*)
-  if ! ` + keysLeft(`"$f.tmp"`, `$kr_ways`) + `; then
-    rm -f "$f.tmp"
-    ` + echoLine(report.ErrorLevel, "that is the last key: removing it would lock everyone out") + `
-    exit 1
-  fi ;;
-esac
+		last = `if awk 'NR == 1 { n = split($0, a, " "); for (i = 1; i <= n; i++) gone[a[i]] = 1 } NR == 2 { n = split($0, a, " "); for (i = 1; i <= n; i++) if (a[i] in gone) took = 1 } END { exit !took }' "$f.in" && ! ` + keysLeft(`"$f.in"`, `"$f.tmp"`) + `; then
+  rm -f "$f.tmp" "$f.in"
+  ` + echoLine(report.ErrorLevel, "that is the last key: removing it would lock everyone out") + `
+  exit 1
+fi
 `
 	}
-	return keysPrelude(user) + keysLock + keysSettle(user, server) + `IFS= read -r blob || blob=
-IFS= read -r kr_ways || kr_ways=
-` + blobCheck + `case $kr_ways in *[!A-Za-z0-9+/=\ ]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_blobs", "kr_ways") + blobCheck + `case $kr_ways in *[!A-Za-z0-9+/=\ ]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
 [ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
-kr_gone=$(awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b { print keyline($0) }' "$f")
-[ -n "$kr_gone" ] || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
-awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) != b' "$f" > "$f.tmp"
-` + last + keysDrop(user, server)
+printf '%s\n%s\n' "$kr_blobs" "$kr_ways" >"$f.in"
+kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b != "" && (b in gone) { print keyline($0) }' "$f.in" "$f")
+[ -n "$kr_gone" ] || { rm -f "$f.in"; ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
+awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b == "" || !(b in gone)' "$f.in" "$f" > "$f.tmp"
+` + last + `rm -f "$f.in"
+` + keysDrop(user, server)
 }
 
 // KeysRemoveLineScript drops from user's keys ("" the deploy user's) the lines whose LineID is
@@ -828,20 +868,22 @@ awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) != b' "$f" > "$f.tmp"
 // read as an OddLine has one asked: devopsy reads no way in there, so no guard stands, and a
 // project user's goes as KeysRemoveScript's do (keysDrop).
 func KeysRemoveLineScript(user, server string) string {
-	return keysPrelude(user) + keysLock + keysSettle(user, server) + `IFS= read -r kr_id || kr_id=
-case $kr_id in ''|*[!0-9a-f]*) ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1 ;; esac
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_id") + `case $kr_id in ''|*[!0-9a-f]*) ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1 ;; esac
 [ ${#kr_id} = ` + fmt.Sprint(lineIDLen) + ` ] || { ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1; }
 [ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
 ` + lineIDShell + `kr_at=
 kr_i=1
 kr_n=$(wc -l <"$f")
-while [ "$kr_i" -le $((kr_n + 1)) ]; do
+[ -z "$(tail -c 1 "$f")" ] || kr_n=$((kr_n + 1))
+while [ "$kr_i" -le "$kr_n" ]; do
   [ "$(line_id "$kr_i")" != "$kr_id" ] || kr_at="$kr_at $kr_i"
   kr_i=$((kr_i + 1))
 done
 [ -n "$kr_at" ] || { ` + echoLine(report.ErrorLevel, "no line of that id: it changed or went since it was listed") + `; exit 1; }
-kr_gone=$(awk -v d="$kr_at " '` + keyBlobAwk + `index(d, " " NR " ") { print keyline($0) }' "$f")
-awk -v d="$kr_at " 'index(d, " " NR " ") == 0' "$f" > "$f.tmp"
+printf '%s\n' "$kr_at" >"$f.in"
+kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `(FNR in gone) { print keyline($0) }' "$f.in" "$f")
+awk '` + keysAskedAwk + `!(FNR in gone)' "$f.in" "$f" > "$f.tmp"
+rm -f "$f.in"
 ` + keysDrop(user, server)
 }
 
@@ -896,12 +938,13 @@ func KeysLeft(file string) bool {
 	return len(WaysIn(keys)) > 0
 }
 
-// keysLeft is KeysLeft in a script, file and ways shell words, ways the blobs of the ways in the
-// operator read (WaysIn), space-separated: the deploy user's last key's guard, under its lock,
-// behind the operator's own check (sshkeys.go). A line is a way in when its blob, read by
-// keyblob, is one of them: the awk reads no key's body, which the operator's devopsy did.
-func keysLeft(file, ways string) string {
-	return `awk -v w=" ` + ways + ` " '` + keyBlobAwk + `{ b = keyblob($0) } b != "" && index(w, " " b " ") { found = 1 } END { exit !found }' ` + file
+// keysLeft is KeysLeft in a script, in and file shell words, in the blobs of the ways in the
+// operator read (WaysIn) on its second line (KeysRemoveInput): the deploy user's last key's
+// guard, under its lock, behind the operator's own check (sshkeys.go). A line is a way in when
+// its blob, read by keyblob, is one of them: the awk reads no key's body, which the operator's
+// devopsy did.
+func keysLeft(in, file string) string {
+	return `awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b != "" && (b in way) { found = 1 } END { exit !found }' ` + in + ` ` + file
 }
 
 // EndUserArgs are docker's arguments to end what the user of uid, named user, runs or would
