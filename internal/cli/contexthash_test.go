@@ -5,12 +5,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // The registry --context-hash asks for base images' digests is a fake:
@@ -55,11 +56,7 @@ func newGitRepo(t *testing.T, files map[string]string) *gitRepo {
 
 func (r *gitRepo) git(args ...string) {
 	r.t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", r.root}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=/dev/null")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		r.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
+	testfile.Git(r.t, r.root, args...)
 }
 
 // write writes files (path: content) without committing them.
@@ -97,7 +94,8 @@ func (r *gitRepo) hashErr(service string, environ ...string) (string, error) {
 	if service != "" {
 		args = append(args, service)
 	}
-	_, err := build(r.root, args, environ)
+	// The git --context-hash runs is the test's PATH's, its config off.
+	_, err := build(r.root, args, append(append([]string{"PATH=" + os.Getenv("PATH")}, testfile.GitConfigOff...), environ...))
 	var out *Output
 	if errors.As(err, &out) {
 		return strings.TrimSpace(out.Text), nil
@@ -241,6 +239,20 @@ func TestContextHashErrors(t *testing.T) {
 	r.commit(map[string]string{".devopsy/compose.yaml": "services:\n  a:\n    build:\n      context: ..\n      dockerfile: missing.Dockerfile\n"})
 	if _, err := r.hashErr(""); err == nil || !strings.Contains(err.Error(), "dockerfile missing.Dockerfile is not committed") {
 		t.Errorf("uncommitted Dockerfile: err = %v", err)
+	}
+}
+
+// Git failing on a file the hash reads is an error, never a file HEAD does not hold: a
+// dockerignore git cannot read, taken for none, would hash another context.
+func TestContextHashGitFailing(t *testing.T) {
+	t.Parallel()
+	r := hashRepo(t)
+	blob := strings.TrimSpace(testfile.Git(t, r.root, "rev-parse", "HEAD:.devopsy/Dockerfile.dockerignore"))
+	if err := os.Remove(filepath.Join(r.root, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := r.hashErr(""); err == nil || strings.Contains(err.Error(), "not committed") {
+		t.Errorf("the dockerignore unreadable: %q, %v", h, err)
 	}
 }
 

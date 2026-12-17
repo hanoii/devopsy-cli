@@ -61,17 +61,9 @@ func gitProject(t *testing.T) string {
 	if err := os.Symlink("app.php", filepath.Join(root, "link.php")); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"init", "-q"},
-		{"add", ".gitignore", "app.php", "src", ".devopsy/compose.yaml", ".devopsy/commands", "link.php"},
-		{"-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "init"},
-	} {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = root
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %s", args, out)
-		}
-	}
+	testfile.Git(t, root, "init", "-q")
+	testfile.Git(t, root, "add", ".gitignore", "app.php", "src", ".devopsy/compose.yaml", ".devopsy/commands", "link.php")
+	testfile.Git(t, root, "commit", "-q", "-m", "init")
 	return root
 }
 
@@ -986,13 +978,7 @@ func TestDirtyOutsideDevopsy(t *testing.T) {
 	}
 	repo := t.TempDir()
 	root := filepath.Join(repo, "app")
-	git := func(args ...string) {
-		cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
+	git := func(args ...string) { testfile.Git(t, repo, args...) }
 	git("init", "-q")
 	write(t, filepath.Join(root, ".devopsy", "compose.yaml"), "services: {}\n")
 	write(t, filepath.Join(root, "index.php"), "<?php\n")

@@ -19,6 +19,7 @@ import (
 	"github.com/moby/patternmatcher/ignorefile"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -47,7 +48,8 @@ const contextHashVersion = "devopsy context-hash 2"
 // Not covered: images in COPY --from and anything the build downloads.
 // Uncommitted and untracked files are not either: build from a git
 // export of HEAD, or the hash does not describe the image.
-func ContextHash(p *loadedProject, service string) (string, error) {
+// Git runs through environ's PATH and with environ (gitrepo).
+func ContextHash(p *loadedProject, service string, environ []string) (string, error) {
 	build, service, err := serviceBuild(p.composeFile, service)
 	if err != nil {
 		return "", err
@@ -71,15 +73,16 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		contextPath = filepath.Join(filepath.Dir(p.composeFile), contextPath)
 	}
 
-	root, err := gitOutput(filepath.Dir(p.composeFile), "rev-parse", "--show-toplevel")
+	root, err := gitrepo.At(filepath.Dir(p.composeFile), environ).Output("rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", err
 	}
-	contextRel, err := repoPath(strings.TrimSpace(string(root)), contextPath)
+	gitRoot := strings.TrimSpace(string(root))
+	contextRel, err := repoPath(gitRoot, contextPath)
 	if err != nil {
 		return "", fmt.Errorf("service %s: build context: %w", service, err)
 	}
-	gitRoot := strings.TrimSpace(string(root))
+	git := gitrepo.At(gitRoot, environ)
 
 	h := sha256.New()
 	fmt.Fprintln(h, contextHashVersion)
@@ -106,13 +109,18 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("service %s: dockerfile: %w", service, err)
 		}
-		blob, err := gitOutput(gitRoot, "rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel)
-		if err != nil {
+		if committed, err := git.Has("rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel); err != nil {
+			return "", err
+		} else if !committed {
 			return "", fmt.Errorf("service %s: dockerfile %s is not committed", service, dockerfileRel)
+		}
+		blob, err := git.Output("rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel)
+		if err != nil {
+			return "", err
 		}
 		fmt.Fprintf(h, "dockerfile %s", blob)
 		ignoreFiles = append(ignoreFiles, dockerfileRel+".dockerignore")
-		text, err := gitOutput(gitRoot, "cat-file", "blob", strings.TrimSpace(string(blob)))
+		text, err := git.Output("cat-file", "blob", strings.TrimSpace(string(blob)))
 		if err != nil {
 			return "", err
 		}
@@ -132,9 +140,16 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 
 	var patterns []string
 	for _, f := range ignoreFiles {
-		content, err := gitOutput(gitRoot, "cat-file", "blob", "HEAD:"+f)
-		if err != nil {
+		// A file HEAD does not hold is none; git failing is an error, never no file: a hash
+		// without the dockerignore's patterns describes another context.
+		if committed, err := git.Has("rev-parse", "--verify", "--quiet", "HEAD:"+f); err != nil {
+			return "", err
+		} else if !committed {
 			continue
+		}
+		content, err := git.Output("cat-file", "blob", "HEAD:"+f)
+		if err != nil {
+			return "", err
 		}
 		if patterns, err = ignorefile.ReadAll(bytes.NewReader(content)); err != nil {
 			return "", fmt.Errorf("%s: %w", f, err)
@@ -151,7 +166,7 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 	if contextRel != "." {
 		lsArgs = append(lsArgs, "--", contextRel)
 	}
-	out, err := gitOutput(gitRoot, lsArgs...)
+	out, err := git.Output(lsArgs...)
 	if err != nil {
 		return "", err
 	}
@@ -452,19 +467,4 @@ func joinRel(dir, name string) string {
 		return name
 	}
 	return dir + "/" + name
-}
-
-func gitOutput(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
-	}
-	return out, nil
 }

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
@@ -134,26 +135,16 @@ func VarsEdit(flag, verb string, keys []string) string {
 // that environment's PATH, and returns its stdout and trimmed stderr.
 func composeOut(p *loadedProject, args ...string) (string, string, error) {
 	plan := p.compose(args)
-	cmd := exec.Command(lookPathIn("docker", plan.Env), plan.Args[1:]...)
+	docker, ok := gitrepo.LookPath("docker", plan.Env)
+	if !ok {
+		docker = "docker"
+	}
+	cmd := exec.Command(docker, plan.Args[1:]...)
 	cmd.Env = plan.Env
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	return stdout.String(), strings.TrimSpace(stderr.String()), err
-}
-
-// lookPathIn is name in env's PATH, else name.
-func lookPathIn(name string, env []string) string {
-	for _, kv := range env {
-		if dirs, ok := strings.CutPrefix(kv, "PATH="); ok {
-			for _, dir := range filepath.SplitList(dirs) {
-				if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
-					return filepath.Join(dir, name)
-				}
-			}
-		}
-	}
-	return name
 }
 
 // Missing is what compose requires that a project's variables leave unset or empty: the

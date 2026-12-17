@@ -376,7 +376,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		if len(args) == 2 {
 			service = args[1]
 		}
-		hash, err := ContextHash(p, service)
+		hash, err := ContextHash(p, service, environ)
 		if err != nil {
 			return nil, &ExitError{Code: 1, Err: fmt.Errorf("--context-hash: %w", err)}
 		}

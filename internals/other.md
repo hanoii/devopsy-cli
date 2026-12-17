@@ -125,6 +125,7 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - `--context-hash` is a pure helper, devopsy builds nothing, and errors only ever go towards a new hash (a kept file costs a rebuild, a dropped one would reuse a stale image), hence Docker's own matcher and refusing what it cannot hash.
 - It folds base images in, always (`baseImages`, `BaseDigest`): each external `FROM` (no stage, no `scratch`, global `ARG`s expanded with the build's args) by its registry's current digest (`docker buildx imagetools inspect`, no pull), one pinned by digest as its reference, and no answer fails the hash; `COPY --from` images are not covered.
 - A registry request per base, and a hash that needs the network, are accepted.
+- Its git runs through `internal/gitrepo` (internals/releases.md) with `Build`'s environment: a file HEAD does not hold is none (`Has`), and git failing is an error, never a file taken for missing.
 
 ## --upgrade
 
