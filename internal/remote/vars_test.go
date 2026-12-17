@@ -648,8 +648,9 @@ func TestInheritWriteFailsWhenTakesCannotBeRead(t *testing.T) {
 }
 
 // An --inherit writes its one activity line right after its file's mv, ok and naming the keys
-// written, read before: whatever ends the script after (here its stdout open for reading only,
-// which it fails on), the line says the write it made, and none comes after it.
+// written, read from it once in place: whatever ends the script after (here its stdout open for
+// reading only, which it fails on), the line says the write it made, and none comes after it;
+// an mv that fails is a failed line naming no key.
 func TestInheritLineFollowsItsWrite(t *testing.T) {
 	t.Parallel()
 	root, bin := t.TempDir(), t.TempDir()
@@ -687,5 +688,18 @@ func TestInheritLineFollowsItsWrite(t *testing.T) {
 	if got := strings.Join(written, "\n"); !strings.HasPrefix(got, "line inherit ") || strings.Contains(got, "\n") ||
 		!strings.Contains(got, "--result ok --exit 0 --parent vm1:prod --changed A") {
 		t.Errorf("the write's activity (%v): %q, want one line, ok, naming A", err, got)
+	}
+	// Its file's mv failing: the line failed, naming no key, since none was written.
+	write(t, filepath.Join(bin, "mv"), "#!/bin/sh\ncase \"$*\" in *"+InheritFile+") exit 1 ;; esac\nexec /bin/mv \"$@\"\n")
+	if err := os.Chmod(filepath.Join(bin, "mv"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(lines)
+	cmd = exec.Command("sh", "-c", InheritWriteScript(tg, nil, "", "vm1:prod"))
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
+	cmd.Stdin = strings.NewReader(GatedInput("A='newer'\n"))
+	out, err = cmd.CombinedOutput()
+	if got := readFile(lines); !strings.Contains(got, "line inherit ") || !strings.Contains(got, "--result failed") || strings.Contains(got, "--changed") {
+		t.Errorf("a write whose mv failed (%v): %q\n%s", err, got, out)
 	}
 }
