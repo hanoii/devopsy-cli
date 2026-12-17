@@ -62,3 +62,21 @@ func TestReview2MythosRunAliasedValueFlags(t *testing.T) {
 		t.Errorf("run --volumes /srv:/x web ls: operands at %v, want web alone (3)", c.Operands)
 	}
 }
+
+// Bug (review 2, Mythos): a listing flag of config's written off still reads as a listing.
+// Compose 5.5.0 prints the whole resolved config, its values included, for
+// `config --quiet=false`, `config --services=false` and `config -q=false` (checked), and
+// configShown goes by the flag's name alone, so the read's line says no value was shown. The
+// reader keeps a bool flag's own value for --dry-run only.
+func TestReview2MythosConfigListingWrittenOff(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"config", "--quiet=false"}, {"config", "--services=false"}, {"config", "-q=false"}} {
+		if d := composeDid(args); d == nil || d.Kind != activity.KindRead || !d.Shown {
+			t.Errorf("%v: %+v, want a read with its values shown", args, d)
+		}
+	}
+	// The control: the listing itself shows none.
+	if d := composeDid([]string{"config", "--services"}); d == nil || d.Shown {
+		t.Errorf("config --services: %+v", d)
+	}
+}
