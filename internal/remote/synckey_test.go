@@ -105,8 +105,8 @@ func TestSyncKnownHosts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := SyncKnownHosts("1762590000.0a1b2c", pub+" root@vm2\nnot a key\n\necdsa-sha2-nistp256 AAAAE2VjZHNh\n")
-	want := "devopsy-sync-1762590000.0a1b2c " + pub + "\ndevopsy-sync-1762590000.0a1b2c ecdsa-sha2-nistp256 AAAAE2VjZHNh\n"
+	got := SyncKnownHosts("1762590000.0a1b2c", pub+" root@vm2\nnot a key\n\necdsa-sha2-nistp256 "+testEC+"\n")
+	want := "devopsy-sync-1762590000.0a1b2c " + pub + "\ndevopsy-sync-1762590000.0a1b2c ecdsa-sha2-nistp256 " + testEC + "\n"
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}

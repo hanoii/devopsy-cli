@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -80,16 +81,17 @@ func (o keyEditor) run(script string, in io.Reader, out *bytes.Buffer) (int, err
 	return code, err
 }
 
-// list reads the keys; a code other than 0 is the script's exit, which said why (a refusal, a
-// lock not taken) or ssh's, which says its own: the command's exit, nothing more to say, as
-// add's and remove's.
-func (o keyEditor) list() ([]remote.AuthorizedKey, int, error) {
+// list reads the keys, and the number of each line read as no key (ParseAuthorizedKeys); a
+// code other than 0 is the script's exit, which said why (a refusal, a lock not taken) or
+// ssh's, which says its own: the command's exit, nothing more to say, as add's and remove's.
+func (o keyEditor) list() ([]remote.AuthorizedKey, []int, int, error) {
 	var buf bytes.Buffer
 	code, err := o.run(remote.KeysReadScript(o.user, targetRef(o.t)), bytes.NewReader(nil), &buf)
 	if err != nil || code != 0 {
-		return nil, code, err
+		return nil, nil, code, err
 	}
-	return remote.ParseAuthorizedKeys(buf.String()), 0, nil
+	keys, unread := remote.ParseAuthorizedKeys(buf.String())
+	return keys, unread, 0, nil
 }
 
 // add authorizes k, restricted (remote.RestrictedOptions, its file's options kept) or as it is,
@@ -165,7 +167,7 @@ func runSSHKeys(t *remote.Target, args []string) int {
 		if len(words) > 0 || restricted {
 			return usage(t, cli.UsageError{Flag: "--ssh-keys list", Word: append(words, "--restricted")[0]})
 		}
-		keys, code, err := list()
+		keys, unread, code, err := list()
 		if err == errSaid {
 			return 1
 		}
@@ -175,6 +177,13 @@ func runSSHKeys(t *remote.Target, args []string) int {
 		if code != 0 {
 			return code
 		}
+		// A line read as no key may still be one to an sshd that reads it otherwise: it shows,
+		// never hides.
+		defer func() {
+			for _, n := range unread {
+				report.Warn("line "+strconv.Itoa(n)+" of "+whose+"'s authorized keys"+on+" reads as no key", "an sshd that reads it otherwise may let a key in by it: check it on the server")
+			}
+		}()
 		where := "~/.ssh/authorized_keys of its deploy user"
 		if user != "" {
 			where = "the door's, for project " + project
@@ -242,7 +251,7 @@ func runSSHKeys(t *remote.Target, args []string) int {
 			}
 			return usage(t, u)
 		}
-		keys, code, err := list()
+		keys, _, code, err := list()
 		if err == errSaid {
 			return 1
 		}

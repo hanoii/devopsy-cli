@@ -3,6 +3,7 @@ package remote
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -53,38 +54,37 @@ func reenables(name string) bool {
 	return false
 }
 
-// splitOptions splits authorized_keys options at their commas, a quoted value's kept whole
-// (splitQuoted).
+// splitOptions splits authorized_keys options at their commas outside a quoted value
+// (unquoted).
 func splitOptions(opts string) []string {
-	return splitQuoted(opts, func(c byte) bool { return c == ',' })
+	var out []string
+	from := 0
+	for _, i := range unquoted(opts, func(c byte) bool { return c == ',' }) {
+		out = append(out, opts[from:i])
+		from = i + 1
+	}
+	return append(out, opts[from:])
 }
 
-// splitQuoted splits s at each byte sep says is one, outside a quoted value: the one reading of
-// a quote in an authorized_keys line, sshd's and ssh-keygen's (sshkey_advance_past_options), a
-// quote opening and closing a value and \" inside one part of it, every other backslash kept as
-// it is. A key's line (ParseAuthorizedKey), its options (splitOptions) and the scripts' awk
-// (keyBlobAwk) read it so, or a quoted option could hide another key's words and be read as that
-// key.
-func splitQuoted(s string, sep func(byte) bool) []string {
-	var out []string
-	var cur strings.Builder
+// unquoted is the index of each byte of s that sep says is one, outside a quoted value, as
+// sshd and ssh-keygen walk a key's options (sshkey_advance_past_options): a quote opens and
+// closes a value, and \" is skipped whole, inside a value or not. A key's line
+// (ParseAuthorizedKey, its options' end) and its options (splitOptions) are walked so, and the
+// scripts' awk (keyBlobAwk) walks a line the same way.
+func unquoted(s string, sep func(byte) bool) []int {
+	var at []int
 	quoted := false
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
-		case c == '\\' && quoted && i+1 < len(s) && s[i+1] == '"':
-			cur.WriteString(`\"`)
+		case c == '\\' && i+1 < len(s) && s[i+1] == '"':
 			i++
 		case c == '"':
 			quoted = !quoted
-			cur.WriteByte(c)
-		case sep(c) && !quoted:
-			out = append(out, cur.String())
-			cur.Reset()
-		default:
-			cur.WriteByte(c)
+		case !quoted && sep(c):
+			at = append(at, i)
 		}
 	}
-	return append(out, cur.String())
+	return at
 }
 
 // AuthorizedKey is one line of the deploy user's authorized_keys.
@@ -133,48 +133,131 @@ func (k AuthorizedKey) Restricted() bool {
 	return restricted
 }
 
-// isKeyType reports whether a token starts a public key.
-func isKeyType(s string) bool {
-	return strings.HasPrefix(s, "ssh-") || strings.HasPrefix(s, "ecdsa-") || strings.HasPrefix(s, "sk-")
+// keyTypes are the names sshd reads a key's type by, OpenSSH's (its sshkey.c's keyimpls, as
+// sshkey_type_from_name matches them: plain keys, certificates, security keys and WebAuthn's
+// name), each with the kind of key it names: a line's name and the name its blob starts with
+// are one key's when their kinds are one (sshkey_read), an ECDSA key's curve part of its kind.
+// Names sshd built without some of them (DSA, XMSS) reads as no key are read here still: a line
+// read as a key sshd does not take is listed, never one it takes left out. keyBlobAwk holds the
+// same list.
+var keyTypes = [][2]string{
+	{"ssh-ed25519", "ed25519"},
+	{"ssh-ed25519-cert-v01@openssh.com", "ed25519-cert"},
+	{"sk-ssh-ed25519@openssh.com", "ed25519-sk"},
+	{"sk-ssh-ed25519-cert-v01@openssh.com", "ed25519-sk-cert"},
+	{"ecdsa-sha2-nistp256", "ecdsa-nistp256"},
+	{"ecdsa-sha2-nistp256-cert-v01@openssh.com", "ecdsa-cert-nistp256"},
+	{"ecdsa-sha2-nistp384", "ecdsa-nistp384"},
+	{"ecdsa-sha2-nistp384-cert-v01@openssh.com", "ecdsa-cert-nistp384"},
+	{"ecdsa-sha2-nistp521", "ecdsa-nistp521"},
+	{"ecdsa-sha2-nistp521-cert-v01@openssh.com", "ecdsa-cert-nistp521"},
+	{"sk-ecdsa-sha2-nistp256@openssh.com", "ecdsa-sk"},
+	{"sk-ecdsa-sha2-nistp256-cert-v01@openssh.com", "ecdsa-sk-cert"},
+	{"webauthn-sk-ecdsa-sha2-nistp256@openssh.com", "ecdsa-sk"},
+	{"ssh-dss", "dsa"},
+	{"ssh-dss-cert-v01@openssh.com", "dsa-cert"},
+	{"ssh-rsa", "rsa"},
+	{"ssh-rsa-cert-v01@openssh.com", "rsa-cert"},
+	{"rsa-sha2-256", "rsa"},
+	{"rsa-sha2-256-cert-v01@openssh.com", "rsa-cert"},
+	{"rsa-sha2-512", "rsa"},
+	{"rsa-sha2-512-cert-v01@openssh.com", "rsa-cert"},
+	{"ssh-xmss@openssh.com", "xmss"},
+	{"ssh-xmss-cert-v01@openssh.com", "xmss-cert"},
 }
 
-// ParseAuthorizedKey reads one line as sshd does: its options, one field (which may quote
-// spaces, splitQuoted), unless the line starts with a key's type, then the type, blob and
-// comment. A blank line or a comment is nil.
-func ParseAuthorizedKey(line string) (*AuthorizedKey, error) {
-	line = strings.TrimSpace(line)
-	if line == "" || strings.HasPrefix(line, "#") {
-		return nil, nil
-	}
-	var fields []string
-	for _, f := range splitQuoted(line, func(c byte) bool { return c == ' ' || c == '\t' }) {
-		if f != "" {
-			fields = append(fields, f)
+// keyKind is the kind of key name names (keyTypes), "" for none.
+func keyKind(name string) string {
+	for _, t := range keyTypes {
+		if t[0] == name {
+			return t[1]
 		}
 	}
-	i := 0
-	if !isKeyType(fields[0]) {
-		i = 1
-	}
-	if i+1 >= len(fields) || !isKeyType(fields[i]) {
-		return nil, errors.New("not a public key: " + line)
-	}
-	k := &AuthorizedKey{Options: strings.Join(fields[:i], " "), Type: fields[i], Blob: fields[i+1], Comment: strings.Join(fields[i+2:], " ")}
-	if _, err := k.Fingerprint(); err != nil {
-		return nil, errors.New("not a public key: " + line)
-	}
-	return k, nil
+	return ""
 }
 
-// ParseAuthorizedKeys reads a whole file, skipping what is not a key.
-func ParseAuthorizedKeys(content string) []AuthorizedKey {
-	var keys []AuthorizedKey
-	for _, line := range strings.Split(content, "\n") {
-		if k, err := ParseAuthorizedKey(line); err == nil && k != nil {
+// blobSpace is what sshd's base64 decoder (b64_pton) skips inside a key's blob besides the
+// space and tab that end it: what C's isspace says.
+const blobSpace = "\n\v\f\r"
+
+// ParseAuthorizedKey reads one line as sshd does (sshkey_read, behind ssh-keygen -lf too): a
+// key from the line's start, else one after its options (its first field, which may quote
+// spaces, unquoted). A blank line or a comment is nil, and a line read as no key an error.
+// What sshd checks beyond the key's kind (its body, its options) is not read: a line whose
+// body or options sshd refuses is read as its key, never the other way.
+func ParseAuthorizedKey(line string) (*AuthorizedKey, error) {
+	l := strings.TrimLeft(line, " \t")
+	if strings.Trim(l, " \t"+blobSpace) == "" || l[0] == '#' {
+		return nil, nil
+	}
+	if k := readKey(l); k != nil {
+		return k, nil
+	}
+	if ends := unquoted(l, isBlank); len(ends) > 0 {
+		if k := readKey(strings.TrimLeft(l[ends[0]:], " \t")); k != nil {
+			k.Options = l[:ends[0]]
+			return k, nil
+		}
+	}
+	return nil, errors.New("not a public key: " + strings.TrimSpace(line))
+}
+
+// isBlank says whether c ends a field of a key's line, as sshd's strcspn(" \t") does.
+func isBlank(c byte) bool { return c == ' ' || c == '\t' }
+
+// readKey is the key s starts with, as sshkey_read reads one: a type of keyTypes, its blob up
+// to a space or tab, the blobSpace in it skipped, base64 with its padding and nothing in its
+// last bits, whose own type name is of the same kind; the comment after it. nil for none.
+func readKey(s string) *AuthorizedKey {
+	sp := strings.IndexAny(s, " \t")
+	if sp < 0 {
+		return nil
+	}
+	rest := strings.TrimLeft(s[sp:], " \t")
+	end := strings.IndexAny(rest, " \t")
+	if end < 0 {
+		end = len(rest)
+	}
+	var blob strings.Builder
+	for i := 0; i < end; i++ {
+		if !strings.ContainsRune(blobSpace, rune(rest[i])) {
+			blob.WriteByte(rest[i])
+		}
+	}
+	kind := keyKind(s[:sp])
+	if kind == "" || blobKind(blob.String()) != kind {
+		return nil
+	}
+	return &AuthorizedKey{Type: s[:sp], Blob: blob.String(), Comment: strings.TrimRight(strings.TrimLeft(rest[end:], " \t"), " \t"+blobSpace)}
+}
+
+// blobKind is the kind (keyKind) of the type name a key's blob starts with, "" when the blob is
+// no strict base64 (b64_pton's) or names none.
+func blobKind(blob string) string {
+	raw, err := base64.StdEncoding.Strict().DecodeString(blob)
+	if err != nil || len(raw) < 4 {
+		return ""
+	}
+	n := binary.BigEndian.Uint32(raw)
+	if uint64(n) > uint64(len(raw)-4) {
+		return ""
+	}
+	return keyKind(string(raw[4 : 4+n]))
+}
+
+// ParseAuthorizedKeys reads a whole file: its keys, and the number of each line that is
+// neither blank, a comment nor a key (ParseAuthorizedKey), counted from 1.
+func ParseAuthorizedKeys(content string) (keys []AuthorizedKey, unread []int) {
+	for i, line := range strings.Split(content, "\n") {
+		k, err := ParseAuthorizedKey(line)
+		switch {
+		case err != nil:
+			unread = append(unread, i+1)
+		case k != nil:
 			keys = append(keys, *k)
 		}
 	}
-	return keys
+	return keys, unread
 }
 
 // AskedAsProjectUser is a --for script's exit when the session's user is a project user,
@@ -321,26 +404,92 @@ func keyLines(kind, user string) string {
 }
 
 // keyBlobAwk defines the awk function keyblob(line): the blob of an authorized_keys line as
-// sshd reads it (ParseAuthorizedKey, its quotes as splitQuoted walks them), "" for a line that
-// is no key. The keys' scripts find a key's lines by it, never by its blob's text anywhere in a
-// line, which a quoted option may hold.
-const keyBlobAwk = `function keyblob(l,   i, n, c, q, f, F, k) {
+// ParseAuthorizedKey reads it, step for step (readKey as keyread, keyKind as keykind over
+// keyTypes, blobKind as keyb64 and keyname, by a blob's whole quads, with no ^, which
+// busybox's awk may lack), "" for a line that is no key, the line's comment left in keycomment. The keys' scripts find a key's lines by it, never by its blob's text
+// anywhere in a line, which a quoted option may hold.
+var keyBlobAwk = `function keykind(t,   s, i) {
+  s = "` + keyKindsAwk() + `"
+  if (t == "" || t ~ /[ =]/) return ""
+  i = index(s, " " t "=")
+  if (!i) return ""
+  s = substr(s, i + length(t) + 2)
+  return substr(s, 1, index(s, " ") - 1)
+}
+function keyb64(b,   n) {
+  n = length(b)
+  if (!n || n % 4 || b !~ "^[A-Za-z0-9+/]+(=|==)?$") return 0
+  if (b ~ /==$/) return index("AQgw", substr(b, n - 2, 1)) > 0
+  if (b ~ /=$/) return index("AEIMQUYcgkosw048", substr(b, n - 1, 1)) > 0
+  return 1
+}
+function keyname(b,   i, j, c, v, n, by, len, s) {
+  n = 0
+  for (i = 1; i + 3 <= length(b) && n < 80; i += 4) {
+    v = 0
+    for (j = 0; j < 4; j++) {
+      c = substr(b, i + j, 1)
+      v = v * 64 + (c == "=" ? 0 : index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", c) - 1)
+    }
+    by[++n] = int(v / 65536); by[++n] = int(v / 256) % 256; by[++n] = v % 256
+  }
+  if (n < 4) return ""
+  len = ((by[1] * 256 + by[2]) * 256 + by[3]) * 256 + by[4]
+  if (len > 64 || n < 4 + len) return ""
+  s = ""
+  for (i = 5; i <= 4 + len; i++) {
+    if (by[i] < 33 || by[i] > 126) return ""
+    s = s sprintf("%c", by[i])
+  }
+  return s
+}
+function keyread(l,   n, t, b) {
+  n = match(l, /[ \t]/)
+  if (!n) return ""
+  t = keykind(substr(l, 1, n - 1))
+  l = substr(l, n)
   sub(/^[ \t]+/, "", l)
-  if (l == "" || substr(l, 1, 1) == "#") return ""
-  n = 0; q = 0; f = ""
+  n = match(l, /[ \t]/)
+  b = n ? substr(l, 1, n - 1) : l
+  gsub(/[\n\v\f\r]/, "", b)
+  if (t == "" || !keyb64(b) || keykind(keyname(b)) != t) return ""
+  keycomment = n ? substr(l, n) : ""
+  sub(/^[ \t]+/, "", keycomment)
+  sub(/[ \t\n\v\f\r]+$/, "", keycomment)
+  return b
+}
+function keyblob(l,   i, c, q) {
+  keycomment = ""
+  sub(/^[ \t]+/, "", l)
+  if (l ~ /^[ \t\n\v\f\r]*$/ || substr(l, 1, 1) == "#") return ""
+  c = keyread(l)
+  if (c != "") return c
+  q = 0
   for (i = 1; i <= length(l); i++) {
     c = substr(l, i, 1)
-    if (q && c == "\\" && substr(l, i + 1, 1) == "\"") { f = f c "\""; i++; continue }
-    if (c == "\"") q = !q
-    if (!q && (c == " " || c == "\t")) { if (f != "") { n++; F[n] = f; f = "" }; continue }
-    f = f c
+    if (c == "\\" && substr(l, i + 1, 1) == "\"") i++
+    else if (c == "\"") q = !q
+    else if (!q && (c == " " || c == "\t")) break
   }
-  if (f != "") { n++; F[n] = f }
-  k = 1
-  if (F[1] !~ /^(ssh-|ecdsa-|sk-)/) k = 2
-  if (n > k && F[k] ~ /^(ssh-|ecdsa-|sk-)/) return F[k + 1]
-  return ""
+  if (i > length(l)) return ""
+  l = substr(l, i)
+  sub(/^[ \t]+/, "", l)
+  return keyread(l)
 }
+`
+
+// keyKindsAwk is keyTypes for keykind in keyBlobAwk: " name=kind" for each, then a space.
+func keyKindsAwk() string {
+	s := ""
+	for _, t := range keyTypes {
+		s += " " + t[0] + "=" + t[1]
+	}
+	return s + " "
+}
+
+// blobCheck refuses a blob read from stdin into $blob that is empty or no base64 (exit 1):
+// keyblob is "" for every line that is no key, which an empty blob would match.
+var blobCheck = `case $blob in ''|*[!A-Za-z0-9+/=]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
 `
 
 // KeysAddScript appends to user's keys ("" the deploy user's) the authorized_keys line on the
@@ -351,8 +500,7 @@ const keyBlobAwk = `function keyblob(l,   i, n, c, q, f, F, k) {
 func KeysAddScript(user, server string) string {
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + `IFS= read -r blob || blob=
 IFS= read -r line || line=
-case $blob in ''|*[!A-Za-z0-9+/=]*) blob= ;; esac
-[ -n "$blob" ] && [ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "$blob" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
+` + blobCheck + `[ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "$blob" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
 if [ -f "$f" ] && awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b { found = 1 } END { exit !found }' "$f"; then
   ` + echoLine(report.ErrorLevel, "that key is authorized already") + `
   exit 1
@@ -394,7 +542,7 @@ rm -f "$f.ending"
 `
 	}
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + `blob=$(cat)
-[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
+` + blobCheck + `[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
 kr_gone=$(awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b' "$f")
 [ -n "$kr_gone" ] || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
 awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) != b' "$f" > "$f.tmp"
@@ -412,7 +560,8 @@ func KeysLeft(file string) bool {
 	if err != nil {
 		return false
 	}
-	for _, k := range ParseAuthorizedKeys(string(data)) {
+	keys, _ := ParseAuthorizedKeys(string(data))
+	for _, k := range keys {
 		if _, sync := SyncKeyID(k); !sync {
 			return true
 		}
@@ -421,10 +570,10 @@ func KeysLeft(file string) bool {
 }
 
 // keysLeft is KeysLeft in a script, file a shell word: the deploy user's last key's guard,
-// under its lock, behind the operator's own check by KeysLeft's parse (sshkeys.go). A key's
-// blob is base64 and long; a line of words that only names a type is none.
+// under its lock, behind the operator's own check by KeysLeft's parse (sshkeys.go). It reads
+// each line by keyblob, and a key whose comment is a sync's is none (SyncKeyID).
 func keysLeft(file string) string {
-	return `grep -Ev '^[[:space:]]*(#|$)' ` + file + ` | grep -Ev ' ` + syncKeyPrefix + strings.Trim(SyncIDPattern.String(), "^$") + `$' | grep -Eq '(^|[[:space:]])(ssh-|ecdsa-|sk-)[^[:space:]]+[[:space:]]+[A-Za-z0-9+/]{16,}={0,3}([[:space:]]|$)'`
+	return `awk '` + keyBlobAwk + `keyblob($0) != "" { print "#" keycomment }' ` + file + ` | grep -qEvx '#` + syncKeyPrefix + strings.Trim(SyncIDPattern.String(), "^$") + `'`
 }
 
 // EndUserArgs are docker's arguments to end what the user of uid, named user, runs or would

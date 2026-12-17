@@ -941,7 +941,10 @@ that user. `devopsy @<server> --ssh-keys` edits that file over the usual
 session, as that user, without root; any target on the server works
 too.
 
-- `--ssh-keys` lists the keys: fingerprint, type, comment, options.
+- `--ssh-keys` lists the keys: fingerprint, type, comment, options. It
+  reads each line as sshd does, and warns with its number about any line
+  that is neither blank, a comment nor a key: check such a line on the
+  server, where another sshd may read a key in it.
 - `--ssh-keys add <file>` authorizes a public key, `add -` one pasted on
   stdin. `add --restricted` is
   for a machine's key: the file's own options (a `command=`, a `from=`,

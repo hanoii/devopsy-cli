@@ -15,3 +15,5 @@ A key whose options in the listing hold `\"`, or one you added with `--restricte
 devopsy @devopsy@vm1: --ssh-keys remove SHA256:7Hq2xP
 devopsy @devopsy@vm1: --ssh-keys add ci.pub --restricted
 ```
+
+A line the listing warns it reads as no key may be such a key's line too: open that file on the server and remove the line by hand.

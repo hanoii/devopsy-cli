@@ -40,8 +40,10 @@ func TestAuthorizedKeys(t *testing.T) {
 	if k, err := ParseAuthorizedKey("# a comment"); err != nil || k != nil {
 		t.Errorf("comment line: %+v %v", k, err)
 	}
-	if keys := ParseAuthorizedKeys("# head\n\n" + key + "\nbroken line\n" + RestrictedKeyOptions + " " + key + "\n"); len(keys) != 2 || keys[1].Options != RestrictedKeyOptions {
-		t.Errorf("file: %+v", keys)
+	// A line neither blank, a comment nor a key is named by its number, a blank one of CRLF's
+	// included in none.
+	if keys, unread := ParseAuthorizedKeys("# head\n\n" + key + "\nbroken line\n" + RestrictedKeyOptions + " " + key + "\n\r\n"); len(keys) != 2 || keys[1].Options != RestrictedKeyOptions || !slices.Equal(unread, []int{4}) {
+		t.Errorf("file: %+v, unread %v", keys, unread)
 	}
 }
 
@@ -61,22 +63,22 @@ func TestKeysRemoveLast(t *testing.T) {
 		_ = cmd.Run()
 		return cmd.ProcessState.ExitCode()
 	}
-	write(t, keys, "ssh-ed25519 AAAAone laptop\n# ssh-ed25519 AAAAold retired\n")
-	if code := remove("AAAAone"); code != 1 || !strings.Contains(readFile(keys), "AAAAone") {
+	write(t, keys, "ssh-ed25519 "+testEd+" laptop\n# ssh-ed25519 AAAAold retired\n")
+	if code := remove(testEd); code != 1 || !strings.Contains(readFile(keys), testEd) {
 		t.Errorf("last key beside a comment: exit %d, file %q", code, readFile(keys))
 	}
 	// A sync's key is no one's way in: it only does that sync's requests.
-	write(t, keys, "ssh-ed25519 AAAAone laptop\nrestrict,command=\"devopsy --sync-child 1.0a1b2c /srv/x vm2:x\" ssh-ed25519 AAAAsync devopsy-sync-1.0a1b2c\n")
-	if code := remove("AAAAone"); code != 1 || !strings.Contains(readFile(keys), "AAAAone") {
+	write(t, keys, "ssh-ed25519 "+testEd+" laptop\nrestrict,command=\"devopsy --sync-child 1.0a1b2c /srv/x vm2:x\" ssh-ed25519 "+testEd2+" devopsy-sync-1.0a1b2c\n")
+	if code := remove(testEd); code != 1 || !strings.Contains(readFile(keys), testEd) {
 		t.Errorf("last key beside a sync's: exit %d, file %q", code, readFile(keys))
 	}
-	// A key's blob is long: a line naming a type with a word after it is none (a key cut short).
-	write(t, keys, "ssh-ed25519 AAAAone laptop\nssh-ed25519 AAAAtwo ci\n")
-	if code := remove("AAAAone"); code != 1 {
+	// A line naming a type with a word after it that is no key's blob is none (a key cut short).
+	write(t, keys, "ssh-ed25519 "+testEd+" laptop\nssh-ed25519 AAAAtwo ci\n")
+	if code := remove(testEd); code != 1 {
 		t.Errorf("last key beside a key cut short: exit %d, file %q", code, readFile(keys))
 	}
-	write(t, keys, "ssh-ed25519 AAAAone laptop\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItwo ci\n")
-	if code := remove("AAAAone"); code != 0 || strings.Contains(readFile(keys), "AAAAone") {
+	write(t, keys, "ssh-ed25519 "+testEd+" laptop\nssh-ed25519 "+testEd2+" ci\n")
+	if code := remove(testEd); code != 0 || strings.Contains(readFile(keys), testEd) {
 		t.Errorf("one of two keys: exit %d, file %q", code, readFile(keys))
 	}
 }
@@ -112,21 +114,21 @@ func TestKeysRemoveEndsTheUsersProcesses(t *testing.T) {
 		return cmd.ProcessState.ExitCode(), string(out) + string(got)
 	}
 	ended := func(out string) bool { return strings.Contains(out, "devopsy "+EndProjectUserFlag+" devopsy-shop\n") }
-	write(t, keys, "ssh-ed25519 AAAAone laptop\nssh-ed25519 AAAAtwo ci\n")
-	if code, out := remove("devopsy-shop", "AAAAone"); code != 0 || !ended(out) {
+	write(t, keys, "ssh-ed25519 "+testEd+" laptop\nssh-ed25519 "+testEd2+" ci\n")
+	if code, out := remove("devopsy-shop", testEd); code != 0 || !ended(out) {
 		t.Errorf("one of two keys (%d) leaves the user:\n%s", code, out)
 	}
-	if code, out := remove("devopsy-shop", "AAAAtwo"); code != 0 || !ended(out) {
+	if code, out := remove("devopsy-shop", testEd2); code != 0 || !ended(out) {
 		t.Errorf("its last key (%d) leaves the user:\n%s", code, out)
 	}
 	write(t, filepath.Join(bin, "fails"), "")
-	write(t, keys, "ssh-ed25519 AAAAtwo ci\n")
-	if code, out := remove("devopsy-shop", "AAAAtwo"); code == 0 || !ended(out) || readFile(keys) != "" {
+	write(t, keys, "ssh-ed25519 "+testEd2+" ci\n")
+	if code, out := remove("devopsy-shop", testEd2); code == 0 || !ended(out) || readFile(keys) != "" {
 		t.Errorf("an end that failed (%d) passes, or keeps the key:\n%s", code, out)
 	}
 	os.Remove(filepath.Join(bin, "fails"))
-	write(t, filepath.Join(home, ".ssh", "authorized_keys"), "ssh-ed25519 AAAAone laptop\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItwo ci\n")
-	if code, out := remove("", "AAAAone"); code != 0 || strings.Contains(out, EndProjectUserFlag) {
+	write(t, filepath.Join(home, ".ssh", "authorized_keys"), "ssh-ed25519 "+testEd+" laptop\nssh-ed25519 "+testEd2+" ci\n")
+	if code, out := remove("", testEd); code != 0 || strings.Contains(out, EndProjectUserFlag) {
 		t.Errorf("the deploy user's key (%d) ends a user:\n%s", code, out)
 	}
 }
@@ -217,23 +219,60 @@ esac`,
 	}
 }
 
+// Keys of each kind keyTypes names, public, for the tests of a key's line: an ed25519 key and
+// another, an RSA key, an ECDSA one on nistp256, a security key's ECDSA key (the curve's base
+// point, for the application ssh:), and an ed25519 and an RSA certificate.
+const (
+	testEd     = "AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK"
+	testEd2    = "AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd"
+	testRSA    = "AAAAB3NzaC1yc2EAAAADAQABAAABAQCs89Jm6IOz6JoCxd/VvZYzLwUBoTJZeBxb8c5pR2FbSw8FYs0+rBYFovX62PopK7Vud+bW9Q93tqxM5nWaF/t4fVQzRcEhhWy7WWQtb0jnvEhLrnAx7Wx8OwmEVboCQSzF4tHV2P67jEi6DdFYpNJBhh7dknpKOBMueZo/g2WQYy75DettK1YRlZW7wOeoJzQttxZLO9wm1pRvhsNvZVwsiSPF0shETGCyTO+fd4ZYRLO4lTScfhyBaSq6UFHQv6wdJk6T5XT8xnoZlM0VVKv9yM6PpN1sSGXHjkucKJbYq/VaxvJaZDSKRhvLfH4UWE+LdzIFOOSm37T/vBkOlIZV"
+	testEC     = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBJ8FR5tdmjxsLpkA4Fi073KWesUpN36Dmxwyo8C6/mhg6tYQLi1VS49HCTFndXpn6lIWP2Eeb9ITStAMfVH8pVM="
+	testSK     = "AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfUAAAAEc3NoOg=="
+	testEdCrt  = "AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIJKD2xxmfkL79CO+0LEGe691fQBTzYmVaT+PIktRSIdXAAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFKAAAAAAAAAAAAAAABAAAAAWMAAAAFAAAAAXUAAAAAaVXjMAAAAABpVzSwAAAAAAAAAIIAAAAVcGVybWl0LVgxMS1mb3J3YXJkaW5nAAAAAAAAABdwZXJtaXQtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcGVybWl0LXBvcnQtZm9yd2FyZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAAOcGVybWl0LXVzZXItcmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgro6GT6WvfLR7ZJYJyCX4+73izmuz90wMarfXVyn0z4QAAABTAAAAC3NzaC1lZDI1NTE5AAAAQB6/5MHA77wpcB/35uBvKdiv3UuZjhhqPR1FbV9DcGS+/cldR01CUiuzF8SH4BIpybg4RaniQIWiWC+RFbilCQY="
+	testRSACrt = "AAAAHHNzaC1yc2EtY2VydC12MDFAb3BlbnNzaC5jb20AAAAgKctGceqTff27YmKERIme0YAC4aSsG5scY04cZJ3lhV0AAAADAQABAAABAQCs89Jm6IOz6JoCxd/VvZYzLwUBoTJZeBxb8c5pR2FbSw8FYs0+rBYFovX62PopK7Vud+bW9Q93tqxM5nWaF/t4fVQzRcEhhWy7WWQtb0jnvEhLrnAx7Wx8OwmEVboCQSzF4tHV2P67jEi6DdFYpNJBhh7dknpKOBMueZo/g2WQYy75DettK1YRlZW7wOeoJzQttxZLO9wm1pRvhsNvZVwsiSPF0shETGCyTO+fd4ZYRLO4lTScfhyBaSq6UFHQv6wdJk6T5XT8xnoZlM0VVKv9yM6PpN1sSGXHjkucKJbYq/VaxvJaZDSKRhvLfH4UWE+LdzIFOOSm37T/vBkOlIZVAAAAAAAAAAAAAAABAAAAAWMAAAAFAAAAAXUAAAAAaVXjMAAAAABpVzSwAAAAAAAAAIIAAAAVcGVybWl0LVgxMS1mb3J3YXJkaW5nAAAAAAAAABdwZXJtaXQtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcGVybWl0LXBvcnQtZm9yd2FyZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAAOcGVybWl0LXVzZXItcmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgro6GT6WvfLR7ZJYJyCX4+73izmuz90wMarfXVyn0z4QAAABTAAAAC3NzaC1lZDI1NTE5AAAAQGPAYoFCdm8+fnkhiGMhFnlYQb3EnrI6SyBlmUuAya0sp8AGIjVbP+q56pPSQSO8d4+QHr375/K5v7dTE1qocgw="
+)
+
 // A key's line is read one way by the operator's devopsy (ParseAuthorizedKey), by the keys'
-// scripts (keyBlobAwk) and by sshd: a quoted option's value, \" inside it included, is part of
-// the options, so a line whose option quotes another key's words is the key after its options,
-// and so is one whose value ends in a backslash before its quote, which sshd reads as \" too.
+// scripts (keyBlobAwk) and by sshd (sshkey_read, ssh-keygen -lf's too, the oracle where there
+// is one): a type by sshd's names (keyTypes), the signature's and WebAuthn's included, of the
+// kind its blob names; the blob up to a space or tab, what b64_pton skips in it skipped (a CR
+// at a CRLF line's end, a vertical tab, a form feed), strict base64; else the key after the
+// options, a quote opening and closing a value and \" skipped whole, so an option quoting
+// another key's words is part of the options. The removal finds each key sshd reads by the
+// blob read so.
 func TestKeyBlobOneReading(t *testing.T) {
 	t.Parallel()
-	const one, two = "AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK", "AAAAC3NzaC1lZDI1NTE5AAAAIPkVz0SeYpQpDNG2uM1BtNSy2LkZ2w3gYBGsgWAIEtxd"
+	keygen, _ := exec.LookPath("ssh-keygen")
 	for line, want := range map[string]string{
-		"ssh-ed25519 " + one + " a":                            one,
-		"  \tssh-ed25519\t" + one:                              one,
-		"restrict,command=\"x y\" ssh-ed25519 " + one + " a b": one,
-		`environment="NOTE=\" ssh-ed25519 ` + two + ` \" t=v" ssh-ed25519 ` + one + ` ci@runner`: one,
-		`command="echo \\" ssh-ed25519 ` + two + ` " ssh-ed25519 ` + one:                         one,
-		`environment="A=" ssh-ed25519 ` + two:                                                    two,
-		"# ssh-ed25519 " + one:                                                                   "",
-		"from=x junk ssh-ed25519 " + one:                                                         "",
-		"":                                                                                       "",
+		"ssh-ed25519 " + testEd + " a":                            testEd,
+		"  \tssh-ed25519\t" + testEd:                              testEd,
+		"restrict,command=\"x y\" ssh-ed25519 " + testEd + " a b": testEd,
+		`environment="NOTE=\" ssh-ed25519 ` + testEd2 + ` \" t=v" ssh-ed25519 ` + testEd + ` ci@runner`: testEd,
+		`command="echo \\" ssh-ed25519 ` + testEd2 + ` " ssh-ed25519 ` + testEd:                         testEd,
+		`environment="A=" ssh-ed25519 ` + testEd2:                                                       testEd2,
+		`a\"b ssh-ed25519 ` + testEd + " ci":                                                            testEd,
+		"ssh-ed25519 ssh-ed25519 " + testEd + " ci":                                                     testEd,
+		"rsa-sha2-512 " + testRSA + " ci":                                                               testRSA,
+		"restrict rsa-sha2-256 " + testRSA + " ci":                                                      testRSA,
+		"ecdsa-sha2-nistp256 " + testEC + " ci":                                                         testEC,
+		"webauthn-sk-ecdsa-sha2-nistp256@openssh.com " + testSK + " token@laptop":                       testSK,
+		"restrict webauthn-sk-ecdsa-sha2-nistp256@openssh.com " + testSK:                                testSK,
+		"ssh-ed25519-cert-v01@openssh.com " + testEdCrt + " c":                                          testEdCrt,
+		"rsa-sha2-512-cert-v01@openssh.com " + testRSACrt + " c":                                        testRSACrt,
+		"ssh-ed25519 " + testEd + "\r":                                                                  testEd,
+		"ssh-ed25519 " + testEd + " laptop\r":                                                           testEd,
+		"ssh-ed25519 " + testEd[:20] + "\v" + testEd[20:] + " ci@runner":                                testEd,
+		"restrict ssh-ed25519 " + testEd[:40] + "\f" + testEd[40:] + " ci@runner":                       testEd,
+		"# ssh-ed25519 " + testEd:                                                                       "",
+		"from=x junk ssh-ed25519 " + testEd:                                                             "",
+		`"a ssh-ed25519 ` + testEd:                                                                      "",
+		"\vssh-ed25519 " + testEd:                                                                       "",
+		"ssh-rsa " + testEd + " ci":                                                                     "",
+		"ecdsa-sha2-nistp384 " + testEC + " ci":                                                         "",
+		"ecdsa-sha2-nistp256 " + strings.TrimSuffix(testEC, "M=") + "N= ci":                             "",
+		"ecdsa-sha2-nistp256 " + strings.TrimSuffix(testEC, "=") + " ci":                                "",
+		"RSA " + testRSA + " ci":                                                                        "",
+		"":                                                                                              "",
 	} {
 		got := ""
 		if k, err := ParseAuthorizedKey(line); err == nil && k != nil {
@@ -247,16 +286,43 @@ func TestKeyBlobOneReading(t *testing.T) {
 		if out, err := cmd.Output(); err != nil || strings.TrimSuffix(string(out), "\n") != want {
 			t.Errorf("keyblob(%q) = %q (%v), want %q", line, out, err, want)
 		}
-		// sshd's own reading, by ssh-keygen where there is one.
-		if keygen, err := exec.LookPath("ssh-keygen"); err == nil && want != "" {
+		if keygen != "" {
 			f := filepath.Join(t.TempDir(), "authorized_keys")
 			write(t, f, line+"\n")
+			out, _ := exec.Command(keygen, "-lf", f).CombinedOutput()
+			// A certificate's fingerprint is its key's to ssh-keygen, its whole blob's here.
 			fp, _ := AuthorizedKey{Blob: want}.Fingerprint()
-			if out, err := exec.Command(keygen, "-lf", f).CombinedOutput(); err != nil || !strings.Contains(string(out), fp+" ") {
-				t.Errorf("ssh-keygen reads %q otherwise (%v): %s", line, err, out)
+			if read := strings.Contains(string(out), " SHA256:"); read != (want != "") || (read && want != testEdCrt && want != testRSACrt && !strings.Contains(string(out), fp+" ")) {
+				t.Errorf("ssh-keygen reads %q otherwise: %s", line, out)
+			}
+		}
+		if want != "" && want != testEd2 {
+			home := t.TempDir()
+			keys := filepath.Join(home, ".ssh", "authorized_keys")
+			write(t, keys, "ssh-ed25519 "+testEd2+" admin\n"+line+"\n")
+			if code := removeKey(t, home, want); code != 0 || readFile(keys) != "ssh-ed25519 "+testEd2+" admin\n" {
+				t.Errorf("the removal of %q's key: exit %d, left %q", line, code, readFile(keys))
 			}
 		}
 	}
+}
+
+// removeKey runs KeysRemoveScript for the deploy user's keys in home, stdin blob as the
+// operator's devopsy sends it: its exit.
+func removeKey(t *testing.T, home, blob string) int {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(bin, "flock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript("", ""))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+	cmd.Stdin = strings.NewReader(blob + "\n")
+	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 0 {
+		t.Logf("%s", out)
+	}
+	return cmd.ProcessState.ExitCode()
 }
 
 // addInput is KeysAddScript's stdin for line, as the operator's devopsy sends it: the key's blob
@@ -281,8 +347,10 @@ func keyCall(got, kind, project, lines string) bool {
 	return ok && in == lines
 }
 
-// A file has a key left when it holds one anyone logs in with: a commented-out key, a sync's
-// key (which only does its sync's requests) and a line that only names a type are none. The
+// A file has a key left when it holds one anyone logs in with, read as sshd reads it
+// (TestKeyBlobOneReading): a commented-out key, a sync's key (which only does its sync's
+// requests), a line that only names a type and one whose quoted option holds a key's words are
+// none. The
 // door's refusal of a keyless user (KeysLeft) and the deploy user's last key's guard
 // (keysLeft, in its script) read it one way.
 func TestKeysLeftOneRule(t *testing.T) {
@@ -293,11 +361,14 @@ func TestKeysLeftOneRule(t *testing.T) {
 		"":                          false,
 		"# " + key + " retired\n\n": false,
 		`restrict,command="devopsy --sync-child 1.0a1b2c /srv/x vm2:x" ` + key + " devopsy-sync-1.0a1b2c\n": false,
-		key + " laptop\n":                              true,
-		RestrictedKeyOptions + " " + key + " ci\n":     true,
-		"ssh-ed25519 not*base64 laptop\n":              false,
-		"ssh-ed25519\n":                                false,
-		"the old ssh-ed25519 key went on 2026-01-01\n": false,
+		key + " laptop\n":                                                  true,
+		RestrictedKeyOptions + " " + key + " ci\n":                         true,
+		"ssh-ed25519 not*base64 laptop\n":                                  false,
+		"ssh-ed25519\n":                                                    false,
+		"the old ssh-ed25519 key went on 2026-01-01\n":                     false,
+		`command="check ssh-ed25519 ` + testEd2 + ` --strict" junk` + "\n": false,
+		"rsa-sha2-512 " + testRSA + " ci\r\n":                              true,
+		"ssh-ed25519 " + testEd + " devopsy-sync-1.0a1b2c\r\n":             false,
 	} {
 		f := filepath.Join(dir, "keys")
 		write(t, f, content)
@@ -387,15 +458,15 @@ func TestKeysRemoveEndIsAskedAgain(t *testing.T) {
 		return cmd.ProcessState.ExitCode(), string(out) + string(got)
 	}
 	ended := func(out string) bool { return strings.Contains(out, "devopsy "+EndProjectUserFlag+" devopsy-shop\n") }
-	write(t, keys, "ssh-ed25519 AAAAleaked ci\nssh-ed25519 AAAAkept laptop\n")
+	write(t, keys, "ssh-ed25519 "+testEd+" ci\nssh-ed25519 "+testEd2+" laptop\n")
 	write(t, fails, "")
 	// The control: the end is asked, fails, and the key is gone with the other kept.
-	if code, out := remove("AAAAleaked"); code == 0 || !ended(out) || strings.Contains(readFile(keys), "AAAAleaked") || !strings.Contains(readFile(keys), "AAAAkept") {
+	if code, out := remove(testEd); code == 0 || !ended(out) || strings.Contains(readFile(keys), testEd) || !strings.Contains(readFile(keys), testEd2) {
 		t.Fatalf("the control: an end that failed (%d):\n%s\n%s", code, out, readFile(keys))
 	}
 	// What failed is over (Docker is back): the operator asks again.
 	os.Remove(fails)
-	if code, out := remove("AAAAleaked"); !ended(out) {
+	if code, out := remove(testEd); !ended(out) {
 		t.Errorf("the removal asked again (%d) ends nothing: what the removed key left running stays, behind a kept key's door:\n%s", code, out)
 	}
 }
@@ -427,7 +498,7 @@ func TestKeysListingFinishesARemoval(t *testing.T) {
 		got, _ := os.ReadFile(calls)
 		return string(out) + string(got)
 	}
-	key := "ssh-ed25519 AAAAkept laptop\n"
+	key := "ssh-ed25519 " + testEd2 + " laptop\n"
 	write(t, keys, key)
 	write(t, keys+".ending", "")
 	if out := list(); !strings.Contains(out, "devopsy "+EndProjectUserFlag+" devopsy-shop") || readFile(keys) != key {
@@ -435,7 +506,7 @@ func TestKeysListingFinishesARemoval(t *testing.T) {
 	}
 	write(t, keys+".removing", "shop\n")
 	write(t, keys+".ending", "")
-	if out := list(); !strings.Contains(out, "devopsy "+EndProjectUserFlag+" devopsy-shop") || strings.Contains(readFile(keys), "AAAA") {
+	if out := list(); !strings.Contains(out, "devopsy "+EndProjectUserFlag+" devopsy-shop") || strings.Contains(readFile(keys), "ssh-") {
 		t.Errorf("a user's removal finished by a listing (its keys emptied):\n%s\n%q", out, readFile(keys))
 	}
 }
@@ -460,7 +531,7 @@ func TestKeysScriptsRefuseAnotherLogin(t *testing.T) {
 	keys := filepath.Join(home, "door", "keys", "devopsy-shop")
 	cmd := exec.Command("sh", "-c", proofHead(true)+KeysAddScript("devopsy-shop", "vm1"))
 	cmd.Env = []string{"HOME=" + home, "DEVOPSY_HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", HostRootEnv + "=" + root}
-	cmd.Stdin = strings.NewReader("ssh-ed25519 AAAAlaptop laptop\n")
+	cmd.Stdin = strings.NewReader("ssh-ed25519 " + testEd + " laptop\n")
 	out, err := cmd.CombinedOutput()
 	if err == nil || readFile(keys) != "" {
 		t.Errorf("a login the record does not name authorized a project user's key (%v), in a directory sshd never asks:\n%s\n%q", err, out, readFile(keys))

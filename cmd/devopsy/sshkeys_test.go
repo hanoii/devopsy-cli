@@ -29,14 +29,17 @@ func ed25519Key(b byte) (blob, fingerprint string) {
 // --ssh-keys reads a key's line as sshd does, a quoted option's \" part of its value: a .pub
 // whose option quotes another key's words is added, restricted and listed as the key sshd lets
 // in, never the one it quotes, which stays free to add and to remove on its own; and removing
-// the key sshd reads removes that line. ssh-keygen is the oracle where there is one.
+// the key sshd reads removes that line. ssh-keygen is the oracle where there is one. The listing
+// names by its number each line it reads no key in, a comment or a blank line none: a line read
+// otherwise by an sshd shows.
 func TestSSHKeysReadAsSSHDReads(t *testing.T) {
 	t.Parallel()
 	run, tmp, authorized := sshKeysServer(t)
 	keep, _ := ed25519Key(1)
 	real, realFP := ed25519Key(2)
 	decoy, decoyFP := ed25519Key(3)
-	write(t, authorized, "ssh-ed25519 "+keep+" admin\n", 0o600)
+	const head = "# admin\n\nsee ssh-ed25519 junk\n"
+	write(t, authorized, head+"ssh-ed25519 "+keep+" admin\n", 0o600)
 	pub := filepath.Join(tmp, "quoting.pub")
 	write(t, pub, `environment="NOTE=\" ssh-ed25519 `+decoy+` \" token=v" ssh-ed25519 `+real+" ci@runner\n", 0o644)
 	if out, code := run("", "@prod", "--ssh-keys", "add", pub, "--restricted"); code != 0 || !strings.Contains(out, realFP) || strings.Contains(out, decoyFP) {
@@ -52,7 +55,8 @@ func TestSSHKeysReadAsSSHDReads(t *testing.T) {
 			t.Errorf("ssh-keygen reads another key (%v): %s", err, out)
 		}
 	}
-	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || !strings.Contains(out, realFP) || strings.Contains(out, decoyFP) {
+	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || !strings.Contains(out, realFP) || strings.Contains(out, decoyFP) ||
+		!strings.Contains(out, "warning: line 3 of ") || strings.Count(out, "warning: ") != 1 {
 		t.Errorf("list (%d):\n%s", code, out)
 	}
 	// The key the option quotes is no key of the file: added, then removed, alone.
@@ -62,7 +66,7 @@ func TestSSHKeysReadAsSSHDReads(t *testing.T) {
 	if out, code := run("", "@prod", "--ssh-keys", "remove", decoyFP); code != 0 || !strings.Contains(readString(authorized), real) || strings.Contains(readString(authorized), " other") {
 		t.Fatalf("remove the quoted key (%d):\n%s\n%s", code, out, readString(authorized))
 	}
-	if out, code := run("", "@prod", "--ssh-keys", "remove", realFP); code != 0 || readString(authorized) != "ssh-ed25519 "+keep+" admin\n" {
+	if out, code := run("", "@prod", "--ssh-keys", "remove", realFP); code != 0 || readString(authorized) != head+"ssh-ed25519 "+keep+" admin\n" {
 		t.Errorf("remove the key (%d):\n%s\n%s", code, out, readString(authorized))
 	}
 }

@@ -56,7 +56,8 @@ func printAuthorizedKeys(w io.Writer, file string) int {
 	if err != nil {
 		return 1
 	}
-	for _, k := range remote.ParseAuthorizedKeys(string(data)) {
+	keys, _ := remote.ParseAuthorizedKeys(string(data))
+	for _, k := range keys {
 		if _, err := fmt.Fprintln(w, k.Line()); err != nil {
 			return 1
 		}

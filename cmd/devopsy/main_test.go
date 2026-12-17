@@ -2848,7 +2848,7 @@ func TestMissingStepsExample(t *testing.T) {
 }
 
 // --ssh-keys shows each key's fields as they show (report.Copyable), its
-// type too: a key's line is anyone's with the key to write.
+// options and comment too: a key's line is anyone's with the key to write.
 func TestSSHKeysShownEscaped(t *testing.T) {
 	t.Parallel()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -2863,7 +2863,7 @@ func TestSSHKeysShownEscaped(t *testing.T) {
 	write(t, filepath.Join(project, ".devopsy", "config.yaml"), "project: app\nenvironments:\n  prod: {}\n", 0o644)
 	write(t, filepath.Join(project, ".devopsy", ".env"), "DEVOPSY_SERVER=devopsy@server\n", 0o644)
 	write(t, filepath.Join(tmp, ".ssh", "authorized_keys"),
-		"ssh-\x1b[2Jed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g sample@test\n", 0o600)
+		"command=\"\x1b[2Jx\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g sample@test\x1b[1m\n", 0o600)
 	cmd := exec.Command(binary, "@prod", "--ssh-keys")
 	cmd.Dir = project
 	cmd.Env = []string{"DEVOPSY_HOME=" + t.TempDir(), "DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
@@ -2871,8 +2871,8 @@ func TestSSHKeysShownEscaped(t *testing.T) {
 	if !strings.Contains(string(out), "sample@test") {
 		t.Fatalf("the control: the key not listed:\n%s", out)
 	}
-	if !strings.Contains(string(out), `\x1b[2Jed25519`) {
-		t.Errorf("a key's type not shown escaped:\n%q", out)
+	if !strings.Contains(string(out), `\x1b[2Jx`) || !strings.Contains(string(out), `sample@test\x1b[1m`) {
+		t.Errorf("a key's options and comment not shown escaped:\n%q", out)
 	}
 }
 
