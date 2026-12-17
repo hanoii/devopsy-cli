@@ -13,7 +13,8 @@ import (
 
 // What Build says a plan runs (Plan.Did), for the server's activity log: a compose word's verb
 // past compose's global flags (an attached value and the hidden --workdir among them), its words
-// past its flags and their values (a short flag's = ending its cluster), exec's service alone and never its command's --dry-run, and
+// past its flags and their values (a short flag's = ending its cluster, the hidden and the
+// normalized value flags among them), exec's service alone and never its command's --dry-run, and
 // the redirecting globals before it by name; none for --dry-run or a word that only reads, wait
 // but with --down-project; config and convert a read with --dry-run too, its values shown but
 // when it lists names or validates; a project command and
@@ -43,6 +44,8 @@ func TestPlanDid(t *testing.T) {
 		{"up -d=t --no-attach --dry-run", &Did{Kind: activity.KindCompose, Verb: "up"}},
 		{"-- -v=f up -d", &Did{Kind: activity.KindCompose, Verb: "up"}},
 		{"exec -d=false web sh", &Did{Kind: activity.KindCompose, Verb: "exec", Operands: []string{"web"}}},
+		{"build --progress plain web", &Did{Kind: activity.KindCompose, Verb: "build", Operands: []string{"web"}}},
+		{"run --volumes /srv:/x web ls", &Did{Kind: activity.KindCompose, Verb: "run", Operands: []string{"web"}}},
 		{"up --dry-run", nil},
 		{"--dry-run up", nil},
 		{"ps", nil},

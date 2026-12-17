@@ -120,13 +120,14 @@ var ComposeVerbs = []string{"attach", "build", "commit", "config", "convert", "c
 	"scale", "start", "stats", "stop", "top", "unpause", "up", "version", "volumes", "wait", "watch"}
 
 // ComposeValueFlags are the flags of compose's commands that take a value as the next
-// argument (compose 5.5.0's --help for each), the one table of them (ReadCompose): a flag's
+// argument, from compose 5.5.0's source, its hidden flags (build --progress) and the names it
+// normalizes (run --volumes and --labels) included, the one table of them (ReadCompose): a flag's
 // value is never read as a flag (run --name --dry-run names the container --dry-run, and starts
 // it; build --build-arg --help builds), and a project user's compose finds where exec's and
 // run's service is (composeAsksHelp: run -u root --help is compose's help).
 var ComposeValueFlags = map[string][]string{
 	"attach":  {"--detach-keys", "--index"},
-	"build":   {"--build-arg", "--builder", "-m", "--memory", "--provenance", "--sbom", "--ssh"},
+	"build":   {"--build-arg", "--builder", "-m", "--memory", "--progress", "--provenance", "--sbom", "--ssh"},
 	"commit":  {"-a", "--author", "-c", "--change", "--index", "-m", "--message"},
 	"config":  {"--format", "--hash", "-o", "--output"},
 	"cp":      {"--index"},
@@ -144,8 +145,8 @@ var ComposeValueFlags = map[string][]string{
 	"publish": {"--oci-version"},
 	"pull":    {"--policy"},
 	"restart": {"-t", "--timeout"},
-	"run": {"--cap-add", "--cap-drop", "--entrypoint", "-e", "--env", "--env-from-file", "-l", "--label", "--name",
-		"-p", "--publish", "--pull", "-u", "--user", "-v", "--volume", "-w", "--workdir"},
+	"run": {"--cap-add", "--cap-drop", "--entrypoint", "-e", "--env", "--env-from-file", "-l", "--label", "--labels",
+		"--name", "-p", "--publish", "--pull", "-u", "--user", "-v", "--volume", "--volumes", "-w", "--workdir"},
 	"start":   {"--wait-timeout"},
 	"stats":   {"--format"},
 	"stop":    {"-t", "--timeout"},
