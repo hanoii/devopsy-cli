@@ -113,14 +113,15 @@ func (k AuthorizedKey) Line() string {
 }
 
 // Fingerprint is the key's SHA256 fingerprint, as ssh-keygen -l prints it and sshd logs it:
-// of its blob as ssh-keygen writes it (readBlob), whatever form the line holds it in.
+// of its key's blob as ssh-keygen writes it (readBlob), whatever form the line holds it in, a
+// certificate's the key it certifies.
 func (k AuthorizedKey) Fingerprint() (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(k.Blob)
 	if err != nil || len(raw) == 0 {
 		return "", errors.New("not a public key")
 	}
-	if _, std := readBlob(raw); std != nil {
-		raw = std
+	if _, _, print := readBlob(raw); print != nil {
+		raw = print
 	}
 	sum := sha256.Sum256(raw)
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
@@ -134,7 +135,7 @@ func (k AuthorizedKey) Standard() bool {
 	if err != nil {
 		return false
 	}
-	_, std := readBlob(raw)
+	_, std, _ := readBlob(raw)
 	return std != nil && bytes.Equal(std, raw)
 }
 
@@ -258,25 +259,50 @@ var blobCurves = map[string]struct {
 }
 
 // readBlob reads a key's blob as sshd does (sshkey_from_blob): the kind its name names
-// (blobNameKind), then its key, every byte read; and returns that kind and the blob ssh-keygen
-// writes for that key, nil for a blob sshd reads as no key. An ed25519 key is its 32 bytes; an
-// ECDSA key its curve (a C string) and its point, uncompressed and on that curve; an RSA key its
-// e and n, positive numbers (zeros before them taken) and n of 1024 bits at least; a security
-// key's then its application (a C string). The rest of a certificate's, an ssh-dss key's or an
-// XMSS key's is not read (LetsIn): its blob is written back with its standard name.
-func readBlob(raw []byte) (string, []byte) {
+// (blobNameKind), then its key (readKeyFields), and returns that kind, the blob ssh-keygen writes
+// for that key, and the blob its fingerprint hashes, nil for a blob sshd reads as no key. A
+// certificate's key comes after its nonce, and the rest, which only a CA's signature vouches
+// for, is not read: its blob is written back as it is, its name the standard one, and its
+// fingerprint is its key's, as ssh-keygen -l prints it (sshkey_fingerprint hashes a
+// certificate's key as a plain key's blob). Every byte of a plain key's blob is read.
+func readBlob(raw []byte) (kind string, std, print []byte) {
 	b := blobReader(raw)
 	name, ok := b.str()
-	kind := blobNameKind(name)
+	kind = blobNameKind(name)
 	if !ok || kind == "" {
-		return "", nil
+		return "", nil, nil
 	}
+	plain := strings.Replace(kind, "-cert", "", 1)
+	if plain != kind {
+		if _, ok := b.str(); !ok {
+			return "", nil, nil
+		}
+	}
+	key, ok := readKeyFields(&b, plain)
+	switch {
+	case !ok:
+		return "", nil, nil
+	case plain != kind:
+		return kind, append(sshString(nil, []byte(standardName(kind))), raw[4+len(name):]...), key
+	case len(b) != 0:
+		return "", nil, nil
+	}
+	return kind, key, key
+}
+
+// readKeyFields reads a plain key of kind from b, as sshd does, and returns the blob ssh-keygen
+// writes for it, its standard name first. An ed25519 key is its 32 bytes; an ECDSA key its curve
+// (a C string) and its point, uncompressed and on that curve; an RSA key its e and n, positive
+// numbers (zeros before them taken) and n of 1024 bits at least; a security key's then its
+// application (a C string). An ssh-dss key is its four numbers and an XMSS key its name and its
+// key, read for their fingerprint alone (LetsIn).
+func readKeyFields(b *blobReader, kind string) ([]byte, bool) {
 	std := sshString(nil, []byte(standardName(kind)))
 	switch kind {
 	case "ed25519", "ed25519-sk":
 		pk, ok := b.str()
 		if !ok || len(pk) != ed25519.PublicKeySize {
-			return "", nil
+			return nil, false
 		}
 		std = sshString(std, pk)
 	case "ecdsa-nistp256", "ecdsa-nistp384", "ecdsa-nistp521", "ecdsa-sk":
@@ -284,33 +310,45 @@ func readBlob(raw []byte) (string, []byte) {
 		curve, ok := b.cstr()
 		point, ok2 := b.str()
 		if !ok || !ok2 || string(curve) != c.name {
-			return "", nil
+			return nil, false
 		}
 		if _, err := c.curve.NewPublicKey(point); err != nil {
-			return "", nil
+			return nil, false
 		}
 		std = sshString(sshString(std, curve), point)
 	case "rsa":
 		e, ok := b.mpint()
 		n, ok2 := b.mpint()
 		if !ok || !ok2 || len(n) == 0 || (len(n)-1)*8+bits.Len8(n[0]) < 1024 {
-			return "", nil
+			return nil, false
 		}
 		std = mpint(mpint(std, e), n)
+	case "dsa":
+		for range 4 {
+			d, ok := b.mpint()
+			if !ok {
+				return nil, false
+			}
+			std = mpint(std, d)
+		}
+	case "xmss":
+		name, ok := b.cstr()
+		pk, ok2 := b.str()
+		if !ok || !ok2 {
+			return nil, false
+		}
+		std = sshString(sshString(std, name), pk)
 	default:
-		return kind, append(std, b...)
+		return nil, false
 	}
 	if kind == "ed25519-sk" || kind == "ecdsa-sk" {
 		app, ok := b.cstr()
 		if !ok {
-			return "", nil
+			return nil, false
 		}
 		std = sshString(std, app)
 	}
-	if len(b) != 0 {
-		return "", nil
-	}
-	return kind, std
+	return std, true
 }
 
 // blobReader reads a blob's fields in turn (readBlob), as sshd's sshbuf does.
@@ -418,7 +456,7 @@ func readKey(s string) *AuthorizedKey {
 	}
 	kind := keyKind(s[:sp])
 	raw, err := base64.StdEncoding.Strict().DecodeString(blob.String())
-	if read, _ := readBlob(raw); kind == "" || err != nil || read != kind {
+	if read, _, _ := readBlob(raw); kind == "" || err != nil || read != kind {
 		return nil
 	}
 	return &AuthorizedKey{Type: s[:sp], Blob: blob.String(), Comment: strings.TrimRight(strings.TrimLeft(rest[end:], " \t"), " \t"+blobSpace)}

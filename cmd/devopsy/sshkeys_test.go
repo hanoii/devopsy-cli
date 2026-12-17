@@ -195,7 +195,7 @@ const testEdCert = "AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIJKD2xxm
 // A line sshd lets no one in by is no way in: a certificate's (sshd checks a certificate only
 // against a cert-authority line's key, never one written in authorized_keys) and an ssh-dss
 // key's (OpenSSH 10 has no DSA). The listing shows such a key with a warning that it lets no one
-// in; an add of one is refused, a -cert.pub's fix the .pub beside it; and the last key's guard
+// in, a certificate under its key's fingerprint, as ssh-keygen prints it; an add of one is refused, a -cert.pub's fix the .pub beside it; and the last key's guard
 // counts none, so the one key sshd lets anyone in by stays.
 func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 	t.Parallel()
@@ -213,8 +213,25 @@ func TestSSHKeysLinesThatLetNoOneIn(t *testing.T) {
 		t.Errorf("an ssh-dss key authorized (%d):\n%s", code, out)
 	}
 	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519-cert-v01@openssh.com "+testEdCert+" me@laptop\nssh-dss "+dss+" old\n", 0o600)
-	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || strings.Count(out, " lets no one in\n") != 2 || !strings.Contains(out, "ed25519-cert-v01@openssh.com") {
-		t.Errorf("the listing (%d):\n%s", code, out)
+	// The certificate shows under the fingerprint of the key it certifies, as ssh-keygen -l prints
+	// it: its name, its nonce, then that key's 32 bytes.
+	raw, err := base64.StdEncoding.DecodeString(testEdCert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields [][]byte
+	for len(raw) >= 4 && len(fields) < 3 {
+		n := encbin.BigEndian.Uint32(raw)
+		fields, raw = append(fields, raw[4:4+n]), raw[4+n:]
+	}
+	certFP := blobFingerprint(base64.StdEncoding.EncodeToString(append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), fields[2]...)))
+	cert := filepath.Join(tmp, "cert.pub")
+	write(t, cert, "ssh-ed25519-cert-v01@openssh.com "+testEdCert+" me@laptop\n", 0o644)
+	if !keygenReads(t, cert, certFP) {
+		t.Fatalf("the premise: ssh-keygen prints the certificate under %s", certFP)
+	}
+	if out, code := run("", "@prod", "--ssh-keys"); code != 0 || strings.Count(out, " lets no one in\n") != 2 || !strings.Contains(out, "ed25519-cert-v01@openssh.com") || !strings.Contains(out, certFP+" in devopsy@server's authorized keys lets no one in") {
+		t.Errorf("the listing, the certificate under %s (%d):\n%s", certFP, code, out)
 	}
 	if out, code := run("", "@prod", "--ssh-keys", "remove", keepFP); code == 0 || !strings.Contains(readString(authorized), keep) {
 		t.Errorf("the last key sshd lets anyone in by removed (%d):\n%s\n%s", code, out, readString(authorized))
