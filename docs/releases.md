@@ -71,13 +71,14 @@ from a release by them. A step that needs the address is a command with
 `## Needs: target`, which gets it in `DEVOPSY_COMMAND_TARGET`
 ([Project commands](local.md#project-commands)).
 
-devopsy reads git again after the local `before` steps, so build mode
-uploads a file a step makes, unless git ignores it. When a step commits
-(a version bump), the project's commit moves: devopsy warns, goes on,
-and records the release under the commit the steps were given, as
-having uncommitted changes. What goes up is the checkout as the steps
-left it: in build mode the files git lists, and in image mode
-`.devopsy/`, with the images of the release's `DEVOPSY_RELEASE_COMMIT`.
+devopsy reads git again after the local `before` steps and uploads the
+checkout as they left it. Build mode uploads the files git lists, so a
+file a step makes goes up unless git ignores it. Image mode uploads
+`.devopsy/` and pulls the images of the release's
+`DEVOPSY_RELEASE_COMMIT`. When a step commits (for example a version
+bump), devopsy warns that the project's commit changed, goes on, and
+records the release under the commit the steps were given, marked as
+having uncommitted changes.
 
 ## Checks before the switch
 

@@ -129,7 +129,7 @@ func OuterFixes(root, top string, ignored, commit bool) []report.Remedy {
 		own, there = "make "+root+" a repository of its own, then commit its files:", ", then commit its files there"
 	}
 	if !ignored {
-		return []report.Remedy{report.Fix("commit its files in " + top), GitInitFix(own, root)}
+		return []report.Remedy{report.Fix("commit the project's files in " + top), GitInitFix(own, root)}
 	}
 	return []report.Remedy{GitInitFix(own, root),
 		report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude)" + there)}
