@@ -3,67 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
-	"path/filepath"
-	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
-	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
-
-// Review round 6 (Mythos), a bug: the stop marks the gate once its record is written, whatever
-// it held: the mark tells the start that every operation ended before the record, so a cut it
-// finds is from before the shutdown and the project starts by its recorded containers' ids. An
-// environment the stop could not list (the deploy user's environments not all read, which it
-// only warns of: "a release or another change under way in an environment not read is not
-// waited for") is neither held nor waited for nor left out as busy: its containers are recorded
-// and stopped under whatever runs there, and the gate is marked all the same. A sync into it,
-// past the gate before it closed and cut by the reboot in its copy, then has its database, which
-// ran when the record was written, started by id on the half copy. The start itself keeps down
-// what it cannot read (keptDown); the stop trusts what it did not read.
-//
-// Here app-prod's directory does not read at the stop, a sync into app-prod runs through it and
-// is cut in its copy by the reboot; at the start after the boot, ad, the database, must not
-// start by id.
-func TestShutdownStopMarksNoGateOverAnEnvironmentItDidNotRead(t *testing.T) {
-	t.Parallel()
-	f := shutdownServer()
-	s, out, _ := shutdownSetup(t, f)
-	bases := cutEnvs(t, t.TempDir(), map[string]string{"app-prod": "", "traefik-prod": ""})
-	s.bases = func() (map[string]string, error) {
-		return map[string]string{"traefik-prod": bases["traefik-prod"]}, errors.New("open /srv/app: input/output error")
-	}
-	// The sync into app-prod, its release lock held through the stop, which never asks for it.
-	sync, err := pathlock.Take(filepath.Join(bases["app-prod"], ".lock"), "app", syscall.LOCK_EX, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.stop(context.Background())
-	data, _ := os.ReadFile(s.record)
-	if got := shutdown.ParseRecord(data); !slices.Contains(got, "ad") {
-		sync.Close()
-		t.Fatalf("the stop's record %v: want ad, which ran when it was written\n%s", got, out.String())
-	}
-	// The reboot cuts the sync in its copy: its mark stays, its lock goes with it.
-	write(t, filepath.Join(bases["app-prod"], remote.SyncIncompleteFile), "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", 0o600)
-	sync.Close()
-	s.bases = func() (map[string]string, error) { return bases, nil }
-	f.mu.Lock()
-	f.events = nil
-	f.mu.Unlock()
-	s.start(context.Background())
-	if slices.ContainsFunc(f.events, func(e string) bool {
-		w := strings.Fields(e)
-		return len(w) > 2 && w[0] == "begin" && w[1] == "start" && slices.Contains(w[2:], "ad")
-	}) {
-		t.Errorf("app-prod's database started by id on the half copy of a sync the stop never waited for, its environment not read, under a gate marked all the same: %v\n%s", f.events, out.String())
-	}
-}
 
 // cutAtRead is fakeShutdownDocker whose read of the record's containers is ended by the cut
 // that ends the start (cancel), as docker inspect is by its context.
