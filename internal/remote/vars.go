@@ -249,14 +249,17 @@ printf '%s\n' "$ve_keys"
 }
 
 // varsLock is a --vars edit's lock: an environment's release lock, $file in its shared/ made
-// then; a level's own lock in its directory, named by its file, which only its edits take.
+// then; a level's own lock in its directory, and a plain directory's beside its .env in its
+// .devopsy/, each named by its file, which only its edits take (lockOn): two edits at once would
+// share $t.tmp and lose one.
 func varsLock(level *Level) string {
 	if level != nil {
 		return lockOn(`"$base/.lock"`, `mkdir -p "$base"`, "another edit of $file", false)
 	}
 	return `if [ -z "$plain" ]; then
   ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
-fi
+else
+` + indent(lockOn(`"$base/.devopsy/.env.lock"`, `[ -d "$base/.devopsy" ] || { devopsy --say error "$base/.devopsy is gone"; exit 1; }`, "another edit of $file", false), "  ") + `fi
 `
 }
 

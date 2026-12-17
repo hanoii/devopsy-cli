@@ -349,8 +349,8 @@ func TestVarsReadLine(t *testing.T) {
 
 // A --vars edit or an --inherit whose lock wait is given up writes the wait's lock-gave-up note,
 // the script's word as what asked, then its own line busy, and exits 75, alike: an environment's
-// wait names the release running there, a level's the other edit of its file, which alone takes
-// its lock.
+// wait names the release running there, a level's and a plain directory's the other edit of its
+// file, which alone takes its lock.
 func TestOneLineEditLockGivenUp(t *testing.T) {
 	t.Parallel()
 	root, bin := t.TempDir(), t.TempDir()
@@ -369,9 +369,15 @@ func TestOneLineEditLockGivenUp(t *testing.T) {
 			"line vars-set --env app/prod --pid ([0-9]+) --result busy --exit 75\n"},
 		"vars level": {VarsSetScript(tg, &Level{Name: "project", Dir: "app", Link: "project.env"}, nil), "note " + activity.KindLockGaveUp + " --lock release --held another edit of " + regexp.QuoteMeta(root) + "/app/.env --asked vars-set --env app/ --pid ([0-9]+)\n" +
 			"line vars-set --env app/ --pid ([0-9]+) --result busy --exit 75\n"},
+		"vars plain": {VarsSetScript(&Target{Name: "qa", Host: "h", Path: "app/qa"}, nil, nil), "note " + activity.KindLockGaveUp + " --lock release --held another edit of " + regexp.QuoteMeta(root) + "/app/qa/.devopsy/.env --asked vars-set --env app/qa --pid ([0-9]+)\n" +
+			"line vars-set --env app/qa --pid ([0-9]+) --result busy --exit 75\n"},
 		"inherit": {InheritWriteScript(tg, nil, "", "vm1:app/dev"), "note " + activity.KindLockGaveUp + " --lock release --held the release running on " + prod + " --asked inherit --env app/prod --pid ([0-9]+)\n" +
 			"line inherit --env app/prod --pid ([0-9]+) --result busy --exit 75 --parent vm1:app/dev\n"},
 	} {
+		// A plain directory, its edits' own lock beside its .env.
+		if err := os.MkdirAll(filepath.Join(root, "app", "qa", ".devopsy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		// Released: --inherit refuses an environment with no current release first.
 		if err := os.MkdirAll(filepath.Join(root, "app", "prod", "releases", "1", "code", ".devopsy"), 0o755); err != nil {
 			t.Fatal(err)
