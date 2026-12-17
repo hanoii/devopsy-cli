@@ -88,7 +88,7 @@ func runShutdownStep(args []string) int {
 func givenPriorities() func(user string) *int {
 	d, err := remote.ServerDoor()
 	if err != nil {
-		report.Default().Warn("the project users' entries did not read, so none of their projects has a shutdown priority: " + report.Default().Words(err))
+		report.Default().Warn("the project users' entries did not read, so their projects stop at priority 0: " + report.Default().Words(err))
 		return func(string) *int { return nil }
 	}
 	if d == nil {
@@ -105,17 +105,17 @@ func (s shutdownStep) stop(ctx context.Context) {
 	l := activityLine(activity.KindShutdown, activity.PhaseEnd)
 	took := s.took(&l)
 	refuse := func(why string) {
-		s.log.Info("nothing stopped for the server's shutdown: " + why)
+		s.log.Warn("nothing stopped for the server's shutdown: " + why)
 		l.Result = activity.ResultRefused
 		took()
 		s.line(l)
 	}
 	if _, err := os.Lstat(s.bootLink); err != nil {
-		refuse(setup.BootUnit + " is not enabled, and nothing would start again what a stop stopped")
+		refuse(setup.BootUnit + " is not enabled, so nothing would start the containers again")
 		return
 	}
 	if d := s.docker.info(); !dockerHere(d) {
-		refuse("Docker does not answer here")
+		refuse("Docker does not answer as this server's")
 		return
 	}
 	running, err := s.docker.containers(nil)
@@ -131,7 +131,7 @@ func (s shutdownStep) stop(ctx context.Context) {
 		}
 	}
 	if err := setup.WriteFile(s.record, shutdown.RecordText(shutdown.Record(running, earlier)), 0o600); err != nil {
-		refuse("its record did not write: " + s.log.Words(err))
+		refuse("the record of what to start again was not written: " + s.log.Words(err))
 		return
 	}
 	groups, loose := shutdown.Plan(running, s.given)
@@ -169,7 +169,7 @@ func (s shutdownStep) start(ctx context.Context) {
 		return
 	}
 	if d := s.docker.info(); !dockerHere(d) {
-		s.log.Info("nothing started again after the server's shutdown: Docker does not answer here; the next start of Docker tries again")
+		s.log.Info("nothing started again after the server's shutdown: Docker does not answer as this server's", setup.BootUnit+" tries again at Docker's next start")
 		return
 	}
 	l := activityLine(activity.KindBoot, activity.PhaseEnd)
@@ -201,7 +201,7 @@ func (s shutdownStep) start(ctx context.Context) {
 		}
 	}
 	if ctx.Err() != nil {
-		s.log.Info("the start was cut: the stop of this shutdown keeps its record")
+		s.log.Info("the start was cut by a shutdown, whose stop keeps the record of what to start again")
 		return
 	}
 	if err := os.Remove(s.record); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -238,7 +238,7 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, startin
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
-					s.log.Warn(p.Name + ": " + s.log.Words(err))
+					s.log.Warn(p.Name + " did not start: " + s.log.Words(err))
 					left = append(left, p.Name)
 					return
 				}
@@ -278,7 +278,7 @@ func (s shutdownStep) settle(ctx context.Context, g shutdown.Group) {
 	}
 	w := boundedWait{what: strings.Join(names, ", ") + " to start", bound: min(s.wait, time.Until(deadlineOf(ctx))), every: s.every}
 	if err := w.wait(ctx, s.log, starting); err != nil {
-		s.log.Info("going on with the next group: " + s.log.Words(err))
+		s.log.Info("going on to the next priority: " + s.log.Words(err))
 	}
 }
 

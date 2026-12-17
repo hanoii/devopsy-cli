@@ -17,7 +17,7 @@ func shutdownWant(h setupHost) (stop, start string, refusal *setup.Refusal) {
 	stop, start, err := setup.ShutdownUnitTexts(devopsyPath(), remote.ShutdownStepFlag, loginOn(h).name, shutdownEnv(os.Getenv))
 	if err != nil {
 		return "", "", &setup.Refusal{Item: setup.ItemShutdown, Message: "the ordered shutdown's units cannot hold " + err.Error(),
-			Fix: "run the server's devopsy from a path, and set DEVOPSY_HOME or XDG_CONFIG_HOME to one, of letters, digits and / . _ - only"}
+			Fix: "use only letters, digits and / . _ - in the path of the server's devopsy and in the deploy user's DEVOPSY_HOME or XDG_CONFIG_HOME"}
 	}
 	return stop, start, nil
 }
@@ -71,13 +71,13 @@ func applyShutdown(h setupHost, f setup.Facts, rd setupRead, level string) (bool
 	o := out.String()
 	installed := hasLine(o, remote.SetupPut) || hasLine(o, remote.ShutdownLinked)
 	if installed {
-		report.Info("installed the ordered shutdown: at a shutdown the projects stop by their priority, before Docker, and start again after it")
+		report.Info("installed the ordered shutdown", "at a shutdown the projects stop by their priority before Docker stops, and start again after Docker starts")
 	}
 	if hasLine(o, remote.ShutdownStarted) && !installed {
 		report.Info("started " + setup.ShutdownUnit + ": the next shutdown stops the projects in order")
 	}
 	if hasLine(o, remote.ShutdownQueued) {
-		report.Info("started "+setup.BootUnit+", which starts again what the last shutdown stopped", "it runs on its own, for up to 15 minutes")
+		report.Info("started "+setup.BootUnit+", which starts again what the last shutdown stopped", "it goes on after this setup ends, for up to 14 minutes")
 	}
 	return installed || hasLine(o, remote.ShutdownStarted) || hasLine(o, remote.ShutdownQueued), err
 }

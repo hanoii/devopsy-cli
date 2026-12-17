@@ -449,22 +449,22 @@ var Kinds = []Kind{
 	{Name: KindShutdown, Phase: PhaseEnd, Words: func(l Line) string {
 		switch {
 		case l.Result == ResultRefused:
-			return "nothing stopped for the server's shutdown, its checks refused"
+			return "nothing stopped for the server's shutdown: a check refused the stop"
 		case len(l.Changed) == 0 && len(l.Down) == 0:
-			return "nothing ran to stop for the server's shutdown"
+			return "nothing was running to stop for the server's shutdown"
 		case len(l.Down) == 0:
 			return "stopped for the server's shutdown: " + listWords(l)
 		case len(l.Changed) == 0:
-			return "nothing stopped for the server's shutdown, " + strings.Join(l.Down, ", ") + " left to the system"
+			return "nothing stopped for the server's shutdown; " + strings.Join(l.Down, ", ") + " still ran, left for the system to kill"
 		}
-		return "stopped for the server's shutdown: " + listWords(l) + "; " + strings.Join(l.Down, ", ") + " left to the system"
+		return "stopped for the server's shutdown: " + listWords(l) + "; " + strings.Join(l.Down, ", ") + " still ran, left for the system to kill"
 	}},
 	{Name: KindBoot, Phase: PhaseEnd, Words: func(l Line) string {
 		switch {
 		case len(l.Down) == 0:
 			return "started again after the server's shutdown: " + listWords(l)
 		case len(l.Changed) == 0:
-			return "nothing started again after the server's shutdown, " + strings.Join(l.Down, ", ") + " did not start"
+			return "nothing started again after the server's shutdown: " + strings.Join(l.Down, ", ") + " did not start"
 		}
 		return "started again after the server's shutdown: " + listWords(l) + "; " + strings.Join(l.Down, ", ") + " did not start"
 	}},

@@ -35,18 +35,18 @@ mkdir -p "$host_root` + path.Dir(setup.ShutdownUnitPath) + `"
 if [ -n "$stop" ] && put "$host_root` + setup.ShutdownUnitPath + `" 644 true "$stop"; then echo "` + SetupPut + ` ` + setup.ShutdownUnitPath + `"; reload=1; fi
 if [ -n "$start" ] && put "$host_root` + setup.BootUnitPath + `" 644 true "$start"; then echo "` + SetupPut + ` ` + setup.BootUnitPath + `"; reload=1; fi
 ` + shutdownLinks() + `if [ -n "$reload" ] && ! sd daemon-reload >&2; then
-  ` + failLine("systemd could not reload its units, so the ordered shutdown waits for the next boot") + `
+  ` + failLine("systemd could not reload its units, so the ordered shutdown is not in place until the next boot") + `
   exit ` + strconv.Itoa(RootSaid) + `
 fi
 if ! sd is-active --quiet ` + setup.ShutdownUnit + `; then
   if sd start ` + setup.ShutdownUnit + ` >&2; then echo ` + ShutdownStarted + `; else
-    ` + failLine("systemd did not start "+setup.ShutdownUnit+", so no shutdown runs its stop until the next boot", report.Hint("what it said, as root:", "journalctl -u "+setup.ShutdownUnit)) + `
+    ` + failLine("systemd did not start "+setup.ShutdownUnit+", so no shutdown stops the projects in order until the next boot", report.Hint("to see what the unit said, as root:", "journalctl -u "+setup.ShutdownUnit)) + `
     exit ` + strconv.Itoa(RootSaid) + `
   fi
 fi
 if [ "$boot" = 1 ]; then
   if sd start --no-block ` + setup.BootUnit + ` >&2; then echo ` + ShutdownQueued + `; else
-    ` + failLine("systemd did not start "+setup.BootUnit+", so what the last shutdown stopped is still down", report.Hint("what it said, as root:", "journalctl -u "+setup.BootUnit)) + `
+    ` + failLine("systemd did not start "+setup.BootUnit+", so what the last shutdown stopped is still down", report.Hint("to see what the unit said, as root:", "journalctl -u "+setup.BootUnit)) + `
     exit ` + strconv.Itoa(RootSaid) + `
   fi
 fi

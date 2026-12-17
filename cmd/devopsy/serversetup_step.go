@@ -1502,7 +1502,7 @@ func applySetup(h setupHost, a setupApply) int {
 		case dockerDown:
 			fail(errors.New("not applied: the " + setup.ItemShutdown + ", Docker not answering since its restart"))
 		case a.upgrade && !f.ShutdownInstalled():
-			report.Warn("--upgrade leaves the " + setup.ItemShutdown + " to --server-setup: its units are not there yet")
+			report.Warn("the " + setup.ItemShutdown + "'s units are not installed yet, and --upgrade leaves that to --server-setup")
 		default:
 			did, err := applyShutdown(h, f, rd, remote.FailLevel(sayLevel(a.upgrade)))
 			if err != nil {

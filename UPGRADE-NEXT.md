@@ -29,7 +29,7 @@ Then, in each listing:
 
 ### The ordered shutdown
 
-`--server-setup` now installs two systemd units that stop a server's projects in order at a shutdown, by their `devopsy.shutdown.priority` label, and start them again after Docker starts. `--upgrade` does not install them. After upgrading devopsy on a server, run `--server-setup` there, for example:
+After upgrading devopsy on a server, run `--server-setup` there. It installs two systemd units that stop the server's projects in order at a shutdown, by their `devopsy.shutdown.priority` label, and start them again after Docker starts. `--upgrade` does not install them. For example:
 
 ```sh
 devopsy @devopsy@vm1: --server-setup

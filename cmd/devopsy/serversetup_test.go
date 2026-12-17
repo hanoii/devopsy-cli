@@ -3710,7 +3710,7 @@ func TestServerSetupShutdownUnits(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
 	out, code := s.run(nil, remote.ServerSetupFlag, "apply", "--upgrade")
-	if code != 0 || !strings.Contains(out, "warning: --upgrade leaves the "+setup.ItemShutdown+" to --server-setup") || fileExists(filepath.Join(host, setup.ShutdownUnitPath)) {
+	if code != 0 || !strings.Contains(out, "warning: the "+setup.ItemShutdown+"'s units are not installed yet") || fileExists(filepath.Join(host, setup.ShutdownUnitPath)) {
 		t.Errorf("--upgrade installed it (%d):\n%s", code, out)
 	}
 	out, code = s.run(nil, "@devopsy@one:", "--server-setup", "--yes")

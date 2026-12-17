@@ -112,7 +112,7 @@ func unitWord(w string) error {
 	}
 	for _, r := range w {
 		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/._-+:=,@", r)) {
-			return fmt.Errorf("%q: %q, which a unit file would read otherwise", w, r)
+			return fmt.Errorf("%q: a unit file does not read %q as written", w, r)
 		}
 	}
 	return nil

@@ -330,7 +330,7 @@ func fileWords(x setup.FileFact) string {
 	case x.Item == setup.ItemDeployUser:
 		return x.Path + " names " + x.User + ", but not in the form devopsy writes"
 	case x.Link != "":
-		return filepath.Base(x.Link) + " is not enabled (" + x.Path + ")"
+		return filepath.Base(x.Link) + " is not enabled: " + x.Path + " is not a link to it"
 	case x.Missing:
 		return x.Path + " does not exist yet"
 	case x.Mode != "":
@@ -435,12 +435,12 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		}
 	}
 	if sd := f.Shutdown; sd != nil && sd.Inactive {
-		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownUnit+" is not active, so the next shutdown stops no project in order")
+		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownUnit+" is not active, so the next shutdown does not stop the projects in order")
 	}
 	// A stop's record no start took: the code first, as it is.
 	if sd := f.Shutdown; sd != nil && sd.Left != "" {
 		e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: []string{report.ShutdownLeft.Msg(),
-			"the containers it stopped are listed in " + sd.Left + ", and " + setup.BootUnit + " starts them again"}}
+			"the containers it stopped are listed in " + sd.Left + ", for " + setup.BootUnit + " to start once the setup starts it again"}}
 		if fix != nil {
 			e.Remedies = []report.Remedy{*fix}
 		}
