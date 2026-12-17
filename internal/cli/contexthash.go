@@ -196,18 +196,17 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 }
 
 // committedFile is the file at path, relative to git's top, in HEAD: its blob's id and content,
-// and committed false when HEAD does not hold it. Git failing is an error: only rev-parse says
-// "none" by its exit code, and cat-file fails alike for a missing file and a broken repository.
+// and committed false when HEAD holds no file there (nothing, a directory, a submodule's commit),
+// as Docker reads no patterns from a directory. Git failing is an error (gitrepo.HeadHolds).
 func committedFile(git gitrepo.Repo, path string) (blob string, content []byte, committed bool, err error) {
-	out, committed, err := git.Lookup("rev-parse", "--verify", "--quiet", "HEAD:"+path)
-	if err != nil || !committed {
+	obj, held, err := git.HeadHolds(path)
+	if err != nil || !held || obj.Type != "blob" {
 		return "", nil, false, err
 	}
-	blob = strings.TrimSpace(string(out))
-	if content, err = git.Output("cat-file", "blob", blob); err != nil {
+	if content, err = git.Output("cat-file", "blob", obj.ID); err != nil {
 		return "", nil, false, err
 	}
-	return blob, content, true, nil
+	return obj.ID, content, true, nil
 }
 
 // BaseDigest is the digest ref has in its registry now, asked without

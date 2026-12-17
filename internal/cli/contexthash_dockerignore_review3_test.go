@@ -1,6 +1,9 @@
 package cli
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // BUG (review round 3): committedFile takes whatever HEAD holds at a path for a file. rev-parse
 // --verify --quiet HEAD:<path> answers for a tree (a directory named .dockerignore, or
@@ -28,5 +31,14 @@ func TestContextHashADockerignoreThatIsADirectory(t *testing.T) {
 	// Its files are in the context, as any directory's.
 	if got == plain {
 		t.Errorf("the directory's files are not in the hash: %s", got)
+	}
+
+	// A submodule's commit at the path is no file either.
+	delete(files, ".dockerignore/notes.txt")
+	g := newGitRepo(t, files)
+	g.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",.dockerignore")
+	g.git("commit", "-qm", "a submodule")
+	if _, err := g.hashErr(""); err != nil {
+		t.Errorf("a submodule at .dockerignore: %v", err)
 	}
 }

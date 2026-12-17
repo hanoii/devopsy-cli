@@ -108,6 +108,41 @@ func (r Repo) Has(args ...string) (bool, error) {
 	return ok, err
 }
 
+// Object is what HEAD's commit holds at a path: its id and git's type for it (blob, tree, or
+// commit for a submodule).
+type Object struct{ ID, Type string }
+
+// HeadHolds is the object HEAD's commit holds at path, relative to the directory ("." for the
+// directory itself), and false when it holds none there; git failing is an error, never a no.
+// A path is ls-tree's entry for it, which lists nothing where HEAD holds nothing and fails on a
+// tree on the way git cannot read (a corrupt repository, a partial clone that cannot fetch). The
+// directory itself is asked of rev-parse first, since only it holds the top of an empty first
+// commit, where ls-tree lists nothing; rev-parse says no, exit 1 and silent, for both a directory
+// HEAD does not hold and a tree it cannot read, so its no is confirmed by ls-tree.
+func (r Repo) HeadHolds(path string) (Object, bool, error) {
+	if path == "." {
+		out, held, err := r.Lookup("rev-parse", "--verify", "--quiet", "HEAD:./")
+		if err != nil || held {
+			return Object{ID: strings.TrimSpace(string(out)), Type: "tree"}, held, err
+		}
+	}
+	// Named, a path lists as its own entry; the directory itself lists its entries.
+	listed, err := r.Output("ls-tree", "-z", "HEAD", "--", path)
+	if err != nil || len(listed) == 0 {
+		return Object{}, false, err
+	}
+	if path == "." {
+		return Object{Type: "tree"}, true, nil
+	}
+	entry, _, _ := strings.Cut(string(listed), "\x00")
+	meta, _, _ := strings.Cut(entry, "\t")
+	fields := strings.Fields(meta)
+	if len(fields) != 3 {
+		return Object{}, false, &Error{Code: -1, failure: &report.Failure{Msg: "git ls-tree listed an entry devopsy cannot read in " + r.dir, Details: []string{entry}}}
+	}
+	return Object{ID: fields[2], Type: fields[1]}, true, nil
+}
+
 func (r Repo) run(args []string) ([]byte, error) {
 	if !r.In() {
 		return nil, &Error{Code: -1, failure: &report.Failure{Msg: r.dir + " is in no git repository"}}
