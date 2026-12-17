@@ -46,3 +46,33 @@ func TestReview1ExecLineInALinkedEnvironment(t *testing.T) {
 		t.Errorf("a typed up in an environment linked from another disk wrote %q, want its one line", got)
 	}
 }
+
+// Review round 1 (Mythos), bug: `exec <service> <command> --dry-run` writes no line, though the
+// command runs in the container. Compose stops reading its own flags at exec's service, as at
+// run's (Compose 5.5.0: `docker compose exec app echo ran --dry-run` prints "ran --dry-run"),
+// and dryRun stops there for run alone: a tool's own --dry-run (a migration's, a sync's) reads
+// as compose's, composeDid returns nothing, and the access is never written.
+func TestReview1ExecWithItsCommandsDryRunFlag(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	anyCompose(t, s)
+	release := strings.TrimPrefix(s.current("prod"), "releases/")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		// The control: the same word with no such flag, on another service (exec is counted).
+		{[]string{"exec", "db", "tool"}, "compose exec db"},
+		{[]string{"exec", "app", "tool", "--dry-run"}, "compose exec app"},
+	} {
+		before := len(activityLines(t, host))
+		if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, append([]string{"@prod"}, c.args...)...); code != 0 {
+			t.Errorf("%v (%d):\n%s", c.args, code, out)
+			continue
+		}
+		if got := strings.Join(execSummary(t, activityLines(t, host)[before:], "shop/prod", release), "\n"); got != c.want {
+			t.Errorf("%v: %q, want %q", c.args, got, c.want)
+		}
+	}
+}
