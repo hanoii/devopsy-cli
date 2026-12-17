@@ -117,7 +117,7 @@ func deployBases() map[string]string {
 		}
 	}
 	if err != nil {
-		log.Warn("the environments' release locks were not all found: "+log.Words(err), "a project of an environment not read starts without its lock")
+		log.Warn("the deploy user's environments were not all read: "+log.Words(err), "a project whose environment was not read starts without its release lock")
 	}
 	return out
 }
@@ -134,7 +134,7 @@ func cutLeftovers(base string) string {
 	case there(remote.SyncIncompleteFile) || there(remote.SyncWipingFile) || there(remote.SyncStartedFile) || there(remote.SyncTakenFile):
 		return "a sync, an import or a restore was cut there"
 	case there(remote.SyncStateFile):
-		return "an operation cut there left services stopped"
+		return "an operation was cut there"
 	case there(remote.ActivatingFile):
 		return "a release, a rollback or a restore was cut there"
 	}
@@ -274,7 +274,7 @@ func (s shutdownStep) start(ctx context.Context) {
 	}
 	r := s.each(bounded, groups, "start", nil, func(ctx context.Context, p shutdown.Project) error {
 		if base, ok := bases[p.Name]; ok {
-			w := boundedWait{what: "the release lock of " + p.Name, held: "a release or another change", bound: s.wait}
+			w := boundedWait{what: p.Name + "'s release lock", held: "a release or another change", bound: s.wait}
 			lock, err := takeLock(ctx, filepath.Join(base, ".lock"), syscall.LOCK_EX, w, s.log)
 			if err != nil {
 				return err
@@ -284,7 +284,8 @@ func (s shutdownStep) start(ctx context.Context) {
 				if err := s.docker.run(ctx, append([]string{"start"}, p.IDs...)...); err != nil {
 					return err
 				}
-				s.log.Info(p.Name+": started container by container", left+", so compose starts none of its stopped services")
+				s.log.Info(p.Name+": started container by container", left+": compose would also have started the services it left stopped",
+					"they stay down until "+p.Name+"'s next release or sync")
 				return nil
 			}
 		}

@@ -357,7 +357,7 @@ func TestShutdownStartTakesTheReleaseLocks(t *testing.T) {
 	if got := shutdown.ParseRecord(data); !slices.Contains(got, "a1") || !slices.Contains(got, "ad") {
 		t.Errorf("the record: %v, want app-prod's containers kept", got)
 	}
-	if !strings.Contains(out.String(), "waiting for the release lock of app-prod") {
+	if !strings.Contains(out.String(), "waiting for app-prod's release lock") {
 		t.Errorf("the lock's wait not said: %q", out.String())
 	}
 	for _, e := range []string{"begin start e1", "begin start cf", "begin start db", "begin compose -p traefik-prod start -- traefik", "begin compose -p blog-prod start -- web"} {
