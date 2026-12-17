@@ -1,11 +1,16 @@
 package remote
 
 import (
+	"bytes"
+	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,14 +112,41 @@ func (k AuthorizedKey) Line() string {
 	return s
 }
 
-// Fingerprint is the key's SHA256 fingerprint, as ssh-keygen -l prints it.
+// Fingerprint is the key's SHA256 fingerprint, as ssh-keygen -l prints it and sshd logs it:
+// of its blob as ssh-keygen writes it (readBlob), whatever form the line holds it in.
 func (k AuthorizedKey) Fingerprint() (string, error) {
 	raw, err := base64.StdEncoding.DecodeString(k.Blob)
 	if err != nil || len(raw) == 0 {
 		return "", errors.New("not a public key")
 	}
+	if _, std := readBlob(raw); std != nil {
+		raw = std
+	}
 	sum := sha256.Sum256(raw)
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
+}
+
+// Standard says whether the key's blob is the one ssh-keygen writes for its key (readBlob): a
+// key sshd reads in another form (another name inside it, an RSA number with zeros before it) is
+// one key under two blobs, which devopsy neither lists, adds nor counts.
+func (k AuthorizedKey) Standard() bool {
+	raw, err := base64.StdEncoding.Strict().DecodeString(k.Blob)
+	if err != nil {
+		return false
+	}
+	_, std := readBlob(raw)
+	return std != nil && bytes.Equal(std, raw)
+}
+
+// LetsIn says whether sshd lets someone in by the key's line: never by a certificate's
+// (sshd takes a certificate only from a client, checked against a cert-authority line's key),
+// nor by an ssh-dss or XMSS key's, which OpenSSH 10 reads (keyTypes) and lets no one in by.
+func (k AuthorizedKey) LetsIn() bool {
+	switch kind := keyKind(k.Type); {
+	case kind == "", kind == "dsa", kind == "xmss", strings.Contains(kind, "cert"):
+		return false
+	}
+	return true
 }
 
 // Restricted says whether sshd restricts the key: its options hold restrict
@@ -135,11 +167,11 @@ func (k AuthorizedKey) Restricted() bool {
 
 // keyTypes are the names sshd reads a key's type by, OpenSSH's (its sshkey.c's keyimpls, as
 // sshkey_type_from_name matches them: plain keys, certificates, security keys and WebAuthn's
-// name), each with the kind of key it names: a line's name and the name its blob starts with
-// are one key's when their kinds are one (sshkey_read), an ECDSA key's curve part of its kind.
-// Names sshd built without some of them (DSA, XMSS) reads as no key are read here still: a line
-// read as a key sshd does not take is listed, never one it takes left out. keyBlobAwk holds the
-// same list.
+// name), each with the kind of key it names, the first of each kind the name ssh-keygen writes
+// inside a blob (standardName): a line's name and the name its blob starts with are one key's
+// when their kinds are one (sshkey_read), an ECDSA key's curve part of its kind. Names sshd
+// built without some of them (DSA, XMSS) reads as no key are read here still: a line read as a
+// key sshd does not take is listed, never one it takes left out. keyBlobAwk holds the same list.
 var keyTypes = [][2]string{
 	{"ssh-ed25519", "ed25519"},
 	{"ssh-ed25519-cert-v01@openssh.com", "ed25519-cert"},
@@ -176,16 +208,176 @@ func keyKind(name string) string {
 	return ""
 }
 
+// keyShortNames are the short names sshd before 10.0 also read a plain key's name inside its
+// blob by, in any case (sshkey_type_from_name's), each with its kind; an ECDSA key's never
+// reads, its curve then no name's. keyBlobAwk holds the same list.
+var keyShortNames = [][2]string{{"ED25519", "ed25519"}, {"ED25519-SK", "ed25519-sk"}, {"RSA", "rsa"}, {"DSA", "dsa"}, {"XMSS", "xmss"}}
+
+// blobNameKind is the kind of the name inside a blob (keyTypes, keyShortNames), as sshd reads it
+// (sshbuf_get_cstring): one NUL at its end taken, any other none; a short name in ASCII's case
+// alone, as strcasecmp; "" for no kind.
+func blobNameKind(name []byte) string {
+	if i := bytes.IndexByte(name, 0); i >= 0 {
+		if i != len(name)-1 {
+			return ""
+		}
+		name = name[:i]
+	}
+	if kind := keyKind(string(name)); kind != "" {
+		return kind
+	}
+	for _, s := range keyShortNames {
+		if len(name) == len(s[0]) && bytes.Equal(bytes.ToUpper(name), []byte(s[0])) && !bytes.ContainsFunc(name, func(r rune) bool { return r > 0x7f }) {
+			return s[1]
+		}
+	}
+	return ""
+}
+
+// standardName is the name ssh-keygen writes inside the blob of a key of kind: its first in
+// keyTypes.
+func standardName(kind string) string {
+	for _, t := range keyTypes {
+		if t[1] == kind {
+			return t[0]
+		}
+	}
+	return ""
+}
+
+// blobCurves are the curve each ECDSA kind's blob names after its name, and the curve sshd checks
+// its point on.
+var blobCurves = map[string]struct {
+	name  string
+	curve ecdh.Curve
+}{
+	"ecdsa-nistp256": {"nistp256", ecdh.P256()},
+	"ecdsa-nistp384": {"nistp384", ecdh.P384()},
+	"ecdsa-nistp521": {"nistp521", ecdh.P521()},
+	"ecdsa-sk":       {"nistp256", ecdh.P256()},
+}
+
+// readBlob reads a key's blob as sshd does (sshkey_from_blob): the kind its name names
+// (blobNameKind), then its key, every byte read; and returns that kind and the blob ssh-keygen
+// writes for that key, nil for a blob sshd reads as no key. An ed25519 key is its 32 bytes; an
+// ECDSA key its curve (a C string) and its point, uncompressed and on that curve; an RSA key its
+// e and n, positive numbers (zeros before them taken) and n of 1024 bits at least; a security
+// key's then its application (a C string). The rest of a certificate's, an ssh-dss key's or an
+// XMSS key's is not read (LetsIn): its blob is written back with its standard name.
+func readBlob(raw []byte) (string, []byte) {
+	b := blobReader(raw)
+	name, ok := b.str()
+	kind := blobNameKind(name)
+	if !ok || kind == "" {
+		return "", nil
+	}
+	std := sshString(nil, []byte(standardName(kind)))
+	switch kind {
+	case "ed25519", "ed25519-sk":
+		pk, ok := b.str()
+		if !ok || len(pk) != ed25519.PublicKeySize {
+			return "", nil
+		}
+		std = sshString(std, pk)
+	case "ecdsa-nistp256", "ecdsa-nistp384", "ecdsa-nistp521", "ecdsa-sk":
+		c := blobCurves[kind]
+		curve, ok := b.cstr()
+		point, ok2 := b.str()
+		if !ok || !ok2 || string(curve) != c.name {
+			return "", nil
+		}
+		if _, err := c.curve.NewPublicKey(point); err != nil {
+			return "", nil
+		}
+		std = sshString(sshString(std, curve), point)
+	case "rsa":
+		e, ok := b.mpint()
+		n, ok2 := b.mpint()
+		if !ok || !ok2 || len(n) == 0 || (len(n)-1)*8+bits.Len8(n[0]) < 1024 {
+			return "", nil
+		}
+		std = mpint(mpint(std, e), n)
+	default:
+		return kind, append(std, b...)
+	}
+	if kind == "ed25519-sk" || kind == "ecdsa-sk" {
+		app, ok := b.cstr()
+		if !ok {
+			return "", nil
+		}
+		std = sshString(std, app)
+	}
+	if len(b) != 0 {
+		return "", nil
+	}
+	return kind, std
+}
+
+// blobReader reads a blob's fields in turn (readBlob), as sshd's sshbuf does.
+type blobReader []byte
+
+// str is the next string, its length first (sshbuf_get_string).
+func (b *blobReader) str() ([]byte, bool) {
+	if len(*b) < 4 {
+		return nil, false
+	}
+	n := binary.BigEndian.Uint32(*b)
+	if uint64(n) > uint64(len(*b)-4) {
+		return nil, false
+	}
+	s := (*b)[4 : 4+n]
+	*b = (*b)[4+n:]
+	return s, true
+}
+
+// cstr is the next string read as a C string (sshbuf_get_cstring): one NUL at its end taken,
+// one elsewhere no string.
+func (b *blobReader) cstr() ([]byte, bool) {
+	s, ok := b.str()
+	if i := bytes.IndexByte(s, 0); ok && i >= 0 {
+		if i != len(s)-1 {
+			return nil, false
+		}
+		s = s[:i]
+	}
+	return s, ok
+}
+
+// mpint is the next number (sshbuf_get_bignum2): no more than 2048 bytes past a zero before them,
+// never negative, its zeros before it taken.
+func (b *blobReader) mpint() ([]byte, bool) {
+	d, ok := b.str()
+	switch {
+	case !ok, len(d) > 2049, len(d) == 2049 && d[0] != 0, len(d) > 0 && d[0]&0x80 != 0:
+		return nil, false
+	}
+	return bytes.TrimLeft(d, "\x00"), true
+}
+
+// mpint appends the number d (its zeros before it taken) as ssh-keygen writes it: a zero before
+// it where its first bit is set, which would make it negative.
+func mpint(buf, d []byte) []byte {
+	if len(d) > 0 && d[0]&0x80 != 0 {
+		d = append([]byte{0}, d...)
+	}
+	return sshString(buf, d)
+}
+
 // blobSpace is what sshd's base64 decoder (b64_pton) skips inside a key's blob besides the
 // space and tab that end it: what C's isspace says.
 const blobSpace = "\n\v\f\r"
 
-// ParseAuthorizedKey reads one line as sshd does (sshkey_read, behind ssh-keygen -lf too): a
-// key from the line's start, else one after its options (its first field, which may quote
-// spaces, unquoted). A blank line or a comment is nil, and a line read as no key an error.
-// What sshd checks beyond the key's kind (its body, its options) is not read: a line whose
-// body or options sshd refuses is read as its key, never the other way.
+// ParseAuthorizedKey reads one line as sshd does (sshkey_read, behind ssh-keygen -lf too): up to
+// its first NUL, sshd reading a C string; a key from the line's start, else one after its
+// options (its first field, which may quote spaces, unquoted). A blank line or a comment is nil,
+// and a line read as no key an error. A key sshd reads in a form ssh-keygen does not write is
+// read (Standard says which), its fingerprint the one sshd logs. What sshd checks beyond a key's
+// blob (an ECDSA point's order, its options) is not read: a line whose key or options sshd
+// refuses is read as its key, never the other way.
 func ParseAuthorizedKey(line string) (*AuthorizedKey, error) {
+	if i := strings.IndexByte(line, 0); i >= 0 {
+		line = line[:i]
+	}
 	l := strings.TrimLeft(line, " \t")
 	if strings.Trim(l, " \t"+blobSpace) == "" || l[0] == '#' {
 		return nil, nil
@@ -207,7 +399,7 @@ func isBlank(c byte) bool { return c == ' ' || c == '\t' }
 
 // readKey is the key s starts with, as sshkey_read reads one: a type of keyTypes, its blob up
 // to a space or tab, the blobSpace in it skipped, base64 with its padding and nothing in its
-// last bits, whose own type name is of the same kind; the comment after it. nil for none.
+// last bits, a key of the same kind (readBlob); the comment after it. nil for none.
 func readKey(s string) *AuthorizedKey {
 	sp := strings.IndexAny(s, " \t")
 	if sp < 0 {
@@ -225,39 +417,55 @@ func readKey(s string) *AuthorizedKey {
 		}
 	}
 	kind := keyKind(s[:sp])
-	if kind == "" || blobKind(blob.String()) != kind {
+	raw, err := base64.StdEncoding.Strict().DecodeString(blob.String())
+	if read, _ := readBlob(raw); kind == "" || err != nil || read != kind {
 		return nil
 	}
 	return &AuthorizedKey{Type: s[:sp], Blob: blob.String(), Comment: strings.TrimRight(strings.TrimLeft(rest[end:], " \t"), " \t"+blobSpace)}
 }
 
-// blobKind is the kind (keyKind) of the type name a key's blob starts with, "" when the blob is
-// no strict base64 (b64_pton's) or names none.
-func blobKind(blob string) string {
-	raw, err := base64.StdEncoding.Strict().DecodeString(blob)
-	if err != nil || len(raw) < 4 {
-		return ""
-	}
-	n := binary.BigEndian.Uint32(raw)
-	if uint64(n) > uint64(len(raw)-4) {
-		return ""
-	}
-	return keyKind(string(raw[4 : 4+n]))
-}
-
-// ParseAuthorizedKeys reads a whole file: its keys, and the number of each line that is
-// neither blank, a comment nor a key (ParseAuthorizedKey), counted from 1.
-func ParseAuthorizedKeys(content string) (keys []AuthorizedKey, unread []int) {
+// ParseAuthorizedKeys reads a whole file (ParseAuthorizedKey): its keys as ssh-keygen writes
+// them (Standard), and each other line that is neither blank nor a comment.
+func ParseAuthorizedKeys(content string) (keys []AuthorizedKey, odd []OddLine) {
 	for i, line := range strings.Split(content, "\n") {
 		k, err := ParseAuthorizedKey(line)
 		switch {
-		case err != nil:
-			unread = append(unread, i+1)
-		case k != nil:
+		case err == nil && k == nil:
+		case err == nil && k.Standard():
 			keys = append(keys, *k)
+		default:
+			odd = append(odd, OddLine{N: i + 1, ID: LineID(line), Key: k})
 		}
 	}
-	return keys, unread
+	return keys, odd
+}
+
+// OddLine is a line of an authorized_keys file that is neither blank, a comment nor a key as
+// ssh-keygen writes it (ParseAuthorizedKeys): devopsy removes it by its ID alone.
+type OddLine struct {
+	N   int            // its number, from 1
+	ID  string         // LineID
+	Key *AuthorizedKey // the key sshd reads in it, in a form ssh-keygen does not write; nil for none
+}
+
+// LineID is a line's id, the start of the SHA-256 of its bytes (its newline aside) in hex: a
+// line's removal finds it by the id under the keys' lock (KeysRemoveLineScript, lineIDShell),
+// never by its number, which an edit meanwhile moves.
+func LineID(line string) string {
+	sum := sha256.Sum256([]byte(line))
+	return hex.EncodeToString(sum[:])[:lineIDLen]
+}
+
+// lineIDLen is how many hex digits a LineID has.
+const lineIDLen = 12
+
+// IsLineID says whether word has a LineID's form.
+func IsLineID(word string) bool {
+	if len(word) != lineIDLen {
+		return false
+	}
+	_, err := hex.DecodeString(word)
+	return err == nil && strings.ToLower(word) == word
 }
 
 // AskedAsProjectUser is a --for script's exit when the session's user is a project user,
@@ -404,13 +612,32 @@ func keyLines(kind, user string) string {
 }
 
 // keyBlobAwk defines the awk function keyblob(line): the blob of an authorized_keys line as
-// ParseAuthorizedKey reads it, step for step (readKey as keyread, keyKind as keykind over
-// keyTypes, blobKind as keyb64 and keyname, by a blob's whole quads, with no ^, which
-// busybox's awk may lack), "" for a line that is no key, the line's comment left in keycomment. The keys' scripts find a key's lines by it, never by its blob's text
-// anywhere in a line, which a quoted option may hold.
-var keyBlobAwk = `function keykind(t,   s, i) {
+// ParseAuthorizedKey reads it, step for step (keyline cutting the line at its first NUL, readKey
+// as keyread, keyKind as keykind over keyTypes, readBlob's name as keyb64, keyname and blobkind,
+// by a blob's whole quads, with no ^, which busybox's awk may lack), "" for a line that is no
+// key, and keyline(line), the line up to its first NUL. A blob's text alone, never its body, is
+// read: only a blob as ssh-keygen writes it is a key to devopsy, which the operator's devopsy
+// checks, and a script compares a line's blob with such a blob's text. The keys' scripts find a
+// key's lines by it, never by its blob's text anywhere in a line, which a quoted option may hold.
+// mawk and gawk keep a NUL in a line, and the BSD awk cuts the line there.
+var keyBlobAwk = `function keyline(l,   z, i) {
+  z = sprintf("%c", 0)
+  if (z != "" && (i = index(l, z))) l = substr(l, 1, i - 1)
+  return l
+}
+function keykind(t,   s, i) {
   s = "` + keyKindsAwk() + `"
   if (t == "" || t ~ /[ =]/) return ""
+  i = index(s, " " t "=")
+  if (!i) return ""
+  s = substr(s, i + length(t) + 2)
+  return substr(s, 1, index(s, " ") - 1)
+}
+function blobkind(t,   s, i) {
+  if (t == "" || t ~ /[ =]/) return ""
+  if (keykind(t) != "") return keykind(t)
+  s = "` + keyShortNamesAwk() + `"
+  t = toupper(t)
   i = index(s, " " t "=")
   if (!i) return ""
   s = substr(s, i + length(t) + 2)
@@ -436,6 +663,7 @@ function keyname(b,   i, j, c, v, n, by, len, s) {
   if (n < 4) return ""
   len = ((by[1] * 256 + by[2]) * 256 + by[3]) * 256 + by[4]
   if (len > 64 || n < 4 + len) return ""
+  if (len > 0 && by[4 + len] == 0) len--
   s = ""
   for (i = 5; i <= 4 + len; i++) {
     if (by[i] < 33 || by[i] > 126) return ""
@@ -452,14 +680,11 @@ function keyread(l,   n, t, b) {
   n = match(l, /[ \t]/)
   b = n ? substr(l, 1, n - 1) : l
   gsub(/[\n\v\f\r]/, "", b)
-  if (t == "" || !keyb64(b) || keykind(keyname(b)) != t) return ""
-  keycomment = n ? substr(l, n) : ""
-  sub(/^[ \t]+/, "", keycomment)
-  sub(/[ \t\n\v\f\r]+$/, "", keycomment)
+  if (t == "" || !keyb64(b) || blobkind(keyname(b)) != t) return ""
   return b
 }
 function keyblob(l,   i, c, q) {
-  keycomment = ""
+  l = keyline(l)
   sub(/^[ \t]+/, "", l)
   if (l ~ /^[ \t\n\v\f\r]*$/ || substr(l, 1, 1) == "#") return ""
   c = keyread(l)
@@ -479,9 +704,15 @@ function keyblob(l,   i, c, q) {
 `
 
 // keyKindsAwk is keyTypes for keykind in keyBlobAwk: " name=kind" for each, then a space.
-func keyKindsAwk() string {
+func keyKindsAwk() string { return awkPairs(keyTypes) }
+
+// keyShortNamesAwk is keyShortNames for blobkind in keyBlobAwk, as keyKindsAwk.
+func keyShortNamesAwk() string { return awkPairs(keyShortNames) }
+
+// awkPairs is pairs as " name=kind" each, then a space.
+func awkPairs(pairs [][2]string) string {
 	s := ""
-	for _, t := range keyTypes {
+	for _, t := range pairs {
 		s += " " + t[0] + "=" + t[1]
 	}
 	return s + " "
@@ -513,67 +744,116 @@ printf '%s\n' "$f"
 }
 
 // KeysRemoveScript drops from user's keys ("" the deploy user's) the lines whose key is the
-// blob on stdin, as sshd reads each (keyblob): none (exit 1). The deploy user's last key stays
-// (exit 1: it would lock everyone out); a project user's goes, which is how its logins stop, and its sync keys
-// with it (DoorSyncKeysFile). Any removal of a project user's key ends every process it runs
-// and its linger (EndProjectUserFlag): a key removed is one no longer trusted, and what it may
-// have left running, or set to start at boot, would outlive its logins, and keep the door by
-// its group. Each line it drops is a line of the activity log (keyLines), kept before the
-// mv and written right after it, before the end and what it prints.
+// blob on stdin's first line, as sshd reads each (keyblob): none (exit 1). The deploy user's
+// last way in stays (exit 1: it would lock everyone out), the blobs the operator read as ways in
+// (WaysIn) on stdin's second line, space-separated: a key that is none goes whatever is left. A
+// project user's last key goes, which is how its logins stop, and its sync keys with it
+// (DoorSyncKeysFile). Any removal of a project user's key ends every process it runs and its
+// linger (EndProjectUserFlag): a key removed is one no longer trusted, and what it may have
+// left running, or set to start at boot, would outlive its logins, and keep the door by its
+// group. Each line it drops is a line of the activity log (keyLines), kept before the mv and
+// written right after it, before the end and what it prints.
 func KeysRemoveScript(user, server string) string {
-	last, end := "", ""
+	last := ""
 	if user == "" {
-		last = `if ! ` + keysLeft(`"$f.tmp"`) + `; then
-  rm -f "$f.tmp"
-  ` + echoLine(report.ErrorLevel, "that is the last key: removing it would lock everyone out") + `
-  exit 1
-fi
-`
-	} else {
-		// What it left running, its linger and its sync keys, which a leaked key could have
-		// added, go as at --project-users remove, in one helper of devopsy's.
-		end = `devopsy ` + EndProjectUserFlag + ` ` + Quote(user) + ` || { ` + echoLine(report.ErrorLevel, "the key is gone, and the end of "+user+"'s processes did not complete: ask again, as any edit or listing of its keys does") + `; exit 1; }
-rm -f "$f.ending"
+		last = `case " $kr_ways " in *" $blob "*)
+  if ! ` + keysLeft(`"$f.tmp"`, `$kr_ways`) + `; then
+    rm -f "$f.tmp"
+    ` + echoLine(report.ErrorLevel, "that is the last key: removing it would lock everyone out") + `
+    exit 1
+  fi ;;
+esac
 `
 	}
-	mark := ""
-	if user != "" {
-		mark = `: >"$f.ending"
-`
-	}
-	return keysPrelude(user) + keysLock + keysSettle(user, server) + `blob=$(cat)
-` + blobCheck + `[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
-kr_gone=$(awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b' "$f")
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + `IFS= read -r blob || blob=
+IFS= read -r kr_ways || kr_ways=
+` + blobCheck + `case $kr_ways in *[!A-Za-z0-9+/=\ ]*) ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1 ;; esac
+[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
+kr_gone=$(awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) == b { print keyline($0) }' "$f")
 [ -n "$kr_gone" ] || { ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
 awk -v b="$blob" '` + keyBlobAwk + `keyblob($0) != b' "$f" > "$f.tmp"
-` + last + mark + `mv -f "$f.tmp" "$f"
+` + last + keysDrop(user, server)
+}
+
+// KeysRemoveLineScript drops from user's keys ("" the deploy user's) the lines whose LineID is
+// the one on stdin (lineIDShell), under the keys' lock: none (exit 1). Only a line the operator
+// read as an OddLine has one asked: devopsy reads no way in there, so no guard stands, and a
+// project user's goes as KeysRemoveScript's do (keysDrop).
+func KeysRemoveLineScript(user, server string) string {
+	return keysPrelude(user) + keysLock + keysSettle(user, server) + `IFS= read -r kr_id || kr_id=
+case $kr_id in ''|*[!0-9a-f]*) ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1 ;; esac
+[ ${#kr_id} = ` + fmt.Sprint(lineIDLen) + ` ] || { ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1; }
+[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
+` + lineIDShell + `kr_at=
+kr_i=1
+kr_n=$(wc -l <"$f")
+while [ "$kr_i" -le $((kr_n + 1)) ]; do
+  [ "$(line_id "$kr_i")" != "$kr_id" ] || kr_at="$kr_at $kr_i"
+  kr_i=$((kr_i + 1))
+done
+[ -n "$kr_at" ] || { ` + echoLine(report.ErrorLevel, "no line of that id: it changed or went since it was listed") + `; exit 1; }
+kr_gone=$(awk -v d="$kr_at " '` + keyBlobAwk + `index(d, " " NR " ") { print keyline($0) }' "$f")
+awk -v d="$kr_at " 'index(d, " " NR " ") == 0' "$f" > "$f.tmp"
+` + keysDrop(user, server)
+}
+
+// lineIDShell defines line_id <n>: the LineID of line n of $f, its bytes as they are (a NUL
+// included), its newline aside. Line n past the last is the last again.
+var lineIDShell = `line_id() { head -n "$1" "$f" | tail -n 1 | tr -d '\n' | sha256sum | cut -c1-` + fmt.Sprint(lineIDLen) + `; }
+`
+
+// keysDrop is the end of a removal from $f, its new content in $f.tmp and the lines it drops in
+// $kr_gone: a project user's marked ending first, the move, the activity log's lines (keyLines),
+// then the end of a project user's processes, and the file's path printed.
+func keysDrop(user, server string) string {
+	if user == "" {
+		return `mv -f "$f.tmp" "$f"
 printf '%s\n' "$kr_gone" | ` + keyLines(activity.KindSSHKeyRemoved, user) + `
-` + end + `printf '%s\n' "$f"
+printf '%s\n' "$f"
+`
+	}
+	// What it left running, its linger and its sync keys, which a leaked key could have added,
+	// go as at --project-users remove, in one helper of devopsy's.
+	return `: >"$f.ending"
+mv -f "$f.tmp" "$f"
+printf '%s\n' "$kr_gone" | ` + keyLines(activity.KindSSHKeyRemoved, user) + `
+devopsy ` + EndProjectUserFlag + ` ` + Quote(user) + ` || { ` + echoLine(report.ErrorLevel, "the key is gone, and the end of "+user+"'s processes did not complete: ask again, as any edit or listing of its keys does") + `; exit 1; }
+rm -f "$f.ending"
+printf '%s\n' "$f"
 `
 }
 
-// KeysLeft says whether file holds a key anyone logs in with: comments and blank lines aside
-// (a commented-out key is none), and sync keys (SyncKeyLine), which only do their sync's
-// requests. keysLeft is the same test in a script (TestKeysLeftOneRule).
+// WaysIn are the keys of keys sshd lets someone in by (LetsIn), a sync's key (SyncKeyID) aside,
+// which only does its sync's requests.
+func WaysIn(keys []AuthorizedKey) []AuthorizedKey {
+	var ways []AuthorizedKey
+	for _, k := range keys {
+		if _, sync := SyncKeyID(k); k.LetsIn() && !sync {
+			ways = append(ways, k)
+		}
+	}
+	return ways
+}
+
+// KeysLeft says whether file holds a way in (WaysIn): a key as ssh-keygen writes it
+// (ParseAuthorizedKeys), comments, blank lines and odd lines aside (a commented-out key is
+// none). keysLeft is the same test in a script, given the ways in the operator read
+// (TestKeysLeftOneRule).
 func KeysLeft(file string) bool {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return false
 	}
 	keys, _ := ParseAuthorizedKeys(string(data))
-	for _, k := range keys {
-		if _, sync := SyncKeyID(k); !sync {
-			return true
-		}
-	}
-	return false
+	return len(WaysIn(keys)) > 0
 }
 
-// keysLeft is KeysLeft in a script, file a shell word: the deploy user's last key's guard,
-// under its lock, behind the operator's own check by KeysLeft's parse (sshkeys.go). It reads
-// each line by keyblob, and a key whose comment is a sync's is none (SyncKeyID).
-func keysLeft(file string) string {
-	return `awk '` + keyBlobAwk + `keyblob($0) != "" { print "#" keycomment }' ` + file + ` | grep -qEvx '#` + syncKeyPrefix + strings.Trim(SyncIDPattern.String(), "^$") + `'`
+// keysLeft is KeysLeft in a script, file and ways shell words, ways the blobs of the ways in the
+// operator read (WaysIn), space-separated: the deploy user's last key's guard, under its lock,
+// behind the operator's own check (sshkeys.go). A line is a way in when its blob, read by
+// keyblob, is one of them: the awk reads no key's body, which the operator's devopsy did.
+func keysLeft(file, ways string) string {
+	return `awk -v w=" ` + ways + ` " '` + keyBlobAwk + `{ b = keyblob($0) } b != "" && index(w, " " b " ") { found = 1 } END { exit !found }' ` + file
 }
 
 // EndUserArgs are docker's arguments to end what the user of uid, named user, runs or would

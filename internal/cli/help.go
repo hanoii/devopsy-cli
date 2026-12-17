@@ -992,7 +992,7 @@ Examples:
   devopsy @devopsy@vm1: --ssh-keys --for shop add ~/.ssh/id_ed25519.pub
   devopsy @devopsy@vm1: --project-users
 `,
-	"--ssh-keys": `Usage: devopsy @<server> --ssh-keys [--for <project>] [list | add <public key file> [--restricted] | remove <fingerprint or comment>]
+	"--ssh-keys": `Usage: devopsy @<server> --ssh-keys [--for <project>] [list | add <public key file> [--restricted] | remove <fingerprint, comment or line id>]
        devopsy --ssh-keys-generate <name> [--out <file>]
        devopsy --ssh-keys-generate --restricted [<name>] [--out <file>]
        devopsy @<server> --ssh-keys-generate <name> [--out <file>] [--for <project>] [--restricted]
@@ -1010,9 +1010,10 @@ root. Any target on the server does too; the keys are the server's.
                             options; any command they allow still runs as
                             the deploy user. A person's key is added plain.
   --ssh-keys remove <key>   remove the key with that fingerprint (a prefix
-                            will do) or that exact comment, quoted whole.
-                            The last key is never removed: it would lock
-                            everyone out.
+                            will do) or that exact comment, quoted whole,
+                            or the line with that id, which a listing's
+                            warning gives. The last key is never removed:
+                            it would lock everyone out.
   --for <project>           a project user's keys instead (devopsy-<project>,
                             on a server with project users): the door's,
                             which only the deploy user edits and sshd asks

@@ -47,7 +47,8 @@ func authorizedKeysOf(w io.Writer, who string) int {
 	return printAuthorizedKeys(w, remote.DoorSyncKeysFile(who))
 }
 
-// printAuthorizedKeys writes the lines of file that parse as keys, none for no file.
+// printAuthorizedKeys writes the lines of file that parse as keys as ssh-keygen writes them
+// (remote.ParseAuthorizedKeys), none for no file: an odd line is no key to devopsy.
 func printAuthorizedKeys(w io.Writer, file string) int {
 	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {

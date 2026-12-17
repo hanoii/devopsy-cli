@@ -465,7 +465,7 @@ func remoteWords(cwd, projectDir string, words []string, user bool, environ []st
 			}
 			return options(given, cur, forCandidate)
 		case len(given) == 0:
-			return filter(Result{Candidates: []Candidate{{"list", "the authorized keys", GroupDevopsy}, {"add", "authorize a public key file", GroupDevopsy}, {"remove", "remove a key by fingerprint or comment", GroupDevopsy}}, Directive: DirectiveNoFileComp}, cur)
+			return filter(Result{Candidates: []Candidate{{"list", "the authorized keys", GroupDevopsy}, {"add", "authorize a public key file", GroupDevopsy}, {"remove", "remove a key by fingerprint or comment, or a line by its id", GroupDevopsy}}, Directive: DirectiveNoFileComp}, cur)
 		case given[0] == "add" && len(given) == 1 && !strings.HasPrefix(cur, "-"):
 			return Result{} // a file
 		case given[0] == "add" && strings.HasPrefix(cur, "-"):

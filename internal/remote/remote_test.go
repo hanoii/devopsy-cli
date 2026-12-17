@@ -548,6 +548,7 @@ func allScripts() map[string]string {
 		"gc listed":       GCScript(&Target{Host: "h"}, "remove-listed"),
 		"keys add":        KeysAddScript("", ""),
 		"keys remove":     KeysRemoveScript("", ""),
+		"keys line":       KeysRemoveLineScript("", ""),
 		"keys for":        KeysRemoveScript("devopsy-shop", "") + KeysAddScript("devopsy-shop", ""),
 		"project users":   ProjectUsersScript(&Target{Host: "h"}, []string{"add", "shop"}),
 		"user destroy":    ProjectUsersScript(&Target{Host: "h"}, []string{"remove", "shop", "--destroy", "--list"}),

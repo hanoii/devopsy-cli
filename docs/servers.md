@@ -942,11 +942,17 @@ session, as that user, without root; any target on the server works
 too.
 
 - `--ssh-keys` lists the keys: fingerprint, type, comment, options. It
-  reads each line as sshd does, and warns with its number about any line
-  that is neither blank, a comment nor a key: check such a line on the
-  server, where another sshd may read a key in it.
+  reads each line as sshd does, and warns about:
+  - a line that is neither blank, a comment nor a key as ssh-keygen
+    writes it, with the id that removes the line. Such a line is either
+    a key in a form ssh-keygen does not write, which devopsy does not
+    list, and does not count when it refuses to remove the last key, or
+    a line another sshd may read a key in.
+  - a certificate or an ssh-dss key, by which sshd lets no one in.
 - `--ssh-keys add <file>` authorizes a public key, `add -` one pasted on
-  stdin. `add --restricted` is
+  stdin. It refuses a certificate (add the public key it certifies), an
+  ssh-dss key and a key in a form ssh-keygen does not write.
+  `add --restricted` is
   for a machine's key: the file's own options (a `command=`, a `from=`,
   an `expiry-time`) then `restrict` (no pty, no forwarding, no
   `~/.ssh/rc`), last, since sshd takes a later option over an earlier
@@ -954,8 +960,11 @@ too.
   runs any command its options allow as the deploy user, a shell
   without a pty included, so a leaked CI key with no `command=` is the
   deploy user, Docker included.
-- `--ssh-keys remove <fingerprint or comment>` removes one. It refuses
-  the last, which would lock everyone out.
+- `--ssh-keys remove <fingerprint or comment>` removes a key. It refuses
+  the last key, whose removal would lock everyone out, and a key that
+  another line holds in a form ssh-keygen does not write, until that
+  line is removed. `--ssh-keys remove <id>` removes a line the listing
+  warned about, by the id the warning gives.
 - `--ssh-keys --for <project>`, with any of the above, edits a project
   user's keys instead, on a server with project users (below), logged in
   as the deploy user: they are kept in its config directory, out of the

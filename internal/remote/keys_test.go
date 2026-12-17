@@ -1,6 +1,8 @@
 package remote
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"os/user"
@@ -40,11 +42,29 @@ func TestAuthorizedKeys(t *testing.T) {
 	if k, err := ParseAuthorizedKey("# a comment"); err != nil || k != nil {
 		t.Errorf("comment line: %+v %v", k, err)
 	}
-	// A line neither blank, a comment nor a key is named by its number, a blank one of CRLF's
-	// included in none.
-	if keys, unread := ParseAuthorizedKeys("# head\n\n" + key + "\nbroken line\n" + RestrictedKeyOptions + " " + key + "\n\r\n"); len(keys) != 2 || keys[1].Options != RestrictedKeyOptions || !slices.Equal(unread, []int{4}) {
-		t.Errorf("file: %+v, unread %v", keys, unread)
+	// A line neither blank, a comment nor a key as ssh-keygen writes it is odd, by its number
+	// and the id of its bytes, a blank one of CRLF's included in none; a key sshd reads in
+	// another form is odd with that key, under the fingerprint sshd logs.
+	renamed := testReblob(t, testRSA, "rsa-sha2-512", 0)
+	keys, odd := ParseAuthorizedKeys("# head\n\n" + key + "\nbroken line\n" + RestrictedKeyOptions + " " + key + "\n\r\nssh-rsa " + renamed + " old\n")
+	rsaFP, _ := AuthorizedKey{Blob: testRSA}.Fingerprint()
+	if len(keys) != 2 || keys[1].Options != RestrictedKeyOptions || len(odd) != 2 || odd[0] != (OddLine{N: 4, ID: LineID("broken line")}) || odd[1].N != 7 || odd[1].Key == nil || odd[1].Key.Blob != renamed {
+		t.Fatalf("file: %+v, odd %+v", keys, odd)
 	}
+	if fp, _ := odd[1].Key.Fingerprint(); fp != rsaFP || odd[1].Key.Standard() || !keys[0].Standard() {
+		t.Errorf("a key in another form: %s, standard %v; want %s", fp, odd[1].Key.Standard(), rsaFP)
+	}
+}
+
+// removeInput is KeysRemoveScript's stdin for blob from the keys in content, as the operator's
+// devopsy sends it: the blob, then the ways in it read (WaysIn).
+func removeInput(content, blob string) string {
+	keys, _ := ParseAuthorizedKeys(content)
+	var ways []string
+	for _, k := range WaysIn(keys) {
+		ways = append(ways, k.Blob)
+	}
+	return blob + "\n" + strings.Join(ways, " ") + "\n"
 }
 
 // A commented-out key is no key: removing the last real one is refused.
@@ -59,7 +79,7 @@ func TestKeysRemoveLast(t *testing.T) {
 	remove := func(blob string) int {
 		cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript("", ""))
 		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
-		cmd.Stdin = strings.NewReader(blob + "\n")
+		cmd.Stdin = strings.NewReader(removeInput(readFile(keys), blob))
 		_ = cmd.Run()
 		return cmd.ProcessState.ExitCode()
 	}
@@ -188,10 +208,10 @@ esac`,
 	}
 	// The same key twice: both lines go, a line each.
 	write(t, deploy, two+" laptop\n"+one+" ci\n"+one+" ci-old\n")
-	if code, got := run(KeysRemoveScript("", ""), strings.Fields(one)[1]+"\n"); code != 0 || !keyCall(got, activity.KindSSHKeyRemoved, "", one+" ci\n"+one+" ci-old\n") {
+	if code, got := run(KeysRemoveScript("", ""), removeInput(readFile(deploy), strings.Fields(one)[1])); code != 0 || !keyCall(got, activity.KindSSHKeyRemoved, "", one+" ci\n"+one+" ci-old\n") {
 		t.Errorf("a removal (%d): %q", code, got)
 	}
-	if code, got := run(KeysRemoveScript("", ""), strings.Fields(two)[1]+"\n"); code != 1 || got != "" || readFile(deploy) != two+" laptop\n" {
+	if code, got := run(KeysRemoveScript("", ""), removeInput(readFile(deploy), strings.Fields(two)[1])); code != 1 || got != "" || readFile(deploy) != two+" laptop\n" {
 		t.Errorf("the last key's removal refused (%d): %q", code, got)
 	}
 	keys := filepath.Join(home, "door", "keys", "devopsy-shop")
@@ -272,7 +292,11 @@ func TestKeyBlobOneReading(t *testing.T) {
 		"ecdsa-sha2-nistp256 " + strings.TrimSuffix(testEC, "M=") + "N= ci":                             "",
 		"ecdsa-sha2-nistp256 " + strings.TrimSuffix(testEC, "=") + " ci":                                "",
 		"RSA " + testRSA + " ci":                                                                        "",
-		"":                                                                                              "",
+		"ssh-ed25519 " + testEd + "\x00old":                                                             testEd,
+		"ssh-ed25519 " + testEd[:21] + "\x00" + testEd[21:]:                                             "",
+		"\x00ssh-ed25519 " + testEd:                                                                     "",
+		`environment="X=a\` + "\x00" + `" ssh-ed25519 ` + testEd2 + ` c" ssh-ed25519 ` + testEd:         "",
+		"": "",
 	} {
 		got := ""
 		if k, err := ParseAuthorizedKey(line); err == nil && k != nil {
@@ -281,7 +305,8 @@ func TestKeyBlobOneReading(t *testing.T) {
 		if got != want {
 			t.Errorf("ParseAuthorizedKey(%q) = %q, want %q", line, got, want)
 		}
-		cmd := exec.Command("awk", keyBlobAwk+"{ print keyblob($0) }")
+		// The line's first record: busybox's awk, no server's, starts another at a NUL.
+		cmd := exec.Command("awk", keyBlobAwk+"NR == 1 { print keyblob($0) }")
 		cmd.Stdin = strings.NewReader(line + "\n")
 		if out, err := cmd.Output(); err != nil || strings.TrimSuffix(string(out), "\n") != want {
 			t.Errorf("keyblob(%q) = %q (%v), want %q", line, out, err, want)
@@ -307,6 +332,158 @@ func TestKeyBlobOneReading(t *testing.T) {
 	}
 }
 
+// One key is one identity: a key sshd reads in a form ssh-keygen does not write is read as the
+// key it is, under the fingerprint sshd logs and ssh-keygen -l prints (ssh-keygen, the oracle
+// where it reads the form), and is an odd line, no key to devopsy: never a way in to the last
+// key's guard (KeysLeft, and keysLeft by the ways the operator read, none), removed by its id.
+// sshd reads a name inside a blob as a C string, one NUL at its end taken
+// (sshbuf_get_cstring); before 10.0 a plain key's short name, in any case
+// (sshkey_type_from_name), which 10.0 reads as no key; RSA's other names (sshkey_from_blob); an
+// RSA number with zeros before it (sshbuf_get_bignum2); WebAuthn's name inside a security key's
+// ECDSA blob; a curve's name with a NUL at its end.
+func TestKeyInAnotherForm(t *testing.T) {
+	t.Parallel()
+	keygen, _ := exec.LookPath("ssh-keygen")
+	sk := testReblob(t, testSK, "webauthn-sk-ecdsa-sha2-nistp256@openssh.com", 0)
+	for line, c := range map[string]struct {
+		plain    string
+		readByTo bool // ssh-keygen 10 reads it
+	}{
+		"ssh-ed25519 " + testReblob(t, testEd, "ssh-ed25519\x00", 0) + " laptop":                            {testEd, true},
+		"restrict rsa-sha2-512 " + testReblob(t, testRSA, "ssh-rsa\x00", 0) + " ci":                         {testRSA, true},
+		"cert-authority ecdsa-sha2-nistp256 " + testReblob(t, testEC, "ecdsa-sha2-nistp256\x00", 0) + " ca": {testEC, true},
+		"ssh-ed25519 " + testReblob(t, testEd, "ED25519", 0) + " laptop":                                    {testEd, false},
+		"restrict ssh-ed25519 " + testReblob(t, testEd, "ed25519", 0) + " ci":                               {testEd, false},
+		"ssh-rsa " + testReblob(t, testRSA, "RSA", 0) + " laptop":                                           {testRSA, false},
+		"rsa-sha2-256 " + testReblob(t, testRSA, "rsa", 0) + " laptop":                                      {testRSA, false},
+		"ssh-rsa " + testReblob(t, testRSA, "rsa-sha2-512", 0) + " laptop":                                  {testRSA, true},
+		"ssh-rsa " + testReblob(t, testRSA, "ssh-rsa", 1) + " laptop":                                       {testRSA, true},
+		"sk-ecdsa-sha2-nistp256@openssh.com " + sk + " token":                                               {testSK, true},
+		"ecdsa-sha2-nistp256 " + testCurve(t, testEC, "nistp256\x00") + " laptop":                           {testEC, true},
+	} {
+		said := line[:min(len(line), 60)] + "..."
+		fp, _ := AuthorizedKey{Blob: c.plain}.Fingerprint()
+		k, err := ParseAuthorizedKey(line)
+		if err != nil || k == nil || k.Standard() || !k.LetsIn() {
+			t.Errorf("%s: read %+v (%v), want a key in another form", said, k, err)
+			continue
+		}
+		if got, _ := k.Fingerprint(); got != fp {
+			t.Errorf("%s: %s, want %s, sshd's", said, got, fp)
+		}
+		if keygen != "" && c.readByTo {
+			f := filepath.Join(t.TempDir(), "authorized_keys")
+			write(t, f, line+"\n")
+			if out, _ := exec.Command(keygen, "-lf", f).CombinedOutput(); !strings.Contains(string(out), fp+" ") {
+				t.Errorf("ssh-keygen reads %s otherwise: %s", said, out)
+			}
+		}
+		cmd := exec.Command("awk", keyBlobAwk+"{ print keyblob($0) }")
+		cmd.Stdin = strings.NewReader(line + "\n")
+		if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != k.Blob {
+			t.Errorf("keyblob(%s) = %q (%v), want its blob", said, out, err)
+		}
+		home := t.TempDir()
+		keys := filepath.Join(home, ".ssh", "authorized_keys")
+		write(t, keys, line+"\n")
+		if read, odd := ParseAuthorizedKeys(line + "\n"); len(read) != 0 || len(odd) != 1 || odd[0].Key == nil || KeysLeft(keys) {
+			t.Errorf("%s: keys %+v, odd %+v, a way in %v: want one odd line, no way in", said, read, odd, KeysLeft(keys))
+		}
+		write(t, keys, "ssh-ed25519 "+testEd2+" admin\n"+line+"\n")
+		if code := removeLine(t, home, LineID(line)); code != 0 || readFile(keys) != "ssh-ed25519 "+testEd2+" admin\n" {
+			t.Errorf("the removal of %s by its id: exit %d, left %q", said, code, readFile(keys))
+		}
+	}
+}
+
+// A line goes by its id, the hash of its bytes, under the keys' lock: wherever it moved since it
+// was listed, a NUL in it included, every copy of it, and nothing else; an id no line has goes
+// nowhere (exit 1).
+func TestKeysRemoveLine(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	odd := "ssh-ed25519 " + testEd + "x\x00 more"
+	write(t, keys, "ssh-ed25519 "+testEd2+" admin\n"+odd+"\n# note\n"+odd+"\nssh-ed25519 "+testEd+" laptop")
+	if code := removeLine(t, home, LineID(odd)); code != 0 || readFile(keys) != "ssh-ed25519 "+testEd2+" admin\n# note\nssh-ed25519 "+testEd+" laptop\n" {
+		t.Errorf("exit %d, left %q", code, readFile(keys))
+	}
+	if code := removeLine(t, home, LineID(odd)); code != 1 {
+		t.Errorf("an id no line has: exit %d", code)
+	}
+	// The last line, with no newline after it.
+	if code := removeLine(t, home, LineID("ssh-ed25519 "+testEd+" laptop")); code != 0 || readFile(keys) != "ssh-ed25519 "+testEd2+" admin\n# note\n" {
+		t.Errorf("the last line: exit %d, left %q", code, readFile(keys))
+	}
+}
+
+// removeLine runs KeysRemoveLineScript for the deploy user's keys in home, id on stdin: its exit.
+func removeLine(t *testing.T, home, id string) int {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(bin, "flock"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sha256Shim(t, bin)
+	cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveLineScript("", ""))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+	cmd.Stdin = strings.NewReader(id + "\n")
+	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 0 {
+		t.Logf("%s", out)
+	}
+	return cmd.ProcessState.ExitCode()
+}
+
+// sha256Shim gives bin a sha256sum where /usr/bin and /bin have none (macOS's is in /sbin, or
+// shasum): the line's id's script (lineIDShell) runs GNU coreutils' on a server.
+func sha256Shim(t *testing.T, bin string) {
+	t.Helper()
+	for _, d := range []string{"/usr/bin", "/bin"} {
+		if _, err := os.Stat(filepath.Join(d, "sha256sum")); err == nil {
+			return
+		}
+	}
+	if err := testfile.Write(filepath.Join(bin, "sha256sum"), []byte("#!/bin/sh\nexec shasum -a 256 \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// testReblob is blob's key with name as the type name inside the blob (its first string), and
+// zeros zero bytes before its second (an RSA key's e).
+func testReblob(t *testing.T, blob, name string, zeros int) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields [][]byte
+	for len(raw) >= 4 {
+		n := binary.BigEndian.Uint32(raw)
+		fields, raw = append(fields, raw[4:4+n]), raw[4+n:]
+	}
+	fields[0] = []byte(name)
+	fields[1] = append(make([]byte, zeros), fields[1]...)
+	var out []byte
+	for _, f := range fields {
+		out = sshString(out, f)
+	}
+	return base64.StdEncoding.EncodeToString(out)
+}
+
+// testCurve is an ECDSA blob with curve as the curve's name inside it (its second string).
+func testCurve(t *testing.T, blob, curve string) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := blobReader(raw)
+	name, _ := b.str()
+	b.str()
+	return base64.StdEncoding.EncodeToString(append(sshString(sshString(nil, name), []byte(curve)), b...))
+}
+
 // removeKey runs KeysRemoveScript for the deploy user's keys in home, stdin blob as the
 // operator's devopsy sends it: its exit.
 func removeKey(t *testing.T, home, blob string) int {
@@ -318,7 +495,7 @@ func removeKey(t *testing.T, home, blob string) int {
 	}
 	cmd := exec.Command("sh", "-c", proofHead(true)+KeysRemoveScript("", ""))
 	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
-	cmd.Stdin = strings.NewReader(blob + "\n")
+	cmd.Stdin = strings.NewReader(removeInput(readFile(filepath.Join(home, ".ssh", "authorized_keys")), blob))
 	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 0 {
 		t.Logf("%s", out)
 	}
@@ -372,7 +549,9 @@ func TestKeysLeftOneRule(t *testing.T) {
 	} {
 		f := filepath.Join(dir, "keys")
 		write(t, f, content)
-		shell := exec.Command("sh", "-c", keysLeft(`"$1"`), "sh", f).Run() == nil
+		// The ways in the operator read, and a blob a quoted option holds, which is none.
+		ways := strings.TrimSpace(strings.SplitN(removeInput(content, ""), "\n", 2)[1]) + " " + testEd2
+		shell := exec.Command("sh", "-c", keysLeft(`"$1"`, `$2`), "sh", f, ways).Run() == nil
 		if got := KeysLeft(f); got != want || shell != want {
 			t.Errorf("%q: KeysLeft %v, the script's %v, want %v", content, got, shell, want)
 		}

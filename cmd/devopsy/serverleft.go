@@ -275,11 +275,11 @@ func keylessUsers(d *remote.Door) []remote.KeylessUser {
 	return out
 }
 
-// keysOf is how many keys project user who has.
+// keysOf is how many keys project user who has that let it in (remote.WaysIn).
 func keysOf(who string) int {
 	data, _ := os.ReadFile(remote.DoorKeysFile(who))
 	keys, _ := remote.ParseAuthorizedKeys(string(data))
-	return len(keys)
+	return len(remote.WaysIn(keys))
 }
 
 // keptUserLine is what says a project user with no key still holds what is under its names,
