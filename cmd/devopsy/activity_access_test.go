@@ -100,6 +100,40 @@ func TestActivityWriteKeyLines(t *testing.T) {
 	}
 }
 
+// A key's line in the activity log names the key sshd lets in with it, read as sshd reads its
+// options (a quoted value's \" part of it): a line whose option quotes another key's words is
+// logged by its own key's fingerprint and comment, never the quoted key's, and no option's value
+// reaches the log.
+func TestActivityKeyLineNamesTheKeySSHDReads(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	real, realFP := ed25519Key(1)
+	decoy, decoyFP := ed25519Key(2)
+	line := `environment="NOTE=\" ssh-ed25519 ` + decoy + ` \" token=s3cret-value" ssh-ed25519 ` + real + ` ci@runner`
+	// What sshd reads of the line, by ssh-keygen where there is one: it skips a line's options
+	// as sshd does.
+	if keygen, err := exec.LookPath("ssh-keygen"); err == nil {
+		f := filepath.Join(t.TempDir(), "authorized_keys")
+		write(t, f, line+"\n", 0o600)
+		out, err := exec.Command(keygen, "-lf", f).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), realFP) || strings.Contains(string(out), decoyFP) {
+			t.Fatalf("ssh-keygen reads another key of the line (%v): %s", err, out)
+		}
+	}
+	cmd := exec.Command(binary, remote.ActivityWriteFlag, "line", activity.KindSSHKeyAdded, "--pid", "4242", "--result", activity.ResultOK, "--key-line")
+	cmd.Env, cmd.Stdin = env, strings.NewReader(line+"\n")
+	if out, err := cmd.CombinedOutput(); err != nil || len(out) != 0 {
+		t.Fatalf("%v: %s", err, out)
+	}
+	ls := activityLines(t, host)
+	if len(ls) != 1 || ls[0].Key != realFP || ls[0].Comment != "ci@runner" {
+		t.Errorf("the line of the key sshd lets in, %s (ci@runner): %+v", realFP, ls)
+	}
+	if strings.Contains(readString(filepath.Join(host, activity.Path)), "s3cret-value") {
+		t.Error("an option's value in the log")
+	}
+}
+
 // A project user's end is a note once it went through (project-user-ended), by its project,
 // whoever asked it, its pid the script's that ran it, and none for an end that failed. The user is no Unix user here: its end
 // has no process to end, and goes through.

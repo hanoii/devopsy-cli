@@ -271,7 +271,7 @@ func TestActTry(t *testing.T) {
 	}
 	// act_gave_up: its lock and words, what asked (the script's AskedEnv, its prelude's, whatever
 	// kind its helpers set after) and the environment, each left out when empty.
-	gaveUp := "server_features=' " + ActivityAccessFeature + " '\nact_env=shop/prod "+AskedEnv+"=vars-set\n"
+	gaveUp := "server_features=' " + ActivityAccessFeature + " '\nact_env=shop/prod " + AskedEnv + "=vars-set\n"
 	if got := run(t, gaveUp+"act_kind=inherit\n", "line shell-host\nact_gave_up release 'the release running on @prod'"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|release|--held|the release running on @prod|--asked|vars-set|--env|shop/prod|--pid|*|") {
 		t.Errorf("act_gave_up under an operation: %q", got)
 	}
