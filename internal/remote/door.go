@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/shutdown"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -149,6 +151,11 @@ func decodeDoorUser(name string, n yaml.Node) (DoorUser, error) {
 	}
 	if !nameRe.MatchString(u.Project) {
 		return DoorUser{}, fmt.Errorf("%s: project: lowercase letters, digits and -", name)
+	}
+	if p := u.ShutdownPriority; p != nil {
+		if _, err := shutdown.ParsePriority(strconv.Itoa(*p)); err != nil {
+			return DoorUser{}, fmt.Errorf("%s: shutdown-priority: %w", name, err)
+		}
 	}
 	// Every name of the user's comes from its project (door.UserOf): one named otherwise
 	// would have keys, a builder and logins nothing finds by its name.

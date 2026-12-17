@@ -147,9 +147,9 @@ func rebootWhat(t *remote.Target, look rebootLook) (string, []string) {
 	case 0:
 		what += "no container runs there"
 	case 1:
-		what += "its running container stops, and comes back with Docker if it restarts"
+		what += "its running container stops, and comes back once Docker starts if it has a restart policy"
 	default:
-		what += "its " + strconv.Itoa(look.Running) + " running containers stop, and those Docker restarts come back with it"
+		what += "its " + strconv.Itoa(look.Running) + " running containers stop, and those with a restart policy come back once Docker starts"
 	}
 	if look.Required {
 		what += "; it takes what waits for a reboot (" + remote.RebootRequired
@@ -480,7 +480,7 @@ func shuttingDown() bool {
 // rebootFix is the fix of what waits for a reboot: --reboot on ref, the server as an address
 // names it, its placeholder with none known.
 func rebootFix(ref string) report.Remedy {
-	return report.Offer(report.Fix, "reboot the server at a quiet time (its containers come back with Docker):", remote.ServerCommand(ref, "--reboot"))
+	return report.Offer(report.Fix, "reboot the server at a quiet time (its containers come back once Docker starts):", remote.ServerCommand(ref, "--reboot"))
 }
 
 // rebootFlag is the system's restart flag under root (remote.RebootRequired, "" the host's):

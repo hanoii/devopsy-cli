@@ -52,23 +52,50 @@ func TestPlan(t *testing.T) {
 		c("db", "shared-prod", "db", PriorityLabel+"=-10", PriorityLabel+"x=1"),
 		c("two1", "two-prod", "a", PriorityLabel+"=5"),
 		c("two2", "two-prod", "b", PriorityLabel+"=7"),
-		c("s1", "shop-prod", "web", doorLabel+"=devopsy-shop", PriorityLabel+"=1000"),
-		c("b1", "blog-prod", "web", doorLabel+"=devopsy-blog", PriorityLabel+"=1000"),
+		c("s1", "shop-prod", "web", UserLabel+"=devopsy-shop", PriorityLabel+"=1000"),
+		c("b1", "blog-prod", "web", UserLabel+"=devopsy-blog", PriorityLabel+"=1000"),
 		c("run", "app-prod", "app", oneOffLabel+"=True"),
 		c("bare", "", ""),
-	}, func(u string) *int { return given[u] })
+		c("big", "big-prod", "a", PriorityLabel+"=2147483647"),
+		c("small", "small-prod", "a", PriorityLabel+"=-2147483648"),
+	}, func(u string) *int { return given[u] }, func(Container) bool { return true })
 	want := []Group{
-		{200, []Project{{"cloudflared-prod", []string{"cloudflared"}, true}}},
-		{100, []Project{{"shop-prod", []string{"web"}, true}, {"traefik-prod", []string{"dockerproxy", "traefik"}, true}}},
-		{7, []Project{{"two-prod", []string{"a", "b"}, true}}},
-		{0, []Project{{"app-prod", []string{"app", "database"}, true}, {"blog-prod", []string{"web"}, false}}},
-		{-10, []Project{{"shared-prod", []string{"db"}, true}}},
+		{2147483647, []Project{{"big-prod", []string{"a"}, []string{"big"}, true}}},
+		{200, []Project{{"cloudflared-prod", []string{"cloudflared"}, []string{"cf"}, true}}},
+		{100, []Project{{"shop-prod", []string{"web"}, []string{"s1"}, true}, {"traefik-prod", []string{"dockerproxy", "traefik"}, []string{"t1", "t2"}, true}}},
+		{7, []Project{{"two-prod", []string{"a", "b"}, []string{"two1", "two2"}, true}}},
+		{0, []Project{{"app-prod", []string{"app", "database"}, []string{"a1", "a2"}, true}, {"blog-prod", []string{"web"}, []string{"b1"}, false}}},
+		{-10, []Project{{"shared-prod", []string{"db"}, []string{"db"}, true}}},
+		{-2147483648, []Project{{"small-prod", []string{"a"}, []string{"small"}, true}}},
 	}
 	if !reflect.DeepEqual(groups, want) {
 		t.Errorf("groups:\n got %+v\nwant %+v", groups, want)
 	}
 	if !slices.Equal(loose, []string{"bare", "run"}) {
 		t.Errorf("loose: %v, want bare and run", loose)
+	}
+}
+
+// A start acts on the containers down alone, each project at the priority all its containers
+// say: a project whose labelled service is back already starts where its stop placed it, and
+// one with none down is not in the plan.
+func TestPlanActsOnSome(t *testing.T) {
+	t.Parallel()
+	up := func(c Container) Container { c.Running = true; return c }
+	down := func(c Container) Container { c.Running = false; return c }
+	groups, loose := Plan([]Container{
+		up(c("t1", "traefik-prod", "traefik", PriorityLabel+"=100")),
+		down(c("t2", "traefik-prod", "dockerproxy")),
+		up(c("w1", "whoami-prod", "web")),
+		down(c("a1", "app-prod", "app")),
+		up(c("bare", "", "")),
+	}, func(string) *int { return nil }, func(c Container) bool { return !c.Running })
+	want := []Group{
+		{100, []Project{{"traefik-prod", []string{"dockerproxy"}, []string{"t2"}, true}}},
+		{0, []Project{{"app-prod", []string{"app"}, []string{"a1"}, true}}},
+	}
+	if !reflect.DeepEqual(groups, want) || len(loose) != 0 {
+		t.Errorf("groups:\n got %+v %v\nwant %+v", groups, loose, want)
 	}
 }
 

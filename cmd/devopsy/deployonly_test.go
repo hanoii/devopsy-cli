@@ -19,6 +19,7 @@ func TestDeployUserStepsRefuseAProjectUser(t *testing.T) {
 		remote.ServerSetupFlag:    "the server's setup is its deploy user's, never a project user's: nothing changed",
 		remote.ProjectUsersFlag:   "project users are the server's deploy user's, never a project user's: nothing changed",
 		remote.EndProjectUserFlag: "ending a project user is the server's deploy user's, never a project user's: nothing ended",
+		remote.ShutdownStepFlag:   "the server's shutdown is its deploy user's, never a project user's: nothing stopped or started",
 	} {
 		if err := deployUserStep(flag, func() bool { return true }); err == nil || err.Error() != want {
 			t.Errorf("%s as a project user: %v", flag, err)

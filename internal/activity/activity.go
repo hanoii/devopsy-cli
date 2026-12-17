@@ -461,6 +461,8 @@ var Kinds = []Kind{
 	}},
 	{Name: KindBoot, Phase: PhaseEnd, Words: func(l Line) string {
 		switch {
+		case len(l.Changed) == 0 && len(l.Down) == 0:
+			return "nothing was down to start again after the server's shutdown"
 		case len(l.Down) == 0:
 			return "started again after the server's shutdown: " + listWords(l)
 		case len(l.Changed) == 0:

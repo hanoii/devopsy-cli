@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
 
@@ -20,24 +21,36 @@ import (
 // choice: the record kept with what is still down, or the containers started themselves when
 // compose refuses.
 //
-// A container the stop stopped is never left down with nothing to start it again: after a
-// start whose compose command failed for its project, it runs or the record still names it.
+// A container the stop stopped is never left down with nothing to start it again: a project
+// compose refuses to start is started container by container, as Docker's policy would have,
+// and what still does not start stays in the record (W0017), the line failed naming it.
 func TestShutdownStartLeavesNoneDownForGood(t *testing.T) {
 	t.Parallel()
-	f := shutdownServer()
-	s, _, _ := shutdownSetup(t, f)
-	s.stop(context.Background())
-	s.docker = failingShutdownDocker{f, "compose -p app-prod start app database"}
-	s.start(context.Background())
-	record, _ := os.ReadFile(s.record)
-	kept := shutdown.ParseRecord(record)
-	// The app's own container, unless-stopped: its database, always, Docker starts itself.
-	app, err := f.containers([]string{"a1"})
-	if err != nil || len(app) != 1 {
-		t.Fatalf("the app's container: %+v, %v", app, err)
-	}
-	if !app[0].Running && !slices.Contains(kept, "a1") {
-		t.Errorf("the app's container is down after the start and no record names it (%v): nothing starts it again", kept)
+	for name, fails := range map[string][]string{
+		"compose refuses":      {"compose -p app-prod start app database"},
+		"each container fails": {"compose -p app-prod start app database", "start a1 ad"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := shutdownServer()
+			s, _, lines := shutdownSetup(t, f)
+			s.stop(context.Background())
+			s.docker = newFailing(f, fails...)
+			s.start(context.Background())
+			record, _ := os.ReadFile(s.record)
+			kept := shutdown.ParseRecord(record)
+			app, err := f.containers(context.Background(), []string{"a1"})
+			if err != nil || len(app) != 1 {
+				t.Fatalf("the app's container: %+v, %v", app, err)
+			}
+			if app[0].Running == slices.Contains(kept, "a1") {
+				t.Errorf("the app's container running %v, the record %v: want it running or kept", app[0].Running, kept)
+			}
+			boot := (*lines)[len(*lines)-1]
+			if !app[0].Running && (boot.Result != activity.ResultFailed || !slices.Contains(boot.Down, "a1")) {
+				t.Errorf("the boot line: %+v, want failed naming a1", boot)
+			}
+		})
 	}
 }
 
@@ -85,7 +98,7 @@ func TestShutdownStartNotHeldByOneProject(t *testing.T) {
 	}()
 	s.start(context.Background())
 	close(ended)
-	proxy, err := f.containers([]string{"7f"})
+	proxy, err := f.containers(context.Background(), []string{"7f"})
 	if err != nil || len(proxy) != 1 {
 		t.Fatalf("the proxy's container: %+v, %v", proxy, err)
 	}

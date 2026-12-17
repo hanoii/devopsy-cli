@@ -33,7 +33,7 @@ type fakeShutdownDocker struct {
 	reads    int
 }
 
-func (f *fakeShutdownDocker) info() remote.DockerFacts {
+func (f *fakeShutdownDocker) info(context.Context) remote.DockerFacts {
 	if f.notHere {
 		return remote.DockerFacts{Error: "docker info: Cannot connect to the Docker daemon"}
 	}
@@ -41,7 +41,7 @@ func (f *fakeShutdownDocker) info() remote.DockerFacts {
 	return remote.DockerFacts{Name: host}
 }
 
-func (f *fakeShutdownDocker) containers(ids []string) ([]shutdown.Container, error) {
+func (f *fakeShutdownDocker) containers(_ context.Context, ids []string) ([]shutdown.Container, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if ids == nil {

@@ -38,9 +38,9 @@ const shutdownGrace = 5 * time.Second
 // shutdownDocker is what the step asks of Docker, replaceable in tests.
 type shutdownDocker interface {
 	// info is docker info's answer.
-	info() remote.DockerFacts
+	info(ctx context.Context) remote.DockerFacts
 	// containers reads ids, the running ones when ids is nil; an id gone is none.
-	containers(ids []string) ([]shutdown.Container, error)
+	containers(ctx context.Context, ids []string) ([]shutdown.Container, error)
 	// run runs docker with args (compose -p <name> stop, stop <id>...), ended with ctx.
 	run(ctx context.Context, args ...string) error
 }
@@ -88,7 +88,7 @@ func runShutdownStep(args []string) int {
 func givenPriorities() func(user string) *int {
 	d, err := remote.ServerDoor()
 	if err != nil {
-		report.Default().Warn("the project users' entries did not read, so their projects stop at priority 0: " + report.Default().Words(err))
+		report.Default().Warn("the project users' entries did not read, so their projects have priority 0: " + report.Default().Words(err))
 		return func(string) *int { return nil }
 	}
 	if d == nil {
@@ -99,8 +99,8 @@ func givenPriorities() func(user string) *int {
 
 // stop stops the projects running, group by group, the highest priority first, each project by
 // its compose order, after recording what it will stop: a record that does not write stops
-// nothing. It stops nothing where no start would follow it (the boot unit not enabled) or
-// Docker is not this host's or does not answer.
+// nothing, and none is written with nothing to keep. It stops nothing where no start would
+// follow it (the boot unit not enabled) or Docker is not this host's or does not answer.
 func (s shutdownStep) stop(ctx context.Context) {
 	l := activityLine(activity.KindShutdown, activity.PhaseEnd)
 	took := s.took(&l)
@@ -110,44 +110,45 @@ func (s shutdownStep) stop(ctx context.Context) {
 		took()
 		s.line(l)
 	}
-	if _, err := os.Lstat(s.bootLink); err != nil {
+	if _, err := os.Stat(s.bootLink); err != nil {
 		refuse(setup.BootUnit + " is not enabled, so nothing would start the containers again")
 		return
 	}
-	if d := s.docker.info(); !dockerHere(d) {
+	ctx, cancel := context.WithTimeout(ctx, s.bound)
+	defer cancel()
+	if d := s.docker.info(ctx); !dockerHere(d) {
 		refuse("Docker does not answer as this server's")
 		return
 	}
-	running, err := s.docker.containers(nil)
+	running, err := s.docker.containers(ctx, nil)
 	if err != nil {
 		refuse(s.log.Words(err))
 		return
 	}
 	var earlier []shutdown.Container
-	if ids := s.readRecord(); len(ids) > 0 {
-		if earlier, err = s.docker.containers(ids); err != nil {
+	if ids, _ := s.readRecord(); len(ids) > 0 {
+		if earlier, err = s.docker.containers(ctx, ids); err != nil {
 			refuse("the record of an earlier shutdown did not read: " + s.log.Words(err))
 			return
 		}
 	}
-	if err := setup.WriteFile(s.record, shutdown.RecordText(shutdown.Record(running, earlier)), 0o600); err != nil {
+	if err := s.writeRecord(shutdown.Record(running, earlier)); err != nil {
 		refuse("the record of what to start again was not written: " + s.log.Words(err))
 		return
 	}
-	groups, loose := shutdown.Plan(running, s.given)
-	ctx, cancel := context.WithTimeout(ctx, s.bound)
-	defer cancel()
-	stopped, left := s.each(ctx, groups, false, func(ctx context.Context, p shutdown.Project) error {
+	groups, loose := shutdown.Plan(running, s.given, func(shutdown.Container) bool { return true })
+	r := s.each(ctx, groups, "stop", func(ctx context.Context, p shutdown.Project) error {
 		return s.docker.run(ctx, "compose", "-p", p.Name, "stop")
 	})
 	if len(loose) > 0 {
 		if err := s.docker.run(ctx, append([]string{"stop"}, loose...)...); err != nil {
 			s.log.Warn("containers of no compose project did not stop: " + s.log.Words(err))
-			left = append(left, shortIDs(loose)...)
+			r.failed(shortIDs(loose)...)
 		} else {
-			stopped = append(stopped, shortIDs(loose)...)
+			r.did(shortIDs(loose)...)
 		}
 	}
+	stopped, left := r.wait()
 	l.Result = activity.ResultOK
 	if len(left) > 0 {
 		l.Result = activity.ResultFailed
@@ -159,105 +160,168 @@ func (s shutdownStep) stop(ctx context.Context) {
 }
 
 // start starts again what the last stop recorded, group by group, the lowest priority first,
-// each project's services by its compose order, waiting after each group but the last until
-// none of what it started of the waited projects is starting, at most wait; then removes the
-// record, at the bound too. With no record it does nothing; with Docker not answering it keeps
-// the record for its next start; cut by a shutdown, it leaves it to that stop, which merges it.
+// each project's down services by its compose order, going on to the next group once the
+// group's starts ended and none of what they started is starting, or at most s.wait after the
+// group began, a start still under way then waited for at the end. A project compose refuses
+// to start is started container by container, as Docker's policy would have. The record then
+// keeps what is still down, for the next start of Docker or --server-setup (W0017), and goes
+// when nothing is. With no record it does nothing, and an empty one it removes; with Docker not
+// answering it keeps the record for its next start; cut by a shutdown, it leaves it to that
+// stop, which merges it.
 func (s shutdownStep) start(ctx context.Context) {
-	ids := s.readRecord()
-	if len(ids) == 0 {
+	ids, there := s.readRecord()
+	if !there {
 		return
 	}
-	if d := s.docker.info(); !dockerHere(d) {
+	if len(ids) == 0 {
+		s.removeRecord()
+		return
+	}
+	bounded, cancel := context.WithTimeout(ctx, s.bound)
+	defer cancel()
+	if d := s.docker.info(bounded); !dockerHere(d) {
 		s.log.Info("nothing started again after the server's shutdown: Docker does not answer as this server's", setup.BootUnit+" tries again at Docker's next start")
 		return
 	}
 	l := activityLine(activity.KindBoot, activity.PhaseEnd)
 	took := s.took(&l)
-	recorded, err := s.docker.containers(ids)
+	recorded, err := s.docker.containers(bounded, ids)
 	if err != nil {
 		s.log.Warn("nothing started again after the server's shutdown: " + s.log.Words(err))
 		return
 	}
-	var down []shutdown.Container
-	for _, c := range recorded {
-		if !c.Running {
-			down = append(down, c)
-		}
-	}
-	groups, loose := shutdown.Plan(down, s.given)
+	groups, loose := shutdown.Plan(recorded, s.given, func(c shutdown.Container) bool { return !c.Running })
 	slices.Reverse(groups)
-	bounded, cancel := context.WithTimeout(ctx, s.bound)
-	defer cancel()
-	started, left := s.each(bounded, groups, true, func(ctx context.Context, p shutdown.Project) error {
-		return s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start"}, p.Services...)...)
+	r := s.each(bounded, groups, "start", func(ctx context.Context, p shutdown.Project) error {
+		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start"}, p.Services...)...)
+		if err != nil && ctx.Err() == nil {
+			// Compose refuses a project whose dependency fails its healthcheck, and leaves the
+			// rest down: its containers started one by one, as Docker's policy would have.
+			if again := s.docker.run(ctx, append([]string{"start"}, p.IDs...)...); again == nil {
+				s.log.Info(p.Name+": started container by container", "compose did not start it: "+s.log.Words(err))
+				return nil
+			}
+		}
+		return err
 	})
 	if len(loose) > 0 {
 		if err := s.docker.run(bounded, append([]string{"start"}, loose...)...); err != nil {
 			s.log.Warn("containers of no compose project did not start: " + s.log.Words(err))
-			left = append(left, shortIDs(loose)...)
+			r.failed(shortIDs(loose)...)
 		} else {
-			started = append(started, shortIDs(loose)...)
+			r.did(shortIDs(loose)...)
 		}
 	}
+	started, left := r.wait()
 	if ctx.Err() != nil {
 		s.log.Info("the start was cut by a shutdown, whose stop keeps the record of what to start again")
 		return
 	}
-	if err := os.Remove(s.record); err != nil && !errors.Is(err, os.ErrNotExist) {
-		s.log.Warn("the record of the server's shutdown was not removed: " + s.log.Words(err))
+	// What is still down of what was recorded, read again past the bound if it ended.
+	check, done := context.WithTimeout(context.Background(), shutdownGrace)
+	defer done()
+	var down []string
+	if now, err := s.docker.containers(check, ids); err != nil {
+		down = ids
+	} else {
+		for _, c := range now {
+			if !c.Running {
+				down = append(down, c.ID)
+			}
+		}
+	}
+	if len(down) == 0 {
+		s.removeRecord()
+	} else if err := s.writeRecord(down); err != nil {
+		s.log.Warn("the record of what is still down was not written: " + s.log.Words(err))
+	} else {
+		s.log.Warn("containers the server's shutdown stopped are still down: "+strings.Join(shortIDs(down), ", "),
+			"the record keeps them, and the next start of Docker, or --server-setup, starts them again")
 	}
 	l.Result = activity.ResultOK
-	if len(left) > 0 {
+	if len(left) > 0 || len(down) > 0 {
 		l.Result = activity.ResultFailed
 	}
 	l.SetChanged(started)
 	l.Down = left
+	for _, id := range shortIDs(down) {
+		if !slices.Contains(l.Down, id) {
+			l.Down = append(l.Down, id)
+		}
+	}
 	took()
 	s.line(l)
 }
 
-// each runs act on every project of groups, a group's at once, waiting for a group's waited
-// projects before the next one (and, when starting, for what they started to leave
-// starting, at most s.wait, after each group but the last); a project not waited for is
-// waited for at the end, within ctx. It returns the projects act did and those it did not.
-func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, starting bool, act func(context.Context, shutdown.Project) error) (done, left []string) {
-	var mu sync.Mutex
-	var unwaited sync.WaitGroup
-	for i, g := range groups {
-		var waited sync.WaitGroup
-		for _, p := range g.Projects {
-			wg := &waited
-			if !p.Waited {
-				wg = &unwaited
-			}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				err := act(ctx, p)
-				mu.Lock()
-				defer mu.Unlock()
-				if err != nil {
-					s.log.Warn(p.Name + " did not start: " + s.log.Words(err))
-					left = append(left, p.Name)
-					return
-				}
-				done = append(done, p.Name)
-			}()
-		}
-		waited.Wait()
-		if starting && i < len(groups)-1 {
-			s.settle(ctx, g)
-		}
-	}
-	unwaited.Wait()
-	return done, left
+// progress is what each did and did not, filled in as its projects end.
+type progress struct {
+	mu         sync.Mutex
+	done, left []string
+	all        sync.WaitGroup
 }
 
-// settle waits until no container of g's waited projects is starting (its healthcheck not yet
-// decided), at most s.wait: an unhealthy one ends the wait as a healthy one does, so one broken
-// project never holds the others back for the whole wait.
-func (s shutdownStep) settle(ctx context.Context, g shutdown.Group) {
+func (r *progress) did(names ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.done = append(r.done, names...)
+}
+
+func (r *progress) failed(names ...string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.left = append(r.left, names...)
+}
+
+// wait waits for every project each began, then gives what was done and what was not.
+func (r *progress) wait() (done, left []string) {
+	r.all.Wait()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.done), slices.Clone(r.left)
+}
+
+// each runs act (the verb its failure says) on every project of groups, a group's at once, and
+// returns before the projects not waited for end, for its caller to act on the loose
+// containers first, then wait (progress.wait). A stop waits for a group's waited projects
+// before the next group; a start, until they ended and, after each group but the last, none of
+// what they started is starting, at most s.wait from the group's beginning.
+func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb string, act func(context.Context, shutdown.Project) error) *progress {
+	r := &progress{}
+	for i, g := range groups {
+		var waited sync.WaitGroup
+		deadline := time.Now().Add(s.wait)
+		for _, p := range g.Projects {
+			r.all.Add(1)
+			if p.Waited {
+				waited.Add(1)
+			}
+			go func() {
+				defer r.all.Done()
+				if p.Waited {
+					defer waited.Done()
+				}
+				if err := act(ctx, p); err != nil {
+					s.log.Warn(p.Name + " did not " + verb + ": " + s.log.Words(err))
+					r.failed(p.Name)
+					return
+				}
+				r.did(p.Name)
+			}()
+		}
+		if verb == "start" {
+			s.settle(ctx, g, &waited, deadline, i < len(groups)-1)
+		} else {
+			waited.Wait()
+		}
+	}
+	return r
+}
+
+// settle waits until g's waited projects' starts ended and, with health, no container of
+// theirs is starting (its healthcheck not yet decided), at most until deadline: an unhealthy
+// one ends the wait as a healthy one does, and a start compose holds on a dependency's health
+// goes on past it, so one broken project never holds the others back for longer.
+func (s shutdownStep) settle(ctx context.Context, g shutdown.Group, waited *sync.WaitGroup, deadline time.Time, health bool) {
 	var names []string
 	for _, p := range g.Projects {
 		if p.Waited {
@@ -267,8 +331,18 @@ func (s shutdownStep) settle(ctx context.Context, g shutdown.Group) {
 	if len(names) == 0 {
 		return
 	}
-	starting := func() (bool, error) {
-		running, err := s.docker.containers(nil)
+	ended := make(chan struct{})
+	go func() { waited.Wait(); close(ended) }()
+	settled := func() (bool, error) {
+		select {
+		case <-ended:
+		default:
+			return false, nil
+		}
+		if !health {
+			return true, nil
+		}
+		running, err := s.docker.containers(ctx, nil)
 		if err != nil {
 			return false, err
 		}
@@ -276,8 +350,8 @@ func (s shutdownStep) settle(ctx context.Context, g shutdown.Group) {
 			return c.Health == "starting" && slices.Contains(names, c.Project())
 		}), nil
 	}
-	w := boundedWait{what: strings.Join(names, ", ") + " to start", bound: min(s.wait, time.Until(deadlineOf(ctx))), every: s.every}
-	if err := w.wait(ctx, s.log, starting); err != nil {
+	w := boundedWait{what: strings.Join(names, ", ") + " to start", bound: min(time.Until(deadline), time.Until(deadlineOf(ctx))), every: s.every}
+	if err := w.wait(ctx, s.log, settled); err != nil {
 		s.log.Info("going on to the next priority: " + s.log.Words(err))
 	}
 }
@@ -299,16 +373,36 @@ func (s shutdownStep) took(l *activity.Line) func() {
 	}
 }
 
-// readRecord is the record's ids, none when it is missing or does not read.
-func (s shutdownStep) readRecord() []string {
+// readRecord is the record's ids, there whether its file is (it may hold none); a file that
+// does not read is said, and is none.
+func (s shutdownStep) readRecord() (ids []string, there bool) {
 	data, err := os.ReadFile(s.record)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			s.log.Warn("the record of the server's shutdown did not read: " + s.log.Words(err))
 		}
+		return nil, false
+	}
+	return shutdown.ParseRecord(data), true
+}
+
+// writeRecord makes the record ids, or removes it for none: an empty record would read as one
+// no start took (W0017).
+func (s shutdownStep) writeRecord(ids []string) error {
+	if len(ids) == 0 {
+		if err := os.Remove(s.record); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 		return nil
 	}
-	return shutdown.ParseRecord(data)
+	return setup.WriteFile(s.record, shutdown.RecordText(ids), 0o600)
+}
+
+// removeRecord removes the record, saying a failure.
+func (s shutdownStep) removeRecord() {
+	if err := s.writeRecord(nil); err != nil {
+		s.log.Warn("the record of the server's shutdown was not removed: " + s.log.Words(err))
+	}
 }
 
 // shortIDs are ids as Docker shows them, 12 characters.
@@ -323,14 +417,17 @@ func shortIDs(ids []string) []string {
 // execDocker is shutdownDocker through the docker command.
 type execDocker struct{}
 
-func (execDocker) info() remote.DockerFacts { return dockerInfo() }
+func (execDocker) info(ctx context.Context) remote.DockerFacts { return dockerInfoWith(ctx, "docker") }
 
 // containerFormat is what the step reads of a container in one inspect.
-const containerFormat = `{"id":{{json .Id}},"restart":{{json .HostConfig.RestartPolicy.Name}},"running":{{json .State.Running}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"labels":{{json .Config.Labels}}}`
+// The id is .ID: an inspect's format runs against Docker's typed object, where .Id is no field,
+// and the CLI then runs it against the raw JSON, where a container with no healthcheck has no
+// State.Health and the format fails.
+const containerFormat = `{"id":{{json .ID}},"restart":{{json .HostConfig.RestartPolicy.Name}},"running":{{json .State.Running}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}""{{end}},"labels":{{json .Config.Labels}}}`
 
-func (execDocker) containers(ids []string) ([]shutdown.Container, error) {
+func (execDocker) containers(ctx context.Context, ids []string) ([]shutdown.Container, error) {
 	if ids == nil {
-		out, err := exec.Command("docker", "ps", "-q", "--no-trunc").Output()
+		out, err := exec.CommandContext(ctx, "docker", "ps", "-q", "--no-trunc").Output()
 		if err != nil {
 			return nil, dockerFailed("docker ps", err)
 		}
@@ -338,7 +435,7 @@ func (execDocker) containers(ids []string) ([]shutdown.Container, error) {
 			return nil, nil
 		}
 	}
-	out, err := inspectAll("docker", ids, "inspect", "--type", "container", "--format", containerFormat)
+	out, err := inspectAllWith(ctx, "docker", ids, "inspect", "--type", "container", "--format", containerFormat)
 	if err != nil {
 		return nil, err
 	}
@@ -374,8 +471,13 @@ func (execDocker) run(ctx context.Context, args ...string) error {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Dir = "/"
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = shutdownGrace
+	// Its own group, ended whole: compose runs as a plugin, a child of the docker client.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		go ending{group: true, grace: shutdownGrace}.end([]int{cmd.Process.Pid})
+		return nil
+	}
+	cmd.WaitDelay = shutdownGrace + time.Second
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("docker %s: %w", strings.Join(args, " "), err)
 	}

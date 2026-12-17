@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,14 +13,18 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
 
-// failingShutdownDocker is fakeShutdownDocker with one docker command that fails.
+// failingShutdownDocker is fakeShutdownDocker with docker commands that fail.
 type failingShutdownDocker struct {
 	*fakeShutdownDocker
-	fails string
+	fails []string
+}
+
+func newFailing(f *fakeShutdownDocker, fails ...string) failingShutdownDocker {
+	return failingShutdownDocker{f, fails}
 }
 
 func (f failingShutdownDocker) run(ctx context.Context, args ...string) error {
-	if strings.Join(args, " ") == f.fails {
+	if slices.Contains(f.fails, strings.Join(args, " ")) {
 		return errors.New("exit status 1")
 	}
 	return f.fakeShutdownDocker.run(ctx, args...)
@@ -58,7 +63,7 @@ func TestShutdownStopSaysAStopFailed(t *testing.T) {
 	t.Parallel()
 	f := shutdownServer()
 	s, out, _ := shutdownSetup(t, f)
-	s.docker = failingShutdownDocker{f, "compose -p app-prod stop"}
+	s.docker = newFailing(f, "compose -p app-prod stop")
 	s.stop(context.Background())
 	if !strings.Contains(out.String(), "app-prod did not stop") {
 		t.Errorf("a failed stop not said as one:\n%s", out.String())

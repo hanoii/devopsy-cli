@@ -724,7 +724,8 @@ server's devopsy as the deploy user, which:
   of one priority together, each with `docker compose stop`, which
   keeps the project's `depends_on` order, and the next priority once
   they all stopped;
-- then stops the containers of no project;
+- then stops the containers of no project, and waits for the projects
+  of project users given no priority, which no priority waited for;
 - ends within 4 minutes and 30 seconds: what still runs then is killed
   by the system, as without the ordered shutdown.
 
@@ -736,19 +737,26 @@ priority a proxy stops first, and can then tell a load balancer in
 front of it that it is going while the apps behind it still answer.
 With a negative one, a database several projects share stops last. A
 project user's project has the priority its entry gives
-([Project users](project-users.md#shared-networks-roles-and-vets)),
-else 0, and its stop is not waited for.
+([Project users](project-users.md#shared-networks-roles-and-vets)).
+One given none has priority 0, and the next priority does not wait for
+it.
 
 After each start of Docker, `devopsy-boot.service` starts what that
-record lists, the lowest priority first, each project with `docker
-compose start`. Between priorities it waits until none of what it
-started is still `starting` by its healthcheck, 2 minutes at most. It
-ends within 14 minutes, says what did not start and removes the
-record. With no record, it does nothing.
+record lists and is down, the lowest priority first, each project's
+services with `docker compose start`, which starts their dependencies
+first, a one-off such as a migration included. A project compose does
+not start (a dependency unhealthy) is started container by container,
+as Docker would have. A priority goes on to the next once its starts
+ended and none of what they started is still `starting` by its
+healthcheck, or 2 minutes after it began, whichever comes first; a
+start still under way then is waited for at the end. It ends within
+14 minutes and keeps in the record only what is still down, removing
+it when nothing is. With no record, it does nothing.
 
 Each run writes a line to the activity log, `shutdown` or `boot`
-([Activity](activity.md)). A record left with no start under way (the
-start failed, or Docker did not start) is `W0017` in `--server-info`
+([Activity](activity.md)). A record left with no start under way
+(something still down after the start, or Docker did not start) is
+`W0017` in `--server-info`
 ([Codes](codes.md)): `--server-setup` then starts
 `devopsy-boot.service` again, which starts what the record lists.
 

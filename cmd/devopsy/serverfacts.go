@@ -614,7 +614,12 @@ func hostContainers(docker string, dirs []string) ([]remote.HostContainer, error
 // printed every other all the same, and is none (onlyGone); any other failure is an error,
 // with what it printed.
 func inspectAll(docker string, ids []string, args ...string) ([]byte, error) {
-	cmd := exec.Command(docker, slices.Concat(args, ids)...)
+	return inspectAllWith(context.Background(), docker, ids, args...)
+}
+
+// inspectAllWith is inspectAll ended with ctx.
+func inspectAllWith(ctx context.Context, docker string, ids []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, docker, slices.Concat(args, ids)...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
