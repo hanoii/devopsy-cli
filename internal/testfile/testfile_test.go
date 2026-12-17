@@ -1,10 +1,14 @@
 package testfile
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -216,4 +220,61 @@ func TestFakesWaitThroughWaits(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A test outside this package runs git through Git or GitOutput, never an exec of its own: one
+// of its own runs under the developer's git config and a git hook's GIT_DIR, which sends it to
+// the developer's own repository. Every call to exec.Command or exec.CommandContext naming "git"
+// counts, however its arguments are written or split over lines.
+func TestTestsRunGitThroughTestfile(t *testing.T) {
+	t.Parallel()
+	sample := "package p\n\nfunc f(t *testing.T) {\n\texec.Command(\"git\", \"init\")\n\texec.CommandContext(t.Context(), \"git\")\n\texec.Command(\n\t\t\"git\",\n\t\t\"status\")\n\texec.Command(\"gitk\")\n}\n"
+	if got := gitExecs(t, "sample.go", []byte(sample)); !slices.Equal(got, []int{4, 5, 6}) {
+		t.Errorf("git's execs found on lines %v of the sample, want 4, 5 and 6", got)
+	}
+	for _, f := range sources.Go(t, true) {
+		if !f.Test() || strings.HasPrefix(f.Path, "internal/testfile/") {
+			continue
+		}
+		for _, line := range gitExecs(t, f.Path, f.Data) {
+			t.Errorf("%s:%d: git run outside testfile.Git", f.Path, line)
+		}
+	}
+}
+
+// gitExecs are the lines of src's calls to exec.Command or exec.CommandContext whose program is
+// the literal "git".
+func gitExecs(t *testing.T, path string, src []byte) []int {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []int
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "exec" {
+			return true
+		}
+		name := map[string]int{"Command": 0, "CommandContext": 1}
+		i, ok := name[sel.Sel.Name]
+		if !ok || len(call.Args) <= i {
+			return true
+		}
+		if lit, ok := call.Args[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			if v, err := strconv.Unquote(lit.Value); err == nil && v == "git" {
+				lines = append(lines, fset.Position(call.Pos()).Line)
+			}
+		}
+		return true
+	})
+	return lines
 }

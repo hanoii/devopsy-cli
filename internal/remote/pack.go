@@ -2,29 +2,35 @@ package remote
 
 import (
 	"archive/tar"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // What the operator packs and sends with a release: its files, their tar and the release's
 // record.
 
 // excluded reports whether a path, relative to the project root, stays out of
-// a release: server-side state that lives in shared/ instead.
+// a release: a .git at any depth (git lists an untracked nested repository as
+// one directory, and a submodule as one path, which Files walks whole), and
+// server-side state that lives in shared/ instead.
 func excluded(rel string) bool {
 	rel = filepath.ToSlash(rel)
 	switch {
-	case rel == ".git" || strings.HasPrefix(rel, ".git/"):
+	case slices.Contains(strings.Split(rel, "/"), ".git"):
 		return true
 	case rel == ".devopsy/.env",
 		rel == ".devopsy/"+LocalConfigFile,
@@ -40,17 +46,21 @@ func excluded(rel string) bool {
 	return false
 }
 
-// Files lists what a release contains, relative to projectRoot (the
-// directory that holds .devopsy/). Image mode: .devopsy/ only. Build mode:
-// the files git tracks or would track (gitignore applies), with local changes.
-func Files(projectRoot, mode string) ([]string, error) {
+// Files lists what a release contains, relative to the project's root (the directory that
+// holds .devopsy/, repo's). Image mode: .devopsy/ only. Build mode: the files git tracks or would
+// track (gitignore applies), with local changes. A refusal is a report.Failure with its own
+// remedies, so a caller adds none, only the outcome.
+func Files(repo gitrepo.Repo, mode string) ([]string, error) {
+	projectRoot := repo.Dir()
 	var files []string
 	if mode == ModeBuild {
-		cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-		cmd.Dir = projectRoot
-		out, err := cmd.Output()
+		if !repo.In() {
+			return nil, &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in no git repository", projectRoot),
+				Remedies: []report.Remedy{GitInitFix("make it one, or release .devopsy/ only and pull images (mode: image):", projectRoot)}}
+		}
+		out, err := repo.Output("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 		if err != nil {
-			return nil, fmt.Errorf("build mode uploads the files git lists, and %s is in no git repository: nothing changed", projectRoot)
+			return nil, err
 		}
 		for _, f := range strings.Split(string(out), "\x00") {
 			if f == "" {
@@ -61,6 +71,9 @@ func Files(projectRoot, mode string) ([]string, error) {
 				continue
 			}
 			files = append(files, f)
+		}
+		if len(files) == 0 {
+			return nil, ignoredProject(repo)
 		}
 		// .devopsy/ is part of every release, even if gitignored in part.
 		files = append(files, ".devopsy")
@@ -98,6 +111,29 @@ func Files(projectRoot, mode string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// GitInitFix is the fix that makes root a git repository, text saying what for: the command
+// offered by every refusal that needs one, root quoted when a shell would read it.
+func GitInitFix(text, root string) report.Remedy {
+	return report.Fix(text, "git init "+QuoteWord(root))
+}
+
+// OuterFixes are the fixes for root, a project in the repository top above it whose commit does
+// not hold it: making root a repository of its own, and keeping it in top, out of what top
+// ignores when ignored says top ignores it, else first (committing it there is the plainer way
+// then). commit adds committing the project's files to each, for a refusal that needs a commit.
+// ignored false with commit false is no caller's: build mode refuses only a project top ignores.
+func OuterFixes(root, top string, ignored, commit bool) []report.Remedy {
+	own, there := "make "+root+" a repository of its own:", ""
+	if commit {
+		own, there = "make "+root+" a repository of its own, then commit its files:", ", then commit its files there"
+	}
+	if !ignored {
+		return []report.Remedy{report.Fix("commit the project's files in " + top), GitInitFix(own, root)}
+	}
+	return []report.Remedy{GitInitFix(own, root),
+		report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude)" + there)}
 }
 
 // Size is the bytes of files' (from Files) regular files: what Pack reports
@@ -213,58 +249,172 @@ type Record struct {
 	Time   string `json:"time"`
 	By     string `json:"by"`
 	Commit string `json:"commit,omitempty"`
+	// Branch is the branch HEAD is on, or for a detached HEAD the name CI gives the commit it
+	// checked out (ciOf): a branch's, a pull or merge request's source branch, or a tag's.
 	Branch string `json:"branch,omitempty"`
 	Dirty  bool   `json:"dirty,omitempty"`
 	// Restore is the snapshot a restore made the release from.
 	Restore string `json:"restore,omitempty"`
 }
 
-// NewRecord describes a release made now from projectRoot.
-func NewRecord(projectRoot, mode string, now time.Time) Record {
-	r := Record{
-		Mode: mode,
-		Time: now.UTC().Format(time.RFC3339),
-		By:   Whoami(),
+// RepositoryOf is where repo's directory, a project's root, stands in git: top is "" in no
+// repository, else its repository's top, and outer says that top is above the root (a home
+// directory kept in git, a larger repository), where the project is the repository's own
+// otherwise. A refusal for the project's place in git builds its words from this. Whether the
+// root is the top is git's answer (its prefix there, empty at the top), never the two paths
+// compared: a path typed in another case or Unicode form on macOS, or through a link, is one
+// directory git spells its own way.
+func RepositoryOf(repo gitrepo.Repo) (top string, outer bool, err error) {
+	if !repo.In() {
+		return "", false, nil
 	}
-	git := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = projectRoot
-		out, err := cmd.Output()
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(out))
+	out, err := repo.Output("rev-parse", "--show-toplevel", "--show-prefix")
+	if err != nil {
+		return "", false, err
 	}
-	if r.Commit = git("rev-parse", "HEAD"); r.Commit != "" {
-		r.Branch = git("rev-parse", "--abbrev-ref", "HEAD")
-		r.Dirty = git("status", "--porcelain") != ""
-	}
-	return r
+	top, prefix, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	return top, prefix != "", nil
 }
 
-// DirtyOutsideDevopsy reports uncommitted changes in the project outside
-// .devopsy/: in image mode they are not released, since the image is the
-// commit's.
-func DirtyOutsideDevopsy(projectRoot string) bool {
-	cmd := exec.Command("git", "status", "--porcelain", "--", ".", ":(exclude).devopsy")
-	cmd.Dir = projectRoot
-	out, err := cmd.Output()
-	return err == nil && strings.TrimSpace(string(out)) != ""
+// ignoredProject is build mode's refusal of a project whose repository lists none of its files:
+// its own top's .gitignore, or an outer repository's, leaves it all out.
+func ignoredProject(repo gitrepo.Repo) error {
+	top, outer, err := RepositoryOf(repo)
+	if err != nil {
+		return err
+	}
+	root := repo.Dir()
+	if !outer {
+		return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and the repository %s ignores all of them", root),
+			Remedies: []report.Remedy{report.Fix("take the project's files out of what " + root + " ignores (for example its .gitignore or .git/info/exclude)")}}
+	}
+	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it", root, top),
+		Remedies: OuterFixes(root, top, true, false)}
+}
+
+// NewRecord describes a release of repo's directory, its project's root, in mode, the CI
+// variables lookup gives: its commit when that commit holds the project's directory, the
+// branch, and whether the project's directory has changes git would list. Outside a
+// repository it has no commit; in one where git fails it is an error. Stamp gives it its time.
+func NewRecord(repo gitrepo.Repo, mode string, lookup func(string) string) (Record, error) {
+	r := Record{Mode: mode, By: whoami(lookup)}
+	if !repo.In() {
+		return r, nil
+	}
+	// git's stable format, the project's directory alone, its untracked files listed whatever the
+	// operator's status.showUntrackedFiles: every line starting "# " is a header (an operator's
+	// status.showStash adds # stash, an upstream # branch.upstream and # branch.ab), any other an
+	// entry.
+	out, err := repo.Output("status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--", ".")
+	if err != nil {
+		return r, err
+	}
+	var oid, head string
+	dirty := false
+	for _, line := range strings.Split(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		if h, ok := strings.CutPrefix(line, "# "); ok {
+			k, v, _ := strings.Cut(h, " ")
+			switch k {
+			case "branch.oid":
+				oid = v
+			case "branch.head":
+				head = v
+			}
+			continue
+		}
+		dirty = true
+	}
+	// A branch's file holding garbage: status exits 0, its oid (initial).
+	if head == "(unknown)" {
+		return r, &report.Failure{Msg: "git cannot read HEAD in " + repo.Dir(), Details: []string{"HEAD's branch names no valid commit"}}
+	}
+	// A repository with no commit yet.
+	if oid == "" || oid == "(initial)" {
+		return r, nil
+	}
+	// A commit that does not hold the project's directory (ignored by an outer repository, never
+	// added, only staged) is no commit of the project's.
+	_, held, err := repo.HeadHolds(".")
+	if err != nil || !held {
+		return r, err
+	}
+	r.Commit, r.Branch, r.Dirty = oid, head, dirty
+	// A detached HEAD (CI checks out a commit) takes CI's name for it only when CI's commit is
+	// HEAD: a job that switched to another commit never names a branch it is not on.
+	if head == "(detached)" {
+		r.Branch = ""
+		if ci := ciOf(lookup); ci.sha == oid {
+			r.Branch = ci.ref
+		}
+	}
+	return r, nil
+}
+
+// CommitWords names r's commit as devopsy shows it: branch@commit, the commit alone without a
+// branch, its first 10 characters (gitrepo.Short); "" with no commit. A caller adds its own
+// words for a dirty tree.
+func (r Record) CommitWords() string {
+	if r.Commit == "" {
+		return ""
+	}
+	if r.Branch == "" {
+		return gitrepo.Short(r.Commit)
+	}
+	return r.Branch + "@" + gitrepo.Short(r.Commit)
+}
+
+// Stamp gives r the time it was made, for display only.
+func (r *Record) Stamp(now time.Time) {
+	r.Time = now.UTC().Format(time.RFC3339)
+}
+
+// DirtyOutsideDevopsy reports uncommitted changes in the project outside .devopsy/: in image
+// mode they are not released, since the image is the commit's.
+func DirtyOutsideDevopsy(repo gitrepo.Repo) (bool, error) {
+	out, err := repo.Output("status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).devopsy")
+	return err == nil && strings.TrimSpace(string(out)) != "", err
 }
 
 // Whoami is who releases: user@host, or the CI user.
-func Whoami() string {
-	user := os.Getenv("USER")
+func Whoami() string { return whoami(os.Getenv) }
+
+// whoami is Whoami from the variables lookup gives.
+func whoami(lookup func(string) string) string {
+	if ci := ciOf(lookup); ci.user != "" {
+		return ci.user + "@" + ci.host
+	}
+	user := lookup("USER")
 	if user == "" {
-		user = os.Getenv("LOGNAME")
+		user = lookup("LOGNAME")
 	}
 	host, _ := os.Hostname()
-	if v := os.Getenv("GITLAB_USER_LOGIN"); v != "" {
-		user, host = v, "gitlab-ci"
-	} else if v := os.Getenv("GITHUB_ACTOR"); v != "" {
-		user, host = v, "github-actions"
-	}
 	return user + "@" + host
+}
+
+// ciRun is what a CI job's variables say of it: who started it, the word for that CI in place of
+// a host, and the name of the ref it checked out, with that ref's commit.
+type ciRun struct{ user, host, ref, sha string }
+
+// ciOf is the CI job the variables lookup gives describe, none outside CI. On GitHub a pull
+// request's checkout is its merge commit, GITHUB_SHA under GITHUB_REF refs/pull/<n>/merge, so its
+// record reads <source branch>@<merge commit>; GITHUB_HEAD_REF names the source branch for
+// pull_request_target too, whose GITHUB_SHA is the base branch's commit, so it is taken only
+// under a pull request's own ref, GITHUB_REF_NAME otherwise.
+func ciOf(lookup func(string) string) ciRun {
+	if v := lookup("GITLAB_USER_LOGIN"); v != "" {
+		return ciRun{v, "gitlab-ci", cmp.Or(lookup("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"), lookup("CI_COMMIT_REF_NAME")), lookup("CI_COMMIT_SHA")}
+	}
+	if v := lookup("GITHUB_ACTOR"); v != "" {
+		ref := lookup("GITHUB_REF_NAME")
+		if strings.HasPrefix(lookup("GITHUB_REF"), "refs/pull/") {
+			ref = cmp.Or(lookup("GITHUB_HEAD_REF"), ref)
+		}
+		return ciRun{v, "github-actions", ref, lookup("GITHUB_SHA")}
+	}
+	return ciRun{}
 }
 
 // JSON encodes a record.

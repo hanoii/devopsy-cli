@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // The registry --context-hash asks for base images' digests is a fake:
@@ -55,11 +57,7 @@ func newGitRepo(t *testing.T, files map[string]string) *gitRepo {
 
 func (r *gitRepo) git(args ...string) {
 	r.t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", r.root}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t", "GIT_CONFIG_GLOBAL=/dev/null")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		r.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
-	}
+	testfile.Git(r.t, r.root, args...)
 }
 
 // write writes files (path: content) without committing them.
@@ -97,7 +95,8 @@ func (r *gitRepo) hashErr(service string, environ ...string) (string, error) {
 	if service != "" {
 		args = append(args, service)
 	}
-	_, err := build(r.root, args, environ)
+	// The git --context-hash runs is the test's PATH's, its config off.
+	_, err := build(r.root, args, append(append([]string{"PATH=" + os.Getenv("PATH")}, testfile.GitConfigOff...), environ...))
 	var out *Output
 	if errors.As(err, &out) {
 		return strings.TrimSpace(out.Text), nil
@@ -208,6 +207,38 @@ func TestContextHashDockerignoreInContext(t *testing.T) {
 	}
 }
 
+// What HEAD holds at a dockerignore's path as no file (a directory, a submodule's commit) is no
+// dockerignore, as for Docker, which reads no patterns from a directory: the hash is made, a
+// directory's files in it as any directory's.
+func TestContextHashDockerignoreThatIsNoFile(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		".devopsy/compose.yaml": hashCompose,
+		".devopsy/Dockerfile":   "FROM busybox\nCOPY . /app\n",
+		"index.php":             "<?php\n",
+	}
+	plain := newGitRepo(t, files).hash()
+	files[".dockerignore/notes.txt"] = "no patterns: a directory\n"
+	r := newGitRepo(t, files)
+	got, err := r.hashErr("")
+	if err != nil {
+		t.Fatalf("a directory named .dockerignore: %v", err)
+	}
+	// Its files are in the context, as any directory's.
+	if got == plain {
+		t.Errorf("the directory's files are not in the hash: %s", got)
+	}
+
+	// A submodule's commit at the path is no file either.
+	delete(files, ".dockerignore/notes.txt")
+	g := newGitRepo(t, files)
+	g.git("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("1", 40)+",.dockerignore")
+	g.git("commit", "-qm", "a submodule")
+	if _, err := g.hashErr(""); err != nil {
+		t.Errorf("a submodule at .dockerignore: %v", err)
+	}
+}
+
 func TestContextHashErrors(t *testing.T) {
 	t.Parallel()
 	r := newGitRepo(t, map[string]string{
@@ -241,6 +272,61 @@ func TestContextHashErrors(t *testing.T) {
 	r.commit(map[string]string{".devopsy/compose.yaml": "services:\n  a:\n    build:\n      context: ..\n      dockerfile: missing.Dockerfile\n"})
 	if _, err := r.hashErr(""); err == nil || !strings.Contains(err.Error(), "dockerfile missing.Dockerfile is not committed") {
 		t.Errorf("uncommitted Dockerfile: err = %v", err)
+	}
+
+	// Outside a repository: refused for what the hash reads, naming the project's directory and
+	// the flag once, git never run.
+	outside := &gitRepo{t: t, root: t.TempDir()}
+	outside.write(map[string]string{".devopsy/compose.yaml": "services:\n  a:\n    build: ..\n", "Dockerfile": "FROM busybox\n"})
+	if _, err := outside.hashErr("", "PATH="+t.TempDir()); err == nil || !strings.Contains(err.Error(), "hashes the files git tracks, and "+outside.root+" is in no git repository") || strings.Count(err.Error(), "--context-hash") != 1 {
+		t.Errorf("outside a repository: err = %v", err)
+	}
+}
+
+// Git failing on a file the hash reads is an error, never a file HEAD does not hold: a
+// dockerignore git cannot read, taken for none, would hash another context, and a tree git
+// cannot read on the way to the Dockerfile (a corrupt repository, a partial clone that cannot
+// fetch) is git failing, never an uncommitted Dockerfile.
+func TestContextHashGitFailing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, object string }{
+		{"the dockerignore unreadable", ".devopsy/Dockerfile.dockerignore"},
+		{"the tree above the Dockerfile unreadable", ".devopsy"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := hashRepo(t)
+			id := strings.TrimSpace(testfile.Git(t, r.root, "rev-parse", "HEAD:"+c.object))
+			if err := os.Remove(filepath.Join(r.root, ".git", "objects", id[:2], id[2:])); err != nil {
+				t.Fatal(err)
+			}
+			h, err := r.hashErr("")
+			var git *gitrepo.Error
+			if !errors.As(err, &git) {
+				t.Errorf("not git failing: %q, %v", h, err)
+			}
+		})
+	}
+}
+
+// A project reached by a path in another case than its directory's (a case-insensitive
+// filesystem, macOS's default) hashes as the directory itself: git spells the repository its own
+// way, and the context's place in it is git's answer, never paths compared.
+func TestContextHashAProjectTypedInAnotherCase(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	r := &gitRepo{t: t, root: filepath.Join(base, "Shop")}
+	if err := os.Mkdir(r.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.git("init", "-q")
+	r.commit(map[string]string{".devopsy/compose.yaml": hashCompose, ".devopsy/Dockerfile": "FROM busybox\n", "index.php": "<?php\n"})
+	typed := &gitRepo{t: t, root: filepath.Join(base, "shop")}
+	if _, err := os.Stat(typed.root); err != nil {
+		t.Skip("a case-sensitive filesystem")
+	}
+	if got, err := typed.hashErr(""); err != nil || got != r.hash() {
+		t.Errorf("%s, typed for %s: %q, %v, want %s", typed.root, r.root, got, err, r.hash())
 	}
 }
 

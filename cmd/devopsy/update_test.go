@@ -209,11 +209,11 @@ func TestMatchFloorIsReleased(t *testing.T) {
 	if !update.IsRelease(matchFloor) {
 		t.Fatalf("the floor %q is no release", matchFloor)
 	}
-	out, err := exec.Command("git", "describe", "--tags", "--abbrev=0", "--match", "v*").Output()
+	out, err := testfile.GitOutput("", "describe", "--tags", "--abbrev=0", "--match", "v*")
 	if err != nil {
 		t.Skip("no tag to read")
 	}
-	tag := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
+	tag := strings.TrimPrefix(strings.TrimSpace(out), "v")
 	parts := strings.Split(tag, ".")
 	if len(parts) != 3 {
 		t.Fatalf("the newest tag %q", tag)

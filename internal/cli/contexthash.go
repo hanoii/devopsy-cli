@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/moby/patternmatcher/ignorefile"
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -47,7 +49,8 @@ const contextHashVersion = "devopsy context-hash 2"
 // Not covered: images in COPY --from and anything the build downloads.
 // Uncommitted and untracked files are not either: build from a git
 // export of HEAD, or the hash does not describe the image.
-func ContextHash(p *loadedProject, service string) (string, error) {
+// Git runs through environ's PATH and with environ (gitrepo).
+func ContextHash(p *loadedProject, service string, environ []string) (string, error) {
 	build, service, err := serviceBuild(p.composeFile, service)
 	if err != nil {
 		return "", err
@@ -71,15 +74,22 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		contextPath = filepath.Join(filepath.Dir(p.composeFile), contextPath)
 	}
 
-	root, err := gitOutput(filepath.Dir(p.composeFile), "rev-parse", "--show-toplevel")
+	dir := gitrepo.At(filepath.Dir(p.composeFile), environ)
+	// Build names the flag before every error of this one.
+	if !dir.In() {
+		return "", fmt.Errorf("hashes the files git tracks, and %s is in no git repository", filepath.Dir(p.dir))
+	}
+	out, err := dir.Output("rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil {
 		return "", err
 	}
-	contextRel, err := repoPath(strings.TrimSpace(string(root)), contextPath)
+	gitRoot, prefix, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	in := repoPlace{top: gitRoot, prefix: prefix, dir: dir.Dir()}
+	contextRel, err := in.path(contextPath)
 	if err != nil {
 		return "", fmt.Errorf("service %s: build context: %w", service, err)
 	}
-	gitRoot := strings.TrimSpace(string(root))
+	git := gitrepo.At(gitRoot, environ)
 
 	h := sha256.New()
 	fmt.Fprintln(h, contextHashVersion)
@@ -102,20 +112,19 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		if !filepath.IsAbs(dockerfile) {
 			dockerfile = filepath.Join(contextPath, dockerfile)
 		}
-		dockerfileRel, err := repoPath(gitRoot, dockerfile)
+		dockerfileRel, err := in.path(dockerfile)
 		if err != nil {
 			return "", fmt.Errorf("service %s: dockerfile: %w", service, err)
 		}
-		blob, err := gitOutput(gitRoot, "rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel)
-		if err != nil {
-			return "", fmt.Errorf("service %s: dockerfile %s is not committed", service, dockerfileRel)
-		}
-		fmt.Fprintf(h, "dockerfile %s", blob)
-		ignoreFiles = append(ignoreFiles, dockerfileRel+".dockerignore")
-		text, err := gitOutput(gitRoot, "cat-file", "blob", strings.TrimSpace(string(blob)))
+		blob, text, committed, err := committedFile(git, dockerfileRel)
 		if err != nil {
 			return "", err
 		}
+		if !committed {
+			return "", fmt.Errorf("service %s: dockerfile %s is not committed", service, dockerfileRel)
+		}
+		fmt.Fprintf(h, "dockerfile %s\n", blob)
+		ignoreFiles = append(ignoreFiles, dockerfileRel+".dockerignore")
 		dockerfileText = string(text)
 	}
 	args, _ := build["args"].(map[string]string)
@@ -132,8 +141,13 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 
 	var patterns []string
 	for _, f := range ignoreFiles {
-		content, err := gitOutput(gitRoot, "cat-file", "blob", "HEAD:"+f)
+		// A file HEAD does not hold is none; git failing is an error, never no file: a hash
+		// without the dockerignore's patterns describes another context.
+		_, content, committed, err := committedFile(git, f)
 		if err != nil {
+			return "", err
+		}
+		if !committed {
 			continue
 		}
 		if patterns, err = ignorefile.ReadAll(bytes.NewReader(content)); err != nil {
@@ -151,8 +165,7 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 	if contextRel != "." {
 		lsArgs = append(lsArgs, "--", contextRel)
 	}
-	out, err := gitOutput(gitRoot, lsArgs...)
-	if err != nil {
+	if out, err = git.Output(lsArgs...); err != nil {
 		return "", err
 	}
 	for _, entry := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
@@ -181,6 +194,20 @@ func ContextHash(p *loadedProject, service string) (string, error) {
 		fmt.Fprintf(h, "%s %s\t%s\n", fields[0], fields[2], path)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// committedFile is the file at path, relative to git's top, in HEAD: its blob's id and content,
+// and committed false when HEAD holds no file there (nothing, a directory, a submodule's commit),
+// as Docker reads no patterns from a directory. Git failing is an error (gitrepo.HeadHolds).
+func committedFile(git gitrepo.Repo, path string) (blob string, content []byte, committed bool, err error) {
+	obj, held, err := git.HeadHolds(path)
+	if err != nil || !held || obj.Type != "blob" {
+		return "", nil, false, err
+	}
+	if content, err = git.Output("cat-file", "blob", obj.ID); err != nil {
+		return "", nil, false, err
+	}
+	return obj.ID, content, true, nil
 }
 
 // BaseDigest is the digest ref has in its registry now, asked without
@@ -421,16 +448,24 @@ func normalizeArgs(build map[string]any, env *Env) {
 	build["args"] = args
 }
 
-// repoPath is path relative to the git root, slash-separated, refusing paths
-// outside the repository.
-func repoPath(root, path string) (string, error) {
-	// Resolve symlinks on both sides: git prints the real path (macOS's
-	// /var is /private/var).
-	rel, err := filepath.Rel(realPath(root), realPath(path))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("%s is outside the git repository %s", path, root)
+// repoPlace is a directory's place in its git repository, as git gives it: the repository's top
+// and the directory's prefix there.
+type repoPlace struct{ top, prefix, dir string }
+
+// path is path relative to the repository's top, slash-separated, refusing paths outside it.
+// Only git places the directory: a path typed in another case or Unicode form on macOS is one
+// directory git spells its own way. path is placed from the directory, both with their links
+// resolved, as they were typed.
+func (p repoPlace) path(path string) (string, error) {
+	rel, err := filepath.Rel(realPath(p.dir), realPath(path))
+	if err != nil {
+		return "", fmt.Errorf("%s is outside the git repository %s", path, p.top)
 	}
-	return filepath.ToSlash(rel), nil
+	rel = pathpkg.Join(p.prefix, filepath.ToSlash(rel))
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("%s is outside the git repository %s", path, p.top)
+	}
+	return rel, nil
 }
 
 // realPath resolves symlinks in path, also when it does not exist: through its
@@ -452,19 +487,4 @@ func joinRel(dir, name string) string {
 		return name
 	}
 	return dir + "/" + name
-}
-
-func gitOutput(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
-	}
-	return out, nil
 }

@@ -306,7 +306,7 @@ func TestActivityWriteNotes(t *testing.T) {
 	}
 	ls := activityLines(t, host)
 	if len(ls) != 1 || ls[0].Phase != activity.PhaseNote || ls[0].Release != "20261201140023" || ls[0].Pid != 77 || ls[0].Branch != "main" || !ls[0].Dirty || ls[0].Mode != "build" ||
-		!strings.Contains(ls[0].Msg, "from main at 0123456789ab") {
+		!strings.Contains(ls[0].Msg, "from main at 0123456789,") {
 		t.Errorf("%+v", ls)
 	}
 	base := t.TempDir()

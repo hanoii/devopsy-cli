@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/update"
@@ -473,14 +474,17 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// The release's remote steps, the checkout's, sent in its script.
 	phases := remote.RemotePhases(steps)
 
-	// What the release uploads, listed before any session: build mode's
-	// list is git's, so outside a repository it fails here, not after
-	// the checks on the server.
+	// What the release uploads and where it comes from, read before any
+	// session: build mode's list is git's, so outside a repository it
+	// fails here, not after the checks on the server, and git failing in
+	// a repository refuses whatever the mode.
 	projectRoot := filepath.Dir(projectDir)
-	files, err := remote.Files(projectRoot, t.Mode)
+	repo := gitrepo.At(projectRoot, os.Environ())
+	files, co, err := readProject(repo, t.Mode)
 	if err != nil {
-		return failErr(err, report.Fix("make it one, or release .devopsy/ only and pull images (mode: image):", "git init "+projectRoot))
+		return failErr(fmt.Errorf("%w: nothing changed", err))
 	}
+	record := co.record
 
 	// Variables named like secrets that secrets: does not list: the
 	// compose files' and the environment's env:, asked about before
@@ -494,6 +498,11 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	projectNeeds, err := cli.ProjectNeeds(projectDir, names)
 	if err != nil {
 		return failErr(err)
+	}
+	// Compose files that read the commit get one: before any session and before the local
+	// before steps, one of which may push an image under the fallback tag.
+	if commit, _ := releaseCommit(t, record.Commit); commit == "" && slices.Contains(names, remote.TargetCommitLine) {
+		return failErr(commitless(t, repo))
 	}
 	for k := range t.Env {
 		names = append(names, k)
@@ -631,13 +640,29 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		}
 	}
 
-	record := remote.NewRecord(projectRoot, t.Mode, time.Now())
-	commit := record.Commit
-	if v := t.Env["DEVOPSY_RELEASE_COMMIT"]; v != "" {
-		commit = v
-	}
-	if code := local("before", remote.Commands(steps.Before, false), commit); code != 0 {
+	record.Stamp(time.Now())
+	commit, _ := releaseCommit(t, record.Commit)
+	before := remote.Commands(steps.Before, false)
+	if code := local("before", before, commit); code != 0 {
 		return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, targetRef(t)))
+	}
+	// The local before steps may have changed the checkout (a file made, a version bump
+	// committed): read again, after them and before the first write on a server. The record
+	// keeps the commit and branch the steps were given, in image mode its images' commit.
+	if len(before) > 0 {
+		var again gitReading
+		if files, again, err = readProject(repo, t.Mode); err != nil {
+			return failErr(fmt.Errorf("%w: nothing changed on @%s", err, targetRef(t)))
+		}
+		moved := again.record.Commit != record.Commit
+		if moved {
+			msg, recorded := movedWords(record.Commit, again.record.Commit)
+			log.Say(report.WarnLevel, msg, []string{recorded, movedDetail(t.Mode, releaseCommitWords(t, record.Commit))})
+		}
+		record.Dirty = record.Commit != "" && (again.record.Dirty || moved)
+		// As the first reading: changes outside .devopsy/ are said only beside a recorded commit,
+		// the one the release's images come from.
+		co.dirtyOutside = record.Dirty && again.dirtyOutside
 	}
 	// What a sync inherits, after the local before steps and before
 	// the upload: a first release's into shared/inherit.env, so the
@@ -651,7 +676,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	src := record.Mode
 	if record.Commit != "" {
-		src += ", " + record.Branch + "@" + record.Commit[:min(10, len(record.Commit))]
+		src += ", " + record.CommitWords()
 		if record.Dirty {
 			src += " with uncommitted changes"
 		}
@@ -668,9 +693,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				[]string{fmt.Sprintf("to turn them on, in %s: snapshots: {release: {enabled: true, keep: %s}}", cmp.Or(t.From["snapshots.release.keep"], "its config"), keepWord(k.Keep))})
 		}
 	}
-	if t.Mode == remote.ModeImage && record.Dirty && remote.DirtyOutsideDevopsy(projectRoot) {
+	if co.dirtyOutside {
 		log.Warn(fmt.Sprintf("uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=%s)",
-			record.Commit[:min(10, len(record.Commit))]))
+			releaseCommitWords(t, record.Commit)))
 	}
 
 	// The upload's progress, on a terminal only; the log gets its
@@ -902,6 +927,112 @@ func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error
 	return nil
 }
 
+// gitReading is what git says of a release's project for its record: the record, with no time yet,
+// and, in image mode, whether changes outside .devopsy/ go unreleased.
+type gitReading struct {
+	record       remote.Record
+	dirtyOutside bool
+}
+
+// readProject reads repo's project for a release in mode: the files it uploads (remote.Files)
+// and what git says of it; git failing in a repository is an error.
+func readProject(repo gitrepo.Repo, mode string) ([]string, gitReading, error) {
+	var co gitReading
+	files, err := remote.Files(repo, mode)
+	if err != nil {
+		return nil, co, err
+	}
+	if co.record, err = remote.NewRecord(repo, mode, os.Getenv); err != nil {
+		return nil, co, err
+	}
+	if mode == remote.ModeImage && co.record.Dirty {
+		if co.dirtyOutside, err = remote.DirtyOutsideDevopsy(repo); err != nil {
+			return nil, co, err
+		}
+	}
+	return files, co, nil
+}
+
+// releaseCommit is the DEVOPSY_RELEASE_COMMIT a release of t gives its local steps, its
+// devopsy-target.env and so its images: the pin in t's env (remote.TargetCommitLine, set and
+// not empty), else recorded, its record's commit; pinned says which.
+func releaseCommit(t *remote.Target, recorded string) (commit string, pinned bool) {
+	if v := t.Env[remote.TargetCommitLine]; v != "" {
+		return v, true
+	}
+	return recorded, false
+}
+
+// releaseCommitWords is a release of t's DEVOPSY_RELEASE_COMMIT (releaseCommit) as its warnings
+// name it: a pin whole, being any value the env sets (a version, a tag), and a recorded commit by
+// its 10 characters (gitrepo.Short).
+func releaseCommitWords(t *remote.Target, recorded string) string {
+	if commit, pinned := releaseCommit(t, recorded); pinned {
+		return commit
+	}
+	return gitrepo.Short(recorded)
+}
+
+// commitless is the refusal of a release of t, from repo's project, whose compose files read
+// DEVOPSY_RELEASE_COMMIT with no commit to give them: its images would take the files'
+// fallback, the same every release. Its fixes follow where the project stands in git
+// (remote.RepositoryOf), setting the commit in the env last.
+func commitless(t *remote.Target, repo gitrepo.Repo) error {
+	root := repo.Dir()
+	top, outer, err := remote.RepositoryOf(repo)
+	if err != nil {
+		return fmt.Errorf("%w: nothing changed", err)
+	}
+	var why string
+	var fixes []report.Remedy
+	switch {
+	case top == "":
+		why = root + " is in no git repository"
+		fixes = []report.Remedy{remote.GitInitFix("make the project a repository, then commit its files:", root)}
+	case outer:
+		// Ignored by the outer repository, or never added, only staged, or in one with no commit
+		// yet: its fixes differ, asked only here.
+		ignored, err := repo.Has("check-ignore", "-q", "--", ".")
+		if err != nil {
+			return fmt.Errorf("%w: nothing changed", err)
+		}
+		why = root + " is in the repository " + top + " and not committed there"
+		fixes = remote.OuterFixes(root, top, ignored, true)
+	default:
+		why = "the repository " + root + " has no commit yet"
+		fixes = []report.Remedy{report.Fix("commit the project's files")}
+	}
+	// The environment's key as the config writes it: a pattern's for an environment it matched.
+	fixes = append(fixes, report.Fix("to name the commit yourself, set "+remote.TargetCommitLine+" in "+cmp.Or(t.Pattern, t.Name)+"'s env, in "+cmp.Or(t.File, "the project's config")))
+	return &report.Failure{Msg: "the compose files read " + remote.TargetCommitLine + ", and this release has no commit: nothing changed",
+		Details: []string{why, "without a commit, the project's images get the same tag every release"}, Remedies: fixes}
+}
+
+// movedWords is the warning of local before steps that changed the project's commit from first,
+// what the release is recorded under, to now, either "" for none: its message, and its detail
+// on the commit recorded.
+func movedWords(first, now string) (msg, recorded string) {
+	name := func(c string) string { return cmp.Or(gitrepo.Short(c), "none") }
+	recorded = "the release is recorded under " + gitrepo.Short(first)
+	if first == "" {
+		recorded = "the release is recorded with no commit"
+	}
+	return fmt.Sprintf("the local before steps changed the project's commit: it was %s, now %s", name(first), name(now)), recorded
+}
+
+// movedDetail is what a release in mode uploads once its local before steps moved the commit:
+// the checkout as they left it, in image mode beside the images of commit, the release's
+// DEVOPSY_RELEASE_COMMIT as releaseCommitWords names it ("" for none).
+func movedDetail(mode, commit string) string {
+	if mode != remote.ModeImage {
+		return "build mode uploads the checkout as the steps left it"
+	}
+	if commit == "" {
+		return "image mode uploads .devopsy/ as the steps left it"
+	}
+	return "image mode uploads .devopsy/ as the steps left it, with the images of DEVOPSY_RELEASE_COMMIT=" + commit
+}
+
 // stepCommand is a step's arguments from its command word on: past devopsy's global words, as
 // the server's devopsy reads them first (cli.GlobalWord).
 func stepCommand(args []string) []string {
@@ -1005,12 +1136,18 @@ func targetEnv(t *remote.Target, projectName, commit string) []byte {
 	}
 	// The commit released, for image tags: in image mode, compose.yaml can
 	// use the image CI built from that commit, so each release, and each
-	// rollback, runs its own image.
-	if commit != "" && t.Env[remote.TargetCommitLine] == "" {
+	// rollback, runs its own image. One key, one line: a pin is the env's,
+	// written below with its origin, and an env's empty value is no pin,
+	// left out so the line read last on the server is the commit.
+	commit, pinned := releaseCommit(t, commit)
+	if commit != "" && !pinned {
 		b.WriteString(cli.DotenvLine(remote.TargetCommitLine, commit) + "\n")
 	}
 	keys := make([]string, 0, len(t.Env))
 	for k := range t.Env {
+		if k == remote.TargetCommitLine && !pinned {
+			continue
+		}
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)

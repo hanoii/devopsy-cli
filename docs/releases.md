@@ -60,14 +60,25 @@ why the local `before` steps run first and the local `after` steps last.
 Remote `before` steps run in the current release, with its commands. A
 first release has no current one, so none run.
 
-Local steps get the environment's `env`, `DEVOPSY_RELEASE_COMMIT` and,
-for a child, `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`, never the
-server's `.env`. They never get `DEVOPSY_TARGET`, `DEVOPSY_ENVIRONMENT`
-or `DEVOPSY_INSTANCE`: those mean a release on a server, where they come
+Local steps get the environment's `env` and, for a child,
+`DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`, never the server's `.env`.
+A release's local steps also get `DEVOPSY_RELEASE_COMMIT`; a rollback's
+do not, since only the server knows which release it restores. Local
+steps never get `DEVOPSY_TARGET`, `DEVOPSY_ENVIRONMENT` or
+`DEVOPSY_INSTANCE`: those mean a release on a server, where they come
 from `devopsy-target.env`, and an `env` capability can tell local work
 from a release by them. A step that needs the address is a command with
 `## Needs: target`, which gets it in `DEVOPSY_COMMAND_TARGET`
 ([Project commands](local.md#project-commands)).
+
+devopsy reads git again after the local `before` steps and uploads the
+checkout as they left it. Build mode uploads the files git lists, so a
+file a step makes goes up unless git ignores it. Image mode uploads
+`.devopsy/` and pulls the images of the release's
+`DEVOPSY_RELEASE_COMMIT`. When a step commits (for example a version
+bump), devopsy warns that the project's commit changed, goes on, and
+records the release under the commit the steps were given, marked as
+having uncommitted changes.
 
 ## Checks before the switch
 
@@ -348,9 +359,12 @@ pruning removes it.
 - Build mode, the default, uploads the project as git sees it, including
   uncommitted changes, and builds on the server before the release goes
   live. It needs a git repository: git's ignore rules decide what goes
-  (`vendor/`, dumps and local secrets stay behind). A rollback runs the
-  image its release built, built again from its code when a build
-  argument changed since (`--vars set APP_UID`), before it goes live.
+  (`vendor/`, dumps and local secrets stay behind). The `.git` of a
+  repository inside the project stays behind too. A project whose
+  repository ignores all of it is refused, and the error names that
+  repository. A rollback runs the image its release built, built again
+  from its code when a build argument changed since
+  (`--vars set APP_UID`), before it goes live.
 - Image mode uploads `.devopsy/` only, and the images come from a
   registry. devopsy pulls them before the release goes live, so build
   and push them first, as a local `before` step for example. Tag them
@@ -358,6 +372,22 @@ pruning removes it.
   ghcr.io/me/app:${DEVOPSY_RELEASE_COMMIT:-local}`, so a rollback runs
   the image of its release. Image mode needs no git; without it the
   release has no commit.
+
+When the compose files read `DEVOPSY_RELEASE_COMMIT` and the release has
+no commit, the release is refused before anything runs, in either mode:
+its images would get the same tag every release. Make the project a git
+repository and commit it, or set `DEVOPSY_RELEASE_COMMIT` in the
+environment's `env`: a release gives that value to its steps and its
+images in place of `HEAD`.
+
+In a git repository, a release in either mode reads git before anything
+else and is refused when git fails, for example on a `.git` file naming
+a directory that is gone (a worktree copied elsewhere), with no git in
+`PATH`, or in a checkout git refuses for dubious ownership. A release's
+commit is `HEAD` when the project's directory is committed there. A
+project that its repository ignores, that was never added or that is
+only staged has no commit. A project inside a larger repository counts
+as changed only for changes in its own directory.
 
 Either way, files arrive with git's modes, 0755 when executable, else
 0644, even when the checkout's differ (a checkout synced by ddev's
@@ -401,7 +431,11 @@ is in its `code/`, where `current` points and commands run. devopsy's
 files sit beside it, outside the project's tree, so a build context sees
 only the project:
 
-- `devopsy-release.json`: the commit, branch and who made the release;
+- `devopsy-release.json`: the commit, the branch and who made the
+  release; in a CI job's detached checkout, the branch is the name CI
+  gives the commit it checked out (a branch, a pull or merge request's
+  source branch, or a tag), and there is none when the job has checked
+  out another commit;
 - `devopsy-target.env`: its environment;
 - `devopsy-images`: its images, with each one's digest and version;
 - `devopsy-tools`: the tools it pulled under a profile, each tagged for

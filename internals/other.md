@@ -125,6 +125,8 @@ Code: `cmd/devopsy/status.go`, `serverinfo.go` (and its `_linux.go`, `_darwin.go
 - `--context-hash` is a pure helper, devopsy builds nothing, and errors only ever go towards a new hash (a kept file costs a rebuild, a dropped one would reuse a stale image), hence Docker's own matcher and refusing what it cannot hash.
 - It folds base images in, always (`baseImages`, `BaseDigest`): each external `FROM` (no stage, no `scratch`, global `ARG`s expanded with the build's args) by its registry's current digest (`docker buildx imagetools inspect`, no pull), one pinned by digest as its reference, and no answer fails the hash; `COPY --from` images are not covered.
 - A registry request per base, and a hash that needs the network, are accepted.
+- Its git runs through `internal/gitrepo` (internals/releases.md) with `Build`'s environment, a file read only where HEAD holds a blob at its path (`Repo.HeadHolds`, a no confirmed): anything else there (nothing, a directory, a submodule's commit) is no file, as for Docker, and git failing is an error.
+- The context's and the Dockerfile's places in the repository start from the compose file's directory's prefix in git (`repoPlace`, `rev-parse --show-toplevel --show-prefix`), never from git's top compared with a path, which macOS spells in another case or Unicode form.
 
 ## --upgrade
 

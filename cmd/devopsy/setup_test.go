@@ -145,6 +145,8 @@ func newSyncSetup(t *testing.T) *syncSetup {
 		// The disk the tests run on may be nearly full: --status judges
 		// none, else it would exit 3 there.
 		diskWarnEnv + "=off"}
+	// The git a release reads, without the developer's config.
+	s.env = append(s.env, testfile.GitConfigOff...)
 	return s
 }
 
