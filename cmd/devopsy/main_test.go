@@ -2140,8 +2140,9 @@ func TestRemoteSSHKeys(t *testing.T) {
 }
 
 // A project user's keys are in the door's directory, which the deploy user edits with --for and
-// sshd asks it for (--authorized-keys): its last key goes, which is how its logins stop. Asked
-// as a project user, which cannot edit its own, the server names the deploy user for the hint.
+// sshd asks it for (--authorized-keys): its last key goes, which is how its logins stop, and an
+// odd line of its lets no one in. Asked as a project user, which cannot edit its own, the server
+// names the deploy user for the hint.
 func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 	t.Parallel()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -2196,6 +2197,20 @@ func TestRemoteSSHKeysForAProjectUser(t *testing.T) {
 			t.Errorf("remove %q (%d):\n%s", word, code, out)
 		}
 	}
+	// Its odd line lets no one in, --authorized-keys leaving it out: said so, and no removal of
+	// the key it holds is refused for it.
+	had := readString(keys)
+	write(t, keys, "ssh-rsa "+testRSA+" laptop\nssh-rsa "+rsaVariant(t, "rsa-sha2-512", 0)+" laptop\n", 0o600)
+	if out, code := run(false, "--authorized-keys", "devopsy-shop"); code != 0 || strings.Count(out, "ssh-rsa ") != 1 || !strings.Contains(out, testRSA) {
+		t.Fatalf("the premise, --authorized-keys (%d):\n%s", code, out)
+	}
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys", "--for", "shop"); code != 0 || !strings.Contains(out, "devopsy: | it lets no one in: ") || strings.Contains(out, "sshd lets that key in") {
+		t.Errorf("a project user's odd line said to let its key in (%d):\n%s", code, out)
+	}
+	if out, code := run(false, "@devopsy@vm1:", "--ssh-keys", "--for", "shop", "remove", blobFingerprint(testRSA)); code != 0 || strings.Contains(readString(keys), testRSA) {
+		t.Errorf("a project user's key's removal refused for a line sshd never reads (%d):\n%s", code, out)
+	}
+	write(t, keys, had, 0o600)
 	// Removing any of its keys drops its sync keys too: a leaked key could have added them.
 	syncKeys := filepath.Join(home, "door", "sync-keys", "devopsy-shop")
 	write(t, syncKeys, "a sync's key\n", 0o600)

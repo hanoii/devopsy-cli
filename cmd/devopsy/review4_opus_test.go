@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -47,51 +45,5 @@ func TestReview4OpusRemoveLineSaysEachLine(t *testing.T) {
 	said, _, _ = strings.Cut(said, " of ")
 	if !strings.Contains(said, "2") || !strings.Contains(said, "4") {
 		t.Errorf("two lines removed, %q said:\n%s", said, out)
-	}
-}
-
-// Review round 4 (Opus), a bug: a project user's odd line is said to let its key in, and a
-// removal of that key is refused for it, though sshd never reads it: a project user's sshd reads
-// only what --authorized-keys prints (AuthorizedKeysFile none), which drops every odd line
-// (printAuthorizedKeys prints ParseAuthorizedKeys' keys alone). The warning ("sshd lets that key
-// in") and the refusal's detail ("sshd lets the key in by such a line") are the deploy user's,
-// said of a file whose odd lines let no one in.
-func TestReview4OpusAProjectUsersOddLineLetsNoOneIn(t *testing.T) {
-	t.Parallel()
-	tmp, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin, home := t.TempDir(), t.TempDir()
-	write(t, filepath.Join(bin, "fakessh"), "#!/bin/sh\nfor a; do s=$a; done\nexec sh -c \"$s\"\n", 0o755)
-	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n", 0o755)
-	write(t, filepath.Join(bin, "id"), "#!/bin/sh\ncase \"$*\" in\n  '-nG') echo devopsy ;;\n  '-u devopsy-shop') echo 10002 ;;\n  *) exit 1 ;;\nesac\n", 0o755)
-	project := filepath.Join(tmp, "app")
-	write(t, filepath.Join(project, ".devopsy", "compose.yaml"), "services: {}\n", 0o644)
-	write(t, filepath.Join(project, ".devopsy", "config.yaml"), "project: app\nenvironments:\n  prod: {}\n", 0o644)
-	run := func(args ...string) (string, int) {
-		t.Helper()
-		cmd := exec.Command(binary, args...)
-		cmd.Dir = project
-		cmd.Env = []string{"DEVOPSY_HOME=" + home, "DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + tmp}
-		out, err := cmd.CombinedOutput()
-		code := 0
-		if ee, ok := err.(*exec.ExitError); ok {
-			code = ee.ExitCode()
-		}
-		return string(out), code
-	}
-	fp := blobFingerprint(testRSA)
-	write(t, filepath.Join(home, "door", "keys", "devopsy-shop"), "ssh-rsa "+testRSA+" laptop\nssh-rsa "+rsaVariant(t, "rsa-sha2-512", 0)+" laptop\n", 0o600)
-	// What sshd takes for the user: the key's own line, never the odd one.
-	if out, code := run("--authorized-keys", "devopsy-shop"); code != 0 || strings.Count(out, "ssh-rsa ") != 1 || !strings.Contains(out, testRSA) {
-		t.Fatalf("the premise, --authorized-keys (%d):\n%s", code, out)
-	}
-	out, code := run("@devopsy@vm1:", "--ssh-keys", "--for", "shop")
-	if code != 0 || strings.Contains(out, "sshd lets that key in") {
-		t.Errorf("a project user's odd line said to let its key in (%d):\n%s", code, out)
-	}
-	if out, _ := run("@devopsy@vm1:", "--ssh-keys", "--for", "shop", "remove", fp); strings.Contains(out, "sshd lets the key in") {
-		t.Errorf("a project user's key's removal refused for a line sshd never reads:\n%s", out)
 	}
 }

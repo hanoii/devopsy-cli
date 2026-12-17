@@ -947,7 +947,9 @@ too.
     writes it, with the id that removes the line. Such a line is either
     a key in a form ssh-keygen does not write, which devopsy does not
     list, and does not count when it refuses to remove the last key, or
-    a line another sshd may read a key in.
+    a line another sshd may read a key in. In a project user's keys
+    such a line lets no one in: sshd gets them from devopsy, which
+    leaves it out.
   - a certificate or an ssh-dss key, by which sshd lets no one in. A
     certificate shows under the fingerprint of the key it certifies, as
     ssh-keygen prints it.
