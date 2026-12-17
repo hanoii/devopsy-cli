@@ -181,6 +181,25 @@ func TestRebootNotDownOpensTheGate(t *testing.T) {
 	}
 }
 
+// Review round 5 (Opus), a bug: a reboot not asked opens the gate whether or not the act closed
+// it. Run while the start after a boot still runs, the gate closed since the shutdown before,
+// a reboot logind refuses (a block inhibitor taken since the check) opens the gate under that
+// start: a release or a sync waiting for it begins while the start starts what the record
+// holds, and a sync cut before the start reaches its environment has that environment's
+// database started by id, the start taking the cut for one from before the shutdown.
+func TestRebootNotAskedKeepsAGateItFoundClosed(t *testing.T) {
+	t.Parallel()
+	s, gate := rebootWithGate(t, true)
+	write(t, gate, "", 0o644)
+	s.set("runfail")
+	if out, errs, code := s.step("act", "1"); code != 1 || !strings.HasSuffix(out, remote.RebootFailed+"\n") {
+		t.Fatalf("act (%d): %q\n%s", code, out, errs)
+	}
+	if !gateClosed(gate) {
+		t.Errorf("a reboot not asked opened the shutdown's gate it found closed, the start after a shutdown still under way")
+	}
+}
+
 // Review round 5 (Opus), a bug: where the gate's directory is, the act lets go of its whole hold
 // before it asks the reboot, the setup's apply lock with the environments' locks, though the
 // stop waits only for the environments': an apply started once the reboot was asked runs into
