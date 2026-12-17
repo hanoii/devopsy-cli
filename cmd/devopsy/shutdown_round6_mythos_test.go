@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,5 +170,50 @@ func TestShutdownStopLeavesABusyEnvironmentsOwnContainers(t *testing.T) {
 		return len(w) > 2 && w[0] == "begin" && w[1] == "stop" && slices.Contains(w[2:], "c0")
 	}) {
 		t.Errorf("the stop stopped the copy of the sync under way in app-prod, an environment it says it leaves running: %v\n%s", f.events, out.String())
+	}
+}
+
+// Review round 6 (Mythos), a bug: the act opens again a gate it closed "where no shutdown
+// follows", and takes the reboot asked for a shutdown that follows: from the ask on it handles
+// no signal, so one ends it with the gate closed. Its own next lines know a reboot asked that
+// does not come (the server still up past its bound, where it opens the gate): a session ended
+// inside that bound (the operator's Ctrl-C on a reboot that seems stuck, a connection lost)
+// ends the act by the watcher's signal before it gets there, and the gate stays closed on a
+// server that stays up: every release and sync waits 15 minutes and fails with W0017, until
+// --server-setup. Opening it wrongly costs nothing, the shutdown's stop closing it itself.
+//
+// Here the reboot is asked and never comes, and the act's session ends inside its bound: the
+// gate must be open once the act is gone.
+func TestRebootAskedAndCutOpensTheGateOnAServerStillUp(t *testing.T) {
+	t.Parallel()
+	s, gate := rebootWithGate(t, true)
+	cmd := s.cmd(remote.RebootStepFlag, "act", "5")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	asked := false
+	for sc := bufio.NewScanner(out); sc.Scan(); {
+		if sc.Text() == remote.RebootAsked {
+			asked = true
+			break
+		}
+	}
+	if !asked || !gateClosed(gate) {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("the act: asked %v, the gate closed %v: want the reboot asked under a closed gate", asked, gateClosed(gate))
+	}
+	// The session ends: the watcher's signal.
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, out)
+	_ = cmd.Wait()
+	if gateClosed(gate) {
+		t.Errorf("the shutdown's gate left closed by a reboot asked that did not come, its act ended by a signal on a server still up")
 	}
 }
