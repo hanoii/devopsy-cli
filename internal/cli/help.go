@@ -309,6 +309,11 @@ none run on a first release.
     untracked files, minus gitignored ones, uncommitted changes included).
   - image mode: uploads .devopsy/; images come from a registry.
 
+In a git repository a release reads git before anything else, and git
+failing there refuses it, whatever the mode. Its commit is HEAD's when
+HEAD holds the project's directory; a project its repository ignores
+releases with none, and build mode refuses it.
+
 The release links the server's shared/ (.env, mnt/...) and writes
 devopsy-target.env from the target's env in the project's config, plus
 DEVOPSY_RELEASE_COMMIT, the commit released, for image tags. It lands in

@@ -8,7 +8,9 @@ in a parent directory refuses, naming its owner, rather than running
 its `.env` as you. `DEVOPSY_SAFE_PROJECTS`, read from your environment
 only (never a `.env`), names projects to run whoever owns them, their
 directories `:`-separated, each with what is below it, for example
-a checkout another user made that you trust.
+a checkout another user made that you trust. Git keeps its own list,
+`safe.directory`: a release from a checkout git refuses as dubious
+ownership fails until git trusts it too.
 
 ```
 my-project/.devopsy/

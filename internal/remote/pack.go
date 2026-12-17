@@ -8,12 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // What the operator packs and sends with a release: its files, their tar and the release's
@@ -40,17 +42,21 @@ func excluded(rel string) bool {
 	return false
 }
 
-// Files lists what a release contains, relative to projectRoot (the
-// directory that holds .devopsy/). Image mode: .devopsy/ only. Build mode:
-// the files git tracks or would track (gitignore applies), with local changes.
-func Files(projectRoot, mode string) ([]string, error) {
+// Files lists what a release contains, relative to the project's root (the directory that
+// holds .devopsy/, repo's). Image mode: .devopsy/ only. Build mode: the files git tracks or would
+// track (gitignore applies), with local changes. A refusal is a report.Failure with its own
+// remedies, so a caller adds none.
+func Files(repo gitrepo.Repo, mode string) ([]string, error) {
+	projectRoot := repo.Dir()
 	var files []string
 	if mode == ModeBuild {
-		cmd := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-		cmd.Dir = projectRoot
-		out, err := cmd.Output()
+		if !repo.In() {
+			return nil, &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in no git repository: nothing changed", projectRoot),
+				Remedies: []report.Remedy{report.Fix("make it one, or release .devopsy/ only and pull images (mode: image):", "git init "+projectRoot)}}
+		}
+		out, err := repo.Output("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 		if err != nil {
-			return nil, fmt.Errorf("build mode uploads the files git lists, and %s is in no git repository: nothing changed", projectRoot)
+			return nil, fmt.Errorf("%w: nothing changed", err)
 		}
 		for _, f := range strings.Split(string(out), "\x00") {
 			if f == "" {
@@ -61,6 +67,9 @@ func Files(projectRoot, mode string) ([]string, error) {
 				continue
 			}
 			files = append(files, f)
+		}
+		if len(files) == 0 {
+			return nil, ignoredProject(repo)
 		}
 		// .devopsy/ is part of every release, even if gitignored in part.
 		files = append(files, ".devopsy")
@@ -219,49 +228,108 @@ type Record struct {
 	Restore string `json:"restore,omitempty"`
 }
 
-// NewRecord describes a release made now from projectRoot.
-func NewRecord(projectRoot, mode string, now time.Time) Record {
-	r := Record{
-		Mode: mode,
-		Time: now.UTC().Format(time.RFC3339),
-		By:   Whoami(),
+// ignoredProject is build mode's refusal of a project whose repository lists none of its files:
+// its own top's .gitignore, or an outer repository's, leaves it all out.
+func ignoredProject(repo gitrepo.Repo) error {
+	out, err := repo.Output("rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("%w: nothing changed", err)
 	}
-	git := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = projectRoot
-		out, err := cmd.Output()
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(out))
+	top, root := strings.TrimSpace(string(out)), repo.Dir()
+	if sameDir(top, root) {
+		return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and the repository %s ignores all of them: nothing changed", root),
+			Remedies: []report.Remedy{report.Fix("take its files out of what the repository ignores (its .gitignore, .git/info/exclude)")}}
 	}
-	if r.Commit = git("rev-parse", "HEAD"); r.Commit != "" {
-		r.Branch = git("rev-parse", "--abbrev-ref", "HEAD")
-		r.Dirty = git("status", "--porcelain") != ""
-	}
-	return r
+	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it: nothing changed", root, top),
+		Remedies: []report.Remedy{report.Fix("make it a repository of its own:", "git init "+root), report.Fix("have " + top + " track it: take it out of what that repository ignores")}}
 }
 
-// DirtyOutsideDevopsy reports uncommitted changes in the project outside
-// .devopsy/: in image mode they are not released, since the image is the
-// commit's.
-func DirtyOutsideDevopsy(projectRoot string) bool {
-	cmd := exec.Command("git", "status", "--porcelain", "--", ".", ":(exclude).devopsy")
-	cmd.Dir = projectRoot
-	out, err := cmd.Output()
-	return err == nil && strings.TrimSpace(string(out)) != ""
+// sameDir reports whether a and b are one directory, symlinks resolved: git prints the real path
+// (macOS's /var is /private/var).
+func sameDir(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
+// NewRecord describes a release of repo's directory, its project's root, in mode, the CI
+// variables lookup gives: its commit when that commit holds the project's directory, the
+// branch, and whether the project's directory has changes git would list. Outside a
+// repository it has no commit; in one where git fails it is an error. Stamp gives it its time.
+func NewRecord(repo gitrepo.Repo, mode string, lookup func(string) string) (Record, error) {
+	r := Record{Mode: mode, By: whoami(lookup)}
+	if !repo.In() {
+		return r, nil
+	}
+	// git's stable format, the project's directory alone, its untracked files listed whatever the
+	// operator's status.showUntrackedFiles: every line starting "# " is a header (an operator's
+	// status.showStash adds # stash, an upstream # branch.upstream and # branch.ab), any other an
+	// entry.
+	out, err := repo.Output("status", "--porcelain=v2", "--branch", "--untracked-files=normal", "--", ".")
+	if err != nil {
+		return r, err
+	}
+	var oid, head string
+	dirty := false
+	for _, line := range strings.Split(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		if h, ok := strings.CutPrefix(line, "# "); ok {
+			k, v, _ := strings.Cut(h, " ")
+			switch k {
+			case "branch.oid":
+				oid = v
+			case "branch.head":
+				head = v
+			}
+			continue
+		}
+		dirty = true
+	}
+	// A branch's file holding garbage: status exits 0, its oid (initial).
+	if head == "(unknown)" {
+		return r, &report.Failure{Msg: "git cannot read HEAD in " + repo.Dir() + ": its branch names no valid commit"}
+	}
+	// A repository with no commit yet.
+	if oid == "" || oid == "(initial)" {
+		return r, nil
+	}
+	// A commit that does not hold the project's directory (ignored by an outer repository, never
+	// added, only staged) is no commit of the project's.
+	held, err := repo.Has("rev-parse", "--verify", "--quiet", "HEAD:./")
+	if err != nil || !held {
+		return r, err
+	}
+	r.Commit, r.Branch, r.Dirty = oid, head, dirty
+	return r, nil
+}
+
+// Stamp gives r the time it was made, for display only.
+func (r *Record) Stamp(now time.Time) {
+	r.Time = now.UTC().Format(time.RFC3339)
+}
+
+// DirtyOutsideDevopsy reports uncommitted changes in the project outside .devopsy/: in image
+// mode they are not released, since the image is the commit's.
+func DirtyOutsideDevopsy(repo gitrepo.Repo) (bool, error) {
+	out, err := repo.Output("status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude).devopsy")
+	return err == nil && strings.TrimSpace(string(out)) != "", err
 }
 
 // Whoami is who releases: user@host, or the CI user.
-func Whoami() string {
-	user := os.Getenv("USER")
+func Whoami() string { return whoami(os.Getenv) }
+
+// whoami is Whoami from the variables lookup gives.
+func whoami(lookup func(string) string) string {
+	user := lookup("USER")
 	if user == "" {
-		user = os.Getenv("LOGNAME")
+		user = lookup("LOGNAME")
 	}
 	host, _ := os.Hostname()
-	if v := os.Getenv("GITLAB_USER_LOGIN"); v != "" {
+	if v := lookup("GITLAB_USER_LOGIN"); v != "" {
 		user, host = v, "gitlab-ci"
-	} else if v := os.Getenv("GITHUB_ACTOR"); v != "" {
+	} else if v := lookup("GITHUB_ACTOR"); v != "" {
 		user, host = v, "github-actions"
 	}
 	return user + "@" + host

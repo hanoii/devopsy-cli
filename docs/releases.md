@@ -348,9 +348,11 @@ pruning removes it.
 - Build mode, the default, uploads the project as git sees it, including
   uncommitted changes, and builds on the server before the release goes
   live. It needs a git repository: git's ignore rules decide what goes
-  (`vendor/`, dumps and local secrets stay behind). A rollback runs the
-  image its release built, built again from its code when a build
-  argument changed since (`--vars set APP_UID`), before it goes live.
+  (`vendor/`, dumps and local secrets stay behind), and a project its
+  repository ignores whole is refused, naming that repository. A
+  rollback runs the image its release built, built again from its code
+  when a build argument changed since (`--vars set APP_UID`), before it
+  goes live.
 - Image mode uploads `.devopsy/` only, and the images come from a
   registry. devopsy pulls them before the release goes live, so build
   and push them first, as a local `before` step for example. Tag them
@@ -358,6 +360,15 @@ pruning removes it.
   ghcr.io/me/app:${DEVOPSY_RELEASE_COMMIT:-local}`, so a rollback runs
   the image of its release. Image mode needs no git; without it the
   release has no commit.
+
+In a git repository, a release reads git before anything else and
+refuses when git fails there, whatever the mode: a `.git` file naming a
+directory that is gone (a worktree copied elsewhere), no git in `PATH`,
+or a checkout git refuses as dubious ownership. A release's commit is
+`HEAD`'s when `HEAD` holds the project's directory: a project its
+repository ignores, never added or only staged has none, and a project
+inside a larger repository counts as changed only for changes in its
+own directory.
 
 Either way, files arrive with git's modes, 0755 when executable, else
 0644, even when the checkout's differ (a checkout synced by ddev's

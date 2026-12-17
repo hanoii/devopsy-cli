@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -70,7 +71,7 @@ func gitProject(t *testing.T) string {
 func TestFilesImageMode(t *testing.T) {
 	t.Parallel()
 	root := gitProject(t)
-	got, err := Files(root, ModeImage)
+	got, err := Files(repoAt(root), ModeImage)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +84,7 @@ func TestFilesImageMode(t *testing.T) {
 func TestFilesBuildMode(t *testing.T) {
 	t.Parallel()
 	root := gitProject(t)
-	got, err := Files(root, ModeBuild)
+	got, err := Files(repoAt(root), ModeBuild)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +95,56 @@ func TestFilesBuildMode(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
-	if _, err := Files(t.TempDir(), ModeBuild); err == nil {
-		t.Fatal("build mode outside git: want an error")
+}
+
+// Build mode refuses, with its own remedies, a project in no repository (make it one), one in a
+// repository where git fails (git's words, never git init), and one its repository's list leaves
+// out whole, naming that repository's top, whether it is the project's or above it.
+func TestFilesBuildModeRefusals(t *testing.T) {
+	t.Parallel()
+	outside := t.TempDir()
+	if _, err := Files(repoAt(outside), ModeBuild); err == nil || !strings.Contains(err.Error(), "is in no git repository") || !slices.ContainsFunc(report.Remedies(err), func(r report.Remedy) bool { return slices.Contains(r.Cmds, "git init "+outside) }) {
+		t.Errorf("outside a repository: %v, %v", err, report.Remedies(err))
 	}
+
+	broken := t.TempDir()
+	write(t, filepath.Join(broken, ".git"), "gitdir: "+filepath.Join(broken, "gone")+"\n")
+	write(t, filepath.Join(broken, ".devopsy", "compose.yaml"), "services: {}\n")
+	if _, err := Files(repoAt(broken), ModeBuild); err == nil || !strings.Contains(err.Error(), "git ls-files failed in "+broken) || len(report.Details(err)) == 0 || len(report.Remedies(err)) != 0 {
+		t.Errorf("git failing: %v, %q, %v", err, report.Details(err), report.Remedies(err))
+	}
+
+	// A home directory kept in git, everything ignored but what it lists.
+	outer, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	testfile.Git(t, outer, "init", "-q")
+	write(t, filepath.Join(outer, ".gitignore"), "/*\n!/.gitignore\n")
+	testfile.Git(t, outer, "add", ".gitignore")
+	testfile.Git(t, outer, "commit", "-qm", "c")
+	app := filepath.Join(outer, "app")
+	write(t, filepath.Join(app, ".devopsy", "compose.yaml"), "services: {}\n")
+	write(t, filepath.Join(app, "index.php"), "<?php\n")
+	if _, err := Files(repoAt(app), ModeBuild); err == nil || !strings.Contains(err.Error(), app+" is in the repository "+outer+", which ignores it") || !slices.ContainsFunc(report.Remedies(err), func(r report.Remedy) bool { return slices.Contains(r.Cmds, "git init "+app) }) {
+		t.Errorf("ignored by an outer repository: %v, %v", err, report.Remedies(err))
+	}
+	// Its own repository leaving it all out.
+	own, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	testfile.Git(t, own, "init", "-q")
+	write(t, filepath.Join(own, ".git", "info", "exclude"), "*\n")
+	write(t, filepath.Join(own, ".devopsy", "compose.yaml"), "services: {}\n")
+	if _, err := Files(repoAt(own), ModeBuild); err == nil || !strings.Contains(err.Error(), "the repository "+own+" ignores all of them") {
+		t.Errorf("ignored by its own repository: %v", err)
+	}
+}
+
+// repoAt is root's gitrepo.Repo with the test's git, its config off.
+func repoAt(root string) gitrepo.Repo {
+	return gitrepo.At(root, testfile.GitEnv(os.Environ()))
 }
 
 // Pack carries git's modes, whatever the checkout's: a 0600 file (ddev's
@@ -109,7 +157,7 @@ func TestPack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files, err := Files(root, ModeBuild)
+	files, err := Files(repoAt(root), ModeBuild)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,16 +205,138 @@ func TestPack(t *testing.T) {
 	}
 }
 
+// A release's record: the commit, when it holds the project's directory, its branch, and changes
+// in the project's directory alone, untracked ones whatever the operator's config; no commit
+// outside a repository, before a first commit, or from a commit that does not hold the project
+// (ignored by an outer repository, never added, only staged); git failing, or a branch naming
+// no valid commit, an error. Git is the environment's.
 func TestNewRecord(t *testing.T) {
 	t.Parallel()
-	root := gitProject(t)
-	r := NewRecord(root, ModeBuild, time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC))
-	if r.Time != "2026-10-05T12:00:00Z" || r.Commit == "" || r.Branch == "" || !r.Dirty {
-		t.Fatalf("%+v", r)
+	lookup := func(string) string { return "" }
+	record := func(t *testing.T, dir string, environ ...string) (Record, error) {
+		t.Helper()
+		return NewRecord(gitrepo.At(dir, append(testfile.GitEnv(os.Environ()), environ...)), ModeBuild, lookup)
 	}
-	if r := NewRecord(t.TempDir(), ModeImage, time.Now()); r.Commit != "" {
-		t.Fatalf("outside git: %+v", r)
+	head := func(dir string) string { return strings.TrimSpace(testfile.Git(t, dir, "rev-parse", "HEAD")) }
+	commit := func(dir string, args ...string) {
+		testfile.Git(t, dir, append([]string{"add"}, args...)...)
+		testfile.Git(t, dir, "commit", "-qm", "c")
 	}
+
+	t.Run("project at the top", func(t *testing.T) {
+		t.Parallel()
+		root := gitProject(t)
+		r, err := record(t, root)
+		branch := strings.TrimSpace(testfile.Git(t, root, "symbolic-ref", "--short", "HEAD"))
+		if err != nil || r.Commit != head(root) || r.Branch != branch || !r.Dirty || r.Mode != ModeBuild {
+			t.Fatalf("%+v, %v", r, err)
+		}
+		r.Stamp(time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC))
+		if r.Time != "2026-10-05T12:00:00Z" {
+			t.Errorf("stamped %q", r.Time)
+		}
+		if r, err := record(t, t.TempDir()); err != nil || r.Commit != "" {
+			t.Errorf("outside git: %+v, %v", r, err)
+		}
+		// The environment's git: none in its PATH is an error.
+		if _, err := record(t, root, "PATH="+t.TempDir()); err == nil || !strings.Contains(err.Error(), "git is not in PATH") {
+			t.Errorf("no git in the environment's PATH: %v", err)
+		}
+	})
+
+	t.Run("dirty inside the project only", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		app := filepath.Join(repo, "app")
+		testfile.Git(t, repo, "init", "-q")
+		write(t, filepath.Join(app, ".devopsy", "compose.yaml"), "services: {}\n")
+		write(t, filepath.Join(repo, "elsewhere.txt"), "x\n")
+		commit(repo, "-A")
+		write(t, filepath.Join(repo, "elsewhere.txt"), "changed\n")
+		write(t, filepath.Join(repo, "untracked.txt"), "x\n")
+		if r, err := record(t, app); err != nil || r.Commit != head(repo) || r.Dirty {
+			t.Errorf("changes outside the project: %+v, %v", r, err)
+		}
+		// An untracked file, which the operator's config would hide.
+		testfile.Git(t, repo, "config", "status.showUntrackedFiles", "no")
+		write(t, filepath.Join(app, "new.txt"), "x\n")
+		if r, err := record(t, app); err != nil || !r.Dirty {
+			t.Errorf("an untracked file in the project: %+v, %v", r, err)
+		}
+	})
+
+	t.Run("no commit yet", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		testfile.Git(t, repo, "init", "-q")
+		write(t, filepath.Join(repo, "a"), "a\n")
+		if r, err := record(t, repo); err != nil || r.Commit != "" || r.Branch != "" || r.Dirty {
+			t.Errorf("%+v, %v", r, err)
+		}
+	})
+
+	t.Run("a branch naming no valid commit", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		testfile.Git(t, repo, "init", "-q")
+		write(t, filepath.Join(repo, "a"), "a\n")
+		commit(repo, "a")
+		ref := strings.TrimSpace(testfile.Git(t, repo, "symbolic-ref", "HEAD"))
+		write(t, filepath.Join(repo, ".git", ref), "garbage\n")
+		if r, err := record(t, repo); err == nil {
+			t.Errorf("no error: %+v", r)
+		}
+	})
+
+	t.Run("git failing", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, ".git"), "gitdir: "+filepath.Join(dir, "gone")+"\n")
+		if _, err := record(t, dir); err == nil || !strings.Contains(err.Error(), "git status failed") {
+			t.Errorf("%v", err)
+		}
+	})
+
+	t.Run("a commit that does not hold the project", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		testfile.Git(t, repo, "init", "-q")
+		write(t, filepath.Join(repo, ".gitignore"), "/*\n!/.gitignore\n!/kept/\n")
+		commit(repo, ".gitignore")
+		for _, name := range []string{"ignored", "kept", "staged"} {
+			write(t, filepath.Join(repo, name, ".devopsy", "compose.yaml"), "services: {}\n")
+		}
+		testfile.Git(t, repo, "add", "-f", "staged")
+		for _, name := range []string{"ignored", "kept", "staged"} {
+			if r, err := record(t, filepath.Join(repo, name)); err != nil || r.Commit != "" || r.Dirty {
+				t.Errorf("%s: %+v, %v", name, r, err)
+			}
+		}
+	})
+
+	t.Run("a commit that holds the project", func(t *testing.T) {
+		t.Parallel()
+		// An allowlist at the top, the project there.
+		top := t.TempDir()
+		testfile.Git(t, top, "init", "-q")
+		write(t, filepath.Join(top, ".gitignore"), "/*\n!/.gitignore\n")
+		write(t, filepath.Join(top, ".devopsy", "compose.yaml"), "services: {}\n")
+		commit(top, ".gitignore")
+		// A project whose .devopsy/ alone is ignored, force-added files kept.
+		sub := filepath.Join(top, "app")
+		write(t, filepath.Join(sub, ".gitignore"), "/.devopsy/\n")
+		write(t, filepath.Join(sub, ".devopsy", "compose.yaml"), "services: {}\n")
+		write(t, filepath.Join(sub, "index.php"), "<?php\n")
+		commit(top, "-f", "app/.gitignore", "app/index.php")
+		// A worktree, its .git a file.
+		wt := filepath.Join(t.TempDir(), "wt")
+		testfile.Git(t, top, "worktree", "add", "-q", wt)
+		for _, dir := range []string{top, sub, wt} {
+			if r, err := record(t, dir); err != nil || r.Commit != head(top) {
+				t.Errorf("%s: %+v, %v", dir, r, err)
+			}
+		}
+	})
 }
 
 // A new release is newer than every release there: the server's second,
@@ -986,16 +1156,23 @@ func TestDirtyOutsideDevopsy(t *testing.T) {
 	git("add", "-A")
 	git("commit", "-q", "-m", "init")
 
-	if DirtyOutsideDevopsy(root) {
+	dirty := func() bool {
+		d, err := DirtyOutsideDevopsy(repoAt(root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if dirty() {
 		t.Error("clean tree reported dirty")
 	}
 	write(t, filepath.Join(root, ".devopsy", "compose.yaml"), "services: {web: {}}\n")
 	write(t, filepath.Join(repo, "elsewhere.txt"), "changed\n")
-	if DirtyOutsideDevopsy(root) {
+	if dirty() {
 		t.Error("changes in .devopsy/ or outside the project count as dirty")
 	}
 	write(t, filepath.Join(root, "index.php"), "<?php echo 1;\n")
-	if !DirtyOutsideDevopsy(root) {
+	if !dirty() {
 		t.Error("a changed project file is not reported")
 	}
 }

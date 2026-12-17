@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // A server named alone where an environment is needed gets its --server-info hint only when
@@ -65,4 +66,53 @@ func TestADumpIntoAFileAtATerminalLandsAsItWas(t *testing.T) {
 	if got := readString(file); got != dump {
 		t.Errorf("a dump into a file, typed at a terminal:\n%q\nwant:\n%q\nthe terminal: %q", got, dump, out)
 	}
+}
+
+// A release reads git before any session and before its local before steps: in a repository
+// where git fails it refuses whatever its mode, in git's words, never with build mode's git init;
+// build mode refuses a project its repository ignores, naming that repository.
+func TestReleaseRefusesWhatGitCannotDescribe(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, mode string
+		// repo makes the project's repository, given the project and the directory above it.
+		repo   func(t *testing.T, project, above string)
+		want   string
+		noInit bool
+	}{
+		{"image mode, git failing", "image", brokenGit, "git status failed in ", true},
+		{"build mode, git failing", "build", brokenGit, "git ls-files failed in ", true},
+		{"build mode, ignored by an outer repository", "build", func(t *testing.T, project, above string) {
+			testfile.Git(t, above, "init", "-q")
+			write(t, filepath.Join(above, ".gitignore"), "/*\n!/.gitignore\n", 0o644)
+			testfile.Git(t, above, "add", ".gitignore")
+			testfile.Git(t, above, "commit", "-qm", "c")
+		}, " is in the repository ", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSyncSetup(t)
+			ran := filepath.Join(s.project, "ran")
+			write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: "+c.mode+"\nenvironments:\n  prod: {release: {before: [local: mark], run: deploy}}\n", 0o644)
+			write(t, filepath.Join(s.dot, "commands", "mark"), "#!/bin/sh\n## Run: local\n: >"+ran+"\n", 0o755)
+			c.repo(t, s.project, filepath.Dir(s.project))
+			out, code := s.run(nil, "@prod", "--release")
+			_, ssh := s.logs()
+			if code != 1 || !strings.Contains(out, "devopsy: error: ") || !strings.Contains(out, c.want) || !strings.Contains(out, "nothing changed") || ssh != "" || fileExists(ran) {
+				t.Errorf("refused (%d), sessions %q, a local step ran: %v:\n%s", code, ssh, fileExists(ran), out)
+			}
+			if strings.Contains(out, "$ git init") == c.noInit {
+				t.Errorf("git init offered: %v:\n%s", !c.noInit, out)
+			}
+			if !c.noInit && !strings.Contains(out, "devopsy: error: build mode uploads the files git lists, and "+s.project+" is in the repository "+filepath.Dir(s.project)+", which ignores it") {
+				t.Errorf("the repository not named:\n%s", out)
+			}
+		})
+	}
+}
+
+// brokenGit makes project a repository where git fails, at any uid: its .git a file naming a
+// directory that is gone, as a worktree copied elsewhere leaves.
+func brokenGit(t *testing.T, project, _ string) {
+	write(t, filepath.Join(project, ".git"), "gitdir: "+filepath.Join(project, "gone")+"\n", 0o644)
 }

@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/update"
@@ -473,14 +474,21 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// The release's remote steps, the checkout's, sent in its script.
 	phases := remote.RemotePhases(steps)
 
-	// What the release uploads, listed before any session: build mode's
-	// list is git's, so outside a repository it fails here, not after
-	// the checks on the server.
+	// What the release uploads and where it comes from, read before any
+	// session: build mode's list is git's, so outside a repository it
+	// fails here, not after the checks on the server, and git failing in
+	// a repository refuses whatever the mode.
 	projectRoot := filepath.Dir(projectDir)
-	files, err := remote.Files(projectRoot, t.Mode)
+	repo := gitrepo.At(projectRoot, os.Environ())
+	files, err := remote.Files(repo, t.Mode)
 	if err != nil {
-		return failErr(err, report.Fix("make it one, or release .devopsy/ only and pull images (mode: image):", "git init "+projectRoot))
+		return failErr(err)
 	}
+	co, err := readCheckout(repo, t.Mode)
+	if err != nil {
+		return failErr(err)
+	}
+	record := co.record
 
 	// Variables named like secrets that secrets: does not list: the
 	// compose files' and the environment's env:, asked about before
@@ -631,7 +639,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		}
 	}
 
-	record := remote.NewRecord(projectRoot, t.Mode, time.Now())
+	record.Stamp(time.Now())
 	commit := record.Commit
 	if v := t.Env["DEVOPSY_RELEASE_COMMIT"]; v != "" {
 		commit = v
@@ -668,7 +676,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 				[]string{fmt.Sprintf("to turn them on, in %s: snapshots: {release: {enabled: true, keep: %s}}", cmp.Or(t.From["snapshots.release.keep"], "its config"), keepWord(k.Keep))})
 		}
 	}
-	if t.Mode == remote.ModeImage && record.Dirty && remote.DirtyOutsideDevopsy(projectRoot) {
+	if co.dirtyOutside {
 		log.Warn(fmt.Sprintf("uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=%s)",
 			record.Commit[:min(10, len(record.Commit))]))
 	}
@@ -900,6 +908,29 @@ func checkStepScopes(t *remote.Target, projectDir string, sets ...stepSet) error
 		}
 	}
 	return nil
+}
+
+// gitReading is what git says of a release's project for its record: the record, with no time yet,
+// and, in image mode, whether changes outside .devopsy/ go unreleased.
+type gitReading struct {
+	record       remote.Record
+	dirtyOutside bool
+}
+
+// readCheckout reads repo's project for a release in mode; git failing in a repository is an
+// error, its words ending with what the release changed: nothing.
+func readCheckout(repo gitrepo.Repo, mode string) (gitReading, error) {
+	var co gitReading
+	var err error
+	if co.record, err = remote.NewRecord(repo, mode, os.Getenv); err != nil {
+		return co, fmt.Errorf("%w: nothing changed", err)
+	}
+	if mode == remote.ModeImage && co.record.Dirty {
+		if co.dirtyOutside, err = remote.DirtyOutsideDevopsy(repo); err != nil {
+			return co, fmt.Errorf("%w: nothing changed", err)
+		}
+	}
+	return co, nil
 }
 
 // stepCommand is a step's arguments from its command word on: past devopsy's global words, as
