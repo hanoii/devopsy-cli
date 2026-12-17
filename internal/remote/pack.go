@@ -56,7 +56,7 @@ func Files(repo gitrepo.Repo, mode string) ([]string, error) {
 	if mode == ModeBuild {
 		if !repo.In() {
 			return nil, &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in no git repository", projectRoot),
-				Remedies: []report.Remedy{report.Fix("make it one, or release .devopsy/ only and pull images (mode: image):", "git init "+projectRoot)}}
+				Remedies: []report.Remedy{GitInitFix("make it one, or release .devopsy/ only and pull images (mode: image):", projectRoot)}}
 		}
 		out, err := repo.Output("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 		if err != nil {
@@ -111,6 +111,12 @@ func Files(repo gitrepo.Repo, mode string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// GitInitFix is the fix that makes root a git repository, text saying what for: the command
+// offered by every refusal that needs one, root quoted when a shell would read it.
+func GitInitFix(text, root string) report.Remedy {
+	return report.Fix(text, "git init "+QuoteWord(root))
 }
 
 // Size is the bytes of files' (from Files) regular files: what Pack reports
@@ -247,7 +253,7 @@ func ignoredProject(repo gitrepo.Repo) error {
 			Remedies: []report.Remedy{report.Fix("take its files out of what the repository ignores (its .gitignore, .git/info/exclude)")}}
 	}
 	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it", root, top),
-		Remedies: []report.Remedy{report.Fix("make it a repository of its own:", "git init "+root), report.Fix("have " + top + " track it: take it out of what that repository ignores")}}
+		Remedies: []report.Remedy{GitInitFix("make it a repository of its own:", root), report.Fix("have " + top + " track it: take it out of what that repository ignores")}}
 }
 
 // sameDir reports whether a and b are one directory, symlinks resolved: git prints the real path

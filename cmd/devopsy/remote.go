@@ -969,7 +969,7 @@ func commitless(t *remote.Target, repo gitrepo.Repo) error {
 	fixes := []report.Remedy{report.Fix("commit the project's files in the repository it is in")}
 	if !repo.In() {
 		why = root + " is in no git repository"
-		fixes = []report.Remedy{report.Fix("make the project a repository, then commit its files:", "git init "+root)}
+		fixes = []report.Remedy{remote.GitInitFix("make the project a repository, then commit its files:", root)}
 	}
 	fixes = append(fixes, report.Fix("pin the commit in "+t.Name+"'s env: in "+cmp.Or(t.File, "the project's config")+", set "+remote.TargetCommitLine))
 	return &report.Failure{Msg: "the compose files read " + remote.TargetCommitLine + ", and the release has no commit to give it: nothing changed",
