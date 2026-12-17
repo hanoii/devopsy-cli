@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -78,12 +79,13 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 	if !dir.In() {
 		return "", fmt.Errorf("hashes the files git tracks, and %s is in no git repository", dir.Dir())
 	}
-	root, err := dir.Output("rev-parse", "--show-toplevel")
+	out, err := dir.Output("rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil {
 		return "", err
 	}
-	gitRoot := strings.TrimSpace(string(root))
-	contextRel, err := repoPath(gitRoot, contextPath)
+	gitRoot, prefix, _ := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	in := repoPlace{top: gitRoot, prefix: prefix, dir: dir.Dir()}
+	contextRel, err := in.path(contextPath)
 	if err != nil {
 		return "", fmt.Errorf("service %s: build context: %w", service, err)
 	}
@@ -110,7 +112,7 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 		if !filepath.IsAbs(dockerfile) {
 			dockerfile = filepath.Join(contextPath, dockerfile)
 		}
-		dockerfileRel, err := repoPath(gitRoot, dockerfile)
+		dockerfileRel, err := in.path(dockerfile)
 		if err != nil {
 			return "", fmt.Errorf("service %s: dockerfile: %w", service, err)
 		}
@@ -163,8 +165,7 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 	if contextRel != "." {
 		lsArgs = append(lsArgs, "--", contextRel)
 	}
-	out, err := git.Output(lsArgs...)
-	if err != nil {
+	if out, err = git.Output(lsArgs...); err != nil {
 		return "", err
 	}
 	for _, entry := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
@@ -447,16 +448,24 @@ func normalizeArgs(build map[string]any, env *Env) {
 	build["args"] = args
 }
 
-// repoPath is path relative to the git root, slash-separated, refusing paths
-// outside the repository.
-func repoPath(root, path string) (string, error) {
-	// Resolve symlinks on both sides: git prints the real path (macOS's
-	// /var is /private/var).
-	rel, err := filepath.Rel(realPath(root), realPath(path))
-	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", fmt.Errorf("%s is outside the git repository %s", path, root)
+// repoPlace is a directory's place in its git repository, as git gives it: the repository's top
+// and the directory's prefix there.
+type repoPlace struct{ top, prefix, dir string }
+
+// path is path relative to the repository's top, slash-separated, refusing paths outside it.
+// Only git places the directory: a path typed in another case or Unicode form on macOS is one
+// directory git spells its own way. path is placed from the directory, both with their links
+// resolved, as they were typed.
+func (p repoPlace) path(path string) (string, error) {
+	rel, err := filepath.Rel(realPath(p.dir), realPath(path))
+	if err != nil {
+		return "", fmt.Errorf("%s is outside the git repository %s", path, p.top)
 	}
-	return filepath.ToSlash(rel), nil
+	rel = pathpkg.Join(p.prefix, filepath.ToSlash(rel))
+	if rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("%s is outside the git repository %s", path, p.top)
+	}
+	return rel, nil
 }
 
 // realPath resolves symlinks in path, also when it does not exist: through its

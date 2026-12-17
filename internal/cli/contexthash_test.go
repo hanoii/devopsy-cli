@@ -263,6 +263,27 @@ func TestContextHashGitFailing(t *testing.T) {
 	}
 }
 
+// A project reached by a path in another case than its directory's (a case-insensitive
+// filesystem, macOS's default) hashes as the directory itself: git spells the repository its own
+// way, and the context's place in it is git's answer, never paths compared.
+func TestContextHashAProjectTypedInAnotherCase(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	r := &gitRepo{t: t, root: filepath.Join(base, "Shop")}
+	if err := os.Mkdir(r.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.git("init", "-q")
+	r.commit(map[string]string{".devopsy/compose.yaml": hashCompose, ".devopsy/Dockerfile": "FROM busybox\n", "index.php": "<?php\n"})
+	typed := &gitRepo{t: t, root: filepath.Join(base, "shop")}
+	if _, err := os.Stat(typed.root); err != nil {
+		t.Skip("a case-sensitive filesystem")
+	}
+	if got, err := typed.hashErr(""); err != nil || got != r.hash() {
+		t.Errorf("%s, typed for %s: %q, %v, want %s", typed.root, r.root, got, err, r.hash())
+	}
+}
+
 const baseDockerfile = `# syntax=docker/dockerfile:1
 # escape=\
 ARG BASE=alpine
