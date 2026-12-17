@@ -291,7 +291,7 @@ func activityOneLine(args []string) int {
 	setSides(&l, opts["parent"], opts["child"])
 	if slices.Contains(varLines, k.Name) {
 		l.SetChanged(varNames(opts["changed"]))
-		l.Same = varNames(opts["same"])
+		l.SetSame(varNames(opts["same"]))
 	}
 	if k.Name == activity.KindRead {
 		if slices.Contains(scriptReads, opts["what"]) {

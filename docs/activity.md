@@ -95,7 +95,7 @@ Its keys come in this order, each where it has a value:
 | `prev` | on an end that went `rolled-back` or `rolled-back-down`, the release current again, and on a cut at its `restart`, the release restarted |
 | `down` | on a `left-down` note and the end after it, the services that did not start again |
 | `changed` | what it changed, by name, at most 20, the rest counted in `more`; on a compose line, its services when it names more than one |
-| `same` | on a `--vars` edit's line, the keys asked that it left as they were: a set's already so, an unset's not there |
+| `same`, `same_more` | on a `--vars` edit's line, the keys asked that it left as they were: a set's already so, an unset's not there; at most 20, the rest counted in `same_more` |
 | `verb` | on a compose line, compose's command, where compose's own list of commands has it |
 | `command` | on a project command's line, its name, and on a capability's, its name and action |
 | `redirected` | on a compose line, compose's flags before its command that pointed it at another project or files (`-p`, `--project-name`, `-f`, `--file`, `--project-directory`, `--workdir`, `--env-file`), by name |
@@ -119,8 +119,8 @@ Its keys come in this order, each where it has a value:
 set them. `user` is the login. sshd's log names the key that logged in
 from the same address and port.
 
-A line longer than 4 KiB has its words cut, then its `changed` list
-counted instead.
+A line longer than 4 KiB has its words cut, then its `same` list
+counted instead, then its `changed` list.
 
 An end's `result` is one of:
 

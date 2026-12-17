@@ -43,7 +43,7 @@ func TestEncode(t *testing.T) {
 }
 
 // TestEncodeCaps keeps a line within its cap: its words cut first, said in them, then its
-// list counted instead of named.
+// lists counted instead of named.
 func TestEncodeCaps(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
@@ -81,6 +81,25 @@ func TestEncodeCaps(t *testing.T) {
 	}
 	if _, err := Encode(l, now, 20); err == nil {
 		t.Error("a line over its cap with nothing left to cut was encoded")
+	}
+	// A --vars edit's names left as they were, capped and counted alike, go before the names it
+	// changed: what changed is what the line is for.
+	v := Line{Kind: KindVarsSet, Phase: PhaseEnd, Result: ResultOK}
+	v.SetChanged(names[:2])
+	v.SetSame(names)
+	if len(v.Same) != MaxList || v.SameMore != 10 {
+		t.Fatalf("30 names left as they were kept %d and counted %d more", len(v.Same), v.SameMore)
+	}
+	b, err := Encode(v, now, 400)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Line
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Changed) != 2 || got.More != 0 || len(got.Same) != 0 || got.SameMore != 30 {
+		t.Errorf("cap 400: kept %d changed and %d more, %d same and %d more, want 2, 0, 0, 30", len(got.Changed), got.More, len(got.Same), got.SameMore)
 	}
 }
 

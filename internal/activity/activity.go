@@ -145,8 +145,10 @@ type Line struct {
 	Changed []string `json:"changed,omitempty"`
 	More    int      `json:"more,omitempty"`
 	// Same are the names a --vars edit was asked and left as they were (a set's value already
-	// so, an unset's name not there), by name, never a value.
-	Same []string `json:"same,omitempty"`
+	// so, an unset's name not there), by name, never a value, the first MaxList (SameMore the
+	// rest).
+	Same     []string `json:"same,omitempty"`
+	SameMore int      `json:"same_more,omitempty"`
 	// Verb is a compose word's, kept only where compose's own list has it; Command a project
 	// command's name, or a capability's name and action; Redirected compose's own flags that
 	// pointed it at another project or other files, by name, never their values; Interactive a
@@ -208,16 +210,25 @@ func (l Line) When() (time.Time, bool) {
 	return t, err == nil
 }
 
-// MaxList caps a list a line holds (Changed): the first ones, and how many more.
+// MaxList caps a list a line holds (Changed, Same): the first ones, and how many more.
 const MaxList = 20
 
 // SetChanged puts names into l's list, the first MaxList and the count of the rest.
 func (l *Line) SetChanged(names []string) {
+	l.Changed, l.More = capList(names)
+}
+
+// SetSame puts names into l's Same, capped as SetChanged's.
+func (l *Line) SetSame(names []string) {
+	l.Same, l.SameMore = capList(names)
+}
+
+// capList is names' first MaxList and the count of the rest.
+func capList(names []string) ([]string, int) {
 	if len(names) > MaxList {
-		l.Changed, l.More = slices.Clone(names[:MaxList]), len(names)-MaxList
-		return
+		return slices.Clone(names[:MaxList]), len(names) - MaxList
 	}
-	l.Changed, l.More = slices.Clone(names), 0
+	return slices.Clone(names), 0
 }
 
 // Kind is one kind of line in the registry: its name, and its words for a line (Msg).
@@ -614,8 +625,8 @@ func varsWords(l Line) string {
 	switch l.Result {
 	case ResultOK:
 		same := ""
-		if len(l.Same) > 0 {
-			same = strings.Join(l.Same, ", ") + as
+		if len(l.Same) > 0 || l.SameMore > 0 {
+			same = namesWords(l.Same, l.SameMore) + as
 		}
 		switch {
 		case len(l.Changed) > 0 && same != "":
@@ -1213,9 +1224,18 @@ func stoppedWords(cut string, l Line) string {
 
 // listWords is l's Changed in words, with how many more.
 func listWords(l Line) string {
-	w := strings.Join(l.Changed, ", ")
-	if l.More > 0 {
-		w += fmt.Sprintf(" and %d more", l.More)
+	return namesWords(l.Changed, l.More)
+}
+
+// namesWords is a capped list in words (capList): its names, then how many more; only the count
+// where Encode dropped them all.
+func namesWords(names []string, more int) string {
+	w := strings.Join(names, ", ")
+	switch {
+	case more > 0 && w == "":
+		return fmt.Sprintf("%d", more)
+	case more > 0:
+		w += fmt.Sprintf(" and %d more", more)
 	}
 	return w
 }
@@ -1231,7 +1251,7 @@ func KindOf(name string) (Kind, bool) {
 
 // Encode is l as one line of the log, its Msg from its kind's words and its time now when it
 // has none, at most max bytes with its newline: a longer one has its Msg cut first, said in it,
-// and its list (Changed) after. A kind not in the registry is an error: a line of devopsy's
+// then its lists counted, what was left as it was (Same) before what changed (Changed). A kind not in the registry is an error: a line of devopsy's
 // own is always one.
 func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	k, ok := KindOf(l.Kind)
@@ -1250,11 +1270,12 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 		switch {
 		case l.Msg != cutWords && len(l.Msg) > 0:
 			l.Msg = cutWords
+		case len(l.Same) > 0:
+			l.SameMore += len(l.Same)
+			l.Same = nil
 		case len(l.Changed) > 0:
 			l.More += len(l.Changed)
 			l.Changed = nil
-		case len(l.Same) > 0:
-			l.Same = nil
 		default:
 			return nil, fmt.Errorf("activity: a %s line of %d bytes, over %d", l.Kind, len(b)+1, max)
 		}

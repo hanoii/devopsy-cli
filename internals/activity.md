@@ -6,7 +6,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 
 - A line is JSON in `activity.Line`'s key order, the time first, built from typed fields, its `msg` from its kind's words in `activity.Kinds`, never raw text: a reader of a broken server greps it, and JSON escapes what a name could smuggle.
 - A kind is written only once it is in `activity.Kinds` and in `docs/activity.md`'s table (`Encode` refuses any other): a reader meeting an unknown kind, from another version's rotated file, shows its `msg`.
-- A line is at most 4 KiB (`activity.MaxLine`), its `msg` cut first and said so, then its `changed` list counted in `more`.
+- A line is at most 4 KiB (`activity.MaxLine`), its `msg` cut first and said so, then its lists counted, `same` in `same_more` before `changed` in `more`, each capped at `activity.MaxList` alike (`capList`).
 - `env` is the environment's directory form, `<project>/[<instance>/]<environment>`, never its compose name (for example `shop-admin-prod` could be three environments), and none for the server's own lines.
 - `user` is the login, a fact; `by`, `from` and `run` are the session's claims (`remote.Claims`, `SSH_CONNECTION`), shown as claims and never trusted for a decision.
 - `run` is taken only from `DEVOPSY_RUN_URL` in the operator's process environment, `https` and at most 300 bytes, never from a project's `.env`: a URL built by devopsy would be one per CI vendor.
