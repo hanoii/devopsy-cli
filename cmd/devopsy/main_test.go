@@ -24,6 +24,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 	"github.com/klauspost/compress/zstd"
 )
@@ -90,6 +91,11 @@ func TestMain(m *testing.M) {
 			cancel()
 		}
 		w := boundedWait{what: "another edit", lock: strings.TrimPrefix(lock, "-"), bound: time.Millisecond, every: 50 * time.Millisecond}
+		// The claims' wait of a caller that knows its environment (claimsStoreOn), given as
+		// <project>/<instance>/<env>.
+		if on := strings.Split(os.Getenv("DEVOPSY_TEST_GAVE_UP_ON"), "/"); len(on) == 3 {
+			w.env = claimsWait(w.lock, uids.Owner{Project: on[0], Instance: on[1], Env: on[2]}).env
+		}
 		err := w.wait(ctx, report.Default(), func() (bool, error) { return false, nil })
 		cancel()
 		fmt.Fprintln(os.Stderr, err)

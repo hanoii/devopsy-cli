@@ -214,10 +214,20 @@ func TestGoWaitGaveUpNote(t *testing.T) {
 			t.Errorf("%s: asked %q, want %q", args, l.Asked, want)
 		}
 	}
+	// A wait whose site knows its environment (a destroy's free of its claims) notes it on that
+	// one, wherever devopsy runs.
+	waitAs(images, activity.LockUIDs, "DEVOPSY_TEST_GAVE_UP_ON=shop/eu/qa")
+	if ls := activityLines(t, host); ls[len(ls)-1].Env != "shop/eu/qa" {
+		t.Errorf("the env of a wait that knows it: %+v", ls[len(ls)-1])
+	}
+	waitAs(images, activity.LockUIDs, "DEVOPSY_TEST_GAVE_UP_ON=shop//qa")
+	if ls := activityLines(t, host); ls[len(ls)-1].Env != "shop/qa" {
+		t.Errorf("the env of a wait that knows it, no instance: %+v", ls[len(ls)-1])
+	}
 	waitAs(images, "-")
 	waitAs(images, activity.LockImages, "DEVOPSY_TEST_GAVE_UP_CANCEL=1")
-	if ls := activityLines(t, host); len(ls) != 5 {
-		t.Errorf("a wait with no lock named, or interrupted, wrote: %+v", ls[5:])
+	if ls := activityLines(t, host); len(ls) != 7 {
+		t.Errorf("a wait with no lock named, or interrupted, wrote: %+v", ls[7:])
 	}
 	// A script's, through the writer: a lock by its name alone, what asked only as a word.
 	if out, code := activityWrite(t, s.env, "note", activity.KindLockGaveUp, "--lock", "mine"); code != 2 {
@@ -226,8 +236,8 @@ func TestGoWaitGaveUpNote(t *testing.T) {
 	if out, code := activityWrite(t, s.env, "note", activity.KindLockGaveUp, "--lock", activity.LockRelease, "--asked", "--vars set S3CRET=x", "--env", "shop/prod"); code != 0 {
 		t.Errorf("%d: %s", code, out)
 	}
-	if ls := activityLines(t, host); len(ls) != 6 || ls[5].Lock != activity.LockRelease || ls[5].Asked != "" || ls[5].Env != "shop/prod" {
-		t.Errorf("the writer's note: %+v", ls[5:])
+	if ls := activityLines(t, host); len(ls) != 8 || ls[7].Lock != activity.LockRelease || ls[7].Asked != "" || ls[7].Env != "shop/prod" {
+		t.Errorf("the writer's note: %+v", ls[7:])
 	}
 }
 

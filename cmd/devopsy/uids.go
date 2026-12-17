@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -33,18 +34,37 @@ func claimUIDs(root string, env uids.Owner) (uint32, uint32, string, error) {
 	if behindDoor() {
 		return askDoorUIDs(filepath.Join(root, env.Project, env.Instance, env.Env))
 	}
-	e, p, err := claimsStore(root).LookupPair(env)
+	e, p, err := claimsStoreOn(root, env).LookupPair(env)
 	return e, p, "", err
 }
 
 // claimsStore is the claims directory under root, its waits announced and bounded and the
 // host's own ids never taken.
-func claimsStore(root string) uids.Store {
+func claimsStore(root string) uids.Store { return claimsStoreOn(root, uids.Owner{}) }
+
+// claimsStoreOn is claimsStore for a caller that knows the environment it waits for (env, none
+// for a zero Owner): a wait it gives up is a note on that environment (boundedWait's env),
+// never on the release the working directory is in.
+func claimsStoreOn(root string, env uids.Owner) uids.Store {
 	s := uids.StoreAt(root)
 	s.Wait = func(lock, what string, try func() (bool, error)) error {
-		return boundedWait{lock: lock}.waiter(report.Default())(what, try)
+		return claimsWait(lock, env).waiter(report.Default())(what, try)
 	}
 	return s
+}
+
+// claimsWait is claimsStoreOn's wait on lock for env.
+func claimsWait(lock string, env uids.Owner) boundedWait {
+	return boundedWait{lock: lock, env: ownerEnv(env)}
+}
+
+// ownerEnv is an environment's owner as an activity line's env (<project>/[<instance>/]<env>),
+// "" for a project's or none.
+func ownerEnv(o uids.Owner) string {
+	if o.Env == "" {
+		return ""
+	}
+	return path.Join(o.Project, o.Instance, o.Env)
 }
 
 // claimsStoreWithin is claimsStore for a door ask's side: its waits, one after another (a free's
@@ -347,7 +367,7 @@ func runFreeUIDs(args []string) int {
 	if err := gone(); err != nil {
 		return failErr(err)
 	}
-	if err := freeUIDs(claimsStore(r.Root), env, gone, downByName(realDocker())); err != nil {
+	if err := freeUIDs(claimsStoreOn(r.Root, env), env, gone, downByName(realDocker())); err != nil {
 		return failErr(err)
 	}
 	return 0
@@ -449,7 +469,7 @@ func (s *doorSide) free(base string) int {
 // with its lock exclusive, so what the load set either holds until compose ends or the start
 // fails here. The locks are close-on-exec until keepAcrossExec.
 func holdStartLocks(plan *cli.Plan) ([]*uids.Lock, error) {
-	s := claimsStore(plan.UIDRoot)
+	s := claimsStoreOn(plan.UIDRoot, plan.UIDOwner)
 	locks, err := s.LockShared(plan.UIDOwner)
 	if err != nil {
 		return nil, err

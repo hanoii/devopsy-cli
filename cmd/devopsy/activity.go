@@ -85,15 +85,19 @@ func setService(l *activity.Line, name string) {
 }
 
 // noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
-// lock-gave-up note: lock by its name, held the wait's words, its environment the release this
-// devopsy runs in (waitEnv), what asked (goAsked). None where this server writes no log, a
-// project user's or inside a door's request among them (activityLog).
-func noteGaveUp(lock, held string) {
+// lock-gave-up note: lock by its name, held the wait's words, its environment env where the
+// wait's site knows it, else the release this devopsy runs in (waitEnv), what asked (goAsked).
+// None where this server writes no log, a project user's or inside a door's request among them
+// (activityLog).
+func noteGaveUp(lock, held, env string) {
 	g := activityLog()
 	if g.Path == "" {
 		return
 	}
-	if l, ok := gaveUpLine(waitEnv(), lock, held, goAsked()); ok {
+	if env == "" {
+		env = waitEnv()
+	}
+	if l, ok := gaveUpLine(env, lock, held, goAsked()); ok {
 		g.Append(l)
 	}
 }
