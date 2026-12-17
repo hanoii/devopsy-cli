@@ -496,6 +496,54 @@ func TestKeysRemoveLine(t *testing.T) {
 	}
 }
 
+// An awk that ends a line at a NUL (busybox's) would split a line there on a rewrite, its rest
+// a line of its own that sshd never read: an add and a removal refuse before anything changes,
+// and a line's removal by its id, which goes by sed, works.
+func TestKeysRefuseAnAwkThatSplitsAtANUL(t *testing.T) {
+	t.Parallel()
+	home, bin := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 0\n")
+	awk, err := exec.LookPath("awk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(bin, "awk"), "#!/bin/sh\n[ -z \"${FAKE_NUL_AWK:-}\" ] || [ \"$1\" != 'END { print NR }' ] || { echo 2; exit 0; }\nexec "+awk+" \"$@\"\n")
+	if err := testfile.Sha256Sum(bin); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"flock", "awk"} {
+		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := filepath.Join(home, ".ssh", "authorized_keys")
+	const content = "ssh-ed25519 " + testEd + " admin\nssh-ed25519 " + testEd2 + " ci\njunk\n"
+	write(t, keys, content)
+	run := func(script, in string) int {
+		cmd := exec.Command("sh", "-c", proofHead(true)+script)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "FAKE_NUL_AWK=1"}
+		cmd.Stdin = strings.NewReader(in)
+		_ = cmd.Run()
+		return cmd.ProcessState.ExitCode()
+	}
+	if code := run(KeysRemoveScript("", ""), removeInput(content, testEd2)); code != 1 || readFile(keys) != content {
+		t.Errorf("a removal (%d): %q", code, readFile(keys))
+	}
+	if code := run(KeysAddScript("", ""), addInput("ssh-rsa "+testRSA+" new")); code != 1 || readFile(keys) != content {
+		t.Errorf("an add (%d): %q", code, readFile(keys))
+	}
+	if code := run(KeysRemoveLineScript("", ""), LineID("junk")+"\n"); code != 0 || readFile(keys) != "ssh-ed25519 "+testEd+" admin\nssh-ed25519 "+testEd2+" ci\n" {
+		t.Errorf("a line's removal by its id (%d): %q", code, readFile(keys))
+	}
+	// The same add with an awk that keeps a NUL in a line.
+	cmd := exec.Command("sh", "-c", proofHead(true)+KeysAddScript("", ""))
+	cmd.Env = []string{"HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin"}
+	cmd.Stdin = strings.NewReader(addInput("ssh-rsa " + testRSA + " new"))
+	if err := cmd.Run(); err != nil || !strings.Contains(readFile(keys), testRSA) {
+		t.Errorf("the add with an awk that keeps a NUL (%v): %q", err, readFile(keys))
+	}
+}
+
 // removeLine runs KeysRemoveLineScript for the deploy user's keys in home, id on stdin: its exit.
 func removeLine(t *testing.T, home, id string) int {
 	t.Helper()

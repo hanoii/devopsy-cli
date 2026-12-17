@@ -822,6 +822,13 @@ fi
 `
 }
 
+// awkCheck refuses an edit where the server's awk reads a NUL as a line's end (busybox's), before
+// anything changes (exit 1): the scripts rewrite the file through awk, which would then split a
+// line there, and its rest, which sshd never reads, could become a key's line. mawk and gawk
+// keep a NUL in a line, and the BSD awk cuts the line there.
+var awkCheck = `[ "$(printf 'a\000b\n' | awk 'END { print NR }')" = 1 ] || { ` + echoLine(report.ErrorLevel, "this server's awk ends a line at a NUL byte: devopsy edits keys with mawk or gawk") + `; exit 1; }
+`
+
 // tokensCheck refuses $kr_blobs, tokens read from stdin (keyToken), space-separated, when it
 // holds none or what is no token, and $kr_ways when it is no tokens (exit 1): keyblob is "" for
 // every line that is no key.
@@ -868,7 +875,7 @@ func keysClockIn(words ...string) string {
 func KeysAddScript(user, server string) string {
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + `kr_ways=
 ` + keysAsked("kr_blobs", "line") + tokensCheck + `[ "$(printf '%s\n' "$line" | awk '` + keyBlobAwk + `{ print keyblob($0) }')" = "${kr_blobs%%:*}" ] || { ` + echoLine(report.ErrorLevel, "not a public key") + `; exit 1; }
-` + keysClockIn(`"$kr_blobs"`) + `if awk '` + keysAskedAwk + `END { for (b in expired) x = 1; exit !x }' "$f.in"; then
+` + awkCheck + keysClockIn(`"$kr_blobs"`) + `if awk '` + keysAskedAwk + `END { for (b in expired) x = 1; exit !x }' "$f.in"; then
   rm -f "$f.in"
   ` + echoLine(report.ErrorLevel, "the key's expiry-time has passed: sshd would let no one in by it") + `
   exit 1
@@ -930,15 +937,15 @@ func KeysRemoveScript(user, server string) string {
 	last := ""
 	if user == "" {
 		last = `if awk '` + keysAskedAwk + `END { for (b in gone) if (b in way) x = 1; exit !x }' "$f.in" && ! ` + keysLeft(`"$f.in"`, `"$f.tmp"`) + `; then
-  rm -f "$f.tmp" "$f.in"
+  rm -f "$f.tmp" "$f.in" "$f.gone"
   ` + echoLine(report.ErrorLevel, "that is the last key: removing it would lock everyone out") + `
   exit 1
 fi
 `
 	}
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_blobs", "kr_ways") + tokensCheck + `[ -f "$f" ] || { ` + echoLine(report.ErrorLevel, "no authorized keys on this server") + `; exit 1; }
-` + keysClockIn(`"$kr_blobs"`, `"$kr_ways"`) + `kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b != "" && (b in gone) { print keyline($0) }' "$f.in" "$f")
-[ -n "$kr_gone" ] || { rm -f "$f.in"; ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
+` + awkCheck + keysClockIn(`"$kr_blobs"`, `"$kr_ways"`) + `awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b != "" && (b in gone) { print keyline($0) }' "$f.in" "$f" >"$f.gone"
+[ -s "$f.gone" ] || { rm -f "$f.in" "$f.gone"; ` + echoLine(report.ErrorLevel, "that key is not authorized") + `; exit 1; }
 awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b == "" || !(b in gone)' "$f.in" "$f" > "$f.tmp"
 ` + last + `rm -f "$f.in"
 ` + keysDrop(user, server)
@@ -948,7 +955,9 @@ awk '` + keyBlobAwk + keysAskedAwk + `{ b = keyblob($0) } b == "" || !(b in gone
 // the one on stdin (lineIDShell), under the keys' lock: none (exit 1). Only a line the operator
 // read as an OddLine has one asked: devopsy reads no way in there, so no guard stands, and a
 // project user's goes as KeysRemoveScript's do (keysDrop). It prints the numbers of the lines it
-// dropped, space-separated, on a line before the file's path.
+// dropped, space-separated, on a line before the file's path. sed drops them by their numbers,
+// as the shell counted them (an awk may count a line with a NUL as two records), and the file
+// ends in a newline, as an awk's rewrite of it does.
 func KeysRemoveLineScript(user, server string) string {
 	return keysPrelude(user) + keysLock + keysSettle(user, server) + keysAsked("kr_id") + `case $kr_id in ''|*[!0-9a-f]*) ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1 ;; esac
 [ ${#kr_id} = ` + fmt.Sprint(lineIDLen) + ` ] || { ` + echoLine(report.ErrorLevel, "not a line's id") + `; exit 1; }
@@ -962,8 +971,11 @@ while [ "$kr_i" -le "$kr_n" ]; do
   kr_i=$((kr_i + 1))
 done
 [ -n "$kr_at" ] || { ` + echoLine(report.ErrorLevel, "no line of that id: it changed or went since it was listed") + `; exit 1; }
-` + keysClockIn(`"$kr_at"`) + `kr_gone=$(awk '` + keyBlobAwk + keysAskedAwk + `(FNR in gone) { print keyline($0) }' "$f.in" "$f")
-awk '` + keysAskedAwk + `!(FNR in gone)' "$f.in" "$f" > "$f.tmp"
+for kr_i in $kr_at; do printf '%sp\n' "$kr_i"; done >"$f.in"
+sed -n -f "$f.in" "$f" >"$f.gone"
+for kr_i in $kr_at; do printf '%sd\n' "$kr_i"; done >"$f.in"
+sed -f "$f.in" "$f" >"$f.tmp"
+[ -z "$(tail -c 1 "$f.tmp")" ] || echo >>"$f.tmp"
 rm -f "$f.in"
 printf '%s\n' "${kr_at# }"
 ` + keysDrop(user, server)
@@ -975,12 +987,13 @@ var lineIDShell = `line_id() { head -n "$1" "$f" | tail -n 1 | tr -d '\n' | sha2
 `
 
 // keysDrop is the end of a removal from $f, its new content in $f.tmp and the lines it drops in
-// $kr_gone: a project user's marked ending first, the move, the activity log's lines (keyLines),
+// $f.gone, as they were (a NUL kept, which a shell's variable would drop): a project user's marked ending first, the move, the activity log's lines (keyLines),
 // then the end of a project user's processes, and the file's path printed.
 func keysDrop(user, server string) string {
 	if user == "" {
 		return `mv -f "$f.tmp" "$f"
-printf '%s\n' "$kr_gone" | ` + keyLines(activity.KindSSHKeyRemoved, user) + `
+` + keyLines(activity.KindSSHKeyRemoved, user) + ` <"$f.gone"
+rm -f "$f.gone"
 printf '%s\n' "$f"
 `
 	}
@@ -988,7 +1001,8 @@ printf '%s\n' "$f"
 	// go as at --project-users remove, in one helper of devopsy's.
 	return `: >"$f.ending"
 mv -f "$f.tmp" "$f"
-printf '%s\n' "$kr_gone" | ` + keyLines(activity.KindSSHKeyRemoved, user) + `
+` + keyLines(activity.KindSSHKeyRemoved, user) + ` <"$f.gone"
+rm -f "$f.gone"
 devopsy ` + EndProjectUserFlag + ` ` + Quote(user) + ` || { ` + echoLine(report.ErrorLevel, "the key is gone, and the end of "+user+"'s processes did not complete: ask again, as any edit or listing of its keys does") + `; exit 1; }
 rm -f "$f.ending"
 printf '%s\n' "$f"
