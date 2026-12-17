@@ -72,12 +72,12 @@ from a release by them. A step that needs the address is a command with
 ([Project commands](local.md#project-commands)).
 
 devopsy reads git again after the local `before` steps, so build mode
-uploads a file a step makes. When a step commits (a version bump), the
-project's commit moves: devopsy warns, goes on, and records the release
-under the commit the steps were given, as having uncommitted changes.
-What goes up is the checkout as the steps left it: all of it in build
-mode, and in image mode `.devopsy/`, with the images of the release's
-`DEVOPSY_RELEASE_COMMIT`.
+uploads a file a step makes, unless git ignores it. When a step commits
+(a version bump), the project's commit moves: devopsy warns, goes on,
+and records the release under the commit the steps were given, as
+having uncommitted changes. What goes up is the checkout as the steps
+left it: in build mode the files git lists, and in image mode
+`.devopsy/`, with the images of the release's `DEVOPSY_RELEASE_COMMIT`.
 
 ## Checks before the switch
 

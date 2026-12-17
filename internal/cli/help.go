@@ -303,8 +303,9 @@ first and local after steps last. Local steps get the target's env and
 DEVOPSY_RELEASE_COMMIT, never the server's shared/.env, and never
 DEVOPSY_TARGET: a command that needs the address says ## Needs: target.
 devopsy reads git again after the local before steps, so build mode
-uploads what they made. When a step commits, devopsy warns and records
-the release under the commit the steps were given.
+uploads what they made, unless git ignores it. When a step commits,
+devopsy warns and records the release under the commit the steps were
+given.
 Remote before steps run in the current release, so they use its commands;
 none run on a first release.
 
