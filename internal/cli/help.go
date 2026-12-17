@@ -302,6 +302,9 @@ share one SSH session, under the release lock: hence local before steps
 first and local after steps last. Local steps get the target's env and
 DEVOPSY_RELEASE_COMMIT, never the server's shared/.env, and never
 DEVOPSY_TARGET: a command that needs the address says ## Needs: target.
+devopsy reads git again after the local before steps: build mode uploads
+what they made, and a step that commits is warned of, the release
+recorded under the commit the steps were given.
 Remote before steps run in the current release, so they use its commands;
 none run on a first release.
 

@@ -480,13 +480,9 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	// a repository refuses whatever the mode.
 	projectRoot := filepath.Dir(projectDir)
 	repo := gitrepo.At(projectRoot, os.Environ())
-	files, err := remote.Files(repo, t.Mode)
+	files, co, err := readProject(repo, t.Mode)
 	if err != nil {
-		return failErr(err)
-	}
-	co, err := readCheckout(repo, t.Mode)
-	if err != nil {
-		return failErr(err)
+		return failErr(fmt.Errorf("%w: nothing changed", err))
 	}
 	record := co.record
 
@@ -644,8 +640,24 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	if v := t.Env["DEVOPSY_RELEASE_COMMIT"]; v != "" {
 		commit = v
 	}
-	if code := local("before", remote.Commands(steps.Before, false), commit); code != 0 {
+	before := remote.Commands(steps.Before, false)
+	if code := local("before", before, commit); code != 0 {
 		return fail(fmt.Sprintf("a before step failed (%d): nothing changed on @%s", code, targetRef(t)))
+	}
+	// The local before steps may have changed the checkout (a file made, a version bump
+	// committed): read again, after them and before the first write on a server. The record
+	// keeps the commit and branch the steps were given, in image mode its images' commit.
+	if len(before) > 0 {
+		var again gitReading
+		if files, again, err = readProject(repo, t.Mode); err != nil {
+			return failErr(fmt.Errorf("%w: nothing changed on @%s", err, targetRef(t)))
+		}
+		moved := again.record.Commit != record.Commit
+		if moved {
+			log.Say(report.WarnLevel, movedWords(record.Commit, again.record.Commit), []string{movedDetail(t.Mode, commit)})
+		}
+		record.Dirty = record.Commit != "" && (again.record.Dirty || moved)
+		co.dirtyOutside = again.dirtyOutside
 	}
 	// What a sync inherits, after the local before steps and before
 	// the upload: a first release's into shared/inherit.env, so the
@@ -917,20 +929,47 @@ type gitReading struct {
 	dirtyOutside bool
 }
 
-// readCheckout reads repo's project for a release in mode; git failing in a repository is an
-// error, its words ending with what the release changed: nothing.
-func readCheckout(repo gitrepo.Repo, mode string) (gitReading, error) {
+// readProject reads repo's project for a release in mode: the files it uploads (remote.Files)
+// and what git says of it; git failing in a repository is an error.
+func readProject(repo gitrepo.Repo, mode string) ([]string, gitReading, error) {
 	var co gitReading
-	var err error
+	files, err := remote.Files(repo, mode)
+	if err != nil {
+		return nil, co, err
+	}
 	if co.record, err = remote.NewRecord(repo, mode, os.Getenv); err != nil {
-		return co, fmt.Errorf("%w: nothing changed", err)
+		return nil, co, err
 	}
 	if mode == remote.ModeImage && co.record.Dirty {
 		if co.dirtyOutside, err = remote.DirtyOutsideDevopsy(repo); err != nil {
-			return co, fmt.Errorf("%w: nothing changed", err)
+			return nil, co, err
 		}
 	}
-	return co, nil
+	return files, co, nil
+}
+
+// movedWords is the warning of local before steps that moved the project's commit from first,
+// what the release is recorded under, to now, either "" for none.
+func movedWords(first, now string) string {
+	name := func(c string) string { return cmp.Or(gitrepo.Short(c), "none") }
+	recorded := "the release is recorded under " + gitrepo.Short(first)
+	if first == "" {
+		recorded = "the release is recorded with no commit"
+	}
+	return fmt.Sprintf("the local before steps moved the project's commit from %s to %s: %s", name(first), name(now), recorded)
+}
+
+// movedDetail is what a release in mode uploads once its local before steps moved the commit:
+// the checkout as they left it, in image mode beside the images of commit, the release's
+// DEVOPSY_RELEASE_COMMIT ("" for none).
+func movedDetail(mode, commit string) string {
+	if mode != remote.ModeImage {
+		return "build mode uploads the checkout as the steps left it"
+	}
+	if commit == "" {
+		return "image mode uploads .devopsy/ as the steps left it"
+	}
+	return "image mode uploads .devopsy/ as the steps left it, with the images of DEVOPSY_RELEASE_COMMIT=" + gitrepo.Short(commit)
 }
 
 // stepCommand is a step's arguments from its command word on: past devopsy's global words, as

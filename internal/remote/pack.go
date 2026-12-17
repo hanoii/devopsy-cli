@@ -45,18 +45,18 @@ func excluded(rel string) bool {
 // Files lists what a release contains, relative to the project's root (the directory that
 // holds .devopsy/, repo's). Image mode: .devopsy/ only. Build mode: the files git tracks or would
 // track (gitignore applies), with local changes. A refusal is a report.Failure with its own
-// remedies, so a caller adds none.
+// remedies, so a caller adds none, only the outcome.
 func Files(repo gitrepo.Repo, mode string) ([]string, error) {
 	projectRoot := repo.Dir()
 	var files []string
 	if mode == ModeBuild {
 		if !repo.In() {
-			return nil, &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in no git repository: nothing changed", projectRoot),
+			return nil, &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in no git repository", projectRoot),
 				Remedies: []report.Remedy{report.Fix("make it one, or release .devopsy/ only and pull images (mode: image):", "git init "+projectRoot)}}
 		}
 		out, err := repo.Output("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 		if err != nil {
-			return nil, fmt.Errorf("%w: nothing changed", err)
+			return nil, err
 		}
 		for _, f := range strings.Split(string(out), "\x00") {
 			if f == "" {
@@ -233,14 +233,14 @@ type Record struct {
 func ignoredProject(repo gitrepo.Repo) error {
 	out, err := repo.Output("rev-parse", "--show-toplevel")
 	if err != nil {
-		return fmt.Errorf("%w: nothing changed", err)
+		return err
 	}
 	top, root := strings.TrimSpace(string(out)), repo.Dir()
 	if sameDir(top, root) {
-		return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and the repository %s ignores all of them: nothing changed", root),
+		return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and the repository %s ignores all of them", root),
 			Remedies: []report.Remedy{report.Fix("take its files out of what the repository ignores (its .gitignore, .git/info/exclude)")}}
 	}
-	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it: nothing changed", root, top),
+	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it", root, top),
 		Remedies: []report.Remedy{report.Fix("make it a repository of its own:", "git init "+root), report.Fix("have " + top + " track it: take it out of what that repository ignores")}}
 }
 

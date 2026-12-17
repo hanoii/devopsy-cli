@@ -15,6 +15,7 @@ History, not rules: `internals/releases.md` wins where they differ.
 
 - Local steps never look like a release on a server (decided): the templates' `env` capabilities test `DEVOPSY_TARGET`, `DEVOPSY_ENVIRONMENT` and `DEVOPSY_INSTANCE` to tell a release from local work, and `DEVOPSY_INSTANCE` set would reach the step's own devopsy calls.
 - Remote commands through `current` rather than a release path: compose stores bind-mount paths in containers, so containers made from a release path would break once that release was pruned.
+- Git read again after the local before steps (2026-12-16): the files and the record were read before them, so build mode never uploaded a file a step made and a step that committed (a version bump) went unnoticed. Refusing a moved commit was rejected, since a step that commits on purpose is no mistake; a warning, so somebody notices. The record keeps the first commit: the steps were given it, and in image mode its images are what runs.
 - `mode:` defaults to `build` because it works for every project; a wrong `image` fails the release, which says so.
 - Fetching before the switch, never in the run step: a build or pull there would run after the switch, and in a sync after the copy, so a failure would leave the new release live without its images.
 

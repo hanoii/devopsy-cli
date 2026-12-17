@@ -1,14 +1,18 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -115,4 +119,159 @@ func TestReleaseRefusesWhatGitCannotDescribe(t *testing.T) {
 // directory that is gone, as a worktree copied elsewhere leaves.
 func brokenGit(t *testing.T, project, _ string) {
 	write(t, filepath.Join(project, ".git"), "gitdir: "+filepath.Join(project, "gone")+"\n", 0o644)
+}
+
+// gitSetup is a sync setup whose project is a git repository with one commit, its environment
+// prod released by mode with the local before step step, a project command (name: script), and
+// prod's env lines in env.
+func gitSetup(t *testing.T, mode, step, script, env string) *syncSetup {
+	t.Helper()
+	s := newSyncSetup(t)
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: "+mode+"\nenvironments:\n  prod: {release: {before: [local: "+step+"], run: deploy}"+env+"}\n", 0o644)
+	write(t, filepath.Join(s.dot, "commands", step), "#!/bin/sh\n## Run: local\nset -e\ncd \"$DEVOPSY_PROJECT_DIR/..\"\n"+script+"\n", 0o755)
+	testfile.Git(t, s.project, "init", "-q")
+	testfile.Git(t, s.project, "add", "-A")
+	testfile.Git(t, s.project, "commit", "-qm", "first")
+	return s
+}
+
+// releaseRecord is the record of prod's current release, and that release's directory.
+func (s *syncSetup) releaseRecord() (remote.Record, string) {
+	s.t.Helper()
+	rel := filepath.Join(s.root, "shop", "prod", s.current("prod"))
+	var r remote.Record
+	if err := json.Unmarshal([]byte(readString(filepath.Join(rel, remote.RecordFile))), &r); err != nil {
+		s.t.Fatalf("prod's record: %v", err)
+	}
+	return r, rel
+}
+
+// head is the commit HEAD names in dir.
+func head(t *testing.T, dir string) string {
+	return strings.TrimSpace(testfile.Git(t, dir, "rev-parse", "HEAD"))
+}
+
+// A release reads git again after its local before steps: one that moved the project's commit
+// is warned of, in the saved log too, and the release goes on, recorded under the commit its
+// steps were given, dirty, its words naming DEVOPSY_RELEASE_COMMIT only by the value the
+// release gives it, a pin's.
+func TestReleaseBeforeStepsMovingTheCommit(t *testing.T) {
+	t.Parallel()
+	commit := "echo bump >>bump.txt && git add -A && git commit -qm bump"
+	for _, c := range []struct {
+		name, env string
+		// unborn: the repository has no commit before the step.
+		unborn bool
+	}{
+		{"a step that commits", "", false},
+		{"a first commit", "", true},
+		{"a pinned release", ", env: {DEVOPSY_RELEASE_COMMIT: pinned}", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := gitSetup(t, "image", "bump", commit, c.env)
+			first := head(t, s.project)
+			if c.unborn {
+				first = ""
+				os.RemoveAll(filepath.Join(s.project, ".git"))
+				testfile.Git(t, s.project, "init", "-q")
+			}
+			out, code := s.run(testfile.GitIdentity, "@prod", "--release")
+			if code != 0 {
+				t.Fatalf("the release (%d):\n%s", code, out)
+			}
+			now := head(t, s.project)
+			want := "devopsy: warning: the local before steps moved the project's commit from " + cmp.Or(gitrepo.Short(first), "none") + " to " + gitrepo.Short(now) + ": "
+			if !strings.Contains(out, want) {
+				t.Errorf("no warning %q:\n%s", want, out)
+			}
+			r, rel := s.releaseRecord()
+			if r.Commit != first || r.Dirty != (first != "") {
+				t.Errorf("recorded %+v, want commit %q", r, first)
+			}
+			if log := readString(filepath.Join(rel, remote.LogFile)); !strings.Contains(log, "moved the project's commit") {
+				t.Errorf("the warning not in the saved log:\n%s", log)
+			}
+			if first != "" && strings.Contains(out, "DEVOPSY_RELEASE_COMMIT="+gitrepo.Short(first)) == (c.env != "") {
+				t.Errorf("DEVOPSY_RELEASE_COMMIT named wrong:\n%s", out)
+			}
+		})
+	}
+}
+
+// What the local before steps leave is read again, nothing said when the project's commit stays:
+// a step that switches branch and commits keeps the first branch; an outer repository's HEAD
+// moving with nothing of the project is no move; a step that leaves the tree dirty shows in the
+// record; build mode uploads a file a step makes.
+func TestReleaseBeforeStepsReadAgain(t *testing.T) {
+	t.Parallel()
+	t.Run("a branch switched", func(t *testing.T) {
+		t.Parallel()
+		s := gitSetup(t, "image", "bump", "git checkout -qb other && echo bump >>bump.txt && git add -A && git commit -qm bump", "")
+		branch := strings.TrimSpace(testfile.Git(t, s.project, "symbolic-ref", "--short", "HEAD"))
+		if out, code := s.run(testfile.GitIdentity, "@prod", "--release"); code != 0 {
+			t.Fatalf("the release (%d):\n%s", code, out)
+		}
+		if r, _ := s.releaseRecord(); r.Branch != branch {
+			t.Errorf("recorded %+v, want branch %s", r, branch)
+		}
+	})
+	t.Run("an outer repository's commit", func(t *testing.T) {
+		t.Parallel()
+		s := gitSetup(t, "image", "bump", "cd .. && echo bump >>bump.txt && git add -A && git commit -qm bump", "")
+		// The project is in a repository above it whose commits never hold it.
+		outer := filepath.Dir(s.project)
+		os.RemoveAll(filepath.Join(s.project, ".git"))
+		testfile.Git(t, outer, "init", "-q")
+		write(t, filepath.Join(outer, ".gitignore"), "/*\n!/.gitignore\n!/bump.txt\n", 0o644)
+		testfile.Git(t, outer, "add", ".gitignore")
+		testfile.Git(t, outer, "commit", "-qm", "c")
+		out, code := s.run(testfile.GitIdentity, "@prod", "--release")
+		if code != 0 || strings.Contains(out, "moved the project's commit") {
+			t.Fatalf("the release (%d):\n%s", code, out)
+		}
+		if r, _ := s.releaseRecord(); r.Commit != "" || r.Dirty {
+			t.Errorf("recorded %+v", r)
+		}
+	})
+	t.Run("a tree left dirty", func(t *testing.T) {
+		t.Parallel()
+		s := gitSetup(t, "image", "touch", "echo x >made.txt", "")
+		out, code := s.run(nil, "@prod", "--release")
+		if code != 0 || strings.Contains(out, "moved the project's commit") {
+			t.Fatalf("the release (%d):\n%s", code, out)
+		}
+		if r, _ := s.releaseRecord(); r.Commit != head(t, s.project) || !r.Dirty {
+			t.Errorf("recorded %+v", r)
+		}
+	})
+	t.Run("a file made in build mode", func(t *testing.T) {
+		t.Parallel()
+		s := gitSetup(t, "build", "touch", "echo x >made.txt", "")
+		if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+			t.Fatalf("the release (%d):\n%s", code, out)
+		}
+		if _, rel := s.releaseRecord(); !fileExists(filepath.Join(rel, remote.CodeDir, "made.txt")) {
+			t.Error("the file the step made was not uploaded")
+		}
+	})
+}
+
+// A local before step that leaves git failing refuses the release as a failed step does, before
+// anything is written on a server: no inherited variables, no upload.
+func TestReleaseBeforeStepBreakingGit(t *testing.T) {
+	t.Parallel()
+	s := gitSetup(t, "image", "break", "rm -rf .git && echo \"gitdir: $PWD/gone\" >.git", "")
+	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {}\n  dev: {parent: prod, release: {before: [local: break], run: deploy}}\n", 0o644)
+	testfile.Git(t, s.project, "add", "-A")
+	testfile.Git(t, s.project, "commit", "-qm", "dev")
+	s.releaseProd(nil)
+	out, code := s.run(nil, "@dev", "--release")
+	if code != 1 || !strings.Contains(out, "devopsy: error: git status failed in ") || !strings.Contains(out, "nothing changed on @dev") {
+		t.Errorf("refused (%d):\n%s", code, out)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+	if fileExists(filepath.Join(dev, "releases")) || fileExists(filepath.Join(dev, "shared", remote.InheritFile)) {
+		t.Errorf("written on the server: %v", readString(filepath.Join(dev, "shared", remote.InheritFile)))
+	}
 }
