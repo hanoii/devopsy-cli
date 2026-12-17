@@ -114,19 +114,15 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 		if err != nil {
 			return "", fmt.Errorf("service %s: dockerfile: %w", service, err)
 		}
-		blob, committed, err := git.Lookup("rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel)
+		blob, text, committed, err := committedFile(git, dockerfileRel)
 		if err != nil {
 			return "", err
 		}
 		if !committed {
 			return "", fmt.Errorf("service %s: dockerfile %s is not committed", service, dockerfileRel)
 		}
-		fmt.Fprintf(h, "dockerfile %s", blob)
+		fmt.Fprintf(h, "dockerfile %s\n", blob)
 		ignoreFiles = append(ignoreFiles, dockerfileRel+".dockerignore")
-		text, err := git.Output("cat-file", "blob", strings.TrimSpace(string(blob)))
-		if err != nil {
-			return "", err
-		}
 		dockerfileText = string(text)
 	}
 	args, _ := build["args"].(map[string]string)
@@ -144,19 +140,13 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 	var patterns []string
 	for _, f := range ignoreFiles {
 		// A file HEAD does not hold is none; git failing is an error, never no file: a hash
-		// without the dockerignore's patterns describes another context. Only rev-parse says
-		// "none" by its exit code; cat-file fails alike for a missing file and a broken
-		// repository.
-		blob, committed, err := git.Lookup("rev-parse", "--verify", "--quiet", "HEAD:"+f)
+		// without the dockerignore's patterns describes another context.
+		_, content, committed, err := committedFile(git, f)
 		if err != nil {
 			return "", err
 		}
 		if !committed {
 			continue
-		}
-		content, err := git.Output("cat-file", "blob", strings.TrimSpace(string(blob)))
-		if err != nil {
-			return "", err
 		}
 		if patterns, err = ignorefile.ReadAll(bytes.NewReader(content)); err != nil {
 			return "", fmt.Errorf("%s: %w", f, err)
@@ -203,6 +193,21 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 		fmt.Fprintf(h, "%s %s\t%s\n", fields[0], fields[2], path)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// committedFile is the file at path, relative to git's top, in HEAD: its blob's id and content,
+// and committed false when HEAD does not hold it. Git failing is an error: only rev-parse says
+// "none" by its exit code, and cat-file fails alike for a missing file and a broken repository.
+func committedFile(git gitrepo.Repo, path string) (blob string, content []byte, committed bool, err error) {
+	out, committed, err := git.Lookup("rev-parse", "--verify", "--quiet", "HEAD:"+path)
+	if err != nil || !committed {
+		return "", nil, false, err
+	}
+	blob = strings.TrimSpace(string(out))
+	if content, err = git.Output("cat-file", "blob", blob); err != nil {
+		return "", nil, false, err
+	}
+	return blob, content, true, nil
 }
 
 // BaseDigest is the digest ref has in its registry now, asked without

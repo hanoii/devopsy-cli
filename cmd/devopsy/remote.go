@@ -991,8 +991,7 @@ func commitless(t *remote.Target, repo gitrepo.Repo) error {
 		fixes = []report.Remedy{remote.GitInitFix("make the project a repository, then commit its files:", root)}
 	case outer:
 		why = root + " is in the repository " + top + " and not committed there"
-		fixes = []report.Remedy{remote.GitInitFix("make "+root+" a repository of its own, then commit its files:", root),
-			report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude), then commit its files there")}
+		fixes = remote.OuterFixes(root, top, true, true)
 	default:
 		why = root + " is not committed yet in the repository it is in"
 		fixes = []report.Remedy{report.Fix("commit the project's files")}

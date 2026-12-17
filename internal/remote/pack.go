@@ -119,6 +119,22 @@ func GitInitFix(text, root string) report.Remedy {
 	return report.Fix(text, "git init "+QuoteWord(root))
 }
 
+// OuterFixes are the fixes for root, a project in the repository top above it whose commit does
+// not hold it: making root a repository of its own, and keeping it in top, out of what top
+// ignores when ignored says top ignores it, else first (committing it there is the plainer way
+// then). commit adds committing the project's files to each, for a refusal that needs a commit.
+func OuterFixes(root, top string, ignored, commit bool) []report.Remedy {
+	own, there := "make "+root+" a repository of its own:", ""
+	if commit {
+		own, there = "make "+root+" a repository of its own, then commit its files:", ", then commit its files there"
+	}
+	if !ignored {
+		return []report.Remedy{report.Fix("commit its files in " + top), GitInitFix(own, root)}
+	}
+	return []report.Remedy{GitInitFix(own, root),
+		report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude)" + there)}
+}
+
 // Size is the bytes of files' (from Files) regular files: what Pack reports
 // to its progress function in all.
 func Size(projectRoot string, files []string) (int64, error) {
@@ -272,8 +288,7 @@ func ignoredProject(repo gitrepo.Repo) error {
 			Remedies: []report.Remedy{report.Fix("take the project's files out of what " + root + " ignores (for example its .gitignore or .git/info/exclude)")}}
 	}
 	return &report.Failure{Msg: fmt.Sprintf("build mode uploads the files git lists, and %s is in the repository %s, which ignores it", root, top),
-		Remedies: []report.Remedy{GitInitFix("make "+root+" a repository of its own:", root),
-			report.Fix("keep " + root + " in " + top + ": take it out of what " + top + " ignores (for example its .gitignore or .git/info/exclude)")}}
+		Remedies: OuterFixes(root, top, true, false)}
 }
 
 // NewRecord describes a release of repo's directory, its project's root, in mode, the CI
