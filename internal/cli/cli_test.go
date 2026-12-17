@@ -210,6 +210,11 @@ func TestBuildStarts(t *testing.T) {
 		{root, "up -d a --dry-run", false},
 		{root, "up -d a -- --dry-run", true},
 		{root, "up --exit-code-from --dry-run", true},
+		// A short flag's = ends its cluster, what follows being its value, as pflag reads it:
+		// -d=t is --detach=true, and --no-attach takes --dry-run as its value (checked with
+		// Compose 5.5, by the containers left).
+		{root, "up -d=t --no-attach --dry-run", true},
+		{root, "up -t=5 --no-attach --dry-run", true},
 		{root, "up --dry-run=0 -d", true},
 		{root, "up --dry-run=T -d", false},
 		{root, "--dry-run up --dry-run=false", true},

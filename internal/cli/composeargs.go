@@ -117,12 +117,16 @@ func (c *ComposeArgs) flag(a string, valued []string) (name string, next bool) {
 		}
 		return name, !inline && slices.Contains(valued, name)
 	}
-	// A cluster of short flags: each a letter, until one that takes a value, whose value is the
-	// rest of the word (= dropped), else the next word.
+	// A cluster of short flags, as pflag reads it: each a letter, until one followed by =, whose
+	// value is what follows the =, or one that takes a value, whose value is the rest of the
+	// word, else the next word. Either ends the cluster, and is the flag's name.
 	for j := 1; j < len(a); j++ {
 		short := "-" + a[j:j+1]
 		if name == "" {
 			name = short
+		}
+		if j+1 < len(a) && a[j+1] == '=' {
+			return short, false
 		}
 		if short == "-h" && len(a) == 2 {
 			c.Help = true

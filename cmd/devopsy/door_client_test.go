@@ -368,6 +368,7 @@ func TestComposeHelpIsComposesOwn(t *testing.T) {
 		"-f a.yaml -p shop up --help": true, "--help": true, "-p shop -h": true, "--profile x exec web df -h": false,
 		"-f a.yaml -p shop exec -T web grep -h x": false, "--ansi never run --rm web echo --help": false, "-f a.yaml ps": false,
 		"build --build-arg --help web": false, "-p --help up": false, "-pshop up -h": true, "exec -Tu --help web sh": false,
+		"up -d=t --no-attach --help": false,
 	} {
 		if got := composeAsksHelp(strings.Fields(args)); got != want {
 			t.Errorf("%q: %v, want %v", args, got, want)
