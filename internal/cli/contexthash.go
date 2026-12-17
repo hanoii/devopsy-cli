@@ -77,7 +77,7 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 	dir := gitrepo.At(filepath.Dir(p.composeFile), environ)
 	// Build names the flag before every error of this one.
 	if !dir.In() {
-		return "", fmt.Errorf("hashes the files git tracks, and %s is in no git repository", p.dir)
+		return "", fmt.Errorf("hashes the files git tracks, and %s is in no git repository", filepath.Dir(p.dir))
 	}
 	out, err := dir.Output("rev-parse", "--show-toplevel", "--show-prefix")
 	if err != nil {
