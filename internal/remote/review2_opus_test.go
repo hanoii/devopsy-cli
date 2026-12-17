@@ -1,11 +1,16 @@
 package remote
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // Review 2's keys: a key's blob, an ed25519 one and an RSA one, both public.
@@ -86,5 +91,45 @@ func TestReview2KeysLeftReadsQuotesAsSSHD(t *testing.T) {
 	shell := exec.Command("sh", "-c", keysLeft(`"$1"`), "sh", f).Run() == nil
 	if got := KeysLeft(f); got || shell {
 		t.Errorf("a line quoting a key's words: KeysLeft %v, the script's %v, want both false", got, shell)
+	}
+}
+
+// Bug (review 2): a --reset's holder sets what asked to sync in its prelude (HolderScript's
+// basePrelude), whatever its kind: a reset whose release lock wait gives up writes a
+// lock-gave-up note naming sync, not the reset that waited, since act_gave_up reads AskedEnv
+// alone (round 1 dropped act_kind, which named it).
+func TestReview2ResetWaitNamesTheReset(t *testing.T) {
+	t.Parallel()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 1\n")
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n[ \"$1\" != --stdin-guard ] || exec cat\n"+
+		"[ \"$1\" != --release-settings ] || printf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\nfeatures=%s\\n' \"$FAKE_ROOT\" \"$FAKE_ROOT\" \""+FeaturesList()+"\"\n")
+	for _, f := range []string{"flock", "devopsy"} {
+		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tg := &Target{Name: "dev", Host: "h", Path: "app/dev", Mode: ModeImage}
+	for word, reset := range map[string]bool{activity.KindSync: false, activity.KindReset: true} {
+		root := t.TempDir()
+		base := filepath.Join(root, "app", "dev")
+		if err := os.MkdirAll(filepath.Join(base, "releases", "20261005120000", "code", ".devopsy"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("releases/20261005120000/code", filepath.Join(base, "current")); err != nil {
+			t.Fatal(err)
+		}
+		lines := filepath.Join(root, "lines")
+		ctx, cancel := context.WithTimeout(context.Background(), startWait)
+		cmd := exec.CommandContext(ctx, "sh", "-c", proofHead(true)+HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:app/prod", ID: "1.2", Reset: reset}, false))
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + root, "FAKE_ROOT=" + root, "FAKE_ACTIVITY=" + lines}
+		cmd.Stdin = strings.NewReader("")
+		cmd.WaitDelay = time.Second
+		_ = cmd.Run()
+		cancel()
+		note := regexp.MustCompile(`(?m)^note ` + activity.KindLockGaveUp + ` --lock release .* --asked (\S+) `).FindStringSubmatch(readFile(lines))
+		if note == nil || note[1] != word {
+			t.Errorf("a %s's release lock given up: %v\n%s", word, note, readFile(lines))
+		}
 	}
 }
