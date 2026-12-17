@@ -73,3 +73,18 @@ func TestReview2KeysRemoveACRLFLine(t *testing.T) {
 		t.Errorf("a removal of a listed key: exit %d, file %q", code, readFile(keys))
 	}
 }
+
+// Bug (review 2): the deploy user's last key's guard in the removal's script (keysLeft) reads a
+// key's words anywhere in a line, inside a quoted option's value too, where sshd, KeysLeft and
+// the operator's own count read the line as no key: with two removals at once, the second
+// passes the guard and leaves the deploy user no key sshd takes. It is the one reader of a key's
+// line not walking quotes as sshd does (splitQuoted, keyBlobAwk).
+func TestReview2KeysLeftReadsQuotesAsSSHD(t *testing.T) {
+	t.Parallel()
+	f := filepath.Join(t.TempDir(), "keys")
+	write(t, f, `command="check ssh-ed25519 `+review2Ed2+` --strict" junk`+"\n")
+	shell := exec.Command("sh", "-c", keysLeft(`"$1"`), "sh", f).Run() == nil
+	if got := KeysLeft(f); got || shell {
+		t.Errorf("a line quoting a key's words: KeysLeft %v, the script's %v, want both false", got, shell)
+	}
+}
