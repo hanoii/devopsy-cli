@@ -3,6 +3,7 @@ package testfile
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,4 +47,33 @@ func Git(t testing.TB, dir string, args ...string) string {
 		t.Fatalf("git %s in %s: %v\n%s", strings.Join(args, " "), dir, err, stderr.String())
 	}
 	return string(out)
+}
+
+// GitAllowlist makes dir a repository with one commit, its .gitignore ignoring everything at
+// its top but itself and keep (names at the top), as a home directory kept in git: a project
+// below it that keep does not name is in a repository whose commit never holds it.
+func GitAllowlist(t testing.TB, dir string, keep ...string) {
+	t.Helper()
+	Git(t, dir, "init", "-q")
+	ignore := "/*\n!/.gitignore\n"
+	for _, k := range keep {
+		ignore += "!/" + k + "\n"
+	}
+	if err := Write(filepath.Join(dir, ".gitignore"), []byte(ignore), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, dir, "add", ".gitignore")
+	Git(t, dir, "commit", "-qm", "allowlist")
+}
+
+// GitBroken makes dir a repository where git fails, at any uid: its .git a file naming a
+// directory that is gone, as a worktree or a submodule copied elsewhere leaves.
+func GitBroken(t testing.TB, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(filepath.Join(dir, ".git"), []byte("gitdir: "+filepath.Join(dir, "gone")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }

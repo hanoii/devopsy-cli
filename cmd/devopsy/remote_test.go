@@ -76,24 +76,22 @@ func TestADumpIntoAFileAtATerminalLandsAsItWas(t *testing.T) {
 
 // A release reads git before any session and before its local before steps: in a repository
 // where git fails it refuses whatever its mode, in git's words, never with build mode's git init;
-// build mode refuses a project its repository ignores, naming that repository.
+// build mode's refusal of a project its repository ignores comes through with its remedies
+// (its words: TestFilesBuildModeRefusals).
 func TestReleaseRefusesWhatGitCannotDescribe(t *testing.T) {
 	t.Parallel()
+	broken := func(t *testing.T, project, _ string) { testfile.GitBroken(t, project) }
 	for _, c := range []struct {
 		name, mode string
 		// repo makes the project's repository, given the project and the directory above it.
-		repo   func(t *testing.T, project, above string)
+		repo func(t *testing.T, project, above string)
+		// want is said; "" when the remedy alone tells the refusal.
 		want   string
 		noInit bool
 	}{
-		{"image mode, git failing", "image", brokenGit, "git status failed in ", true},
-		{"build mode, git failing", "build", brokenGit, "git ls-files failed in ", true},
-		{"build mode, ignored by an outer repository", "build", func(t *testing.T, project, above string) {
-			testfile.Git(t, above, "init", "-q")
-			write(t, filepath.Join(above, ".gitignore"), "/*\n!/.gitignore\n", 0o644)
-			testfile.Git(t, above, "add", ".gitignore")
-			testfile.Git(t, above, "commit", "-qm", "c")
-		}, " is in the repository ", false},
+		{"image mode, git failing", "image", broken, "git status failed in ", true},
+		{"build mode, git failing", "build", broken, "git ls-files failed in ", true},
+		{"build mode, ignored by an outer repository", "build", func(t *testing.T, _, above string) { testfile.GitAllowlist(t, above) }, "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -107,20 +105,11 @@ func TestReleaseRefusesWhatGitCannotDescribe(t *testing.T) {
 			if code != 1 || !strings.Contains(out, "devopsy: error: ") || !strings.Contains(out, c.want) || !strings.Contains(out, "nothing changed") || ssh != "" || fileExists(ran) {
 				t.Errorf("refused (%d), sessions %q, a local step ran: %v:\n%s", code, ssh, fileExists(ran), out)
 			}
-			if strings.Contains(out, "$ git init") == c.noInit {
-				t.Errorf("git init offered: %v:\n%s", !c.noInit, out)
-			}
-			if !c.noInit && !strings.Contains(out, "devopsy: error: build mode uploads the files git lists, and "+s.project+" is in the repository "+filepath.Dir(s.project)+", which ignores it") {
-				t.Errorf("the repository not named:\n%s", out)
+			if offered := strings.Contains(out, "$ git init "+s.project+"\n"); offered == c.noInit {
+				t.Errorf("git init %s offered: %v:\n%s", s.project, offered, out)
 			}
 		})
 	}
-}
-
-// brokenGit makes project a repository where git fails, at any uid: its .git a file naming a
-// directory that is gone, as a worktree copied elsewhere leaves.
-func brokenGit(t *testing.T, project, _ string) {
-	write(t, filepath.Join(project, ".git"), "gitdir: "+filepath.Join(project, "gone")+"\n", 0o644)
 }
 
 // gitSetup is a sync setup whose project is a git repository with one commit, its environment
@@ -194,8 +183,14 @@ func TestReleaseBeforeStepsMovingTheCommit(t *testing.T) {
 			if log := readString(filepath.Join(rel, remote.LogFile)); !strings.Contains(log, "moved the project's commit") {
 				t.Errorf("the warning not in the saved log:\n%s", log)
 			}
-			if first != "" && strings.Contains(out, "DEVOPSY_RELEASE_COMMIT="+gitrepo.Short(first)) == (c.env != "") {
-				t.Errorf("DEVOPSY_RELEASE_COMMIT named wrong:\n%s", out)
+			// The images named: the release's DEVOPSY_RELEASE_COMMIT, a pin's when pinned, none
+			// without a commit.
+			images := gitrepo.Short(first)
+			if c.env != "" {
+				images = "pinned"
+			}
+			if images != "" && !strings.Contains(out, "DEVOPSY_RELEASE_COMMIT="+images+"\n") {
+				t.Errorf("DEVOPSY_RELEASE_COMMIT=%s not named:\n%s", images, out)
 			}
 		})
 	}
@@ -224,13 +219,10 @@ func TestReleaseBeforeStepsReadAgain(t *testing.T) {
 		// The project is in a repository above it whose commits never hold it.
 		outer := filepath.Dir(s.project)
 		os.RemoveAll(filepath.Join(s.project, ".git"))
-		testfile.Git(t, outer, "init", "-q")
-		write(t, filepath.Join(outer, ".gitignore"), "/*\n!/.gitignore\n!/bump.txt\n", 0o644)
-		testfile.Git(t, outer, "add", ".gitignore")
-		testfile.Git(t, outer, "commit", "-qm", "c")
+		testfile.GitAllowlist(t, outer, "bump.txt")
 		out, code := s.run(testfile.GitIdentity, "@prod", "--release")
-		if code != 0 || strings.Contains(out, "moved the project's commit") {
-			t.Fatalf("the release (%d):\n%s", code, out)
+		if code != 0 || len(warnings(out)) != 0 {
+			t.Fatalf("the release (%d), warnings %q:\n%s", code, warnings(out), out)
 		}
 		if r, _ := s.releaseRecord(); r.Commit != "" || r.Dirty {
 			t.Errorf("recorded %+v", r)
@@ -238,10 +230,11 @@ func TestReleaseBeforeStepsReadAgain(t *testing.T) {
 	})
 	t.Run("a tree left dirty", func(t *testing.T) {
 		t.Parallel()
-		s := gitSetup(t, "image", "touch", "echo x >made.txt", "")
+		// Inside .devopsy/, which image mode uploads: no change goes unreleased.
+		s := gitSetup(t, "image", "touch", "echo x >.devopsy/made.txt", "")
 		out, code := s.run(nil, "@prod", "--release")
-		if code != 0 || strings.Contains(out, "moved the project's commit") {
-			t.Fatalf("the release (%d):\n%s", code, out)
+		if code != 0 || len(warnings(out)) != 0 {
+			t.Fatalf("the release (%d), warnings %q:\n%s", code, warnings(out), out)
 		}
 		if r, _ := s.releaseRecord(); r.Commit != head(t, s.project) || !r.Dirty {
 			t.Errorf("recorded %+v", r)
@@ -257,6 +250,17 @@ func TestReleaseBeforeStepsReadAgain(t *testing.T) {
 			t.Error("the file the step made was not uploaded")
 		}
 	})
+}
+
+// warnings are the lines devopsy said at the warning level in out.
+func warnings(out string) []string {
+	var w []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, report.Line(report.WarnLevel, "")) {
+			w = append(w, l)
+		}
+	}
+	return w
 }
 
 // A local before step that leaves git failing refuses the release as a failed step does, before
@@ -301,11 +305,7 @@ func TestReleaseReadingTheCommitNeedsOne(t *testing.T) {
 			write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\nenvironments:\n  prod: {release: {before: [local: mark], run: deploy}"+c.env+"}\n", 0o644)
 			write(t, filepath.Join(s.dot, "commands", "mark"), "#!/bin/sh\n## Run: local\n: >"+ran+"\n", 0o755)
 			if c.outer {
-				above := filepath.Dir(s.project)
-				testfile.Git(t, above, "init", "-q")
-				write(t, filepath.Join(above, ".gitignore"), "/*\n!/.gitignore\n", 0o644)
-				testfile.Git(t, above, "add", ".gitignore")
-				testfile.Git(t, above, "commit", "-qm", "c")
+				testfile.GitAllowlist(t, filepath.Dir(s.project))
 			}
 			out, code := s.run(nil, "@prod", "--release")
 			_, ssh := s.logs()
@@ -350,12 +350,7 @@ func TestCommitlessSaysWhereTheProjectStands(t *testing.T) {
 	}{
 		{"no repository", func(*testing.T, string, string) {}, true, false, 2},
 		{"its own, no commit yet", func(t *testing.T, project, _ string) { testfile.Git(t, project, "init", "-q") }, false, false, 2},
-		{"an outer repository", func(t *testing.T, _, above string) {
-			testfile.Git(t, above, "init", "-q")
-			write(t, filepath.Join(above, ".gitignore"), "/*\n!/.gitignore\n", 0o644)
-			testfile.Git(t, above, "add", ".gitignore")
-			testfile.Git(t, above, "commit", "-qm", "c")
-		}, true, true, 3},
+		{"an outer repository", func(t *testing.T, _, above string) { testfile.GitAllowlist(t, above) }, true, true, 3},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

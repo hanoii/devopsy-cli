@@ -67,7 +67,7 @@ func TestRepoMechanics(t *testing.T) {
 	// A .git file naming a directory that is gone, as a copied worktree leaves: a repository,
 	// where git fails at any uid.
 	broken := t.TempDir()
-	write(t, filepath.Join(broken, ".git"), "gitdir: "+filepath.Join(broken, "gone")+"\n")
+	testfile.GitBroken(t, broken)
 	b := At(broken, environ())
 	if !b.In() {
 		t.Fatal("a .git file: no repository")

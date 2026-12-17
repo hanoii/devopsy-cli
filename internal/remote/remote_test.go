@@ -135,7 +135,7 @@ func TestFilesBuildModeRefusals(t *testing.T) {
 	}
 
 	broken := t.TempDir()
-	write(t, filepath.Join(broken, ".git"), "gitdir: "+filepath.Join(broken, "gone")+"\n")
+	testfile.GitBroken(t, broken)
 	write(t, filepath.Join(broken, ".devopsy", "compose.yaml"), "services: {}\n")
 	if _, err := Files(repoAt(broken), ModeBuild); err == nil || !strings.Contains(err.Error(), "git ls-files failed in "+broken) || len(report.Details(err)) == 0 || len(report.Remedies(err)) != 0 {
 		t.Errorf("git failing: %v, %q, %v", err, report.Details(err), report.Remedies(err))
@@ -146,10 +146,7 @@ func TestFilesBuildModeRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testfile.Git(t, outer, "init", "-q")
-	write(t, filepath.Join(outer, ".gitignore"), "/*\n!/.gitignore\n")
-	testfile.Git(t, outer, "add", ".gitignore")
-	testfile.Git(t, outer, "commit", "-qm", "c")
+	testfile.GitAllowlist(t, outer)
 	app := filepath.Join(outer, "app")
 	write(t, filepath.Join(app, ".devopsy", "compose.yaml"), "services: {}\n")
 	write(t, filepath.Join(app, "index.php"), "<?php\n")
@@ -318,7 +315,7 @@ func TestNewRecord(t *testing.T) {
 	t.Run("git failing", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
-		write(t, filepath.Join(dir, ".git"), "gitdir: "+filepath.Join(dir, "gone")+"\n")
+		testfile.GitBroken(t, dir)
 		if _, err := record(t, dir); err == nil || !strings.Contains(err.Error(), "git status failed") {
 			t.Errorf("%v", err)
 		}
@@ -327,9 +324,7 @@ func TestNewRecord(t *testing.T) {
 	t.Run("a commit that does not hold the project", func(t *testing.T) {
 		t.Parallel()
 		repo := t.TempDir()
-		testfile.Git(t, repo, "init", "-q")
-		write(t, filepath.Join(repo, ".gitignore"), "/*\n!/.gitignore\n!/kept/\n")
-		commit(repo, ".gitignore")
+		testfile.GitAllowlist(t, repo, "kept/")
 		for _, name := range []string{"ignored", "kept", "staged"} {
 			write(t, filepath.Join(repo, name, ".devopsy", "compose.yaml"), "services: {}\n")
 		}
@@ -377,10 +372,8 @@ func TestNewRecord(t *testing.T) {
 		t.Parallel()
 		// An allowlist at the top, the project there.
 		top := t.TempDir()
-		testfile.Git(t, top, "init", "-q")
-		write(t, filepath.Join(top, ".gitignore"), "/*\n!/.gitignore\n")
+		testfile.GitAllowlist(t, top)
 		write(t, filepath.Join(top, ".devopsy", "compose.yaml"), "services: {}\n")
-		commit(top, ".gitignore")
 		// A project whose .devopsy/ alone is ignored, force-added files kept.
 		sub := filepath.Join(top, "app")
 		write(t, filepath.Join(sub, ".gitignore"), "/.devopsy/\n")
