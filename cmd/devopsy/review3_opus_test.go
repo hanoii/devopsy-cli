@@ -86,3 +86,20 @@ func TestReview3OpusOneRSAKeyOneFingerprint(t *testing.T) {
 		t.Errorf("removed %s (%d), and a line sshd lets it in by stayed:\n%s\n%s", fp, code, out, readString(authorized))
 	}
 }
+
+// Review round 3 (Opus), a bug: a NUL ends a line for sshd (sshkey_read reads a C string), so
+// "ssh-ed25519 <blob>\x00" lets that key in, but devopsy reads no key in it: the removal of the
+// key keeps that line and says it removed the key, the listing's warning on its number being
+// the only trace. A deploy user's file only (a project user's goes to sshd through
+// --authorized-keys, which prints only the keys devopsy reads).
+func TestReview3OpusNULEndsALineForSSHD(t *testing.T) {
+	t.Parallel()
+	run, _, authorized := sshKeysServer(t)
+	keep, _ := ed25519Key(1)
+	gone, goneFP := ed25519Key(2)
+	write(t, authorized, "ssh-ed25519 "+keep+" admin\nssh-ed25519 "+gone+" laptop\nssh-ed25519 "+gone+"\x00old\n", 0o600)
+	out, code := run("", "@prod", "--ssh-keys", "remove", goneFP)
+	if code == 0 && strings.Contains(readString(authorized), gone) {
+		t.Errorf("removed %s (%d), and a line sshd lets it in by stayed (ssh-keygen reads it: %v):\n%s\n%q", goneFP, code, review3KeygenReads(t, authorized, goneFP), out, readString(authorized))
+	}
+}
