@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
@@ -31,6 +34,8 @@ type fakeShutdownDocker struct {
 	starting string
 	polls    int
 	reads    int
+	// during, when set, runs as each command begins, given the command.
+	during func(what string)
 }
 
 func (f *fakeShutdownDocker) info(context.Context) remote.DockerFacts {
@@ -63,8 +68,11 @@ func (f *fakeShutdownDocker) run(ctx context.Context, args ...string) error {
 	what := strings.Join(args, " ")
 	f.mu.Lock()
 	f.events = append(f.events, "begin "+what)
-	hold := f.hold[what]
+	hold, during := f.hold[what], f.during
 	f.mu.Unlock()
+	if during != nil {
+		during(what)
+	}
 	if hold != nil {
 		select {
 		case <-hold:
@@ -290,6 +298,105 @@ func TestShutdownStartsBackwards(t *testing.T) {
 	if len(*lines) != 2 || (*lines)[1].Kind != activity.KindBoot || (*lines)[1].Result != activity.ResultOK {
 		t.Errorf("the start's line: %+v", *lines)
 	}
+}
+
+// A start takes the release lock of each of the deploy user's environments it starts, waiting
+// for it at most its group's wait, said, and holds it while it starts the project: one still held
+// then (a release under way) stays down and in the record, started neither by compose nor
+// container by container. One an operation cut left its files in (a mark, a sync's record or
+// files, a cut activation) starts container by container, as Docker's policy would have, so
+// compose starts nothing its services depend on that the operation stopped. A project user's
+// environment, whose lock is not the deploy user's, starts through compose.
+func TestShutdownStartTakesTheReleaseLocks(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	s.stop(context.Background())
+	root := t.TempDir()
+	env := func(name string, leftover string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if leftover != "" {
+			if err := testfile.Write(filepath.Join(dir, leftover), []byte("x\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	bases := map[string]string{
+		"app-prod": env("app", ""), "traefik-prod": env("traefik", ""), "whoami-prod": env("whoami", remote.SyncStateFile),
+		"cloudflared-prod": env("cloudflared", remote.ActivatingFile), "shared-prod": env("shared", remote.SyncIncompleteFile),
+	}
+	s.bases = func() map[string]string { return bases }
+	held, err := pathlock.Take(filepath.Join(bases["app-prod"], ".lock"), "app", syscall.LOCK_EX, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	var mu sync.Mutex
+	free := map[string]bool{}
+	f.during = func(what string) {
+		if p := strings.Fields(what); len(p) > 3 && p[0] == "compose" && p[3] == "start" {
+			if lockFree(t, bases[p[2]]) {
+				mu.Lock()
+				free[p[2]] = true
+				mu.Unlock()
+			}
+		}
+	}
+	f.events, s.wait = nil, 300*time.Millisecond
+	s.start(context.Background())
+	if slices.ContainsFunc(f.events, func(e string) bool {
+		return strings.Contains(e, "app-prod start") || strings.Contains(e, " a1") || strings.Contains(e, " ad")
+	}) {
+		t.Errorf("app-prod started while a release held its lock: %v", f.events)
+	}
+	data, _ := os.ReadFile(s.record)
+	if got := shutdown.ParseRecord(data); !slices.Contains(got, "a1") || !slices.Contains(got, "ad") {
+		t.Errorf("the record: %v, want app-prod's containers kept", got)
+	}
+	if !strings.Contains(out.String(), "waiting for the release lock of app-prod") {
+		t.Errorf("the lock's wait not said: %q", out.String())
+	}
+	for _, e := range []string{"begin start e1", "begin start cf", "begin start db", "begin compose -p traefik-prod start -- traefik", "begin compose -p blog-prod start -- web"} {
+		if f.at(e) < 0 {
+			t.Errorf("no %q: %v", e, f.events)
+		}
+	}
+	for _, p := range []string{"whoami-prod", "cloudflared-prod", "shared-prod"} {
+		if f.at("begin compose -p "+p+" start -- "+strings.TrimSuffix(p, "-prod")) >= 0 || slices.ContainsFunc(f.events, func(e string) bool { return strings.HasPrefix(e, "begin compose -p "+p+" start") }) {
+			t.Errorf("%s, left by a cut operation, started through compose: %v", p, f.events)
+		}
+	}
+	if free["traefik-prod"] {
+		t.Errorf("traefik-prod started without its release lock held")
+	}
+	if !lockFree(t, bases["traefik-prod"]) {
+		t.Errorf("traefik-prod's release lock still held after the start")
+	}
+}
+
+// lockFree says whether the release lock of the environment at base is free, taking it and
+// letting it go when it is.
+func lockFree(t *testing.T, base string) bool {
+	t.Helper()
+	busy := errors.New("busy")
+	l, err := pathlock.Take(filepath.Join(base, ".lock"), base, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
+		if ok, err := try(); err != nil || ok {
+			return err
+		}
+		return busy
+	})
+	if errors.Is(err, busy) {
+		return false
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	return true
 }
 
 // A start with no record does nothing, not even a line; with Docker not answering it keeps the

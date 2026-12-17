@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +57,9 @@ type shutdownStep struct {
 	line  func(activity.Line)
 	// bound is the run's, wait the start's per group, every how often it looks.
 	bound, wait, every time.Duration
+	// bases reads the deploy user's environments, their directories by compose name, which a
+	// start takes the release lock of; nil for none.
+	bases func() map[string]string
 }
 
 // runShutdownStep implements the hidden ShutdownStepFlag stop|start, run as the deploy user by
@@ -72,7 +76,7 @@ func runShutdownStep(args []string) int {
 	s := shutdownStep{
 		docker: execDocker{}, record: setup.ShutdownRecordPath(remote.UserConfigFile()), bootLink: h.path(setup.BootUnitLink),
 		given: givenPriorities(), log: report.Default(), line: func(l activity.Line) { activityLog().Append(l) },
-		bound: shutdownStopBound, wait: shutdownGroupWait, every: time.Second,
+		bound: shutdownStopBound, wait: shutdownGroupWait, every: time.Second, bases: deployBases,
 	}
 	if args[0] == "start" {
 		s.bound = shutdownStartBound
@@ -95,6 +99,46 @@ func givenPriorities() func(user string) *int {
 		return func(string) *int { return nil }
 	}
 	return func(user string) *int { return d.Users[user].ShutdownPriority }
+}
+
+// deployBases are the deploy user's environments, their directories by compose name: those that
+// read, one that does not said, its project then started without its release lock.
+func deployBases() map[string]string {
+	log := report.Default()
+	out := map[string]string{}
+	r, err := remote.ReleaseSettings()
+	if err == nil {
+		var bases []string
+		bases, err = deployEnvBases(r.Root)
+		for _, base := range bases {
+			if rel, err := filepath.Rel(r.Root, base); err == nil {
+				out[composeNameOf(filepath.ToSlash(rel))] = base
+			}
+		}
+	}
+	if err != nil {
+		log.Warn("the environments' release locks were not all found: "+log.Words(err), "a project of an environment not read starts without its lock")
+	}
+	return out
+}
+
+// cutLeftovers says what an operation cut in the environment at base left there (a sync's mark
+// or files, services a stop record keeps down, a cut activation's mark), "" for nothing: a
+// compose start there would start what the operation stopped, its services depending on it.
+func cutLeftovers(base string) string {
+	there := func(name string) bool {
+		fi, err := os.Stat(filepath.Join(base, name))
+		return err == nil && fi.Size() > 0
+	}
+	switch {
+	case there(remote.SyncIncompleteFile) || there(remote.SyncWipingFile) || there(remote.SyncStartedFile) || there(remote.SyncTakenFile):
+		return "a sync, an import or a restore was cut there"
+	case there(remote.SyncStateFile):
+		return "an operation cut there left services stopped"
+	case there(remote.ActivatingFile):
+		return "a release, a rollback or a restore was cut there"
+	}
+	return ""
 }
 
 // stop stops the projects running, group by group, the highest priority first, each project by
@@ -190,6 +234,9 @@ func (s shutdownStep) stop(ctx context.Context) {
 // With no record it does nothing, and an empty one it removes; with Docker not answering, or
 // cut (a shutdown, Docker's stop), it keeps the record whole, for the next start of Docker or
 // that shutdown's stop, which merges it. Each run that found a record writes its line.
+// A project of the deploy user's environments starts under its release lock, waited for at most
+// s.wait, one still held then left down; where an operation was cut (cutLeftovers) it starts
+// container by container, so compose starts none of its stopped services as a dependency.
 func (s shutdownStep) start(ctx context.Context) {
 	ids, there := s.readRecord()
 	if !there {
@@ -221,7 +268,26 @@ func (s shutdownStep) start(ctx context.Context) {
 	}
 	groups, loose := shutdown.Plan(recorded, s.given, func(c shutdown.Container) bool { return !c.Running })
 	slices.Reverse(groups)
+	var bases map[string]string
+	if s.bases != nil {
+		bases = s.bases()
+	}
 	r := s.each(bounded, groups, "start", nil, func(ctx context.Context, p shutdown.Project) error {
+		if base, ok := bases[p.Name]; ok {
+			w := boundedWait{what: "the release lock of " + p.Name, held: "a release or another change", bound: s.wait}
+			lock, err := takeLock(ctx, filepath.Join(base, ".lock"), syscall.LOCK_EX, w, s.log)
+			if err != nil {
+				return err
+			}
+			defer lock.Close()
+			if left := cutLeftovers(base); left != "" {
+				if err := s.docker.run(ctx, append([]string{"start"}, p.IDs...)...); err != nil {
+					return err
+				}
+				s.log.Info(p.Name+": started container by container", left+", so compose starts none of its stopped services")
+				return nil
+			}
+		}
 		err := s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, p.Services...)...)
 		if err != nil && ctx.Err() == nil {
 			// Compose refuses a project whose dependency fails its healthcheck, and leaves the

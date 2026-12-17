@@ -749,7 +749,14 @@ project's services with `docker compose start`, which starts their
 dependencies first, a one-off such as a migration included. When
 compose does not start a project (for example a dependency is
 unhealthy), it starts the project container by container, as Docker
-would have. The next priority starts once this one's starts ended and
+would have. Before it starts a project of the deploy user's, it takes
+that environment's release lock, waiting for it at most 2 minutes: a
+project whose release or other change still holds it then stays down,
+and the record keeps it. Where an operation was cut (a sync, an
+import, a restore, a release or a rollback, as `--status` shows), it
+starts the project container by container, so a service the operation
+stopped, which a running one depends on, stays down until that
+environment's next release or sync settles it. The next priority starts once this one's starts ended and
 none of what they started is still `starting` by its healthcheck, or
 2 minutes after this one began, whichever comes first; a start still
 under way then is waited for at the end, and the waits together leave
