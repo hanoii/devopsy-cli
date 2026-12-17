@@ -1897,11 +1897,11 @@ func TestTarCopyRefusesANameWithANUL(t *testing.T) {
 	}
 }
 
-// A sparse file that is nearly all hole costs the copy what its data costs, not its size: a
-// take's tar holds 64 GiB of hole in a few blocks, which archive/tar reads back as zeros, and
-// the copy finds the holes a megabyte at a time, never a block at a time; a size no disk holds
-// (8 EiB, which would never end), or the disk it lands on, is refused. The bound is this test's
-// own, generous for a 2 kB tar.
+// A sparse file that is nearly all hole is read a megabyte at a time, never a block at a time,
+// and lands as a map of a few blocks, never as its size in zeros; a size no disk holds (8 EiB,
+// which would never end), or more than the disk it lands on holds, is refused. archive/tar reads
+// a hole back as zeros, a cost of its size the copy cannot skip, so the reads are counted, never
+// timed: a 64 GiB hole costs seconds whatever the chunk.
 func TestTarCopyReadsHolesFast(t *testing.T) {
 	t.Parallel()
 	const ustar = "ustar\x0000"
@@ -1919,18 +1919,23 @@ func TestTarCopyReadsHolesFast(t *testing.T) {
 		}, nil)), 0o600)
 		return spool
 	}
-	// 64 GiB, or half what the disk holds when it holds less: a size above it is refused.
+	// 1 GiB, or half what the disk holds when it holds less: a size above it is refused.
 	free := (&tarWriter{tmpDir: t.TempDir()}).free()
-	size := strconv.FormatInt(min(64<<30, free/2), 10)
-	done := make(chan error, 1)
-	go func() { _, err := canonSpool(context.Background(), hole(size)); done <- err }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("the copy: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Errorf("the copy of a 2 kB tar holding one 64 GiB hole still runs after 10 s")
+	size := min(1<<30, free/2)
+	reads := &countedReads{r: io.LimitReader(zeros{}, size)}
+	var out bytes.Buffer
+	w := newTarWriter(context.Background(), &out, t.TempDir(), "sparse.")
+	if err := w.writeSparse(&tar.Header{Name: "storage/disk.img", Mode: 0o644}, size, reads); err != nil {
+		t.Fatalf("the copy: %v", err)
+	}
+	if most := size>>20 + 1; reads.n > most {
+		t.Errorf("a hole of %d bytes read in %d reads, more than %d", size, reads.n, most)
+	}
+	if out.Len() > 8*blockSize {
+		t.Errorf("a hole of %d bytes copied as %d bytes", size, out.Len())
+	}
+	if _, err := canonSpool(context.Background(), hole(strconv.FormatInt(size, 10))); err != nil {
+		t.Fatalf("the copy of a take's tar: %v", err)
 	}
 	if _, err := canonSpool(context.Background(), hole("9223372036854775807")); !errors.Is(err, errMember) {
 		t.Errorf("a sparse file of 8 EiB: %v", err)
@@ -1947,6 +1952,19 @@ func TestTarCopyReadsHolesFast(t *testing.T) {
 		t.Errorf("an interrupted copy: %v", err)
 	}
 }
+
+// zeros reads as endless zeros, a hole as archive/tar reads it back.
+type zeros struct{}
+
+func (zeros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
+
+// countedReads counts the reads of r.
+type countedReads struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countedReads) Read(b []byte) (int, error) { c.n++; return c.r.Read(b) }
 
 // What fails in writing the tar's copy (its file, a disk full) is said as the copy's, never as
 // a tar cut short: the import's checks read it apart (checkImportTar), and stdin was whole.
