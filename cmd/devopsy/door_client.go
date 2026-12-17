@@ -389,10 +389,10 @@ type composeAsk struct {
 }
 
 // readComposeAsk reads compose's arguments args, environ its environment (COMPOSE_PROFILES)
-// and dir its working directory, for dockerCompose and --check-start alike; help, when they
-// ask compose's help among its global flags. A global flag the door does not take is an error:
-// the door gets the verb and what follows it, so it would run the command without.
-func readComposeAsk(args, environ []string, dir string) (a composeAsk, help bool, err error) {
+// and dir its working directory, for dockerCompose and --check-start alike, compose's help
+// asked before it (composeAsksHelp). A global flag the door does not take is an error: the door
+// gets the verb and what follows it, so it would run the command without.
+func readComposeAsk(args, environ []string, dir string) (a composeAsk, err error) {
 	a.profiles, a.dir = []string{}, dir
 	i := 0
 loop:
@@ -401,21 +401,19 @@ loop:
 		switch {
 		case arg == "--profile" && i+1 < len(args):
 			if err := a.profile(args[i+1]); err != nil {
-				return a, false, err
+				return a, err
 			}
 			i += 2
 		case slices.Contains(cli.ComposeGlobalValueFlags, arg) && i+1 < len(args):
 			a.globalValue(arg, args[i+1])
 			a.global = append(a.global, arg, args[i+1])
 			i += 2
-		case arg == "-h" || arg == "--help":
-			return a, true, nil
 		case strings.HasPrefix(arg, "-"):
 			name, value, valued := strings.Cut(arg, "=")
 			switch {
 			case valued && name == "--profile":
 				if err := a.profile(value); err != nil {
-					return a, false, err
+					return a, err
 				}
 			case valued && slices.Contains(cli.ComposeGlobalValueFlags, name):
 				a.globalValue(name, value)
@@ -423,7 +421,7 @@ loop:
 			case !valued && slices.Contains(composeLone, arg):
 				a.global = append(a.global, arg)
 			default:
-				return a, false, errors.New("docker compose " + arg + ": not taken for a project user, whose door runs the command without it")
+				return a, errors.New("docker compose " + arg + ": not taken for a project user, whose door runs the command without it")
 			}
 			i++
 		default:
@@ -446,7 +444,7 @@ loop:
 		return v, ok
 	})
 	if envErr != nil {
-		return a, false, fmt.Errorf("the variables of docker compose: %w", envErr)
+		return a, fmt.Errorf("the variables of docker compose: %w", envErr)
 	}
 	// --profile replaces COMPOSE_PROFILES, as compose's WithDefaultProfiles does. With an
 	// environment that does not load (a .env that does not read or parse, a missing --env-file),
@@ -463,7 +461,7 @@ loop:
 			}
 		}
 	}
-	return a, false, nil
+	return a, nil
 }
 
 // profile takes a --profile's value, one name to compose, its commas included, which the door's
@@ -589,13 +587,13 @@ func dockerCompose(real string, args []string) int {
 	if composeAsksHelp(args) {
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
-	a, help, err := readComposeAsk(args, os.Environ(), dir)
+	a, err := readComposeAsk(args, os.Environ(), dir)
 	if err != nil {
 		report.Fail(err)
 		return 1
 	}
-	// No daemon behind these: compose's own help, and its version.
-	if help || (len(a.rest) > 0 && a.rest[0] == "version") {
+	// No daemon behind compose's version.
+	if len(a.rest) > 0 && a.rest[0] == "version" {
 		return doorExec(real, append([]string{"compose"}, args...))
 	}
 	// A whole project by its name (composeDownProject): no file to render.

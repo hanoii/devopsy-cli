@@ -46,7 +46,7 @@ func checkStart(cwd string, images bool) (int, error) {
 		return failCheck(err), err
 	}
 	// The plan is docker compose <globals...> up, as main would exec it.
-	a, _, err := readComposeAsk(plan.Args[2:], plan.Env, cwd)
+	a, err := readComposeAsk(plan.Args[2:], plan.Env, cwd)
 	if err != nil {
 		return failCheck(err), err
 	}
