@@ -319,7 +319,9 @@ releases with none, and build mode refuses it.
 
 The release links the server's shared/ (.env, mnt/...) and writes
 devopsy-target.env from the target's env in the project's config, plus
-DEVOPSY_RELEASE_COMMIT, the commit released, for image tags. It lands in
+DEVOPSY_RELEASE_COMMIT, the commit released, for image tags: a release
+whose compose files read it with no commit (no repository, or no commit
+holding the project) is refused unless the target's env pins it. It lands in
 <project>[/<instance>]/<environment> under the server's release root
 (its user-level config's releases: root, else the deploy user's home).
 It keeps the target's or project's releases: keep, else the server's, at

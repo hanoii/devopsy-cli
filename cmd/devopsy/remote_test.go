@@ -275,3 +275,59 @@ func TestReleaseBeforeStepBreakingGit(t *testing.T) {
 		t.Errorf("written on the server: %v", readString(filepath.Join(dev, "shared", remote.InheritFile)))
 	}
 }
+
+// A release whose compose files read DEVOPSY_RELEASE_COMMIT and that has none to give them (no
+// repository, or no commit of its repository holding the project) is refused before any session
+// and before its local before steps, any mode; a pin in the environment's env goes on.
+func TestReleaseReadingTheCommitNeedsOne(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, env string
+		// outer makes the directory above the project a repository that ignores it.
+		outer bool
+		code  int
+	}{
+		{"no repository", "", false, 1},
+		{"ignored by an outer repository", "", true, 1},
+		{"pinned", ", env: {DEVOPSY_RELEASE_COMMIT: pinned}", false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSyncSetup(t)
+			ran := filepath.Join(s.project, "ran")
+			write(t, filepath.Join(s.dot, "compose.yaml"), "services:\n  app:\n    image: x:${DEVOPSY_RELEASE_COMMIT:-local}\n  db:\n    image: y\n", 0o644)
+			write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\nenvironments:\n  prod: {release: {before: [local: mark], run: deploy}"+c.env+"}\n", 0o644)
+			write(t, filepath.Join(s.dot, "commands", "mark"), "#!/bin/sh\n## Run: local\n: >"+ran+"\n", 0o755)
+			if c.outer {
+				above := filepath.Dir(s.project)
+				testfile.Git(t, above, "init", "-q")
+				write(t, filepath.Join(above, ".gitignore"), "/*\n!/.gitignore\n", 0o644)
+				testfile.Git(t, above, "add", ".gitignore")
+				testfile.Git(t, above, "commit", "-qm", "c")
+			}
+			out, code := s.run(nil, "@prod", "--release")
+			_, ssh := s.logs()
+			if code != c.code || fileExists(ran) != (c.code == 0) {
+				t.Fatalf("(%d), a local step ran: %v:\n%s", code, fileExists(ran), out)
+			}
+			if c.code == 0 {
+				return
+			}
+			if ssh != "" || !strings.Contains(out, "devopsy: error: the compose files read DEVOPSY_RELEASE_COMMIT, and the release has no commit to give it: nothing changed\n") {
+				t.Errorf("sessions %q:\n%s", ssh, out)
+			}
+		})
+	}
+}
+
+// In image mode, changes outside .devopsy/ are said to go unreleased, beside the commit the
+// release's images come from: a pin's when pinned.
+func TestReleaseImageModeWarningNamesThePin(t *testing.T) {
+	t.Parallel()
+	s := gitSetup(t, "image", "noop", ":", ", env: {DEVOPSY_RELEASE_COMMIT: pinned}")
+	write(t, filepath.Join(s.project, "index.php"), "<?php\n", 0o644)
+	out, code := s.run(nil, "@prod", "--release")
+	if code != 0 || !strings.Contains(out, "devopsy: warning: uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=pinned)\n") {
+		t.Errorf("(%d):\n%s", code, out)
+	}
+}

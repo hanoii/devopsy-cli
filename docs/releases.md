@@ -60,9 +60,10 @@ why the local `before` steps run first and the local `after` steps last.
 Remote `before` steps run in the current release, with its commands. A
 first release has no current one, so none run.
 
-Local steps get the environment's `env`, `DEVOPSY_RELEASE_COMMIT` and,
-for a child, `DEVOPSY_PARENT` and `DEVOPSY_PARENT_TARGET`, never the
-server's `.env`. They never get `DEVOPSY_TARGET`, `DEVOPSY_ENVIRONMENT`
+Local steps get the environment's `env`, a release's
+`DEVOPSY_RELEASE_COMMIT` (a rollback's get none: which release it
+restores is known only on the server) and, for a child, `DEVOPSY_PARENT`
+and `DEVOPSY_PARENT_TARGET`, never the server's `.env`. They never get `DEVOPSY_TARGET`, `DEVOPSY_ENVIRONMENT`
 or `DEVOPSY_INSTANCE`: those mean a release on a server, where they come
 from `devopsy-target.env`, and an `env` capability can tell local work
 from a release by them. A step that needs the address is a command with
@@ -368,6 +369,13 @@ pruning removes it.
   ghcr.io/me/app:${DEVOPSY_RELEASE_COMMIT:-local}`, so a rollback runs
   the image of its release. Image mode needs no git; without it the
   release has no commit.
+
+A release whose compose files read `DEVOPSY_RELEASE_COMMIT` and that has
+no commit to give it is refused before anything runs, in either mode:
+its images would take the compose files' fallback tag, the same for
+every release. Make the project a git repository and commit it, or pin
+the commit in the environment's `env`, which a release gives its steps
+and its images in place of `HEAD`'s.
 
 In a git repository, a release reads git before anything else and
 refuses when git fails there, whatever the mode: a `.git` file naming a
