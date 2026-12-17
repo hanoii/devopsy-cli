@@ -110,3 +110,38 @@ func TestReview2MythosSyncsInheritWaitNamesTheSync(t *testing.T) {
 		}
 	}
 }
+
+// Bug: a key's type is read by how its name starts (ssh-, ecdsa-, sk-), where sshd takes the
+// names of its own list, and one more of them starts otherwise beside rsa-sha2-256 and
+// rsa-sha2-512: webauthn-sk-ecdsa-sha2-nistp256@openssh.com, a security key's ECDSA key by its
+// WebAuthn signature's name (sshkey_read takes a signature's name for its key's; ssh-keygen -lf
+// reads the line, with options or none). Such a line in the deploy user's authorized_keys lets
+// its key in, and --ssh-keys neither lists nor removes it. A fix that adds one more start for
+// the RSA names leaves this one: the names are sshd's list, or the type the blob itself names.
+func TestReview2MythosWebAuthnNameIsAKeysType(t *testing.T) {
+	t.Parallel()
+	// A security key's ECDSA public key, made for this test: the curve's base point, for
+	// the application ssh:.
+	const sk = "AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGsX0fLhLEJH+Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT+NC4v4af5uO5+tKfA+eFivOM1drMV7Oy7ZAaDe/UfUAAAAEc3NoOg=="
+	want, _ := AuthorizedKey{Blob: sk}.Fingerprint()
+	keygen, _ := exec.LookPath("ssh-keygen")
+	for _, head := range []string{"webauthn-sk-ecdsa-sha2-nistp256@openssh.com", "restrict webauthn-sk-ecdsa-sha2-nistp256@openssh.com"} {
+		line := head + " " + sk + " token@laptop"
+		// The test's premise, by OpenSSH's own reader where there is one.
+		if keygen != "" {
+			f := filepath.Join(t.TempDir(), "authorized_keys")
+			write(t, f, line+"\n")
+			if out, err := exec.Command(keygen, "-lf", f).CombinedOutput(); err != nil || !strings.Contains(string(out), want+" ") {
+				t.Fatalf("ssh-keygen does not read %s in %q (%v): %s", want, line, err, out)
+			}
+		}
+		if k, err := ParseAuthorizedKey(line); err != nil || k == nil || k.Blob != sk {
+			t.Errorf("%s <blob>: sshd reads its key, ParseAuthorizedKey none (%v)", head, err)
+		}
+		cmd := exec.Command("awk", keyBlobAwk+"{ print keyblob($0) }")
+		cmd.Stdin = strings.NewReader(line + "\n")
+		if out, err := cmd.Output(); err != nil || strings.TrimSuffix(string(out), "\n") != sk {
+			t.Errorf("%s <blob>: sshd reads its key, keyblob %q (%v)", head, out, err)
+		}
+	}
+}
