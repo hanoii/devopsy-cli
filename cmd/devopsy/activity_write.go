@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -231,31 +232,41 @@ func activityNote(args []string) int {
 	return 0
 }
 
-// activityOneLine is --activity-write line <kind> --env <env> --pid <pid> --result <result>
-// [--exit <code>] [--parent <address>] [--changed <names>]: an operation's one line, an end
-// with no start and no record, for an operation that cannot be cut halfway (an --inherit's
-// write, one mv under the lock).
+// activityOneLine is --activity-write line <kind> --env <env> --pid <pid> [--result <result>]
+// [--exit <code>] [--parent <address>] [--changed <names>]: a line alone, its phase the
+// registry's: an operation's one line, an end with no start and no record, for an operation that
+// cannot be cut halfway (an --inherit's write, one mv under the lock), with its result; or a line
+// of what devopsy ran that a script writes (scriptLines: a --shell-host's), with none, through
+// the counter.
 func activityOneLine(args []string) int {
 	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed")
 	if code >= 0 {
 		return code
 	}
-	if words[0] != activity.KindInherit || !validResult(opts["result"]) {
+	k, ok := activity.KindOf(words[0])
+	switch {
+	case ok && k.Name == activity.KindInherit && validResult(opts["result"]):
+	case ok && slices.Contains(scriptLines, k.Name) && opts["result"] == "":
+	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line", Word: words[0], Usage: activityWriteUsage})
 	}
-	l := activityLine(words[0], activity.PhaseEnd)
+	l := activityLine(k.Name, k.Phase)
 	l.Env, l.Result = opts["env"], opts["result"]
 	setSides(&l, opts["parent"], "")
 	l.SetChanged(strings.Fields(opts["changed"]))
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
 	}
-	if e, err := strconv.Atoi(opts["exit"]); err == nil && opts["result"] != activity.ResultOK {
+	if e, err := strconv.Atoi(opts["exit"]); err == nil && opts["result"] != "" && opts["result"] != activity.ResultOK {
 		l.Exit = &e
 	}
-	activityLog().Append(l)
+	activityLog().AppendCounted(l)
 	return 0
 }
+
+// scriptLines are the kinds of what devopsy ran that a script writes, as one line with no
+// result: a --shell-host's, the one way in that runs no devopsy after it.
+var scriptLines = []string{activity.KindShellHost}
 
 // activitySweep is --activity-write sweep <base> [--self <record>], run by whatever takes an
 // environment's release lock exclusively, once it holds it, on its base (sweepHeld), its own
@@ -270,6 +281,8 @@ func activitySweep(args []string) int {
 	}
 	sweepHeld(words[0], opts["self"], false, "")
 	sweepDestroys(words[0], opts["self"])
+	// A past hour's counts, written where nothing counted came since.
+	activityLog().Flush()
 	return 0
 }
 
@@ -724,17 +737,24 @@ func endEarlier(g activity.Log, record string) {
 
 // envPathOf is the environment at base in its directory form (an activity line's env): base
 // made relative to this server's release root, the deploy user's releases: (never a variable,
-// which a caller could set), "" for a base outside it.
+// which a caller could set), or to that root's real path (a root reached through a link, for a
+// base read from a real path: releasePlace), "" for a base outside both.
 func envPathOf(base string) string {
 	settings, err := remote.ReleaseSettings()
 	if err != nil {
 		return ""
 	}
-	rel, err := filepath.Rel(filepath.Clean(settings.Root), filepath.Clean(base))
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
-		return ""
+	roots := []string{filepath.Clean(settings.Root)}
+	if real, err := filepath.EvalSymlinks(settings.Root); err == nil && real != roots[0] {
+		roots = append(roots, real)
 	}
-	return rel
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, filepath.Clean(base))
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
+			return rel
+		}
+	}
+	return ""
 }
 
 // end ends op with result, its step, the exit where it is not ok, the services it left down;

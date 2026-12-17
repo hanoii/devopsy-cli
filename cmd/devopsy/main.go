@@ -392,6 +392,10 @@ func run() int {
 	var output *cli.Output
 	switch {
 	case errors.As(err, &output):
+		// What prints an environment's values on a target is a read, written before it prints.
+		if output.Read != nil {
+			execLine(&cli.Plan{Did: output.Read, Dir: output.Dir})
+		}
 		fmt.Print(output.Text)
 		return 0
 	case errors.As(err, &exitErr):
@@ -458,6 +462,9 @@ func run() int {
 	if err := keepAcrossExec(startLocks); err != nil {
 		return failErr(err)
 	}
+	// Last before the exec, past the start locks: a wait for them given up writes no line of
+	// a command that never ran.
+	execLine(plan)
 	// A project's file gets the session's token at a descriptor, compose nothing; a project
 	// user's docker, the door's client, the token as its variable (dockerEnv).
 	var proof *os.File

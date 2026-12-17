@@ -92,6 +92,17 @@ func composeCommands(word string, environ []string) (names []string, ok bool) {
 	return names, true
 }
 
+// KnownComposeCommand says whether word is in compose's commands as last cached, Docker never
+// asked: what the server's activity log keeps of a compose word (its verb).
+func KnownComposeCommand(word string) bool {
+	cache := ComposeCommandsCache()
+	if word == "" || cache == "" {
+		return false
+	}
+	data, err := os.ReadFile(cache)
+	return err == nil && slices.Contains(strings.Fields(string(data)), word)
+}
+
 // unknownWord explains a word that is neither a project command nor a
 // docker compose command (compose's, isComposeCommand's), with the nearest of them (Nearest).
 func unknownWord(word, projectDir string, compose []string) string {

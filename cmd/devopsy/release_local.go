@@ -355,6 +355,9 @@ func destroyData(cwd string, step []string) int {
 	if err != nil {
 		return failErr(err)
 	}
+	// Before its step and anything it removes: a destroy in place has no operation of its own,
+	// and this line says it started.
+	destroyLine(projectDir)
 	root := filepath.Dir(projectDir)
 	if len(step) > 0 {
 		if code := runInPlace(root, "destroy", step); code != 0 {

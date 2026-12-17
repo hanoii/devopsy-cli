@@ -317,8 +317,9 @@ what `config.yaml` sets.
   and `--server-info` warns of what differs from devopsy's setup.
 - `devopsy @<server> --activity` lists what devopsy did on the server from
   its activity log (releases, rollbacks, restores, reloads, `--server-setup`
-  and `--upgrade`), an operation a row with its result (`running` or `cut`
-  for one with no end yet), `--since 7d` further back, `--follow` then each
+  and `--upgrade`, and what was typed on a target: compose's words, project
+  commands, shells, forwards, reads of the variables), an operation a row
+  with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--follow` then each
   line as it is written, `--json` the lines as they are; an environment's
   address lists its lines alone. A project user's is refused.
 - What a server keeps that nothing of devopsy removes (old exited one-off

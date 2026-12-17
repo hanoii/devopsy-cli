@@ -22,17 +22,29 @@ import (
 
 // activityLog is the server's activity log as this devopsy writes it: the host's (activity.Path)
 // in a release build, under remote.HostRootEnv in a development one only (deployUserHost), the
-// lines it did not take counted beside the deploy user's server.yaml. None for a project user,
-// whose lines the door writes, and none on a server --server-setup never set up (no record,
-// the one sign of one), which has no log to miss.
+// lines it did not take counted beside the deploy user's server.yaml, and its counted lines there
+// too (activityCounts). None for a project user, whose lines the door writes, none inside a
+// door's request (inDoor), and none on a server --server-setup never set up (no record, the one
+// sign of one), which has no log to miss.
 func activityLog() activity.Log {
-	if asProjectUser() {
+	if asProjectUser() || inDoor {
 		return activity.Log{}
 	}
 	if _, err := os.Stat(setup.RecordPath(remote.UserConfigFile())); err != nil {
 		return activity.Log{}
 	}
-	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile()}
+	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile(), Counts: besideServerYAML(activityCounts)}
+}
+
+// activityCounts is the counter's file beside server.yaml (activity.Log.AppendCounted).
+const activityCounts = "activity-counts"
+
+// besideServerYAML is name's path beside the deploy user's server.yaml, "" with no home for it.
+func besideServerYAML(name string) string {
+	if c := remote.UserConfigFile(); c != "" {
+		return filepath.Join(filepath.Dir(c), name)
+	}
+	return ""
 }
 
 // activityUnwritten is the file beside server.yaml that counts the lines the log did not take,
@@ -40,12 +52,7 @@ func activityLog() activity.Log {
 const activityUnwritten = "activity-unwritten"
 
 // activityUnwrittenFile is that file's path, "" with no home for it.
-func activityUnwrittenFile() string {
-	if c := remote.UserConfigFile(); c != "" {
-		return filepath.Join(filepath.Dir(c), activityUnwritten)
-	}
-	return ""
-}
+func activityUnwrittenFile() string { return besideServerYAML(activityUnwritten) }
 
 // activityLine is a line of kind and phase with what every line of this devopsy carries: the
 // invocation's id (its session's, else its own), the login, what the session claims of who runs

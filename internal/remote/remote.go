@@ -317,16 +317,28 @@ func RunScript(t *Target, projectName string, args []string) string {
 
 // ShellScript opens the user's login shell where commands run: the current
 // release, or the path itself for a plain directory.
+// Its line in the activity log, last before the exec (shellHostLine).
 func ShellScript(t *Target) string {
-	return "set -eu\n" + enter(t, true) + `exec "${SHELL:-/bin/sh}" -l` + "\n"
+	return "set -eu\n" + enter(t, true) + shellHostLine(t.Path) + `exec "${SHELL:-/bin/sh}" -l` + "\n"
 }
 
 // RootShellScript opens the user's login shell in the server's release
-// root: --shell-host on a server named alone.
+// root: --shell-host on a server named alone, its line a server's (no env).
 func RootShellScript(t *Target) string {
 	return "set -eu\n" + basePrelude(t) + `cd "$root"
-exec "${SHELL:-/bin/sh}" -l
+` + shellHostLine("") + `exec "${SHELL:-/bin/sh}" -l
 `
+}
+
+// shellHostLine is a --shell-host's line in the activity log, on the environment env (its
+// directory form, "" for the server's own): optional (act_try), so a shell is never refused for
+// the log, and nothing on a server whose writer lacks the kind. --shell-host --root writes none.
+func shellHostLine(env string) string {
+	s := "act_try " + ActivityExecFeature + " line " + activity.KindShellHost + " --pid $$"
+	if env != "" {
+		s += " --env " + Quote(env)
+	}
+	return s + "\n"
 }
 
 // RootUserShellScript opens root's login shell in its home: --shell-host

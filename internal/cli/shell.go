@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/template"
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"go.yaml.in/yaml/v3"
@@ -49,6 +50,11 @@ var RunningServices = func(p *loadedProject) ([]string, error) {
 func shell(p *loadedProject, args []string) (*Plan, error) {
 	secrets := p.newSecrets()
 	open := filepath.Join(p.dir, "capabilities", "shell", "open")
+	// A shell with no command after -- is interactive (Did); one with a command is counted.
+	interactive := true
+	if i := slices.Index(args, "--"); i >= 0 && i+1 < len(args) {
+		interactive = false
+	}
 	if isExecutableFile(open) {
 		cmdArgs := append([]string{open}, args...)
 		return &Plan{
@@ -56,6 +62,8 @@ func shell(p *loadedProject, args []string) (*Plan, error) {
 			Args:    cmdArgs,
 			Env:     p.env.Environ(),
 			Verbose: maskAll(secrets, append(p.verbose, "running '"+strings.Join(cmdArgs, " ")+"'")),
+			Did:     &Did{Kind: activity.KindShell, Interactive: interactive},
+			Dir:     p.dir,
 		}, nil
 	}
 
@@ -101,6 +109,7 @@ func shell(p *loadedProject, args []string) (*Plan, error) {
 	plan := p.compose(append(append(append([]string{"exec"}, args...), service), run...))
 	plan.Notice = secrets.Mask(fmt.Sprintf("running 'docker compose exec %s' (%s)", strings.TrimSpace(strings.Join(args, " ")+" "+service), what))
 	plan.Verbose = maskAll(secrets, p.verbose)
+	plan.Did, plan.Dir = &Did{Kind: activity.KindShell, Service: service, Interactive: interactive}, p.dir
 	return plan, nil
 }
 

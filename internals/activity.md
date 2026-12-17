@@ -136,6 +136,23 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A call written by hand past both carries the marker's assignment (`nestedAssign`, `releaseTarDetached`'s) or loads no project (`--activity-write`, `--release-settings`, `--watch-session`): `TestScriptsMarkTheirDevopsyCalls` scans every script for any other, since a call missing it writes a script's own words as typed ones on every release.
 - Every session's head unsets the marker (`sessionExports`): a session opened from inside a nested context is first level on its server, and what is typed in a `--shell-host` shell writes.
 - The marker passes `cleanEnvKeys`, so a sync's child devopsy, started with a reduced environment, stays nested.
+- What a plan runs is `cli.Plan.Did` (and `cli.Output.Read` for a read printed by `Build`), decided in `Build` from the words as typed: `composeDid` for compose's (nil for `--dry-run`, compose's `--help` and `cli.ReadOnlyVerbs`; `config` and `convert` a read), a project command's name, a capability's name and action, `--shell`'s service and whether it is interactive. main writes it (`execLine`) right before the exec, past `keepAcrossExec`: a word refused before runs nothing and writes nothing.
+- `execLine` tests the cheapest first, since every compose word on a server passes it: no `Did` or nested, then outside a release (`cli.InRelease`), then no log (`activityLog`), then the release's place (`releasePlace`).
+- A line's `env` and `release` come from the real path of the release's `devopsy-target.env` (`releasePlace`), never from the caller's directory, and a release root reached through a link is found by both its paths (`envPathOf`): a host shell runs a command from any directory of a release.
+- A compose line's services are the release's (`cli.Services`) among its words past the verb's flags, compose's global flags after the verb valued unless the verb takes the short flag for itself (`cli.ComposeOwnShortFlags`, read from `docker compose <verb> --help`); the verb only where compose's own list has it (`cli.KnownComposeCommand`, the cache alone, Docker never asked for a line); the flags pointing compose elsewhere (`cli.RedirectFlags`) by name.
+- A project command's and a capability's name is kept only when it is a command file's name (`commandName`): a word typed is no name to log whole.
+- The Go reads (`--env`, `--env-trace` typed, `--debug env`, `--capability <name> env`) write through `goRead`, nested ones none, as `execLine` does.
+- `--forward` writes its line before the relay runs (`forwardLine`), though its script's call is marked: the forward is the operator's own.
+- `destroyData` writes `destroy-in-place` when typed, not nested (`destroyLine`), before anything goes, by `Append` alone, never counted.
+- `--shell-host`'s line is the script's, last before its shell's exec, through `act_try`, which writes only where the server's devopsy lists the feature (`activity-exec`, `optionalFeatures`, never needed), bounded by 3 s under `timeout -s KILL`, with fds 4 and 9 and stdin closed and its output dropped: a writer that hangs or a server without the feature never keeps a way in closed. `--shell-host --root` writes none.
+- Inside a door's request nothing is written (`inDoor`, set first in `runDoor`, read by `activityLog`): the door runs as the deploy user, and what it serves is the door's to write.
+
+## The counter
+
+- A counted kind's key is its registry's (`activity.Kind.CountKey`): the first line of a key in a clock hour (UTC) is written at once, the next ones counted in `activity-counts` beside `server.yaml` (`Log.Counts`), written as one line with `count`, `hour` and `last` once the hour is past, by the next counted line or the sweep's `Flush`.
+- The counts file is taken with one `flock` tried once (`LOCK_NB`): a writer that finds it held writes its line whole rather than wait, so no command waits on the log.
+- A write of the counts file flushes the past hours first, in one `Append` of several lines (one `write`, one `fsync`), then caps the keys at `activity.MaxCounted`: a new key past it is written whole.
+- `--activity-read` prints the counts not yet written after the open records (`activity.PendingLines`, read with no lock): `{"pending":<line>,"state":"so-far"|"due"}`.
 
 ## Reading
 
@@ -143,6 +160,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - An open record is printed with its start's words (`activity.OpenLine`), a removal's with what went so far (its record's list, `RecordOf`): a record holds no `msg`, and one whose start was not read is shown alone.
 - `--activity-read` prints, after the lines, one JSON line per open record of the deploy user's environments (`openRecords`, `activity.OpenLine`), its state `running` while its lock is held and `cut` once it is free: the view never judges an environment's state a second way.
 - The view pairs a start with its end by op, kind, environment and pid (`activityOps`), a start with neither an end nor an open record shown as `no end written`; notes go under their op's operation on their environment, an upload with none a row of its own.
+- A line of the `exec` phase, a counted kind's line and a pending count are rows of their own, never notes under an operation (`rowAlone`): a host shell's op is that of the session that opened it, and a pending count has no op.
 - `--activity-read` and `--activity` without a server read through one `activitySnapshot`: the log, then the open records (taken names included), then the log's rest (`activity.ReadOn`), of which only the ends of starts read are shown, the rest left to `--follow` or the next read: a record is in place before its start is written and its taken name until its end is, so no operation reads as `no end written` by a race with its writers.
 - An open record is read and its lock tested through one open file, under its taken name when taken since it was listed (`activity.OpenRecord`): a path read twice reads a record taken between as gone or cut.
 - An open record whose end the rest holds is dropped, in `--json` too, its start read or older than the age, and the view drops one whose end the log holds.

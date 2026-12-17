@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
@@ -436,6 +437,8 @@ func debugEnv(st style, cwd string, args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
+	// On a target, a read of the environment's values, before anything prints.
+	goRead(projectDir, activity.ReadDebug, show)
 	if show {
 		secrets = nil
 	}

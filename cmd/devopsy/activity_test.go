@@ -680,7 +680,8 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 // running or cut by its open record, else "no end written", and a record whose end the log
 // holds (written after the record was listed) is no row; an end whose start was not read,
 // and a note with no operation (an upload whose release stopped before its start), rows of
-// their own.
+// their own; a line of what devopsy ran, a read and a count not yet written rows of their own,
+// never under an operation of their op and environment.
 func TestActivityViewPairs(t *testing.T) {
 	t.Parallel()
 	line := func(op, kind, phase, env string, pid int, more string) string {
@@ -697,11 +698,16 @@ func TestActivityViewPairs(t *testing.T) {
 		line("4.d", "upload", "note", "shop/prod", 40, `,"release":"r4"`),
 		line("5.e", "rollback", "start", "shop/prod", 50, ``),
 		line("6.f", "restore", "start", "shop/prod", 60, ``),
+		// What a host shell ran on the environment of a restore it ran before: rows of their own.
+		line("6.f", "compose", "exec", "shop/prod", 61, `,"verb":"up"`),
+		line("6.f", "read", "note", "shop/prod", 62, `,"what":"env"`),
 		open("running", line("2.b", "release", "start", "shop/dev", 20, `,"release":"r2"`)),
 		open("cut", line("5.e", "rollback", "start", "shop/prod", 50, ``)),
 		open("running", line("7.g", "reload", "start", "shop/prod", 70, ``)),
 		// Its end written after its record was listed: the end stands.
 		open("running", line("3.c", "reload", "start", "shop/prod", 30, ``)),
+		// A count not yet written.
+		`{"pending":` + line("", "compose", "exec", "shop/prod", 0, `,"verb":"exec","count":3`) + `,"state":"so-far"}`,
 	}, "\n"))
 	var got []string
 	for _, op := range activityOps(es) {
@@ -719,7 +725,10 @@ func TestActivityViewPairs(t *testing.T) {
 		"shop/prod upload note",
 		"shop/prod rollback cut",
 		"shop/prod restore " + noEnd,
+		"shop/prod compose exec",
+		"shop/prod read note",
 		"shop/prod reload running",
+		"shop/prod compose so-far",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -212,14 +212,18 @@ func composeAsksHelp(args []string) bool {
 
 // composeFlags calls each with the index in rest (a compose command, its verb first) of every
 // flag compose reads as its own, and whether it takes the next word as its value (the flags of
-// cli.ComposeValueFlags, but in their = form), until each says false: they stop at `--`, and for
-// exec and run at the service, what follows it being the service's command (`exec web df -h`),
-// as door.CheckVerb reads them.
+// cli.ComposeValueFlags, and compose's global ones, which it takes after the verb too but where
+// the verb has the short flag for itself, cli.ComposeOwnShortFlags; never in their = form),
+// until each says false: they stop at `--`, and for exec and run at the service, what follows it
+// being the service's command (`exec web df -h`), as door.CheckVerb reads them.
 func composeFlags(rest []string, each func(i int, valued bool) bool) {
 	if len(rest) == 0 {
 		return
 	}
 	verb, flags := rest[0], cli.ComposeValueFlags[rest[0]]
+	global := func(a string) bool {
+		return slices.Contains(cli.ComposeGlobalValueFlags, a) && !slices.Contains(cli.ComposeOwnShortFlags[verb], a)
+	}
 	for i := 1; i < len(rest); i++ {
 		a := rest[i]
 		if a == "--" {
@@ -231,7 +235,7 @@ func composeFlags(rest []string, each func(i int, valued bool) bool) {
 			}
 			continue
 		}
-		valued := !strings.Contains(a, "=") && slices.Contains(flags, a)
+		valued := !strings.Contains(a, "=") && (slices.Contains(flags, a) || global(a))
 		if !each(i, valued) {
 			return
 		}

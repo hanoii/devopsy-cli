@@ -1296,13 +1296,13 @@ func TestPlainDirectories(t *testing.T) {
 		t.Fatalf("release run: %v\n%s", err, out)
 	}
 
-	// --shell opens $SHELL where commands run.
+	// --shell opens $SHELL where commands run, after its session's head (headDevopsy).
 	bin := t.TempDir()
 	if err := testfile.Write(filepath.Join(bin, "fakeshell"), []byte("#!/bin/sh\necho \"shell $* in $PWD\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for dir, tg := range map[string]*Target{plain: tg, released + "/current": tr} {
-		if out, err := run("SHELL=" + bin + "/fakeshell; " + ShellScript(tg)); err != nil || !strings.Contains(out, "shell -l in "+dir) {
+		if out, err := run("SHELL=" + bin + "/fakeshell\n" + headDevopsy + ShellScript(tg)); err != nil || !strings.Contains(out, "shell -l in "+dir) {
 			t.Errorf("shell in %s: %v\n%s", dir, err, out)
 		}
 	}

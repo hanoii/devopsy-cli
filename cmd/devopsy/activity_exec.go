@@ -2,10 +2,15 @@ package main
 
 import (
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"golang.org/x/term"
 )
 
 // The lines devopsy writes for what it execs and reads on a target (internals/activity.md, "The
@@ -36,4 +41,199 @@ func handNested(env []string) []string {
 		return env
 	}
 	return slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, remote.NestedEnv+"=") })
+}
+
+// execLine writes what plan runs (cli.Plan.Did) as a line of the server's activity log, right
+// before main execs it, past its start locks: nothing for a word that only reads or --dry-run
+// (no Did), for a nested devopsy, outside a release, or where this server writes no log; the
+// cheapest test first, since every compose word on a server passes here. A compose word's
+// services are the release's (cli.Services) among its words, its verb only where compose's own
+// list has it (cli.KnownComposeCommand); compose's config is a read in its place.
+func execLine(plan *cli.Plan) {
+	if plan.Did == nil || nested {
+		return
+	}
+	d := plan.Did
+	g, l, ok := placedLine(plan.Dir, d.Kind)
+	if !ok {
+		return
+	}
+	switch d.Kind {
+	case activity.KindCompose:
+		if cli.KnownComposeCommand(d.Verb) {
+			l.Verb = d.Verb
+		}
+		services, redirected := composeServicesOf(plan.Dir, d)
+		l.Redirected = redirected
+		switch {
+		case slices.Contains(oneServiceVerbs, d.Verb) && len(services) > 0:
+			l.Service = services[0]
+		default:
+			l.SetChanged(services)
+		}
+	case activity.KindCommand, activity.KindCapability:
+		if commandName.MatchString(d.Command) {
+			l.Command = d.Command
+		}
+	case activity.KindShell:
+		setService(&l, d.Service)
+		l.Interactive = d.Interactive
+	case activity.KindRead:
+		l.What, l.Shown = d.What, d.Shown
+	}
+	// A person at a terminal and a job with none are told apart, a read's key aside.
+	if d.Kind != activity.KindRead {
+		l.TTY = term.IsTerminal(int(os.Stdin.Fd()))
+	}
+	g.AppendCounted(l)
+}
+
+// goRead writes a read devopsy makes in Go (--env-trace, --debug env) as execLine writes its
+// own: what printed, and whether values were shown unmasked; nothing nested, outside a
+// release or with no log.
+func goRead(projectDir, what string, shown bool) {
+	if nested {
+		return
+	}
+	g, l, ok := placedLine(projectDir, activity.KindRead)
+	if !ok {
+		return
+	}
+	l.What, l.Shown = what, shown
+	g.AppendCounted(l)
+}
+
+// placedLine is a line of kind, its phase the registry's, on the release projectDir (a
+// .devopsy/) runs in (releasePlace), with the log to write it to; false where none is written:
+// outside a release, with no log here, or in a release that is none of this server's
+// environments. The nesting is the caller's to test.
+func placedLine(projectDir, kind string) (activity.Log, activity.Line, bool) {
+	if projectDir == "" || !cli.InRelease(projectDir) {
+		return activity.Log{}, activity.Line{}, false
+	}
+	g := activityLog()
+	if g.Path == "" {
+		return g, activity.Line{}, false
+	}
+	env, release := releasePlace(projectDir)
+	if env == "" {
+		return g, activity.Line{}, false
+	}
+	k, _ := activity.KindOf(kind)
+	l := activityLine(kind, k.Phase)
+	l.Env, l.Release = env, release
+	return g, l, true
+}
+
+// releasePlace is the environment (its directory form) and the release a project directory (a
+// release's .devopsy/, through current, releases/<id> or a link above) runs in, from its real
+// path as remote.ReleaseFile reads it, never from a caller's directory: a command typed in a host
+// shell runs from any directory of a release. Both "" outside one.
+func releasePlace(projectDir string) (env, release string) {
+	f := remote.ReleaseFile(projectDir, remote.TargetEnvFile)
+	if f == "" {
+		return "", ""
+	}
+	dir := filepath.Dir(f)
+	if filepath.Base(filepath.Dir(dir)) != releasesDir {
+		return "", ""
+	}
+	if env = envPathOf(filepath.Dir(filepath.Dir(dir))); env == "" {
+		return "", ""
+	}
+	return env, filepath.Base(dir)
+}
+
+// releasesDir is where an environment keeps its releases, each by id.
+const releasesDir = "releases"
+
+// oneServiceVerbs are compose's words on one service: the first word past their flags is it,
+// what follows its command or a path, never read for a service.
+var oneServiceVerbs = []string{"exec", "run", "attach", "export", "cp"}
+
+// commandName is a project command's name, or a capability's name and action, as a line keeps
+// it: a name off it is dropped, the line still written.
+var commandName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}( [A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$`)
+
+// composeServicesOf are the services of the release at projectDir that a compose word d names
+// among its words, past the verb's flags and their values (composeFlags): for exec, run, attach
+// and export the first word alone, for cp the service of its service:path words, for scale the
+// part before =. Compose's own flags that point it elsewhere (cli.RedirectFlags), before the verb
+// (d.Redirected) or after it where the verb has no such flag of its own, are returned by name,
+// and then no service, the services being no longer this release's.
+func composeServicesOf(projectDir string, d *cli.Did) (services, redirected []string) {
+	rest := append([]string{d.Verb}, d.Words...)
+	redirected = slices.Clone(d.Redirected)
+	flag := map[int]bool{}
+	composeFlags(rest, func(i int, valued bool) bool {
+		flag[i] = true
+		if valued {
+			flag[i+1] = true
+		}
+		name, _, _ := strings.Cut(rest[i], "=")
+		if slices.Contains(cli.RedirectFlags, name) && !slices.Contains(cli.ComposeValueFlags[d.Verb], name) && !slices.Contains(cli.ComposeOwnShortFlags[d.Verb], name) && !slices.Contains(redirected, name) {
+			redirected = append(redirected, name)
+		}
+		return true
+	})
+	if len(redirected) > 0 {
+		return nil, redirected
+	}
+	known := cli.Services(projectDir)
+	one := slices.Contains(oneServiceVerbs, d.Verb) && d.Verb != "cp"
+	for i := 1; i < len(rest); i++ {
+		a := rest[i]
+		if a == "--" {
+			break
+		}
+		if flag[i] || strings.HasPrefix(a, "-") && a != "-" {
+			continue
+		}
+		name := a
+		switch d.Verb {
+		case "cp":
+			n, _, ok := strings.Cut(a, ":")
+			if !ok {
+				continue
+			}
+			name = n
+		case "scale":
+			name, _, _ = strings.Cut(a, "=")
+		}
+		if slices.Contains(known, name) && !slices.Contains(services, name) {
+			services = append(services, name)
+		}
+		if one {
+			break
+		}
+	}
+	return services, nil
+}
+
+// forwardLine writes a forward's line, a relay into service's network on port, counted as
+// access is: written nested too, since --forward's own script runs this marked.
+func forwardLine(cwd, service string, port int) {
+	projectDir, err := cli.FindProjectDir(cwd)
+	if err != nil {
+		return
+	}
+	g, l, ok := placedLine(projectDir, activity.KindForward)
+	if !ok {
+		return
+	}
+	setService(&l, service)
+	l.Port = port
+	g.AppendCounted(l)
+}
+
+// destroyLine writes that a destroy typed in place in a release started (destroyData, reached
+// by a --destroy typed with no target and by a typed --destroy-data): none nested, since a
+// destroy's own script calls --destroy-data marked, as its operation writes its own lines.
+func destroyLine(projectDir string) {
+	if nested {
+		return
+	}
+	if g, l, ok := placedLine(projectDir, activity.KindDestroyInPlace); ok {
+		g.Append(l)
+	}
 }

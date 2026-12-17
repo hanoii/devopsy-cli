@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 )
@@ -118,14 +119,19 @@ func (r *forwardRun) wait() int {
 
 // A forward carries connections, several at once, to the service's port inside its first
 // container, through the relay docker runs into that container's namespaces as the
-// environment's uid; a Ctrl-C ends it with 130.
+// environment's uid; a Ctrl-C ends it with 130. It writes its line before the relay runs, with
+// its service and port, though its script's call is marked nested.
 func TestForwardCarries(t *testing.T) {
 	t.Parallel()
-	s := newSyncSetup(t)
+	s, host := activitySetup(t)
 	s.releaseProd(nil)
 	port := echoServer(t)
+	before := len(activityLines(t, host))
 	r := startForward(s, []string{"FAKE_FORWARD_IDS=ctr1"}, "0:app:"+strconv.Itoa(port))
 	local := r.ready()
+	if ls := activityLines(t, host)[before:]; len(ls) != 1 || ls[0].Kind != activity.KindForward || ls[0].Phase != activity.PhaseExec || ls[0].Service != "app" || ls[0].Port != port || ls[0].Env != "shop/prod" {
+		t.Errorf("the forward's line: %+v", ls)
+	}
 	conns := make([]net.Conn, 2)
 	for i := range conns {
 		c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(local))

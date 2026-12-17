@@ -236,6 +236,9 @@ func runForwardServe(cwd string, args []string) int {
 			return failErr(fmt.Errorf("reading %s's process: %w", service, err))
 		}
 	}
+	// Its line right before the relay's exec, whatever the marker says: only an operator's
+	// --forward runs this, through its script's marked call.
+	forwardLine(cwd, service, port)
 	// devopsy replaces itself: a SIGKILL of docker is then the session's 137, never the
 	// shell's.
 	return failErr(syscall.Exec(docker, append([]string{"docker"}, r.Run()...), os.Environ()))

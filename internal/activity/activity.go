@@ -23,12 +23,14 @@ const (
 	Path = Dir + "/activity.log"
 )
 
-// Phases: a line as an operation starts, as it ends (alone for an operation of one line), and
-// a note within one (its kind says which).
+// Phases: a line as an operation starts, as it ends (alone for an operation of one line), a
+// note within one (its kind says which), and what devopsy ran on a target, one line with no end
+// (exec).
 const (
 	PhaseStart = "start"
 	PhaseEnd   = "end"
 	PhaseNote  = "note"
+	PhaseExec  = "exec"
 )
 
 // Results of an end: ok, failed, refused (a check, before anything changed), cancelled (a
@@ -142,6 +144,27 @@ type Line struct {
 	// Changed are what an operation changed, by name, the first MaxList (Count the rest).
 	Changed []string `json:"changed,omitempty"`
 	More    int      `json:"more,omitempty"`
+	// Verb is a compose word's, kept only where compose's own list has it; Command a project
+	// command's name, or a capability's name and action; Redirected compose's own flags that
+	// pointed it at another project or other files, by name, never their values; Interactive a
+	// --shell with no command; TTY a line of what devopsy ran with a terminal on its stdin; Port
+	// a forward's.
+	Verb        string   `json:"verb,omitempty"`
+	Command     string   `json:"command,omitempty"`
+	Redirected  []string `json:"redirected,omitempty"`
+	Interactive bool     `json:"interactive,omitempty"`
+	TTY         bool     `json:"tty,omitempty"`
+	Port        int      `json:"port,omitempty"`
+	// What is what a read printed (ReadVars and the others); Shown that it printed values
+	// unmasked.
+	What  string `json:"what,omitempty"`
+	Shown bool   `json:"shown,omitempty"`
+	// Count, Hour and Last are a counted line's count (AppendCounted): how many more of its key
+	// ran in the clock hour Hour (HourFormat, UTC) after the one written in full, the last at
+	// Last.
+	Count int    `json:"count,omitempty"`
+	Hour  string `json:"hour,omitempty"`
+	Last  string `json:"last,omitempty"`
 	// User is the login that ran it, a fact; By, From and Run are what the session claims:
 	// the operator (remote.Whoami), the client's address and port, a CI run's URL.
 	User string `json:"user,omitempty"`
@@ -182,8 +205,15 @@ func (l *Line) SetChanged(names []string) {
 // Kind is one kind of line in the registry: its name, and its words for a line (Msg).
 type Kind struct {
 	Name string
+	// Phase is the kind's shape: PhaseStart for an operation (a start and an end), PhaseEnd for
+	// one line alone, PhaseExec for what devopsy ran, PhaseNote for a note. The writer, the
+	// counter and the view read it here, never from a list of their own.
+	Phase string
 	// Words is the line's Msg from its fields: lowercase, no final period.
 	Words func(Line) string
+	// CountKey is a counted kind's key for a line (AppendCounted): the line's fields its count
+	// goes by, and false where this line is not counted; nil for a kind never counted.
+	CountKey func(Line) (Line, bool)
 }
 
 // The kinds.
@@ -244,7 +274,35 @@ const (
 	KindMovedRemoved    = "moved-removed"
 	KindLeftoverRemoved = "leftover-removed"
 	KindLeftoverEmptied = "leftover-emptied"
+	// What devopsy ran on a target (PhaseExec): a compose word, a project command, a typed
+	// --capability, a --shell, a --shell-host, a --forward, a --destroy typed in place in a
+	// release; and a read of an environment's values (a note, a row of its own).
+	KindCompose        = "compose"
+	KindCommand        = "command"
+	KindCapability     = "capability"
+	KindShell          = "shell"
+	KindShellHost      = "shell-host"
+	KindForward        = "forward"
+	KindDestroyInPlace = "destroy-in-place"
+	KindRead           = "read"
 )
+
+// What a read printed (Line.What): an environment's variables files (--vars), a child's read of
+// its parent's (inherit), its variables (--env, the env capability), their definitions
+// (--env-trace, --debug env), and compose's own resolved config.
+const (
+	ReadVars       = "vars"
+	ReadInherit    = "inherit"
+	ReadEnv        = "env"
+	ReadTrace      = "trace"
+	ReadCapability = "capability"
+	ReadDebug      = "debug"
+	ReadConfig     = "config"
+)
+
+// CountedVerbs are the compose words counted per key and hour (AppendCounted): what enters or
+// copies out of a service's container. Every other word changes containers, each a line.
+var CountedVerbs = []string{"exec", "run", "cp", "attach", "export"}
 
 // What a level left with no environment held, a leftover note's changed: its .env, and the list
 // of images its removals left for a later pruning.
@@ -267,7 +325,7 @@ const (
 // Kinds is the registry, every kind once, which docs/activity.md lists: a line of another kind
 // is never written, and a reader shows one it does not know by its Msg.
 var Kinds = []Kind{
-	{KindServerSetup, func(l Line) string {
+	{Name: KindServerSetup, Phase: PhaseEnd, Words: func(l Line) string {
 		switch l.Result {
 		case ResultOK:
 			if len(l.Changed) == 0 {
@@ -282,7 +340,7 @@ var Kinds = []Kind{
 		}
 		return "the server's setup failed, after it changed " + listWords(l)
 	}},
-	{KindUpgrade, func(l Line) string {
+	{Name: KindUpgrade, Phase: PhaseEnd, Words: func(l Line) string {
 		w := "devopsy upgraded to " + l.V
 		switch {
 		case l.Was != "" && update.Newer(l.Was, l.V):
@@ -301,12 +359,12 @@ var Kinds = []Kind{
 		}
 		return w
 	}},
-	{KindRelease, operationWords},
-	{KindRollback, operationWords},
-	{KindRestore, operationWords},
-	{KindRestoreData, operationWords},
-	{KindReload, operationWords},
-	{KindUpload, func(l Line) string {
+	{Name: KindRelease, Phase: PhaseStart, Words: operationWords},
+	{Name: KindRollback, Phase: PhaseStart, Words: operationWords},
+	{Name: KindRestore, Phase: PhaseStart, Words: operationWords},
+	{Name: KindRestoreData, Phase: PhaseStart, Words: operationWords},
+	{Name: KindReload, Phase: PhaseStart, Words: operationWords},
+	{Name: KindUpload, Phase: PhaseNote, Words: func(l Line) string {
 		w := "release " + l.Release + " uploaded"
 		if l.Mode != "" {
 			w += " (" + l.Mode + " mode)"
@@ -324,16 +382,16 @@ var Kinds = []Kind{
 		}
 		return w
 	}},
-	{KindSwitch, func(l Line) string { return "current is now " + l.Release }},
-	{KindRole, func(l Line) string { return "role " + l.Role + " taken by " + l.Env }},
-	{KindPrune, func(l Line) string {
+	{Name: KindSwitch, Phase: PhaseNote, Words: func(l Line) string { return "current is now " + l.Release }},
+	{Name: KindRole, Phase: PhaseNote, Words: func(l Line) string { return "role " + l.Role + " taken by " + l.Env }},
+	{Name: KindPrune, Phase: PhaseNote, Words: func(l Line) string {
 		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
 	}},
-	{KindLeftDown, func(l Line) string { return strings.Join(l.Down, ", ") + " did not start again" }},
-	{KindSync, syncWords},
-	{KindReset, syncWords},
-	{KindPush, syncWords},
-	{KindInherit, func(l Line) string {
+	{Name: KindLeftDown, Phase: PhaseNote, Words: func(l Line) string { return strings.Join(l.Down, ", ") + " did not start again" }},
+	{Name: KindSync, Phase: PhaseStart, Words: syncWords},
+	{Name: KindReset, Phase: PhaseStart, Words: syncWords},
+	{Name: KindPush, Phase: PhaseStart, Words: syncWords},
+	{Name: KindInherit, Phase: PhaseEnd, Words: func(l Line) string {
 		s := "the inherit from " + other(l.Parent)
 		switch l.Result {
 		case ResultOK:
@@ -350,56 +408,160 @@ var Kinds = []Kind{
 		}
 		return s + " failed" + exitWords(l)
 	}},
-	{KindMarked, func(l Line) string { return "marked: " + markWords(l) }},
-	{KindCleared, func(l Line) string { return "mark cleared: " + markWords(l) }},
-	{KindStartedAgain, func(l Line) string {
+	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
+	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
+	{Name: KindStartedAgain, Phase: PhaseNote, Words: func(l Line) string {
 		w := listWords(l) + " started again, "
 		if l.Snapshot != "" {
 			return w + "left stopped by snapshot " + l.Snapshot + ", cut off"
 		}
 		return w + "left down by an earlier operation"
 	}},
-	{KindWriterEnded, func(l Line) string { return "the writer an import of " + l.Service + " left running ended" }},
-	{KindExport, dataWords},
-	{KindImport, dataWords},
-	{KindImportResolved, dataWords},
-	{KindSnapshot, dataWords},
-	{KindReleaseSnapshot, dataWords},
-	{KindSnapshotRemove, removalWords},
-	{KindSnapshotExport, dataWords},
-	{KindSnapshotImport, dataWords},
-	{KindSnapshotFinished, func(l Line) string { return "snapshot " + l.Snapshot + ", cut off past its stopped pass, finished" }},
-	{KindSnapshotDropped, func(l Line) string { return "snapshot " + l.Snapshot + ", cut off before it was complete, removed" }},
-	{KindSnapshotPruned, func(l Line) string {
+	{Name: KindWriterEnded, Phase: PhaseNote, Words: func(l Line) string { return "the writer an import of " + l.Service + " left running ended" }},
+	{Name: KindExport, Phase: PhaseStart, Words: dataWords},
+	{Name: KindImport, Phase: PhaseStart, Words: dataWords},
+	{Name: KindImportResolved, Phase: PhaseStart, Words: dataWords},
+	{Name: KindSnapshot, Phase: PhaseStart, Words: dataWords},
+	{Name: KindReleaseSnapshot, Phase: PhaseStart, Words: dataWords},
+	{Name: KindSnapshotRemove, Phase: PhaseStart, Words: removalWords},
+	{Name: KindSnapshotExport, Phase: PhaseStart, Words: dataWords},
+	{Name: KindSnapshotImport, Phase: PhaseStart, Words: dataWords},
+	{Name: KindSnapshotFinished, Phase: PhaseNote, Words: func(l Line) string { return "snapshot " + l.Snapshot + ", cut off past its stopped pass, finished" }},
+	{Name: KindSnapshotDropped, Phase: PhaseNote, Words: func(l Line) string { return "snapshot " + l.Snapshot + ", cut off before it was complete, removed" }},
+	{Name: KindSnapshotPruned, Phase: PhaseNote, Words: func(l Line) string {
 		if l.Release != "" {
 			return "release snapshot " + l.Snapshot + " pruned: its release " + l.Release + " is gone"
 		}
 		return "snapshot " + l.Snapshot + " pruned past keep"
 	}},
-	{KindDestroy, destroyWords},
-	{KindReleasesRemove, removalWords},
-	{KindPruned, func(l Line) string {
+	{Name: KindDestroy, Phase: PhaseStart, Words: destroyWords},
+	{Name: KindReleasesRemove, Phase: PhaseStart, Words: removalWords},
+	{Name: KindPruned, Phase: PhaseNote, Words: func(l Line) string {
 		if len(l.Changed) == 1 && l.More == 0 {
 			return "release " + l.Changed[0] + " pruned past keep"
 		}
 		return "releases " + listWords(l) + " pruned past keep"
 	}},
-	{KindFetchRecovered, func(l Line) string {
+	{Name: KindFetchRecovered, Phase: PhaseNote, Words: func(l Line) string {
 		return "the fetch of release " + l.Release + " was cut off: the release marked failed, what it fetched bookmarked"
 	}},
-	{KindMovedRemoved, func(l Line) string { return "what a destroy cut off left moved aside removed" }},
-	{KindLeftoverRemoved, func(l Line) string {
+	{Name: KindMovedRemoved, Phase: PhaseNote, Words: func(l Line) string { return "what a destroy cut off left moved aside removed" }},
+	{Name: KindLeftoverRemoved, Phase: PhaseNote, Words: func(l Line) string {
 		if w := leftoverWords(l); w != "" {
 			return l.Env + " removed with " + w + ": no environment is left in it"
 		}
 		return l.Env + " removed: no environment is left in it"
 	}},
-	{KindLeftoverEmptied, func(l Line) string {
+	{Name: KindLeftoverEmptied, Phase: PhaseNote, Words: func(l Line) string {
 		if w := leftoverWords(l); w != "" {
 			return l.Env + " emptied of " + w + ": no environment is left in it, and it stays, in a directory not this user's"
 		}
 		return l.Env + " emptied: no environment is left in it, and it stays, in a directory not this user's"
 	}},
+	{Name: KindCompose, Phase: PhaseExec, Words: composeWords, CountKey: func(l Line) (Line, bool) {
+		if !slices.Contains(CountedVerbs, l.Verb) {
+			return Line{}, false
+		}
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Verb: l.Verb, Service: l.Service, Redirected: l.Redirected, TTY: l.TTY, By: l.By}, true
+	}},
+	{Name: KindCommand, Phase: PhaseExec, Words: func(l Line) string { return "project command " + l.Command + " ran" }},
+	{Name: KindCapability, Phase: PhaseExec, Words: func(l Line) string { return "capability " + l.Command + " ran" }},
+	{Name: KindShell, Phase: PhaseExec, Words: shellWords, CountKey: func(l Line) (Line, bool) {
+		if l.Interactive {
+			return Line{}, false
+		}
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, TTY: l.TTY, By: l.By}, true
+	}},
+	{Name: KindShellHost, Phase: PhaseExec, Words: func(l Line) string {
+		if l.Env == "" {
+			return "a shell opened on the host, in the release root"
+		}
+		return "a shell opened on the host, in the environment"
+	}},
+	{Name: KindForward, Phase: PhaseExec, Words: func(l Line) string {
+		return fmt.Sprintf("a forward opened to %s's port %d", l.Service, l.Port)
+	}, CountKey: func(l Line) (Line, bool) {
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, Port: l.Port, By: l.By}, true
+	}},
+	{Name: KindDestroyInPlace, Phase: PhaseExec, Words: func(Line) string {
+		return "a destroy in place started, of this environment's containers, volumes, built images and data"
+	}},
+	{Name: KindRead, Phase: PhaseNote, Words: readWords, CountKey: func(l Line) (Line, bool) {
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, What: l.What, Shown: l.Shown, Child: l.Child, By: l.By}, true
+	}},
+}
+
+// composeWords are a compose word's: its verb, its services, and where it was pointed elsewhere.
+func composeWords(l Line) string {
+	w := "compose " + l.Verb
+	if l.Verb == "" {
+		w = "a compose command"
+	}
+	w += " ran"
+	if s := servicesWords(l); s != "" {
+		w += " on " + s
+	}
+	if len(l.Redirected) > 0 {
+		w += ", pointed elsewhere by " + strings.Join(l.Redirected, ", ")
+	}
+	return w
+}
+
+// servicesWords are the services a line names, its Service or its Changed with how many more.
+func servicesWords(l Line) string {
+	if l.Service != "" {
+		return l.Service
+	}
+	return listWords(l)
+}
+
+// shellWords are a --shell's: interactive, a command run (never named), or through the project's
+// own shell capability (no service).
+func shellWords(l Line) string {
+	on := ""
+	if l.Service != "" {
+		on = " on " + l.Service
+	}
+	if l.Interactive {
+		return "an interactive shell opened" + on
+	}
+	if l.Service == "" {
+		return "a shell opened through the project's shell capability"
+	}
+	return "a command ran" + on + " through --shell"
+}
+
+// readWords are a read's: what it printed, and whether values were shown unmasked.
+func readWords(l Line) string {
+	var w string
+	switch l.What {
+	case ReadVars:
+		w = "the variables files read"
+		if l.Env != "" && strings.HasSuffix(l.Env, "/") {
+			w = "the level's variables file read"
+		}
+	case ReadInherit:
+		w = "the variables read for " + other(l.Child) + "'s inherit"
+		if l.Child == "" {
+			w = "the variables read for a child's inherit"
+		}
+	case ReadEnv:
+		w = "the environment's variables printed"
+	case ReadTrace:
+		w = "the variables' definitions printed"
+	case ReadCapability:
+		w = "the env capability's variables printed"
+	case ReadDebug:
+		w = "the variables' definitions printed by --debug env"
+	case ReadConfig:
+		w = "compose's resolved config printed"
+	default:
+		w = "the environment's values read"
+	}
+	if l.Shown {
+		return w + ", values shown"
+	}
+	return w
 }
 
 // destroyWords are the words of a destroy's start and end: the environment is the line's own.
@@ -935,7 +1097,7 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	if l.T == "" {
 		l.T = Time(now)
 	}
-	l.Msg = k.Words(l)
+	l.Msg = k.Words(l) + countWords(l)
 	b, err := json.Marshal(l)
 	if err != nil {
 		return nil, err
@@ -955,6 +1117,23 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 		}
 	}
 	return append(b, '\n'), nil
+}
+
+// countWords is what a counted line's count adds to its words (AppendCounted): how many more of
+// its key ran in its hour after the one written in full, and the last's time; "" for any other.
+func countWords(l Line) string {
+	if l.Count == 0 {
+		return ""
+	}
+	h, err := time.Parse(HourFormat, l.Hour)
+	if err != nil {
+		return fmt.Sprintf(", %d more in the hour", l.Count)
+	}
+	w := fmt.Sprintf(", %d more between %s and %s", l.Count, h.Format("15:04"), h.Add(time.Hour).Format("15:04"))
+	if last, err := time.Parse(TimeFormat, l.Last); err == nil {
+		w += ", the last at " + last.Format("15:04")
+	}
+	return w
 }
 
 // cutWords is a line's Msg once cut to fit.

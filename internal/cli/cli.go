@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -88,6 +89,11 @@ type Plan struct {
 	StartsUIDs bool
 	UIDRoot    string
 	UIDOwner   uids.Owner
+	// Did is what it runs as the server's activity log names it (Did), nil for what writes no
+	// line (--dry-run, a compose word that only reads); Dir the project's .devopsy/, where main
+	// finds the release it runs in and its services.
+	Did *Did
+	Dir string
 }
 
 // startingCommands are compose's commands that start or create
@@ -129,6 +135,9 @@ var ComposeValueFlags = map[string][]string{
 	"run": {"--cap-add", "--cap-drop", "--entrypoint", "-e", "--env", "--env-from-file", "-l", "--label", "--name",
 		"-p", "--publish", "--pull", "-u", "--user", "-v", "--volume", "-w", "--workdir"},
 	"exec":   {"-e", "--env", "--index", "-u", "--user", "-w", "--workdir"},
+	"cp":     {"--index"},
+	"attach": {"--detach-keys", "--index"},
+	"export": {"-o", "--output", "--index"},
 	"down":   {"--rmi", "-t", "--timeout"},
 	"stop":   {"-t", "--timeout"},
 	"kill":   {"-s", "--signal"},
@@ -189,8 +198,14 @@ func (p *loadedProject) starting(plan *Plan, args []string) {
 	plan.UIDRoot, plan.UIDOwner = p.uidRoot, p.uidOwner
 }
 
-// Output is returned when devopsy only prints something to stdout.
-type Output struct{ Text string }
+// Output is returned when devopsy only prints something to stdout. Read is set where what it
+// prints is an environment's values (--env), a read the server's activity log names (Did); Dir
+// the project's .devopsy/.
+type Output struct {
+	Text string
+	Read *Did
+	Dir  string
+}
 
 func (o *Output) Error() string { return o.Text }
 
@@ -370,7 +385,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 			// Masked before quoting: quoting can escape a secret out of sight.
 			b.WriteString(DotenvLine(k, secrets.Value(k, v)) + "\n")
 		}
-		return nil, &Output{Text: b.String()}
+		return nil, &Output{Text: b.String(), Dir: p.dir, Read: &Did{Kind: activity.KindRead, What: activity.ReadEnv, Shown: len(args) > 1}}
 	case "--context-hash":
 		service := ""
 		if len(args) == 2 {
@@ -392,6 +407,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 		// commands and the check for compose's commands.
 		plan := p.compose(args[1:])
 		p.starting(plan, args[1:])
+		plan.Did, plan.Dir = composeDid(args[1:]), p.dir
 		secrets := p.newSecrets()
 		plan.running(secrets)
 		plan.Verbose = maskAll(secrets, verbose)
@@ -419,6 +435,8 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 			Args:    cmdArgs,
 			Env:     env.Environ(),
 			Verbose: maskAll(secrets, append(verbose, "running '"+strings.Join(cmdArgs, " ")+"'")),
+			Did:     &Did{Kind: activity.KindCommand, Command: args[0]},
+			Dir:     p.dir,
 		}, nil
 	}
 
@@ -426,6 +444,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 	// refused any other first, LoneUnknownFlag a lone flag of none's).
 	plan := p.compose(args)
 	p.starting(plan, args)
+	plan.Did, plan.Dir = composeDid(args), p.dir
 	plan.running(secrets)
 	plan.Verbose = maskAll(secrets, verbose)
 	return plan, nil
@@ -541,11 +560,18 @@ func capability(p *loadedProject, args []string) (*Plan, error) {
 	}
 	cmdArgs := append([]string{file}, args[2:]...)
 	secrets := p.newSecrets()
+	// The env capability prints the environment's values: a read in its line's place.
+	did := &Did{Kind: activity.KindCapability, Command: name + " " + action}
+	if name == "env" {
+		did = &Did{Kind: activity.KindRead, What: activity.ReadCapability}
+	}
 	return &Plan{
 		Path:    file,
 		Args:    cmdArgs,
 		Env:     p.env.Environ(),
 		Verbose: maskAll(secrets, append(p.verbose, "running '"+strings.Join(cmdArgs, " ")+"'")),
+		Did:     did,
+		Dir:     p.dir,
 	}, nil
 }
 

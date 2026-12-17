@@ -204,7 +204,15 @@ const InstanceEnvFeature = "instance-env"
 var (
 	projectFeatures = []string{UIDsFeature, InstanceEnvFeature}
 	sessionFeatures = []string{ProvenLinesFeature}
+	// optionalFeatures are listed and never needed: a script's line of them goes through act_try
+	// (headDevopsy), which runs nothing on a server that does not list them, so a shell or a read
+	// is never refused for the log.
+	optionalFeatures = []string{ActivityExecFeature}
 )
+
+// ActivityExecFeature is the named feature of the activity of what devopsy runs on a target: its
+// writer takes a --shell-host's line.
+const ActivityExecFeature = "activity-exec"
 
 // ImagesDirFeature is --release-settings naming where the user's image lock is (images=).
 const ImagesDirFeature = "images-dir"
@@ -267,7 +275,7 @@ var flagUse = regexp.MustCompile(`devopsy[ '\\]{1,8}--([a-z][a-z-]*)`)
 // FeaturesList is the features this devopsy has, space-separated, for
 // --release-settings.
 func FeaturesList() string {
-	names := append(append(append([]string{}, featureFlags...), projectFeatures...), sessionFeatures...)
+	names := slices.Concat(featureFlags, projectFeatures, sessionFeatures, optionalFeatures)
 	for _, f := range namedFeatures {
 		if !slices.Contains(names, f.Name) {
 			names = append(names, f.Name)

@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -13,6 +14,9 @@ import (
 // Path, never a path from a variable.
 type Log struct {
 	Path, Unwritten string
+	// Counts is the counter's file (AppendCounted), beside Unwritten, "" for none: every counted
+	// line is then written in full.
+	Counts string
 }
 
 // reopenWait is how long an open of the log waits out a rotation (openPast).
@@ -24,18 +28,30 @@ const reopenWait = 100 * time.Millisecond
 // regular file opened to append without waiting (openRegular) and never made (the directory
 // is root's), synced: lines of writers at once never interleave, and the last ones before a
 // crash are kept. A server never set up has no Log (Path "").
-func (g Log) Append(l Line) {
-	if g.Path == "" {
+//
+// Several lines (a counter's flush) are one write and one sync, each line encoded alone: a line
+// that does not encode is counted unwritten, the others written.
+func (g Log) Append(ls ...Line) {
+	if g.Path == "" || len(ls) == 0 {
 		return
 	}
-	b, err := Encode(l, time.Now(), MaxLine)
-	if err != nil {
-		g.unwritten()
+	var b []byte
+	now := time.Now()
+	for _, l := range ls {
+		line, err := Encode(l, now, MaxLine)
+		if err != nil {
+			g.unwritten(1)
+			continue
+		}
+		b = append(b, line...)
+	}
+	if len(b) == 0 {
 		return
 	}
+	n := bytes.Count(b, []byte{'\n'})
 	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
-		g.unwritten()
+		g.unwritten(n)
 		return
 	}
 	_, err = f.Write(b)
@@ -46,7 +62,7 @@ func (g Log) Append(l Line) {
 		err = cerr
 	}
 	if err != nil {
-		g.unwritten()
+		g.unwritten(n)
 		return
 	}
 	if g.Unwritten != "" {
@@ -102,8 +118,8 @@ func exists(path string) bool {
 	return err == nil
 }
 
-// unwritten counts a line the log did not take.
-func (g Log) unwritten() {
+// unwritten counts n lines the log did not take.
+func (g Log) unwritten(n int) {
 	if g.Unwritten == "" {
 		return
 	}
@@ -111,7 +127,7 @@ func (g Log) unwritten() {
 	if err != nil {
 		return
 	}
-	_, _ = f.Write([]byte{'x'})
+	_, _ = f.Write(bytes.Repeat([]byte{'x'}, n))
 	_ = f.Close()
 }
 
