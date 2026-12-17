@@ -46,8 +46,9 @@ func TestRepoMechanics(t *testing.T) {
 	if out, err := r.Output("rev-parse", "--show-prefix"); err != nil || strings.TrimSpace(string(out)) != "sub/" {
 		t.Errorf("git runs in its directory: %q, %v", out, err)
 	}
-	if ok, err := r.Has("rev-parse", "--verify", "--quiet", "HEAD:a"); !ok || err != nil {
-		t.Errorf("Has a committed file: %v, %v", ok, err)
+	blob := strings.TrimSpace(testfile.Git(t, repo, "rev-parse", "HEAD:a"))
+	if out, ok, err := r.Lookup("rev-parse", "--verify", "--quiet", "HEAD:a"); !ok || err != nil || strings.TrimSpace(string(out)) != blob {
+		t.Errorf("Lookup a committed file: %q, %v, %v, want %s", out, ok, err, blob)
 	}
 	if ok, err := r.Has("rev-parse", "--verify", "--quiet", "HEAD:missing"); ok || err != nil {
 		t.Errorf("Has a missing file: %v, %v", ok, err)

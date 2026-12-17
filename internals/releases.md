@@ -45,7 +45,7 @@ A release uploads the project as a new directory, then one activation session sw
 
 - Every git call on the operator's machine goes through `internal/gitrepo` (`At`, a directory and an environment), run by the git that environment's `PATH` finds, never the process's, with `--no-optional-locks`: describing a checkout never writes its index.
 - `Repo.In` (`internal/gitrepo`) tells a repository by a `.git` in the directory or a parent, or `GIT_DIR` set, walking the directory's physical path (its links resolved, as git run there sees it, never by asking git), and outside one git never runs; where that differs from git's own discovery (an empty or invalid `.git` directory, `GIT_CEILING_DIRECTORIES`, a filesystem boundary, a relative `GIT_DIR` from a subdirectory) git then fails in its own words, accepted.
-- A lookup whose quiet exit 1 means no goes through `Repo.Has`, anything else an error: git failing is never taken for a file or a commit missing.
+- A lookup whose exit 1 means no goes through `Repo.Lookup` (or `Has`, its answer alone), exit 1 a no whatever git wrote on stderr and anything else an error: git failing is never taken for a file or a commit missing, and git's warnings never for a failure.
 - Git missing from the environment's `PATH` in a repository is said in devopsy's words, and git's stderr as the details under one message of devopsy's (`gitrepo.Error`).
 - Inside a repository, git failing refuses a release, whatever its mode and whether or not its compose files read the commit: devopsy cannot see every reader of the commit (a `deploy` command, a capability).
 - A release reads git beside `remote.Files`, before any session, and stamps its record's time after the prompts (`Record.Stamp`).

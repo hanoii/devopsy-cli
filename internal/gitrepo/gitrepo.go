@@ -87,18 +87,25 @@ func (e *Error) Unwrap() error { return e.failure }
 // writes its index), or an *Error.
 func (r Repo) Output(args ...string) ([]byte, error) { return r.run(args) }
 
-// Has is a lookup whose quiet exit 1 means no (for example rev-parse --verify --quiet): true on
-// exit 0, false on exit 1 with nothing on stderr, an *Error on anything else.
-func (r Repo) Has(args ...string) (bool, error) {
-	_, err := r.run(args)
+// Lookup runs a lookup whose exit 1 means no (for example rev-parse --verify --quiet): git's
+// stdout and true on exit 0, false on exit 1 whatever git wrote on stderr (its warnings of the
+// operator's config, GIT_TRACE), an *Error on anything else.
+func (r Repo) Lookup(args ...string) ([]byte, bool, error) {
+	out, err := r.run(args)
 	var e *Error
 	switch {
 	case err == nil:
-		return true, nil
-	case errors.As(err, &e) && e.Code == 1 && strings.TrimSpace(e.Stderr) == "":
-		return false, nil
+		return out, true, nil
+	case errors.As(err, &e) && e.Code == 1:
+		return nil, false, nil
 	}
-	return false, err
+	return nil, false, err
+}
+
+// Has is Lookup's answer alone.
+func (r Repo) Has(args ...string) (bool, error) {
+	_, ok, err := r.Lookup(args...)
+	return ok, err
 }
 
 func (r Repo) run(args []string) ([]byte, error) {

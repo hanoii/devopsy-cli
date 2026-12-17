@@ -109,14 +109,12 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 		if err != nil {
 			return "", fmt.Errorf("service %s: dockerfile: %w", service, err)
 		}
-		if committed, err := git.Has("rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel); err != nil {
-			return "", err
-		} else if !committed {
-			return "", fmt.Errorf("service %s: dockerfile %s is not committed", service, dockerfileRel)
-		}
-		blob, err := git.Output("rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel)
+		blob, committed, err := git.Lookup("rev-parse", "--verify", "--quiet", "HEAD:"+dockerfileRel)
 		if err != nil {
 			return "", err
+		}
+		if !committed {
+			return "", fmt.Errorf("service %s: dockerfile %s is not committed", service, dockerfileRel)
 		}
 		fmt.Fprintf(h, "dockerfile %s", blob)
 		ignoreFiles = append(ignoreFiles, dockerfileRel+".dockerignore")
@@ -141,13 +139,17 @@ func ContextHash(p *loadedProject, service string, environ []string) (string, er
 	var patterns []string
 	for _, f := range ignoreFiles {
 		// A file HEAD does not hold is none; git failing is an error, never no file: a hash
-		// without the dockerignore's patterns describes another context.
-		if committed, err := git.Has("rev-parse", "--verify", "--quiet", "HEAD:"+f); err != nil {
+		// without the dockerignore's patterns describes another context. Only rev-parse says
+		// "none" by its exit code; cat-file fails alike for a missing file and a broken
+		// repository.
+		blob, committed, err := git.Lookup("rev-parse", "--verify", "--quiet", "HEAD:"+f)
+		if err != nil {
 			return "", err
-		} else if !committed {
+		}
+		if !committed {
 			continue
 		}
-		content, err := git.Output("cat-file", "blob", "HEAD:"+f)
+		content, err := git.Output("cat-file", "blob", strings.TrimSpace(string(blob)))
 		if err != nil {
 			return "", err
 		}
