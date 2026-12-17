@@ -1,0 +1,138 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/shutdown"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
+)
+
+// Review round 6 (Opus), a bug: the start reads each environment's release lock once, never
+// waiting (envCut), and takes whoever holds it at that instant for an operation under way: the
+// project stays down and in the record until the next start of Docker or --server-setup.
+// --server-setup restarting Docker holds every deploy-user environment's lock (holdServer) from
+// before the restart to the end of its run, and the boot unit runs at that restart (WantedBy=,
+// PartOf=): with a record there (W0017, whose fix is that setup), every deploy-user project it
+// holds stays down again, the apply's own queued start merging into the one under way. Under a
+// closed gate no operation begins at all, so a hold found there is never one: a release's
+// script checking the gate (releaseLock), a --status or pre-upload probe (LockBusy), the hold
+// of --reboot or of a setup's restart.
+//
+// Here the record a start left keeps app-prod's and whoami-prod's containers (W0017, the gate
+// open), and a setup's hold of their locks, taken before Docker's restart, ends a second after
+// the start began: both projects must start, not stay down.
+func TestShutdownStartNotKeptDownByAHoldThatEnds(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	bases := cutEnvs(t, t.TempDir(), map[string]string{"app-prod": "", "whoami-prod": ""})
+	s.bases = func() (map[string]string, error) { return bases, nil }
+	down := []string{"a1", "ad", "e1"}
+	for _, c := range f.cs {
+		if slices.Contains(down, c.ID) {
+			c.Running = false
+		}
+	}
+	if err := testfile.Write(s.record, shutdown.RecordText(down), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var held []*pathlock.Lock
+	for _, name := range []string{"app-prod", "whoami-prod"} {
+		l, err := pathlock.Take(filepath.Join(bases[name], ".lock"), name, syscall.LOCK_EX, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, l)
+	}
+	var once sync.Once
+	letGo := func() {
+		once.Do(func() {
+			for _, l := range held {
+				l.Close()
+			}
+		})
+	}
+	// The setup's run ends: its hold goes.
+	timer := time.AfterFunc(time.Second, letGo)
+	defer func() { timer.Stop(); letGo() }()
+	s.start(context.Background())
+	for _, id := range down {
+		if c, _ := f.containers(context.Background(), []string{id}); len(c) != 1 || !c[0].Running {
+			data, _ := os.ReadFile(s.record)
+			t.Errorf("%s still down after the start, a hold that ended a second in taken for an operation under way: the record %v, %v\n%s", id, shutdown.ParseRecord(data), f.events, out.String())
+		}
+	}
+}
+
+// Review round 6 (Opus), a bug: the stop drops from an earlier record what belongs to a deploy
+// user's environment holding a cut (settledEarlier), on the ground that a start kept it and
+// opened the gate, and an operation run there since left it for its settling. A start cut
+// before it opened the gate (a reboot, a power cut, Docker's restart while it starts) leaves the
+// record whole and the gate closed and marked all along: no operation ran since, the cut is the
+// one from before the first shutdown, and that start would have started the project by id. The
+// stop of the shutdown that cut it drops the project's containers all the same, so after the
+// boot the project stays down, out of the record, with no W0017 and no line of the start, though
+// it ran before both shutdowns: an environment with a cut activation, which starts by id at
+// every boot, stays down for good after one boot cut short.
+//
+// Here app-prod holds a cut activation from before the first shutdown; the start after it is
+// cut while it starts app-prod; at the start after the next shutdown, app-prod must start by id
+// as that first start would have.
+func TestShutdownStopKeepsAnEarlierRecordTheGateHeld(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	bases := cutEnvs(t, t.TempDir(), map[string]string{"app-prod": "", "traefik-prod": ""})
+	app := bases["app-prod"]
+	if err := os.MkdirAll(filepath.Join(app, "releases", "r1", remote.CodeDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(app, "current")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(app, remote.ActivatingFile), "r1\tx\n", 0o600)
+	if kind, err := cutKind(app); err != nil || kind != cutRelease {
+		t.Fatalf("app-prod's cut: %q, %v", kind, err)
+	}
+	s.bases = func() (map[string]string, error) { return bases, nil }
+	s.stop(context.Background())
+	if !gateMarked(s.gate) {
+		t.Fatalf("the first stop left the gate unmarked\n%s", out.String())
+	}
+	// The start after the boot, cut while it starts app-prod by id.
+	hung := make(chan struct{})
+	defer close(hung)
+	f.mu.Lock()
+	f.hold = map[string]chan struct{}{"start a1 ad": hung}
+	f.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		awaitEvent(f, "begin start a1 ad", startWait)
+		cancel()
+	}()
+	s.start(ctx)
+	data, _ := os.ReadFile(s.record)
+	if kept := shutdown.ParseRecord(data); !slices.Contains(kept, "a1") || !gateMarked(s.gate) {
+		t.Fatalf("the cut start: the record %v, the gate marked %v: want the record whole and the gate as the stop left it\n%s", kept, gateMarked(s.gate), out.String())
+	}
+	f.mu.Lock()
+	f.hold, f.events = nil, nil
+	f.mu.Unlock()
+	// The shutdown that cut it, and the start after its boot.
+	s.stop(context.Background())
+	s.start(context.Background())
+	if f.at("begin start a1 ad") < 0 {
+		data, _ := os.ReadFile(s.record)
+		t.Errorf("app-prod, running before both shutdowns, its cut from before the first, never started: the record %v, %v\n%s", shutdown.ParseRecord(data), f.events, out.String())
+	}
+}
