@@ -657,7 +657,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		moved := again.record.Commit != record.Commit
 		if moved {
 			msg, recorded := movedWords(record.Commit, again.record.Commit)
-			log.Say(report.WarnLevel, msg, []string{recorded, movedDetail(t.Mode, commit)})
+			log.Say(report.WarnLevel, msg, []string{recorded, movedDetail(t.Mode, releaseCommitWords(t, record.Commit))})
 		}
 		record.Dirty = record.Commit != "" && (again.record.Dirty || moved)
 		// As the first reading: changes outside .devopsy/ are said only beside a recorded commit,
@@ -695,7 +695,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	if co.dirtyOutside {
 		log.Warn(fmt.Sprintf("uncommitted changes outside .devopsy/ are not released in image mode: images come from the registry (DEVOPSY_RELEASE_COMMIT=%s)",
-			gitrepo.Short(commit)))
+			releaseCommitWords(t, record.Commit)))
 	}
 
 	// The upload's progress, on a terminal only; the log gets its
@@ -963,6 +963,16 @@ func releaseCommit(t *remote.Target, recorded string) (commit string, pinned boo
 	return recorded, false
 }
 
+// releaseCommitWords is a release of t's DEVOPSY_RELEASE_COMMIT (releaseCommit) as its warnings
+// name it: a pin whole, being any value the env sets (a version, a tag), and a recorded commit by
+// its 10 characters (gitrepo.Short).
+func releaseCommitWords(t *remote.Target, recorded string) string {
+	if commit, pinned := releaseCommit(t, recorded); pinned {
+		return commit
+	}
+	return gitrepo.Short(recorded)
+}
+
 // commitless is the refusal of a release of t, from repo's project, whose compose files read
 // DEVOPSY_RELEASE_COMMIT with no commit to give them: its images would take the files'
 // fallback, the same every release. Its fixes follow where the project stands in git
@@ -1006,7 +1016,7 @@ func movedWords(first, now string) (msg, recorded string) {
 
 // movedDetail is what a release in mode uploads once its local before steps moved the commit:
 // the checkout as they left it, in image mode beside the images of commit, the release's
-// DEVOPSY_RELEASE_COMMIT ("" for none).
+// DEVOPSY_RELEASE_COMMIT as releaseCommitWords names it ("" for none).
 func movedDetail(mode, commit string) string {
 	if mode != remote.ModeImage {
 		return "build mode uploads the checkout as the steps left it"
@@ -1014,7 +1024,7 @@ func movedDetail(mode, commit string) string {
 	if commit == "" {
 		return "image mode uploads .devopsy/ as the steps left it"
 	}
-	return "image mode uploads .devopsy/ as the steps left it, with the images of DEVOPSY_RELEASE_COMMIT=" + gitrepo.Short(commit)
+	return "image mode uploads .devopsy/ as the steps left it, with the images of DEVOPSY_RELEASE_COMMIT=" + commit
 }
 
 // stepCommand is a step's arguments from its command word on: past devopsy's global words, as
