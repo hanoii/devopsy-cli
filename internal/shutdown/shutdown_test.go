@@ -1,6 +1,11 @@
 package shutdown
 
-import "testing"
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
 
 // A priority is a signed whole number of 32 bits; anything else is no priority.
 func TestParsePriority(t *testing.T) {
@@ -14,5 +19,84 @@ func TestParsePriority(t *testing.T) {
 		if _, err := ParsePriority(v); err == nil {
 			t.Errorf("ParsePriority(%q) took it", v)
 		}
+	}
+}
+
+// c is a running container of project's service, with more labels as k=v.
+func c(id, project, service string, labels ...string) Container {
+	l := map[string]string{}
+	if project != "" {
+		l[projectLabel], l[serviceLabel] = project, service
+	}
+	for _, kv := range labels {
+		k, v, _ := strings.Cut(kv, "=")
+		l[k] = v
+	}
+	return Container{ID: id, Restart: "unless-stopped", Running: true, Labels: l}
+}
+
+// The groups go from the highest priority down, a project's the highest of its containers'
+// (a value that is no number counting as 0, none at all being 0); a project user's is the one
+// its admin gave, whatever its labels say, and one given none is at 0, not waited for; a
+// container of no project and a one-off are loose, by id.
+func TestPlan(t *testing.T) {
+	t.Parallel()
+	hundred := 100
+	given := map[string]*int{"devopsy-shop": &hundred}
+	groups, loose := Plan([]Container{
+		c("t1", "traefik-prod", "traefik", PriorityLabel+"=100"),
+		c("t2", "traefik-prod", "dockerproxy"),
+		c("cf", "cloudflared-prod", "cloudflared", PriorityLabel+"=200"),
+		c("a1", "app-prod", "app", PriorityLabel+"=high"),
+		c("a2", "app-prod", "database"),
+		c("db", "shared-prod", "db", PriorityLabel+"=-10", PriorityLabel+"x=1"),
+		c("two1", "two-prod", "a", PriorityLabel+"=5"),
+		c("two2", "two-prod", "b", PriorityLabel+"=7"),
+		c("s1", "shop-prod", "web", doorLabel+"=devopsy-shop", PriorityLabel+"=1000"),
+		c("b1", "blog-prod", "web", doorLabel+"=devopsy-blog", PriorityLabel+"=1000"),
+		c("run", "app-prod", "app", oneOffLabel+"=True"),
+		c("bare", "", ""),
+	}, func(u string) *int { return given[u] })
+	want := []Group{
+		{200, []Project{{"cloudflared-prod", []string{"cloudflared"}, true}}},
+		{100, []Project{{"shop-prod", []string{"web"}, true}, {"traefik-prod", []string{"dockerproxy", "traefik"}, true}}},
+		{7, []Project{{"two-prod", []string{"a", "b"}, true}}},
+		{0, []Project{{"app-prod", []string{"app", "database"}, true}, {"blog-prod", []string{"web"}, false}}},
+		{-10, []Project{{"shared-prod", []string{"db"}, true}}},
+	}
+	if !reflect.DeepEqual(groups, want) {
+		t.Errorf("groups:\n got %+v\nwant %+v", groups, want)
+	}
+	if !slices.Equal(loose, []string{"bare", "run"}) {
+		t.Errorf("loose: %v, want bare and run", loose)
+	}
+}
+
+// A container comes back after a shutdown's kill unless its restart policy is no, so only those
+// are kept for the start; a policy not read keeps none.
+func TestKept(t *testing.T) {
+	t.Parallel()
+	for policy, want := range map[string]bool{"always": true, "unless-stopped": true, "on-failure": true, "no": false, "": false} {
+		if got := (Container{Restart: policy}).Kept(); got != want {
+			t.Errorf("%q: kept %v, want %v", policy, got, want)
+		}
+	}
+}
+
+// A record holds the running containers that come back after a kill, then an earlier record's
+// that exist and do not run (a start cut by this shutdown), each once; read back, it gives the
+// same ids, and a line that is no id is dropped.
+func TestRecord(t *testing.T) {
+	t.Parallel()
+	no := c("ccc", "p", "s")
+	no.Restart = "no"
+	down, up := c("aaa", "p", "s"), c("eee", "p", "s")
+	down.Running = false
+	ids := Record([]Container{c("bbb", "p", "s"), no, up}, []Container{down, up})
+	if !slices.Equal(ids, []string{"bbb", "eee", "aaa"}) {
+		t.Errorf("record: %v, want bbb eee aaa", ids)
+	}
+	if got := ParseRecord(append(RecordText(ids), "--all\n\nbbb\n"...)); !slices.Equal(got, ids) {
+		t.Errorf("read back: %v, want %v", got, ids)
 	}
 }

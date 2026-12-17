@@ -220,6 +220,8 @@ func run() int {
 			return runGCStep(args[1:])
 		case remote.RebootStepFlag:
 			return runRebootStep(args[1:])
+		case remote.ShutdownStepFlag:
+			return runShutdownStep(args[1:])
 		case remote.ServerReadyFlag:
 			return runServerReady(args[1:])
 		case remote.SyncKeyFlag:

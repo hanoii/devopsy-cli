@@ -289,6 +289,9 @@ const MaxHeld = 200
 const (
 	KindServerSetup = "server-setup"
 	KindUpgrade     = "upgrade"
+	// The server's ordered stop at a shutdown, and the start after Docker's of what it stopped.
+	KindShutdown = "shutdown"
+	KindBoot     = "boot"
 	// An activation's: a new release, a rollback, a full restore (a release made from a
 	// snapshot); a snapshot's data restored under the current release (--no-code); a reload.
 	KindRelease     = "release"
@@ -442,6 +445,28 @@ var Kinds = []Kind{
 			return w + ", its setup applied: " + listWords(l)
 		}
 		return w
+	}},
+	{Name: KindShutdown, Phase: PhaseEnd, Words: func(l Line) string {
+		switch {
+		case l.Result == ResultRefused:
+			return "nothing stopped for the server's shutdown, its checks refused"
+		case len(l.Changed) == 0 && len(l.Down) == 0:
+			return "nothing ran to stop for the server's shutdown"
+		case len(l.Down) == 0:
+			return "stopped for the server's shutdown: " + listWords(l)
+		case len(l.Changed) == 0:
+			return "nothing stopped for the server's shutdown, " + strings.Join(l.Down, ", ") + " left to the system"
+		}
+		return "stopped for the server's shutdown: " + listWords(l) + "; " + strings.Join(l.Down, ", ") + " left to the system"
+	}},
+	{Name: KindBoot, Phase: PhaseEnd, Words: func(l Line) string {
+		switch {
+		case len(l.Down) == 0:
+			return "started again after the server's shutdown: " + listWords(l)
+		case len(l.Changed) == 0:
+			return "nothing started again after the server's shutdown, " + strings.Join(l.Down, ", ") + " did not start"
+		}
+		return "started again after the server's shutdown: " + listWords(l) + "; " + strings.Join(l.Down, ", ") + " did not start"
 	}},
 	{Name: KindRelease, Phase: PhaseStart, Words: operationWords},
 	{Name: KindRollback, Phase: PhaseStart, Words: operationWords},

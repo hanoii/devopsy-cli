@@ -7,7 +7,9 @@ package shutdown
 
 import (
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 )
 
 // PriorityLabel is a project's place in its server's shutdown, on any of its services: the
@@ -21,4 +23,152 @@ func ParsePriority(v string) (int, error) {
 		return 0, errors.New("a shutdown priority is a whole number (for example 100 or -10)")
 	}
 	return int(n), nil
+}
+
+// The labels the step reads of a container besides its priority: compose's project, service
+// and one-off mark, and the project user whose door made it (door.DoorLabel).
+const (
+	projectLabel = "com.docker.compose.project"
+	serviceLabel = "com.docker.compose.service"
+	oneOffLabel  = "com.docker.compose.oneoff"
+	doorLabel    = "devopsy.door"
+)
+
+// Container is a container as the step reads it.
+type Container struct {
+	ID string
+	// Restart is its restart policy's name ("no", "always", "unless-stopped", "on-failure").
+	Restart string
+	// Running is whether it runs; Health its healthcheck's state, "" with none.
+	Running bool
+	Health  string
+	Labels  map[string]string
+}
+
+// Project is a compose project's name, and its user, the project user whose door made its
+// containers, "" for the deploy user's.
+func (c Container) Project() string { return c.Labels[projectLabel] }
+func (c Container) User() string    { return c.Labels[doorLabel] }
+
+// Loose says whether the step stops and starts c alone, by its id: a container of no compose
+// project, or a one-off of one (compose run), which a project's stop and start leave as it is.
+func (c Container) Loose() bool { return c.Project() == "" || c.Labels[oneOffLabel] == "True" }
+
+// Kept says whether c comes back once the step stopped it: Docker brings back a container
+// killed at a shutdown unless its policy is no, so the step starts each of those again.
+func (c Container) Kept() bool { return c.Restart != "" && c.Restart != "no" }
+
+// Project is one compose project in a group: its name, the services of the containers the
+// step read (a start starts those alone), and whether the group waits for it.
+type Project struct {
+	Name     string
+	Services []string
+	// Waited is false only for a project user's the admin gave no priority: its
+	// stop_grace_period and its healthchecks are its own, and would hold the others.
+	Waited bool
+}
+
+// Group is the projects of one priority, in name order.
+type Group struct {
+	Priority int
+	Projects []Project
+}
+
+// Plan groups cs's projects by priority, highest first (the stop's order; a start goes
+// through it backwards), and lists the loose containers' ids apart. A deploy user's project's
+// priority is the highest its containers say (a value that is no number counts as 0); a project
+// user's is the one given (given, nil for none), its labels never read: one given none is at 0,
+// not waited for.
+func Plan(cs []Container, given func(user string) *int) (groups []Group, loose []string) {
+	type project struct {
+		// user is the project user whose door made one of its containers, "" for none.
+		user     string
+		label    int
+		labelled bool
+		services map[string]bool
+	}
+	projects := map[string]*project{}
+	for _, c := range cs {
+		if c.Loose() {
+			loose = append(loose, c.ID)
+			continue
+		}
+		p := projects[c.Project()]
+		if p == nil {
+			p = &project{services: map[string]bool{}}
+			projects[c.Project()] = p
+		}
+		if s := c.Labels[serviceLabel]; s != "" {
+			p.services[s] = true
+		}
+		if u := c.User(); u != "" {
+			p.user = u
+		}
+		if v, ok := c.Labels[PriorityLabel]; ok {
+			if n, _ := ParsePriority(v); !p.labelled || n > p.label {
+				p.label, p.labelled = n, true
+			}
+		}
+	}
+	byPriority := map[int][]Project{}
+	for name, p := range projects {
+		priority, waited := p.label, true
+		if p.user != "" {
+			priority, waited = 0, false
+			if n := given(p.user); n != nil {
+				priority, waited = *n, true
+			}
+		}
+		services := make([]string, 0, len(p.services))
+		for s := range p.services {
+			services = append(services, s)
+		}
+		slices.Sort(services)
+		byPriority[priority] = append(byPriority[priority], Project{Name: name, Services: services, Waited: waited})
+	}
+	for n, ps := range byPriority {
+		slices.SortFunc(ps, func(a, b Project) int { return strings.Compare(a.Name, b.Name) })
+		groups = append(groups, Group{Priority: n, Projects: ps})
+	}
+	slices.SortFunc(groups, func(a, b Group) int { return b.Priority - a.Priority })
+	slices.Sort(loose)
+	return groups, loose
+}
+
+// Record is the ids a stop records before its first stop: those of running whose policy
+// brings them back (Kept), then those of earlier, an earlier record's containers that still
+// exist, which do not run: a start cut by this shutdown left them for this record.
+func Record(running, earlier []Container) []string {
+	var ids []string
+	for _, c := range running {
+		if c.Running && c.Kept() {
+			ids = append(ids, c.ID)
+		}
+	}
+	for _, c := range earlier {
+		if !c.Running && !slices.Contains(ids, c.ID) {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
+}
+
+// RecordText is ids as the record's file holds them, one a line.
+func RecordText(ids []string) []byte {
+	if len(ids) == 0 {
+		return nil
+	}
+	return []byte(strings.Join(ids, "\n") + "\n")
+}
+
+// ParseRecord reads a record's file: its lines that are container ids (hex), any other dropped,
+// which no docker call then reads as a flag.
+func ParseRecord(data []byte) []string {
+	var ids []string
+	for _, l := range strings.Split(string(data), "\n") {
+		if l = strings.TrimSpace(l); l != "" && strings.Trim(l, "0123456789abcdef") == "" && !slices.Contains(ids, l) {
+			ids = append(ids, l)
+		}
+	}
+	return ids
 }

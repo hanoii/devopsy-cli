@@ -11,6 +11,7 @@ import (
 var deployUserSteps = map[string][2]string{
 	remote.GCStepFlag:         {"what --gc removes is the server's deploy user's", "nothing removed"},
 	remote.RebootStepFlag:     {"a reboot is the server's deploy user's", "nothing rebooted"},
+	remote.ShutdownStepFlag:   {"the server's shutdown is its deploy user's", "nothing stopped or started"},
 	remote.ServerSetupFlag:    {"the server's setup is its deploy user's", "nothing changed"},
 	remote.ProjectUsersFlag:   {"project users are the server's deploy user's", "nothing changed"},
 	remote.EndProjectUserFlag: {"ending a project user is the server's deploy user's", "nothing ended"},

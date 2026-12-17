@@ -311,6 +311,8 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 |---|---|---|
 | `server-setup` | at the end of `--server-setup`'s apply, and of the apply `--upgrade` runs again on a server whose last apply failed, with no devopsy replaced | `the server's setup applied: <what changed>`, or that it changed nothing, was refused before anything changed, or failed and what it changed before |
 | `upgrade` | at the end of the apply `--upgrade` runs after replacing devopsy, on a server `--server-setup` set up | `devopsy upgraded from <was> to <v>` (`downgraded` for an older release), with what its setup's apply changed, or that it was refused before anything changed, or failed |
+| `shutdown` | at the end of the server's ordered stop at a shutdown ([Shutdown](servers.md#shutdown)) | `stopped for the server's shutdown: <projects>`, with what was left to the system's last signal, or that nothing ran, or that its checks refused and nothing stopped |
+| `boot` | at the end of the start, after Docker's, of what the shutdown stopped | `started again after the server's shutdown: <projects>`, with what did not start |
 | `release` | as a release starts and ends | `release <release> started`, `went live`, or how it ended (its result's words) |
 | `rollback` | as a rollback starts and ends | `the rollback to <release> started`, `went through`, or how it ended |
 | `restore` | as a full restore (a release made from a snapshot) starts and ends | `the restore of snapshot <snapshot> as <release> started`, `went live`, or how it ended |
