@@ -126,11 +126,7 @@ image_lock() {
       il_held=$(image_holders)
       il_busy="the server's images are still held by $il_held"
       exec 8>&-
-      # Above 128, a signal ended the wait (Ctrl-C), not the 10 minutes: an interrupt, no note.
-      [ "$il_s" -le 128 ] || return 130
-      act_gave_up ` + activity.LockImages + ` "$il_held"
-      devopsy --say error "$il_busy after 10 minutes"
-      return ` + strconv.Itoa(LockGaveUpExit) + `
+      ` + waitEnded("il_s", activity.LockImages, "$il_held", `devopsy --say error "$il_busy after 10 minutes"`, `return "$wait_rc"`) + `
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
   # A project user's docker is the door's client, this devopsy (the same file, links resolved),

@@ -1126,13 +1126,16 @@ func TestScriptsOfferCommandsAsRemedies(t *testing.T) {
 
 // A lock wait says its time once it ends, and nothing when there was no
 // wait, or when the wait gave up, which says its error after its note
-// (act_gave_up, the lock by its name and the wait's words); a wait a signal
-// ended writes no note.
+// (act_gave_up, the lock by its name and the wait's words), exiting 75; a wait a
+// signal ended writes no note, says nothing and exits 130 (waitEnded).
 func TestLockWaitSaysItsTime(t *testing.T) {
 	t.Parallel()
+	code := 0
 	run := func(flock string) string {
 		t.Helper()
-		out, _ := exec.Command("sh", "-c", "set -eu\ndevopsy() { echo \"$*\"; }\nact_gave_up() { echo \"gave up $*\"; }\nflock() { "+flock+"; }\n"+lockWaitOr(9, activity.LockRelease, false, "x", "exit 75")).CombinedOutput()
+		cmd := exec.Command("sh", "-c", "set -eu\ndevopsy() { echo \"$*\"; }\nact_gave_up() { echo \"gave up $*\"; }\nflock() { "+flock+"; }\n"+lockWait(9, activity.LockRelease, false, "x"))
+		out, _ := cmd.CombinedOutput()
+		code = cmd.ProcessState.ExitCode()
 		return string(out)
 	}
 	if out := run("true"); out != "" {
@@ -1142,11 +1145,11 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 	if out := run(`[ "$1" != -n ]`); !waited.MatchString(out) {
 		t.Errorf("a wait that ended said:\n%s", out)
 	}
-	if out := run("false"); out != "--say info waiting for x, up to 10 minutes\ngave up release x\n--say error x did not end in 10 minutes\n" {
-		t.Errorf("a wait that gave up said:\n%s", out)
+	if out := run("false"); out != "--say info waiting for x, up to 10 minutes\ngave up release x\n--say error x did not end in 10 minutes\n" || code != LockGaveUpExit {
+		t.Errorf("a wait that gave up said (%d):\n%s", code, out)
 	}
-	if out := run(`[ "$1" != -n ] || return 1; return 130`); strings.Contains(out, "gave up") || !strings.Contains(out, "did not end") {
-		t.Errorf("a wait a signal ended:\n%s", out)
+	if out := run(`[ "$1" != -n ] || return 1; return 130`); out != "--say info waiting for x, up to 10 minutes\n" || code != 130 {
+		t.Errorf("a wait a signal ended (%d):\n%s", code, out)
 	}
 	// A wait on an environment's lock names it by the session's address, which the operator
 	// knows it by, else by its directory.
@@ -1197,12 +1200,17 @@ func TestActivityAccessGates(t *testing.T) {
 }
 
 // Every lock wait of a script names its lock (activity.Locks) to act_gave_up: the release lock,
-// the snapshot and sync locks, the server's images, a keys file's.
+// the snapshot and sync locks, the server's images, a keys file's; each through waitEnded, which
+// alone tells a wait a signal ended (130, no note) from one its bound ended (75).
 func TestScriptsNameTheirLocks(t *testing.T) {
 	t.Parallel()
 	gaveUp := regexp.MustCompile(`act_gave_up (\S+)`)
+	ended := "wait_rc=" + strconv.Itoa(LockGaveUpExit) + "; act_gave_up "
 	seen := map[string]bool{}
 	for name, s := range allScripts() {
+		if n, m := strings.Count(s, "act_gave_up "), strings.Count(s, ended); n != m {
+			t.Errorf("%s: %d notes of a wait given up, %d through waitEnded", name, n, m)
+		}
 		for _, m := range gaveUp.FindAllStringSubmatch(s, -1) {
 			if !slices.Contains(activity.Locks, m[1]) && m[1] != `"$1"` {
 				t.Errorf("%s: act_gave_up %s", name, m[1])

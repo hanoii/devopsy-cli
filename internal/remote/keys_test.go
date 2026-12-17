@@ -160,18 +160,18 @@ esac`,
 		cmd.Env = append([]string{"HOME=" + home, "DEVOPSY_HOME=" + home, "PATH=" + bin + ":/usr/bin:/bin", "FAKE_FEATURES=a " + ActivityAccessFeature}, env...)
 		cmd.Stdin = strings.NewReader(stdin)
 		out, _ := cmd.CombinedOutput()
-		if c := cmd.ProcessState.ExitCode(); c > 1 && c != LockGaveUpExit {
+		if c := cmd.ProcessState.ExitCode(); c > 1 && c != LockGaveUpExit && c != 130 {
 			t.Errorf("exit %d:\n%s", cmd.ProcessState.ExitCode(), out)
 		}
 		return cmd.ProcessState.ExitCode(), readFile(calls)
 	}
 	deploy := filepath.Join(home, ".ssh", "authorized_keys")
 	write(t, deploy, two+" laptop\n")
-	// Its lock given up: a note before its error, none for a wait a signal ended.
+	// Its lock given up: a note before its error, exit 75; none for a wait a signal ended, 130.
 	if code, got := run(KeysAddScript("", ""), addInput(one+" ci"), "FAKE_FLOCK=1"); code != LockGaveUpExit || !regexp.MustCompile("^note "+activity.KindLockGaveUp+" --lock keys --held another edit of "+regexp.QuoteMeta(deploy)+" --asked --ssh-keys --pid [0-9]+\n$").MatchString(got) {
 		t.Errorf("its lock given up (%d): %q", code, got)
 	}
-	if code, got := run(KeysAddScript("", ""), addInput(one+" ci"), "FAKE_FLOCK=130"); code != LockGaveUpExit || got != "" {
+	if code, got := run(KeysAddScript("", ""), addInput(one+" ci"), "FAKE_FLOCK=130"); code != 130 || got != "" {
 		t.Errorf("its wait a signal ended (%d): %q", code, got)
 	}
 	if code, got := run(KeysAddScript("", ""), addInput("restrict "+one+" ci")); code != 0 || !keyCall(got, activity.KindSSHKeyAdded, "", "restrict "+one+" ci\n") {

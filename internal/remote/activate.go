@@ -1593,7 +1593,7 @@ fi
 func releaseSnapshotSetup(t *Target, projectName string, locksHeld bool) string {
 	// With locksHeld, the script holds the sync and snapshot locks already, to its end (a
 	// restore): none is taken, none given up.
-	notLive := "not_live " + strconv.Itoa(LockGaveUpExit) + " " + NotLiveSaid
+	notLive := `not_live "$wait_rc" ` + NotLiveSaid
 	locks := indent(syncLock("", notLive)+snapshotLockOr(false, notLive), "  ")
 	unlock := "    exec 6>&- 5>&-\n"
 	if locksHeld {

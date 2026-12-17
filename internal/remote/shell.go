@@ -180,19 +180,29 @@ func lockWait(fd int, lock string, shared bool, what string) string {
 	return lockWaitOr(fd, lock, shared, what, lockGaveUpExit)
 }
 
-// lockGaveUpExit is lockWait's way out of a wait that ended.
-var lockGaveUpExit = "exit " + strconv.Itoa(LockGaveUpExit)
+// lockGaveUpExit is lockWait's way out of a wait that ended, by its code (waitEnded).
+var lockGaveUpExit = `exit "$wait_rc"`
 
-// lockWaitOr is lockWait running timeout when the wait ends: an
+// lockWaitOr is lockWait running timeout when the wait ends (waitEnded): an
 // activation's not_live, so a release that waited in vain is failed, not
-// left pending. A wait its bound ended is a lock-gave-up note first
-// (act_gave_up), one a signal ended (flock's status above 128) none.
+// left pending.
 func lockWaitOr(fd int, lock string, shared bool, what, timeout string) string {
 	opt := ""
 	if shared {
 		opt = "-s "
 	}
-	return fmt.Sprintf(`%s || { %sdevopsy --say info "waiting for %s, up to 10 minutes"; lw_s=0; flock %s-w 600 %d || lw_s=$?; [ "$lw_s" = 0 ] || { [ "$lw_s" -gt 128 ] || act_gave_up %s "%s"; devopsy --say error "%s did not end in 10 minutes"; %s; }; %s}`, lockNow(fd, opt), timerStart("lw_t"), what, opt, fd, lock, what, what, timeout, sayTook("lw_t", `"done waiting for `+what+`"`))
+	return fmt.Sprintf(`%s || { %sdevopsy --say info "waiting for %s, up to 10 minutes"; lw_s=0; flock %s-w 600 %d || lw_s=$?; [ "$lw_s" = 0 ] || { %s; }; %s}`, lockNow(fd, opt), timerStart("lw_t"), what, opt, fd,
+		waitEnded("lw_s", lock, what, `devopsy --say error "`+what+` did not end in 10 minutes"`, timeout), sayTook("lw_t", `"done waiting for `+what+`"`))
+}
+
+// waitEnded is what a script's lock wait that did not take its lock runs, flock's status in the
+// shell variable st: one a signal ended (above 128) is an interrupt, its code 130, with no note
+// and nothing said; one its bound ended writes its note (act_gave_up, lock by its name, held the
+// wait's words, in double quotes), then says say, its code LockGaveUpExit. Either sets $wait_rc
+// to its code, then runs out, which exits or returns by it: lockWaitOr, keysLock and image_lock
+// alike.
+func waitEnded(st, lock, held, say, out string) string {
+	return `if [ "$` + st + `" -gt 128 ]; then wait_rc=130; else wait_rc=` + strconv.Itoa(LockGaveUpExit) + `; act_gave_up ` + lock + ` "` + held + `"; ` + say + `; fi; ` + out
 }
 
 // lockNow takes the lock on fd without waiting, opt its flock options (-s, shared, with

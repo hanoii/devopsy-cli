@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -250,9 +249,7 @@ exec 9>"$d/.$(basename "$f").lock"
 kl_s=0
 flock -w 60 9 || kl_s=$?
 if [ "$kl_s" != 0 ]; then
-  [ "$kl_s" -gt 128 ] || act_gave_up ` + activity.LockKeys + ` "another edit of $f"
-  ` + echoLine(report.ErrorLevel, "another edit of $f did not end in a minute") + `
-  exit ` + strconv.Itoa(LockGaveUpExit) + `
+  ` + waitEnded("kl_s", activity.LockKeys, "another edit of $f", echoLine(report.ErrorLevel, "another edit of $f did not end in a minute"), lockGaveUpExit) + `
 fi
 `
 
