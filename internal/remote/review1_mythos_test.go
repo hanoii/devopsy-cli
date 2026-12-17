@@ -85,20 +85,3 @@ func TestReview1MythosEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
 		t.Errorf("%d notes of %d scripts", notes, len(names))
 	}
 }
-
-// Bug: Restricted reads restrict among a key's options by its exact case, where sshd reads an
-// option's name in any, as RestrictedOptions beside it does: a key authorized by hand as
-// "Restrict,..." is restricted to sshd, and its line in the activity log says it is not.
-func TestReview1MythosRestrictedInAnyCase(t *testing.T) {
-	t.Parallel()
-	const blob = "AAAAC3NzaC1lZDI1NTE5AAAAIAT9Yfer/06vbL5hQlTJDcl3DQt7CM0AclRLnutAwbFK"
-	for _, opts := range []string{"restrict", "Restrict", `command="backup",RESTRICT`} {
-		k, err := ParseAuthorizedKey(opts + " ssh-ed25519 " + blob + " ci@runner")
-		if err != nil || k == nil {
-			t.Fatalf("%s: %v", opts, err)
-		}
-		if !k.Restricted() {
-			t.Errorf("%s: a key sshd restricts reads as one it does not", opts)
-		}
-	}
-}

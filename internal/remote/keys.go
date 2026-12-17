@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -32,14 +31,27 @@ const RestrictedKeyOptions = "restrict"
 func RestrictedOptions(opts string) string {
 	var kept []string
 	for _, o := range splitOptions(opts) {
-		name, _, _ := strings.Cut(o, "=")
-		switch strings.ToLower(name) {
-		case "", RestrictedKeyOptions, "pty", "port-forwarding", "agent-forwarding", "x11-forwarding", "user-rc":
+		if name := optionName(o); name == "" || name == RestrictedKeyOptions || reenables(name) {
 			continue
 		}
 		kept = append(kept, o)
 	}
 	return strings.Join(append(kept, RestrictedKeyOptions), ",")
+}
+
+// optionName is an authorized_keys option's name, lowercase: sshd reads it in any case.
+func optionName(o string) string {
+	name, _, _ := strings.Cut(o, "=")
+	return strings.ToLower(name)
+}
+
+// reenables says whether an option named name (optionName) gives back what restrict takes.
+func reenables(name string) bool {
+	switch name {
+	case "pty", "port-forwarding", "agent-forwarding", "x11-forwarding", "user-rc":
+		return true
+	}
+	return false
 }
 
 // splitOptions splits authorized_keys options at their commas, a quoted value's kept whole
@@ -106,9 +118,20 @@ func (k AuthorizedKey) Fingerprint() (string, error) {
 	return "SHA256:" + base64.RawStdEncoding.EncodeToString(sum[:]), nil
 }
 
-// Restricted says whether the key's options hold restrict (RestrictedKeyOptions).
+// Restricted says whether sshd restricts the key: its options hold restrict
+// (RestrictedKeyOptions), in any case, and nothing after it gives back what it takes
+// (reenables), as restrict,pty does.
 func (k AuthorizedKey) Restricted() bool {
-	return slices.Contains(splitOptions(k.Options), RestrictedKeyOptions)
+	restricted := false
+	for _, o := range splitOptions(k.Options) {
+		switch name := optionName(o); {
+		case name == RestrictedKeyOptions:
+			restricted = true
+		case reenables(name):
+			restricted = false
+		}
+	}
+	return restricted
 }
 
 // isKeyType reports whether a token starts a public key.
