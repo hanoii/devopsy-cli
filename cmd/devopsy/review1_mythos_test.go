@@ -76,3 +76,27 @@ func TestReview1ExecWithItsCommandsDryRunFlag(t *testing.T) {
 		}
 	}
 }
+
+// Review round 1 (Mythos), bug: a compose word's verb is kept only where the cache of compose's
+// commands has it, and that cache is written only when a plain word is typed (typed's check):
+// where none was yet (the hatch and a word after a flag go past the check), `-- exec app true`
+// is written with no verb, so it is no counted line either (the compose key reads the verb):
+// every call writes a line in full, the flood the counter is there to stop, each saying only
+// "a compose command ran". What a line says and whether it is counted follow from what was
+// typed before it.
+func TestReview1HatchExecWithNoCacheIsCounted(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	anyCompose(t, s)
+	release := strings.TrimPrefix(s.current("prod"), "releases/")
+	before := len(activityLines(t, host))
+	for range 3 {
+		if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "--", "exec", "app", "true"); code != 0 {
+			t.Fatalf("-- exec (%d):\n%s", code, out)
+		}
+	}
+	if got := strings.Join(execSummary(t, activityLines(t, host)[before:], "shop/prod", release), "\n"); got != "compose exec app" {
+		t.Errorf("three `-- exec app true` on a server that never cached compose's commands wrote:\n%s\nwant one line, compose exec app, the rest counted", got)
+	}
+}
