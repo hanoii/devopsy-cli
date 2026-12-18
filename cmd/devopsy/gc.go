@@ -394,7 +394,7 @@ const (
 )
 
 // gcWentWords are what went in a line's words, each kind counted in its order: "3 one-offs",
-// "the build cache of 2 builders", "the lock files of 2 projects' starts".
+// "the build cache of 2 builders", "the lock files of starts of 2 projects".
 func gcWentWords(went map[string]int) []string {
 	var out []string
 	for _, k := range []string{gcWentOneOffs, gcWentBuilders, gcWentSnapshots, gcWentNames, gcWentUtil, gcWentDangling, gcWentStarts, gcWentRecords} {
@@ -404,9 +404,9 @@ func gcWentWords(went map[string]int) []string {
 		case k == gcWentBuilders:
 			out = append(out, "the build cache of "+plural(n, "builder"))
 		case k == gcWentStarts:
-			out = append(out, "the lock files of "+plural(n, "project")+"' starts")
+			out = append(out, "the lock files of starts of "+plural(n, "project"))
 		case k == gcWentRecords:
-			out = append(out, "the records of "+plural(n, "project")+"' starts")
+			out = append(out, "the records of starts of "+plural(n, "project"))
 		default:
 			out = append(out, plural(n, k))
 		}

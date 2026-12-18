@@ -1982,7 +1982,7 @@ func TestAdminCodesLogged(t *testing.T) {
 	out := run(remote.ProjectUsersFlag, "add", "shop")
 	ls := activityLines(t, host)
 	if len(ls) != 2 || ls[1].Kind != activity.KindProjectUserAdd || ls[1].Result != activity.ResultRefused || ls[1].Code != report.SpaceUnguarded.ID ||
-		!strings.HasSuffix(ls[1].Msg, "(W0002)") || !strings.Contains(out, report.SpaceUnguarded.Msg()) {
+		!strings.HasSuffix(ls[1].Msg, "; it said W0002") || !strings.Contains(out, report.SpaceUnguarded.Msg()) {
 		t.Fatalf("the add's lines %+v:\n%s", ls, out)
 	}
 	write(t, filepath.Join(home, "door", "users", "devopsy-x.yaml"), "project: x\nshell: /bin/sh\n", 0o644)

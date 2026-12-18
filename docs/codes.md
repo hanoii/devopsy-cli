@@ -12,9 +12,9 @@ devopsy: warning: W0001: the server's firewall is not loaded as devopsy loads it
 devopsy: | report W0001 to the server's admin
 ```
 
-The server's [activity log](activity.md) keeps each code the deploy
-user's devopsy says, by the code alone: on the line of the operation
-that said it, else in an `admin-code` note.
+The server's [activity log](activity.md) keeps only the code of each
+coded message the deploy user's devopsy says: on the line of the
+operation that said it, else in an `admin-code` note.
 
 | Code | Says | What the admin does |
 |------|------|---------------------|

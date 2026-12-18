@@ -435,7 +435,7 @@ var Kinds = []Kind{
 		case l.Result == ResultRefused:
 			return w + ", its setup refused before anything changed"
 		case l.Result == ResultBusy:
-			return w + ", its setup not applied: another setup held its lock"
+			return w + ", its setup not applied: another setup held the setup lock"
 		case l.Result != ResultOK && l.Result != "":
 			return w + ", its setup's apply failed"
 		case len(l.Changed) > 0:
@@ -602,17 +602,17 @@ var Kinds = []Kind{
 		case ResultRefused:
 			return "the reboot refused before anything changed"
 		}
-		return "the reboot failed" + exitWords(l) + ": nothing rebooted"
+		return "the reboot failed" + exitWords(l) + ": the server did not reboot"
 	}},
 	{Name: KindRebooted, Phase: PhaseNote, Words: func(Line) string { return "the server came back, on a new boot" }},
 	{Name: KindStillUp, Phase: PhaseNote, Words: func(Line) string {
-		return "the reboot was asked, and the server was still up at its bound"
+		return "the server was still up when --reboot stopped waiting for it to go down"
 	}},
 	{Name: KindAdminCode, Phase: PhaseNote, Words: func(l Line) string {
 		if c, ok := report.CodeOf(l.Code); ok {
-			return "a message for the admin said: " + c.Msg()
+			return "said for the admin: " + c.Msg()
 		}
-		return "a message for the admin said: " + l.Code
+		return "said for the admin: " + l.Code
 	}, CountKey: func(l Line) (Line, bool) {
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Code: l.Code}, true
 	}},
@@ -630,7 +630,7 @@ func setupWords(what string) func(Line) string {
 		case ResultRefused:
 			return what + " refused before anything changed"
 		case ResultBusy:
-			return what + " not applied: another setup held its lock"
+			return what + " not applied: another setup held the setup lock"
 		}
 		if len(l.Changed) == 0 {
 			return what + " failed"
@@ -684,21 +684,24 @@ func freedWords(l Line) string {
 // steps), and where a cut leaves it.
 func projectUserWords(l Line) string {
 	who := forWords(l)
-	doing, done, cut := "adding "+who, who+" added", "asked again, the add does it all again"
+	doing, done, cut := "adding "+who, who+" added", "the add run again redoes every step"
+	// A destroy's steps are nouns (after the removal, the names), a removal's parts not.
+	went := ", after "
 	switch l.Kind {
 	case KindProjectUserRemove:
-		doing, done = "removing "+who, who+" removed: its keys taken, its processes ended"
-		cut = "its marks hold the user, and the removal asked again, or the next edit or listing of its keys, finishes it"
+		doing, done = "removing "+who, who+" removed: its keys dropped, its processes ended"
+		cut = "the removal run again finishes it, as does the next edit or listing of the user's keys; the removal's marks hold the user until then"
+		went = ", with "
 	case KindProjectUserDestroy:
 		doing, done = "destroying "+who, who+" destroyed, with all it held"
-		cut = "its mark holds the user, and the destroy asked again goes on from what is left"
+		cut = "the destroy run again goes on from what is left; the destroy's mark holds the user until then"
 	}
 	if l.Phase == PhaseStart {
 		return doing + " started"
 	}
 	after := ", nothing changed"
 	if len(l.Changed) > 0 || l.More > 0 {
-		after = ", after " + namesWords(userParts(l.Changed), l.More)
+		after = went + namesWords(userParts(l.Changed), l.More)
 	} else if l.Kind == KindProjectUserAdd && l.Step != "" {
 		// An add learns no list: a step is past its first change.
 		after = ""
@@ -721,7 +724,7 @@ func projectUserWords(l Line) string {
 	return doing + " failed" + exitWords(l) + after
 }
 
-// The parts of a project user's removal that went (Line.Changed): its keys taken, its processes
+// The parts of a project user's removal that went (Line.Changed): its keys dropped, its processes
 // ended, what the door kept for it removed.
 const (
 	PartKeys      = "keys"
@@ -732,7 +735,7 @@ const (
 // userParts are a removal's parts in words (PartKeys and the others); a destroy's steps are
 // their words already.
 func userParts(changed []string) []string {
-	words := map[string]string{PartKeys: "its keys taken", PartProcesses: "its processes ended", PartKept: "what the door kept removed"}
+	words := map[string]string{PartKeys: "its keys dropped", PartProcesses: "its processes ended", PartKept: "what the door kept for it removed"}
 	out := make([]string, len(changed))
 	for i, c := range changed {
 		out[i] = cmp.Or(words[c], c)
@@ -1460,7 +1463,7 @@ func codeWords(l Line) string {
 	if l.Code == "" || l.Kind == KindAdminCode {
 		return ""
 	}
-	return " (" + l.Code + ")"
+	return "; it said " + l.Code
 }
 
 // countWords is what a counted line's count adds to its words (AppendCounted): how many more of
