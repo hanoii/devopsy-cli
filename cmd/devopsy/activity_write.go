@@ -431,7 +431,7 @@ func activitySweep(args []string) int {
 	sweepDestroys(words[0], opts["self"])
 	// The server's own records, and a past hour's counts, written where nothing counted came
 	// since.
-	sweepServer()
+	sweepServer(false)
 	return 0
 }
 
@@ -851,7 +851,7 @@ func startOp(projectDir, base, kind string, set func(*activity.Line)) *goOp {
 // swept first (sweepServer), with an empty env (openOp); it runs in no release and stops no
 // service.
 func startServerOp(kind string, set func(*activity.Line)) *goOp {
-	dir := sweepServer()
+	dir := sweepServer(true)
 	return openOp(dir, "", true, kind, set)
 }
 
@@ -913,10 +913,12 @@ func serverRecords() string {
 	return ""
 }
 
-// sweepServer makes serverRecords (0700) where this server writes a log, and ends as cut each
-// record there whose operation is gone (sweepHeld), the counter's past hours written with it:
-// its directory, "" where there is none, or it is no directory of its own.
-func sweepServer() string {
+// sweepServer ends as cut each record of serverRecords whose operation is gone (sweepHeld), the
+// counter's past hours written with it, where this server writes a log; with start, for an operation's,
+// it makes that directory first (0700), else a sweep leaves none where there was none, which
+// would keep the destroys' records' directory from going once empty: its directory, "" where
+// there is none, or it is no directory of its own.
+func sweepServer(start bool) string {
 	g := activityLog()
 	if g.Path == "" {
 		return ""
@@ -926,8 +928,10 @@ func sweepServer() string {
 	if dir == "" {
 		return ""
 	}
-	_ = os.MkdirAll(filepath.Dir(dir), 0o700)
-	_ = os.Mkdir(dir, 0o700)
+	if start {
+		_ = os.MkdirAll(filepath.Dir(dir), 0o700)
+		_ = os.Mkdir(dir, 0o700)
+	}
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
 		return ""
 	}

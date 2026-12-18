@@ -722,6 +722,11 @@ func TestActivitySweepServerRecords(t *testing.T) {
 		}
 	}
 	dir := filepath.Join(home, destroyRecordsDir, serverRecordsDir)
+	// A sweep where no server operation ever started makes no directory: the destroys' records'
+	// one goes once empty.
+	if out, code := sweepOf(t, env, t.TempDir()); code != 0 || out != "" || fileExists(filepath.Dir(dir)) {
+		t.Fatalf("a sweep with no records (%d): %q, %s made", code, out, filepath.Dir(dir))
+	}
 	dead := goneProcess(t)
 	write(t, filepath.Join(dir, activity.RecordName(activity.KindGC, dead)), `{"t":"2026-12-01T14:00:00.000Z","op":"1.a","kind":"gc","phase":"start","pid":`+strconv.Itoa(dead)+`,"changed":["3 one-offs"]}`+"\n", 0o600)
 	// One running: its lock held by this test.
