@@ -270,7 +270,7 @@ func TestDockerDownIsNoLockGiveUp(t *testing.T) {
 func TestTakeLockOnTheFileThePathNames(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "x.lock")
-	held, err := takeLock(path, syscall.LOCK_EX, boundedWait{what: "x"}, report.New(io.Discard, false, 0))
+	held, err := takeLock(context.Background(), path, syscall.LOCK_EX, boundedWait{what: "x"}, report.New(io.Discard, false, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestTakeLockOnTheFileThePathNames(t *testing.T) {
 	}
 	got := make(chan taken, 1)
 	go func() {
-		l, err := takeLock(path, syscall.LOCK_EX, boundedWait{what: "another edit", bound: time.Minute}, report.New(w, false, 0))
+		l, err := takeLock(context.Background(), path, syscall.LOCK_EX, boundedWait{what: "another edit", bound: time.Minute}, report.New(w, false, 0))
 		w.Close()
 		got <- taken{l, err}
 	}()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -607,7 +608,7 @@ func TestDoorStartWaitSaysNoPath(t *testing.T) {
 	dir := t.TempDir()
 	quiet := report.New(io.Discard, false, 0)
 	// Another request's rewrite holds the list's lock past this one's wait.
-	held, err := takeLock(door.LiveUsersOf(dir)+".lock", syscall.LOCK_EX, boundedWait{what: "the test's hold"}, quiet)
+	held, err := takeLock(context.Background(), door.LiveUsersOf(dir)+".lock", syscall.LOCK_EX, boundedWait{what: "the test's hold"}, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -72,7 +72,7 @@ func builderLockWait(path, what string, how int, within, every time.Duration, do
 		return nil, err
 	}
 	ended := false
-	wait := boundedWait{what: what, bound: within, every: every}.waiter(report.Default())
+	wait := boundedWait{what: what, bound: within, every: every}.waiter(context.Background(), report.Default())
 	l, err := pathlock.Take(path, what, how, func(what string, try func() (bool, error)) error {
 		return wait(what, func() (bool, error) {
 			if done != nil && done() {

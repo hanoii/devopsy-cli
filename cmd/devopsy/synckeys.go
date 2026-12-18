@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -68,7 +69,7 @@ func editSyncKeys(file, devopsy string, args []string, now time.Time, still func
 		if err != nil {
 			return err
 		}
-		return lockedKeys(file, func(lines []string) ([]string, error) {
+		return lockedKeys(context.Background(), file, func(lines []string) ([]string, error) {
 			if still != nil {
 				if err := still(); err != nil {
 					return nil, err
@@ -90,7 +91,7 @@ func editSyncKeys(file, devopsy string, args []string, now time.Time, still func
 			return append(kept, line), nil
 		})
 	case len(args) == 2 && args[0] == "remove" && remote.SyncIDPattern.MatchString(args[1]):
-		return lockedKeys(file, func(lines []string) ([]string, error) {
+		return lockedKeys(context.Background(), file, func(lines []string) ([]string, error) {
 			var kept []string
 			for _, l := range lines {
 				if id, _, _, sync := syncKeyOf(l); !sync || id != args[1] {
@@ -130,8 +131,9 @@ func syncKeyOf(line string) (id, base string, expiry time.Time, ok bool) {
 
 // lockedKeys rewrites file's lines through edit under the lock beside it (the --ssh-keys
 // scripts' keysLock: <dir>/.<name>.lock), into a file of mode 0600 renamed over it: an edit
-// cut halfway leaves the old file. A file that ends up empty is removed.
-func lockedKeys(file string, edit func([]string) ([]string, error)) error {
+// cut halfway leaves the old file. A file that ends up empty is removed. ctx's end ends its wait
+// for the lock (errInterrupted).
+func lockedKeys(ctx context.Context, file string, edit func([]string) ([]string, error)) error {
 	dir := filepath.Dir(file)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -139,7 +141,7 @@ func lockedKeys(file string, edit func([]string) ([]string, error)) error {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
-	lock, err := takeKeysLock(file)
+	lock, err := takeKeysLock(ctx, file)
 	if err != nil {
 		return err
 	}
@@ -176,8 +178,8 @@ func keysLockFile(file string) string {
 
 // takeKeysLock takes the lock beside file (keysLockFile) exclusive: a minute, as the --ssh-keys
 // scripts wait for the same lock, its wait naming the file as keysName does.
-func takeKeysLock(file string) (*pathlock.Lock, error) {
-	return takeLock(keysLockFile(file), syscall.LOCK_EX, boundedWait{what: remote.KeysHeld(keysName(file)), lock: activity.LockKeys, bound: time.Minute}, report.Default())
+func takeKeysLock(ctx context.Context, file string) (*pathlock.Lock, error) {
+	return takeLock(ctx, keysLockFile(file), syscall.LOCK_EX, boundedWait{what: remote.KeysHeld(keysName(file)), lock: activity.LockKeys, bound: time.Minute}, report.Default())
 }
 
 // keysName is file, a keys file, as a wait for its lock names it (remote.KeysHeld): a project
@@ -204,7 +206,7 @@ func dropKeysLock(file string) error {
 	if _, err := os.Stat(keysLockFile(file)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	lock, err := takeKeysLock(file)
+	lock, err := takeKeysLock(context.Background(), file)
 	if err != nil {
 		return err
 	}

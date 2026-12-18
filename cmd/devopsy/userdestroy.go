@@ -112,8 +112,10 @@ type userDestroy struct {
 	// stopAfter cuts the run after that step, for TestRemovalCuts, as a kill would: its record
 	// left with no end; 0 never.
 	stopAfter int
-	// op is its activity (userOp), none for a listing.
-	op *goOp
+	// op is its activity (userOp), none for a listing; ctx its interrupt, which ends it before
+	// its next step or in a lock's wait.
+	op  *goOp
+	ctx context.Context
 }
 
 // runUserDestroy is --project-users remove <project> --destroy on the server (list: only what
@@ -133,8 +135,8 @@ func runUserDestroy(d *remote.Door, project, who, entry string, list bool) int {
 
 // runOp is the destroy as the server's operation project-user-destroy (userOp).
 func (x *userDestroy) runOp() int {
-	return userOp(activity.KindProjectUserDestroy, x.project, func(_ context.Context, op *goOp) (int, error) {
-		x.op = op
+	return userOp(activity.KindProjectUserDestroy, x.project, func(ctx context.Context, op *goOp) (int, error) {
+		x.op, x.ctx = op, ctx
 		return x.run(false)
 	})
 }
@@ -142,7 +144,7 @@ func (x *userDestroy) runOp() int {
 // newUserDestroy is project's destroy, its user who, its entry file entry, root the release
 // root, with the host's own ways to end, look up and run as root.
 func newUserDestroy(d *remote.Door, project, who, entry, root string) *userDestroy {
-	return &userDestroy{d: d, project: project, who: who, entry: entry, root: root, store: claimsStore(root), op: &goOp{},
+	return &userDestroy{d: d, project: project, who: who, entry: entry, root: root, store: claimsStore(root), op: &goOp{}, ctx: context.Background(),
 		mark: remote.DoorDestroyingFile(who), end: endUser, lookup: user.Lookup, projectUser: inDoorGroup, readAs: doorRead,
 		host: func(h hostRun, stdout io.Writer) error {
 			return h.run(stdout, func(err error) error { return fmt.Errorf("the host step failed: %w", err) })
@@ -198,9 +200,25 @@ func (x *userDestroy) run(list bool) (int, error) {
 	}
 	for i, step := range []func(*destroyMark) error{x.removal, x.names, x.projectClaims, x.images, x.doorDirs, x.endCheck, x.hostStep, x.last} {
 		x.op.phase = userDestroyStepIDs[i]
-		if err := step(&m); err != nil {
+		// An interrupt ends it before its next step, or in a lock's wait within one: before its
+		// first change with nothing removed, else with its mark kept, which the destroy asked
+		// again goes on from.
+		var err error
+		if x.ctx.Err() != nil {
+			err = errInterrupted
+		} else {
+			err = step(&m)
+		}
+		if errors.Is(err, errInterrupted) && !x.op.changed {
+			return fe(fmt.Errorf("%w: nothing removed", err))
+		}
+		if err != nil {
+			code := 1
+			if errors.Is(err, errInterrupted) {
+				code = 130
+			}
 			report.Fail(err, x.runAgain(report.Fix, "the destroy stopped at "+userDestroySteps[i]+", "+x.who+" held by its mark meanwhile: once that is fixed, run it again, which goes on from what is left:"))
-			return 1, err
+			return code, err
 		}
 		x.op.changed = true
 		x.op.set(func(l *activity.Line) { l.Changed = append(l.Changed, userDestroySteps[i]) })
@@ -611,11 +629,11 @@ func (x *userDestroy) removal(m *destroyMark) error {
 		}
 	}
 	report.Info("removing " + x.who + "'s keys and ending its processes")
-	if err := markRemoval(x.project, x.who, x.began, func() error { return m.write(x.mark) }); err != nil {
+	if err := markRemoval(x.ctx, x.project, x.who, x.began, func() error { return m.write(x.mark) }); err != nil {
 		return err
 	}
 	// Its parts are the destroy's first step, which its line names whole.
-	return endRemoval(&goOp{}, x.d, x.project, x.who, x.end)
+	return endRemoval(x.ctx, &goOp{}, x.d, x.project, x.who, x.end)
 }
 
 // names removes what is under the project's compose names: devopsy's own containers of every

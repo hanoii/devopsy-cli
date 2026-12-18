@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -175,7 +176,7 @@ func (u doorUsers) writeUnderLock(file string) error {
 	if err := os.MkdirAll(u.dir, 0o700); err != nil {
 		return err
 	}
-	lock, err := takeLock(file+".lock", syscall.LOCK_EX, boundedWait{what: "another rewrite of the live project users' list", lock: activity.LockProjectUsers, bound: u.bound.within(cmp.Or(u.wait, liveUsersWait))}, u.log)
+	lock, err := takeLock(context.Background(), file+".lock", syscall.LOCK_EX, boundedWait{what: "another rewrite of the live project users' list", lock: activity.LockProjectUsers, bound: u.bound.within(cmp.Or(u.wait, liveUsersWait))}, u.log)
 	if err != nil {
 		return err
 	}

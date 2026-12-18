@@ -797,7 +797,7 @@ func (s *doorSide) whileAUser(write func() error) error {
 // that, the lock's file last (removeKept). Its wait names the project, never the path, which is
 // in the door's space: the project user is told it (waitLine).
 func recordLock(log *report.Logger, project, record string, bound *sharedBound) (*pathlock.Lock, error) {
-	return takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + project + "'s claimed images", bound: bound.within(waitBound)}, log)
+	return takeLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + project + "'s claimed images", bound: bound.within(waitBound)}, log)
 }
 
 // writeRecord writes file, a record of claimed images, as edit makes it, by rename, and nothing

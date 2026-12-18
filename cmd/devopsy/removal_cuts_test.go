@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -385,12 +388,18 @@ func (c *removalCut) ends(kind string) []activity.Line {
 // (0 for none), its end c's and its user looked up in s's users.
 func (c *removalCut) destroy(s *destroyServer, stopAfter int) int {
 	c.t.Helper()
+	return c.destroyEnding(s, stopAfter, c.fakeEnd)
+}
+
+// destroyEnding is destroy with end as the user's end.
+func (c *removalCut) destroyEnding(s *destroyServer, stopAfter int, end func(string) error) int {
+	c.t.Helper()
 	d, err := remote.ServerDoor()
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	x := newUserDestroy(d, "shop", "devopsy-shop", c.entry, s.root)
-	x.end, x.stopAfter = c.fakeEnd, stopAfter
+	x.end, x.stopAfter = end, stopAfter
 	x.lookup = func(who string) (*user.User, error) {
 		if !fileExists(filepath.Join(s.state, "users", who)) {
 			return nil, user.UnknownUserError(who)
@@ -537,6 +546,141 @@ func TestRemovalCutsOfADestroy(t *testing.T) {
 			t.Errorf("left %v", left)
 		}
 	})
+}
+
+// A destroy interrupted (a Ctrl-C, a TERM, the session gone) stops at its next check, exit 130:
+// interrupted in its removal, once its user's end returned, it stops before what the door kept,
+// the rest staying (the user's home, its containers), its end failed in that step with no step
+// done, and its mark holds the user until the destroy run again goes on from what is left and
+// ends ok.
+//
+// Not parallel: it sets DEVOPSY_HOME, PATH and the host's root (newRemovalCut, t.Setenv), and
+// sends this process SIGINT while the destroy has it caught.
+func TestDestroyStopsAtAnInterrupt(t *testing.T) {
+	c := newRemovalCut(t)
+	s := c.destroyServer()
+	t.Setenv("PATH", c.bin+":/usr/bin:/bin")
+	// This test's own channel too, so the signal is never Go's default (the test binary's exit)
+	// and the test knows it was delivered.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT)
+	defer signal.Stop(sigs)
+	// The interrupt comes during the first step, the user's end.
+	code := c.destroyEnding(s, 0, func(who string) error {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+		select {
+		case <-sigs:
+		case <-time.After(startWait):
+			t.Fatal("the interrupt never came")
+		}
+		return c.fakeEnd(who)
+	})
+	containers := func() bool { return strings.Contains(readString(filepath.Join(s.state, "containers")), "shop-prod") }
+	if code != 130 || !fileExists(s.home) || !containers() || !fileExists(c.destroying) {
+		t.Errorf("an interrupted destroy (exit %d): its home there %v, its containers there %v, its mark there %v", code, fileExists(s.home), containers(), fileExists(c.destroying))
+	}
+	if code := c.destroy(s, 0); code != 0 {
+		t.Errorf("run again: exit %d", code)
+	}
+	if left := c.destroyedLeft(s); len(left) > 0 {
+		t.Errorf("left %v", left)
+	}
+	if ends := c.ends(activity.KindProjectUserDestroy); len(ends) != 2 || ends[0].Result != activity.ResultFailed || *ends[0].Exit != 130 ||
+		ends[0].Step != "removal" || len(ends[0].Changed) != 0 || ends[1].Result != activity.ResultOK {
+		t.Errorf("its ends %+v", ends)
+	}
+}
+
+// A removal's end names its keys only once they are dropped: one whose mark cannot be written
+// fails with the keys there, its end naming none of its parts.
+//
+// Not parallel: it sets DEVOPSY_HOME (t.Setenv), where the user's keys are, and the host's root,
+// where its activity log is.
+func TestRemovalNamesItsKeysOnlyOnceDropped(t *testing.T) {
+	home, host := t.TempDir(), t.TempDir()
+	t.Setenv("DEVOPSY_HOME", home)
+	t.Setenv(remote.HostRootEnv, host)
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	who := "devopsy-shop"
+	entry := filepath.Join(t.TempDir(), who+".yaml")
+	write(t, entry, "project: shop\n", 0o600)
+	keys := remote.DoorKeysFile(who)
+	write(t, keys, removedUserKey, 0o600)
+	// The removal's mark cannot be written: the stretch fails before anything of it went.
+	if err := os.MkdirAll(remote.DoorRemovingFile(who), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if code := removeProjectUser(&remote.Door{Space: t.TempDir()}, "shop", who, entry, func(string) error { return nil }); code == 0 {
+		t.Fatal("a removal whose mark did not write passed")
+	}
+	if !remote.KeysLeft(keys) {
+		t.Fatal("the keys went though the stretch failed")
+	}
+	for _, l := range activityLines(t, host) {
+		if l.Kind == activity.KindProjectUserRemove && l.Phase == activity.PhaseEnd && slices.Contains(l.Changed, activity.PartKeys) {
+			t.Errorf("its end says its keys dropped, and they are all there: %s", l.Msg)
+		}
+	}
+}
+
+// A removal interrupted while it waits for the keys' lock (another edit of the user's keys)
+// ends cancelled, exit 130, once the wait ends, nothing removed: its keys there, no mark; the
+// removal run again goes through.
+func TestRemovalStopsAtAnInterruptInItsKeysWait(t *testing.T) {
+	t.Parallel()
+	c := newRemovalCutIn(t, t.TempDir())
+	c.destroyServer()
+	// Another edit of the user's keys holds their lock.
+	lock, err := os.OpenFile(keysLockFile(c.keys), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	said := filepath.Join(t.TempDir(), "said")
+	f, err := os.Create(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cmd := exec.Command(binary, remote.ProjectUsersFlag, "remove", "shop")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(c.env(), "HOME="+t.TempDir(), "DEVOPSY_VERBOSE=1")
+	cmd.Stderr = f
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// Ended already, but where the test stops before its end.
+	defer func() { _ = cmd.Process.Kill() }()
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	waitText(t, said, "waiting for "+remote.KeysHeld(remote.UserKeysName("devopsy-shop")), "the removal's wait for the keys' lock")
+	_ = cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-done:
+	case <-time.After(startWait):
+		t.Fatalf("the interrupt did not end the wait:\n%s", readString(said))
+	}
+	code, ends := cmd.ProcessState.ExitCode(), c.ends(activity.KindProjectUserRemove)
+	if code != 130 || !remote.KeysLeft(c.keys) || fileExists(c.removing) || !strings.Contains(readString(said), "devopsy: error: interrupted: nothing removed\n") {
+		t.Errorf("a removal interrupted before anything changed (exit %d): its keys there %v, its mark %v:\n%s",
+			code, remote.KeysLeft(c.keys), fileExists(c.removing), readString(said))
+	}
+	if len(ends) != 1 || ends[0].Result != activity.ResultCancelled {
+		t.Errorf("its ends, want one cancelled: %+v", ends)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop"); code != 0 || remote.KeysLeft(c.keys) {
+		t.Errorf("run again (%d):\n%s", code, out)
+	}
+	if ends := c.ends(activity.KindProjectUserRemove); len(ends) != 2 || ends[1].Result != activity.ResultOK {
+		t.Errorf("its ends after the run again %+v", ends)
+	}
 }
 
 // A destroy refuses before anything, a rerun too, when a name it found is not the project's (a

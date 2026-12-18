@@ -48,7 +48,7 @@ func claimsStore(root string) uids.Store { return claimsStoreOn(root, uids.Owner
 func claimsStoreOn(root string, env uids.Owner) uids.Store {
 	s := uids.StoreAt(root)
 	s.Wait = func(lock, what string, try func() (bool, error)) error {
-		return claimsWait(lock, env).waiter(report.Default())(what, try)
+		return claimsWait(lock, env).waiter(context.Background(), report.Default())(what, try)
 	}
 	return s
 }
