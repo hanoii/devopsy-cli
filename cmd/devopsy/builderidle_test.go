@@ -271,6 +271,12 @@ func TestStopperClosesWhatItInherits(t *testing.T) {
 	}
 	c := exec.Command(os.Args[0], builderIdleFlag, "shop", answerFdFlag, "3")
 	c.Env, c.ExtraFiles = env, []*os.File{answerW, inheritedW}
+	// One /dev/fd lists but a stat refuses (macOS's shared memory), which a listing that
+	// stats its entries gives up on whole.
+	if f := unstatableFile(t); f != nil {
+		defer f.Close()
+		c.ExtraFiles = append(c.ExtraFiles, f)
+	}
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}

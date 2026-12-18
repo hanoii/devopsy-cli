@@ -546,14 +546,19 @@ func outputWithin(c *exec.Cmd, within time.Duration) ([]byte, error) {
 }
 
 // closeInherited closes every descriptor the process inherited open across its exec, from 3
-// up, but keep: those /dev/fd lists without close-on-exec, which Go's own never lack.
+// up, but keep: those /dev/fd lists without close-on-exec, which Go's own never lack. It
+// reads the names alone and closes what it read, never stats an entry: macOS refuses a
+// stat of some (a kqueue the runtime may open first, shared memory), and os.ReadDir then
+// returns an error for the whole listing, which would close nothing.
 func closeInherited(keep int) {
-	entries, err := os.ReadDir("/dev/fd")
+	d, err := os.Open("/dev/fd")
 	if err != nil {
 		return
 	}
-	for _, e := range entries {
-		fd, err := strconv.Atoi(e.Name())
+	defer d.Close()
+	names, _ := d.Readdirnames(-1)
+	for _, name := range names {
+		fd, err := strconv.Atoi(name)
 		if err != nil || fd < 3 || fd == keep {
 			continue
 		}
