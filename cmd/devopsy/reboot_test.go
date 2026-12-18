@@ -360,14 +360,14 @@ func TestReboot(t *testing.T) {
 			t.Errorf("(%d):\n%s", code, said)
 		}
 	})
-	// The shutdown's TERM before the run returned: the act's line, ok, is written first, and
-	// the TERM then ends the act, its asked unsaid.
+	// The shutdown's TERM before the run returned: the act's line, ok, and its asked are
+	// written first, and the TERM then ends the act. The operator says the server reboots.
 	t.Run("TERM at the run", func(t *testing.T) {
 		t.Parallel()
 		s := newRebootServer(t)
 		s.set("termrun")
 		out, errs, code := s.step("act", "1")
-		if out, _ = bootPid(out); code != 128+int(syscall.SIGTERM) || out != "boot boot-1 "+host+"\n" {
+		if out, _ = bootPid(out); code != 128+int(syscall.SIGTERM) || out != "boot boot-1 "+host+"\nasked\n" {
 			t.Errorf("act (%d): %q\n%s", code, out, errs)
 		}
 		if ls := s.lines(); len(ls) != 1 || ls[0].Kind != activity.KindReboot || ls[0].Result != activity.ResultOK {
