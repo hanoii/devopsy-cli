@@ -273,7 +273,8 @@ aborts the sync, and the release goes back
 ([Parent environments and syncs](syncs.md)).
 
 Only something that kills devopsy on the server outright (the OOM
-killer, a reboot) stops a release past its switch. The release is then
+killer, a reboot, as [Shutdown](servers.md#shutdown) says) stops a
+release past its switch. The release is then
 current, but its run step may not have run. `--releases` marks it `CUT`,
 and `--status` says so and names what finishes it:
 

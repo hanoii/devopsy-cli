@@ -794,12 +794,21 @@ project user's included. A project user's own changes are held longer,
 until the service has started that user's projects. A start with no
 shutdown before it puts the same hold on while it starts the projects.
 A change that tries to begin under the hold says it is waiting, waits at
-most 15 minutes, then fails. Before the shutdown stops
-anything, it waits up to a minute for the changes under way in the
-deploy user's environments. An environment still busy after that minute
-is left running and out of the record: the system kills its containers
-at the end of the shutdown, which cuts the change under way, and Docker
-starts them again after the boot by their restart policy.
+most 15 minutes, then fails.
+
+A change under way over SSH ends as the shutdown begins, since the
+system ends the login sessions and every process in them. A release
+ended before its switch changes nothing live, and one ended after its
+switch fails and brings the previous release back. This is no dropped
+connection, which a release past its switch outlives ([Dropped
+connections](releases.md#dropped-connections)): here the release's own
+processes on the server are ended. Before the shutdown stops anything,
+it waits up to a minute for the changes under way in the deploy user's
+environments, a release bringing the previous one back included. An
+environment still busy after that minute is left running and out of the
+record: the system kills that environment's containers at the end of the
+shutdown, which cuts the change under way, and Docker starts them again
+after the boot by their restart policy.
 
 Each run writes a line to the activity log, `shutdown` or `boot`
 ([Activity](activity.md)). A record left with no start under way
