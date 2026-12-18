@@ -8,11 +8,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
@@ -90,7 +94,31 @@ case "$*" in
 esac
 `, 0o755)
 	s.env = []string{"DEVOPSY_SSH_COMMAND=" + filepath.Join(bin, "fakessh"), "PATH=" + bin + ":" + fakeBin(t) + ":/usr/bin:/bin", "HOME=" + s.home, remote.HostRootEnv + "=" + s.host, "DEVOPSY_HOME=" + s.config}
+	// Set up, its activity log in host.
+	write(t, filepath.Join(s.config, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(s.host, activity.Path), "", 0o640)
 	return s
+}
+
+// lines are the reboot's lines in s's activity log: its kind's and its notes'.
+func (s *rebootServer) lines() []activity.Line {
+	var out []activity.Line
+	for _, l := range activityLines(s.t, s.host) {
+		if strings.HasPrefix(l.Kind, "reboot") || l.Kind == activity.KindStillUp {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// bootPid is the act's stdout with its boot line's pid taken out, and that pid, 0 for none.
+func bootPid(out string) (string, int) {
+	m := regexp.MustCompile(`(?m)^(boot \S+ \S+) (\d+)$`).FindStringSubmatch(out)
+	if m == nil {
+		return out, 0
+	}
+	pid, _ := strconv.Atoi(m[2])
+	return strings.Replace(out, m[0], m[1], 1), pid
 }
 
 // set raises the state file name.
@@ -175,6 +203,9 @@ func TestRebootLook(t *testing.T) {
 	if fileExists(filepath.Join(s.home, "shop", "prod", ".lock")) || fileExists(setup.LockPath(setup.RecordPath(filepath.Join(s.config, remote.ConfigFile)))) {
 		t.Error("the look created a lock file")
 	}
+	if ls := s.lines(); len(ls) != 0 {
+		t.Errorf("the look wrote %+v", ls)
+	}
 	said, code := s.run()
 	if code != 1 || !strings.Contains(said, "devopsy: error: nothing rebooted: no terminal to confirm it on\n") ||
 		!strings.Contains(said, "devopsy: | this reboots "+host+" (devopsy@server): its 2 running containers stop") ||
@@ -211,7 +242,8 @@ func TestFewNames(t *testing.T) {
 
 // TestRebootRefuses keeps every refusal before anything, in the look and in the act each: an
 // environment's lock held (a release), the setup's lock held (an apply), a Docker that is not
-// this host's, a project user; nothing rebooted, no lock left held.
+// this host's, a project user; nothing rebooted, no lock left held. Each act the step ran writes
+// its line, refused; the look and a project user's refused by its script write none.
 func TestRebootRefuses(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -254,6 +286,14 @@ func TestRebootRefuses(t *testing.T) {
 			if said, code := s.run("--yes"); code != 1 || !strings.Contains(said, c.says) || s.rebooted() != "" {
 				t.Errorf("--yes (%d):\n%s", code, said)
 			}
+			acts := 2
+			if c.script {
+				acts = 0
+			}
+			ls := s.lines()
+			if len(ls) != acts || slices.ContainsFunc(ls, func(l activity.Line) bool { return l.Kind != activity.KindReboot || l.Result != activity.ResultRefused }) {
+				t.Errorf("its lines %+v, want %d refused", ls, acts)
+			}
 		})
 	}
 }
@@ -294,6 +334,11 @@ func TestReboot(t *testing.T) {
 			if code != 0 || !strings.Contains(said, "devopsy: "+host+" reboots\n") || run != "run --rm --network none -i "+c.run {
 				t.Errorf("%s (%d): %s\n%s", c.name, code, run, said)
 			}
+			// The act's line, ok, then the server's note once it came back, under it: its pid.
+			if ls := s.lines(); len(ls) != 2 || ls[0].Kind != activity.KindReboot || ls[0].Result != activity.ResultOK ||
+				ls[1].Kind != activity.KindRebooted || ls[1].Pid != ls[0].Pid || ls[1].Op != ls[0].Op {
+				t.Errorf("%s: its lines %+v", c.name, ls)
+			}
 			b, _ := os.ReadFile(s.log)
 			if calls := string(b); strings.Index(calls, "image inspect") > strings.Index(calls, "run ") {
 				t.Errorf("%s: the image readied after the run:\n%s", c.name, calls)
@@ -326,8 +371,12 @@ func TestReboot(t *testing.T) {
 		s := newRebootServer(t)
 		s.set("runfail")
 		out, errs, code := s.step("act", "1")
+		out, pid := bootPid(out)
 		if code != 1 || out != "boot boot-1 "+host+"\nfailed\n" || !strings.Contains(errs, "devopsy: error: the reboot was not asked: Failed to reboot: Access denied\n") {
 			t.Errorf("act (%d): %q\n%s", code, out, errs)
+		}
+		if ls := s.lines(); len(ls) != 1 || ls[0].Result != activity.ResultFailed || ls[0].Step != "ask" || ls[0].Pid != pid {
+			t.Errorf("its line %+v, the act's pid %d", ls, pid)
 		}
 		if said, code := s.run("--yes"); code != 1 || strings.Contains(said, "reboots\n") || strings.Contains(said, "waiting for") {
 			t.Errorf("--yes (%d):\n%s", code, said)
@@ -340,17 +389,26 @@ func TestReboot(t *testing.T) {
 		s.set("logind")
 		s.set("blocklate")
 		out, errs, code := s.step("act", "1")
+		out, _ = bootPid(out)
 		if code != 1 || out != "boot boot-1 "+host+"\nfailed\n" || !strings.Contains(errs, "devopsy: error: apt holds off a shutdown (installing packages), which logind refuses while it holds: nothing rebooted\n") ||
 			strings.Contains(errs, "not asked") {
 			t.Errorf("act (%d): %q\n%s", code, out, errs)
+		}
+		if ls := s.lines(); len(ls) != 1 || ls[0].Result != activity.ResultRefused {
+			t.Errorf("its line %+v", ls)
 		}
 	})
 	t.Run("not down", func(t *testing.T) {
 		t.Parallel()
 		s := newRebootServer(t)
 		out, errs, code := s.step("act", "1")
+		out, _ = bootPid(out)
 		if code != 1 || out != "boot boot-1 "+host+"\nasked\nfailed\n" || !strings.Contains(errs, "devopsy: error: the reboot was asked, and the server is still up after a second") {
 			t.Errorf("act (%d): %q\n%s", code, out, errs)
+		}
+		// Its line went as systemd took it; the note says it stayed up.
+		if ls := s.lines(); len(ls) != 2 || ls[0].Result != activity.ResultOK || ls[1].Kind != activity.KindStillUp || ls[1].Pid != ls[0].Pid {
+			t.Errorf("its lines %+v", ls)
 		}
 	})
 	// While systemd stops the system, or logind prepares the shutdown a delay inhibitor holds
@@ -367,7 +425,8 @@ func TestReboot(t *testing.T) {
 				if state != "" {
 					s.set(state)
 				}
-				if out, errs, code := s.step("act", "1"); code != 0 || out != "boot boot-1 "+host+"\nasked\n" || strings.Contains(errs, "error") {
+				out, errs, code := s.step("act", "1")
+				if out, _ = bootPid(out); code != 0 || out != "boot boot-1 "+host+"\nasked\n" || strings.Contains(errs, "error") {
 					t.Errorf("%s %s (%d): %q\n%s", down, state, code, out, errs)
 				}
 			}
@@ -383,6 +442,7 @@ func TestReadRebootAct(t *testing.T) {
 		want rebootEnd
 	}{
 		{"boot b1 vm1\nasked\n", rebootEnd{bootID: "b1", hostname: "vm1", asked: true}},
+		{"boot b1 vm1 4242\nasked\n", rebootEnd{bootID: "b1", hostname: "vm1", pid: 4242, asked: true}},
 		{"boot b1 vm1\nask", rebootEnd{bootID: "b1", hostname: "vm1"}},
 		{"boot b1 vm1\nfailed\n", rebootEnd{bootID: "b1", hostname: "vm1", failed: true}},
 		{"boo", rebootEnd{}},

@@ -213,8 +213,9 @@ func validResult(r string) bool {
 // script's): an upload's, its fields from the release's record in <dir>; a switch's; a failed
 // prune's; a role's; services left down; a sync's mark written; what a destroy cut off left moved
 // aside removed; a level left with no environment removed or emptied (its env the level's,
-// <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages); a
-// lock wait given up (--lock <name> [--held <words>] [--asked <what>], gaveUpLine).
+// <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages); the
+// server back from a reboot (its pid the reboot's act's); a lock wait given up (--lock <name>
+// [--held <words>] [--asked <what>], gaveUpLine).
 func activityNote(args []string) int {
 	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed", "lock", "held", "asked")
 	if code >= 0 {
@@ -233,7 +234,7 @@ func activityNote(args []string) int {
 	}
 	switch words[0] {
 	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked,
-		activity.KindMovedRemoved, activity.KindLeftoverRemoved, activity.KindLeftoverEmptied:
+		activity.KindMovedRemoved, activity.KindLeftoverRemoved, activity.KindLeftoverEmptied, activity.KindRebooted:
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note", Word: words[0], Usage: activityWriteUsage})
 	}

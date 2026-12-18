@@ -18,7 +18,9 @@ off recovered); `--inherit` and a `--vars` edit, one line each;
 `--server-setup`, `--upgrade` and `--project-users setup`, a line
 each when their apply ends; and a `--gc` that removes something, a
 line as it starts and one as it ends, and so does a project user's
-`--project-users add`, `remove` and `remove --destroy`. What is typed at a target or in a host shell writes a line as it
+`--project-users add`, `remove` and `remove --destroy`; `--reboot`
+writes a line as it asks for the reboot, and a note once the server is
+back. What is typed at a target or in a host shell writes a line as it
 runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
 a project command, a capability, `--shell`, `--shell-host`, `--forward`,
 a `--destroy` in place, and the reads of an environment's variables.
