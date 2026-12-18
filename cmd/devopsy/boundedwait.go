@@ -226,7 +226,7 @@ func (w boundedWait) waiter(ctx context.Context, log *report.Logger) func(what s
 	return func(what string, try func() (bool, error)) error {
 		w := w
 		w.what = cmp.Or(w.what, what)
-		return w.wait(context.Background(), log, try)
+		return w.wait(ctx, log, try)
 	}
 }
 
