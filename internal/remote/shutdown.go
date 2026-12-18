@@ -14,12 +14,13 @@ import (
 const ShutdownStepFlag = "--shutdown-step"
 
 // ShutdownGateFlag is the hidden flag a script runs, as the deploy user or a project user, to
-// wait while the shutdown's gate is closed (setup.ShutdownGate) before it takes an environment's
+// wait while the shutdown's gate, or its own user's hold beside it, is closed (setup.ShutdownGate) before it takes an environment's
 // release lock again (releaseLock).
 const ShutdownGateFlag = "--shutdown-gate"
 
-// gateClosed is the shell's test of the shutdown's gate closed, on the host, or a test's.
-var gateClosed = `[ -e "${` + HostRootEnv + `:-}` + setup.ShutdownGate + `" ]`
+// gateClosed is the shell's test of the shutdown's gate closed, or of the hold beside it of the
+// user the script runs as (setup.ShutdownGate.<user>), on the host, or a test's.
+var gateClosed = `{ [ -e "${` + HostRootEnv + `:-}` + setup.ShutdownGate + `" ] || [ -e "${` + HostRootEnv + `:-}` + setup.ShutdownGate + `.$(id -un)" ]; }`
 
 // The lines ShutdownInstall prints on stdout, one per change, besides SetupPut's.
 const (

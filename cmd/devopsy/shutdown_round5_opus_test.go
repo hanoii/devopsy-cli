@@ -129,10 +129,15 @@ func TestShutdownGateNotHeldByAProjectUsersStart(t *testing.T) {
 			break
 		}
 	}
+	// That user's own changes wait while its project starts, and begin once it ended.
+	held := gateHolds(s.gate, "devopsy-blog")
 	close(hung)
 	<-done
 	if !opened {
 		t.Errorf("the gate still closed 5 seconds after every deploy user's project started, a project user's start hanging: %v\n%s", f.events, out.String())
+	}
+	if !held || gateHolds(s.gate, "devopsy-blog") {
+		t.Errorf("devopsy-blog's own hold: closed while its project started %v, closed after %v: want it closed, then open\n%s", held, gateHolds(s.gate, "devopsy-blog"), out.String())
 	}
 }
 

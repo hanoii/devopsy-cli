@@ -686,8 +686,13 @@ inhibitor holds the shutdown off while its holder finishes (for example
 unattended-upgrades stopping an install cleanly), up to logind's
 `InhibitDelayMaxSec`. Where the host's AppArmor rules the system bus
 (Ubuntu), the util container runs without Docker's AppArmor profile for
-this call alone, which that profile would refuse. The locks stay held
-until the shutdown ends the session, so nothing starts in between.
+this call alone, which that profile would refuse.
+
+Before it asks for the reboot, `--reboot` puts on the shutdown's hold on
+new changes ([Shutdown](#shutdown)): no release or other change begins,
+and a setup of the server waits. When the server does not go down (the
+reboot not asked after all, the server still up 2 minutes later, or
+`--reboot` interrupted), `--reboot` ends the hold.
 
 It fails when logind refuses the reboot, when the server is still up 2
 minutes after logind took it, and when the wait ends: on the same boot
@@ -760,12 +765,17 @@ At a start with no shutdown before it (Docker restarted, or
 `--server-setup` run for a record left), an operation may have run
 since, and the service leaves the project down, the deploy user's too. A
 project left down this way is taken out of the record, and `--status`
-says how to settle the cut. A project stays down and in the record, for
-the next start to try again, when a release or another change is under
-way in its environment, or when the service cannot read whether an
-operation was cut there. A shutdown leaves out of its record the
-containers an earlier start left down in an environment where an
-operation was cut since: they stay down until the cut is settled.
+says how to settle the cut. When another command holds the lock of a
+project's environment (for example a `--status` there, or
+`--server-setup` until Docker's restart is confirmed), the service waits
+for it, until 2 minutes after the project's priority began. When a
+release or another change is still under way in the environment after
+that wait, or the service cannot read whether an operation was cut
+there, the project stays down and in the record, and the next start
+tries it again. A shutdown leaves out of its record the containers that
+an earlier start left down, in an environment where an operation was
+cut since or where a release or another change is under way: they stay
+down after the boot, until the cut is settled.
 
 The next priority starts once this one's starts ended and none of what
 they started is still `starting` by its healthcheck, or 2 minutes after
@@ -780,8 +790,11 @@ nothing.
 A shutdown puts a hold on new changes: from the shutdown until
 `devopsy-boot.service` has started the deploy user's projects, no
 release, sync or other change of an environment begins on the server, a
-project user's included. A change that tries to begin says it is
-waiting, waits at most 15 minutes, then fails. Before the shutdown stops
+project user's included. A project user's own changes are held longer,
+until the service has started that user's projects. A start with no
+shutdown before it puts the same hold on while it starts the projects.
+A change that tries to begin under the hold says it is waiting, waits at
+most 15 minutes, then fails. Before the shutdown stops
 anything, it waits up to a minute for the changes under way in the
 deploy user's environments. An environment still busy after that minute
 is left running and out of the record: the system kills its containers

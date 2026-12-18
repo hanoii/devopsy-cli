@@ -54,7 +54,9 @@ func shutdownFacts(h setupHost, stop, start string) ([]setup.FileFact, *setup.Sh
 	if record := setup.ShutdownRecordPath(remote.UserConfigFile()); record != "" && exists(record) && !starting {
 		fact.Left = record
 	}
-	fact.Closed = gateClosed(h.path(setup.ShutdownGate)) && !starting
+	if !starting {
+		fact.Closed, fact.Held = gateClosed(h.path(setup.ShutdownGate)), userGates(h.path(setup.ShutdownGate))
+	}
 	if fi, err := os.Stat(h.path(setup.ShutdownGateDir)); err != nil || !fi.IsDir() || fi.Mode().Perm() != setup.ShutdownGateDirMode || !ownedByMe(h.path(setup.ShutdownGateDir)) {
 		fact.GateDir = true
 	}

@@ -56,16 +56,65 @@ func gateMarked(path string) bool {
 // errNoStart is a gate not closed where no start follows the shutdown to open it again.
 var errNoStart = errors.New(setup.BootUnit + " is not enabled, so nothing would start the containers again")
 
-// closeForShutdown closes the gate at path for a shutdown, unmarked, where a start follows to
-// open it again (bootLink there), and errNoStart where none does: a gate nothing opens holds
-// every change off for good. wasOpen says whether it was open before, the one case its caller
-// opens it again where no shutdown follows: a gate found closed is a start's still under way.
-func closeForShutdown(path, bootLink string) (wasOpen bool, err error) {
+// closeForStop closes the gate at path for the shutdown's stop where a start follows to open it
+// again (bootLink there), errNoStart where none does: a gate nothing opens holds every change off
+// for good. A gate found marked (gateMarked) stays as it is, marked says so: closed since a stop
+// wrote the record there, no operation ran since. Any other is closed unmarked, the stop's own,
+// so a --reboot that closed it no longer opens it (openRebootGate).
+func closeForStop(path, bootLink string) (marked bool, err error) {
 	if _, err := os.Stat(bootLink); err != nil {
 		return false, errNoStart
 	}
-	wasOpen = !gateClosed(path)
-	return wasOpen, closeGate(path)
+	if gateMarked(path) {
+		return true, nil
+	}
+	return false, closeGate(path)
+}
+
+// rebootMark is what a gate --reboot closed holds, which it alone opens again (openRebootGate).
+const rebootMark = "reboot\n"
+
+// closeForReboot closes the gate at path for --reboot, as closeForStop, where it is open: closed
+// says it closed it, the one gate it may open again. One found closed is a stop's or a start's
+// under way, which takes it on.
+func closeForReboot(path, bootLink string) (closed bool, err error) {
+	if _, err := os.Stat(bootLink); err != nil {
+		return false, errNoStart
+	}
+	if gateClosed(path) {
+		return false, nil
+	}
+	return true, setup.WriteFile(path, []byte(rebootMark), 0o644)
+}
+
+// openRebootGate opens the gate at path where it still holds rebootMark: a stop since closed it
+// as its own.
+func openRebootGate(path string) error {
+	if data, err := os.ReadFile(path); err != nil || string(data) != rebootMark {
+		return nil
+	}
+	return openGate(path)
+}
+
+// userGate is the hold on new changes of the project user user beside the gate at path: closed
+// by the start before it opens the gate, opened once it started that user's projects, so none of
+// that user's changes begins under them. Only the deploy user writes it.
+func userGate(path, user string) string { return path + "." + user }
+
+// gateHolds says whether the gate at path, or user's own hold beside it, is closed: what a script
+// as user waits for (releaseLock, runShutdownGate).
+func gateHolds(path, user string) bool {
+	return gateClosed(path) || user != "" && gateClosed(userGate(path, user))
+}
+
+// userGates are the project users whose hold beside the gate at path is closed.
+func userGates(path string) []string {
+	matches, _ := filepath.Glob(path + ".*")
+	var users []string
+	for _, m := range matches {
+		users = append(users, strings.TrimPrefix(m, path+"."))
+	}
+	return users
 }
 
 // shutdownSetupFix is the fix that starts again what a shutdown stopped, which ends its hold.
@@ -94,8 +143,8 @@ func gateClosed(path string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// runShutdownGate implements the hidden ShutdownGateFlag, a script's wait for the shutdown's gate
-// to open before it takes an environment's release lock again (releaseLock), as the deploy user
+// runShutdownGate implements the hidden ShutdownGateFlag, a script's wait for the shutdown's gate,
+// and its own user's hold beside it (userGate), to open before it takes an environment's release lock again (releaseLock), as the deploy user
 // or a project user: announced and bounded as a lock's wait, exit LockGaveUpExit past it, before
 // anything changed.
 func runShutdownGate(args []string) int {
@@ -103,8 +152,12 @@ func runShutdownGate(args []string) int {
 		return usage(nil, cli.WordsError(remote.ShutdownGateFlag, args))
 	}
 	gate := deployUserHost().path(setup.ShutdownGate)
+	me := ""
+	if u, err := currentUser(); err == nil {
+		me = u.Username
+	}
 	w := boundedWait{what: "this server's start after its shutdown", bound: gateWait, every: time.Second}
-	err := w.wait(context.Background(), report.Default(), func() (bool, error) { return !gateClosed(gate), nil })
+	err := w.wait(context.Background(), report.Default(), func() (bool, error) { return !gateHolds(gate, me), nil })
 	if err != nil {
 		// What held it is W0017's (no start after the shutdown ended), the admin's to fix: the
 		// deploy user's own way out, a project user's to pass on.
@@ -173,9 +226,12 @@ func (s shutdownStep) holdOwn(ctx context.Context, bases map[string]string) (rel
 	return release, slices.Clone(busy)
 }
 
-// without is cs but those of the compose projects names.
+// without is cs but those of the environments of compose names names: their compose project's,
+// and those devopsy runs for an operation there (remote.EnvLabel).
 func without(cs []shutdown.Container, names []string) []shutdown.Container {
-	return slices.DeleteFunc(cs, func(c shutdown.Container) bool { return slices.Contains(names, c.Project()) })
+	return slices.DeleteFunc(cs, func(c shutdown.Container) bool {
+		return slices.Contains(names, c.Project()) || slices.Contains(names, c.Labels[remote.EnvLabel])
+	})
 }
 
 // The cut kinds (cutKind), each its words (cutKindWords), and cutBusy, an operation under way

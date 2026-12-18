@@ -323,7 +323,7 @@ func cutEnvs(t *testing.T, root string, envs map[string]string) map[string]strin
 
 // The stop closes the gate before anything, then waits for the operations under way in the
 // deploy user's environments, holding their locks while it stops: one still under way past its
-// wait owns its environment, whose containers stop and stay out of the record.
+// wait owns its environment, whose containers it leaves running, out of the record.
 func TestShutdownStopWaitsForTheChangesUnderWay(t *testing.T) {
 	t.Parallel()
 	f := shutdownServer()
@@ -521,12 +521,28 @@ func TestShutdownCutKind(t *testing.T) {
 }
 
 // A script's wait for the shutdown's gate (ShutdownGateFlag), through the binary: said while the
-// gate is closed, ended once it opens.
+// gate, or the hold beside it of the user it runs as (userGate), is closed, ended once it opens.
 func TestShutdownGateWaitEndsWhenItOpens(t *testing.T) {
 	t.Parallel()
-	host := t.TempDir()
-	gate := filepath.Join(host, setup.ShutdownGate)
-	write(t, gate, "", 0o644)
+	me, err := currentUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, own := range []bool{false, true} {
+		host := t.TempDir()
+		gate := filepath.Join(host, setup.ShutdownGate)
+		if own {
+			gate = userGate(gate, me.Username)
+		}
+		write(t, gate, "", 0o644)
+		gateWaitEnds(t, host, gate)
+	}
+}
+
+// gateWaitEnds runs the gate's wait on host, closed by gate, and checks it is said, then ends once
+// gate opens.
+func gateWaitEnds(t *testing.T, host, gate string) {
+	t.Helper()
 	cmd := exec.Command(binary, remote.ShutdownGateFlag)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + host, remote.HostRootEnv + "=" + host}
 	var out lockedBuffer
@@ -558,5 +574,63 @@ func TestShutdownGateWaitEndsWhenItOpens(t *testing.T) {
 	case <-time.After(startWait):
 		cmd.Process.Kill()
 		t.Errorf("the wait did not end once the gate opened:\n%s", out.String())
+	}
+}
+
+// A start with no shutdown before it (a record left, Docker restarted or --server-setup run for
+// it) finds the gate open: it closes it while it starts, so no change begins under its starts,
+// and opens it as it ends.
+func TestShutdownStartHoldsChangesOffWithNoShutdownBefore(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	for _, c := range f.cs {
+		if c.ID == "e1" {
+			c.Running = false
+		}
+	}
+	if err := testfile.Write(s.record, shutdown.RecordText([]string{"e1"}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hung := make(chan struct{})
+	f.mu.Lock()
+	f.hold = map[string]chan struct{}{"compose -p whoami-prod start -- whoami": hung}
+	f.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.start(context.Background()); close(done) }()
+	started := awaitEvent(f, "begin compose -p whoami-prod start -- whoami", startWait)
+	closed := gateClosed(s.gate)
+	close(hung)
+	<-done
+	if !started || !closed || gateClosed(s.gate) {
+		t.Errorf("whoami-prod's start began %v, the gate closed under it %v, closed after %v: want it closed while it starts, then open\n%s", started, closed, gateClosed(s.gate), out.String())
+	}
+}
+
+// --reboot opens again only the gate it closed, as it closed it: one found closed is a stop's or
+// a start's, and one a stop closed since as its own is that shutdown's. A stop keeps a gate found
+// marked as it is: closed since its record was written, no operation ran since.
+func TestShutdownGateKeepsWhoClosedIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	link, gate := filepath.Join(dir, "boot.service"), filepath.Join(dir, "closed")
+	write(t, link, "", 0o644)
+	if closed, err := closeForReboot(gate, link); !closed || err != nil || !gateClosed(gate) {
+		t.Fatalf("--reboot's close of an open gate: %v, %v", closed, err)
+	}
+	if marked, err := closeForStop(gate, link); marked || err != nil {
+		t.Fatalf("the stop's close of --reboot's gate: marked %v, %v", marked, err)
+	}
+	if err := openRebootGate(gate); err != nil || !gateClosed(gate) {
+		t.Errorf("--reboot opened a gate the stop closed since as its own (%v)", err)
+	}
+	if closed, err := closeForReboot(gate, link); closed || err != nil {
+		t.Errorf("--reboot took a gate it found closed for its own: %v, %v", closed, err)
+	}
+	if err := markGate(gate); err != nil {
+		t.Fatal(err)
+	}
+	if marked, err := closeForStop(gate, link); !marked || err != nil || !gateMarked(gate) {
+		t.Errorf("the stop's close of a marked gate: marked %v, still marked %v, %v", marked, gateMarked(gate), err)
 	}
 }

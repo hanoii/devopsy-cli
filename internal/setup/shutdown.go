@@ -43,7 +43,8 @@ const ShutdownRecordFile = "shutdown-stopped"
 // and the gate itself, closed while the file is there. The stop closes it before it stops
 // anything, the start after it opens it as it ends, and no script takes an environment's
 // release lock while it is closed (internals/server-setup.md, Shutdown): a file only the deploy
-// user writes and every user reads, so no project user can close it.
+// user writes and every user reads, so no project user can close it. Beside it, closed.<user> is
+// a project user's own hold, which the start opens once it started that user's projects.
 const (
 	ShutdownGateDir     = activity.Dir + "/shutdown"
 	ShutdownGate        = ShutdownGateDir + "/closed"
@@ -61,17 +62,19 @@ func ShutdownRecordPath(configFile string) string {
 // ShutdownFact is the ordered shutdown's state besides its files: Inactive, the stop's unit
 // there and not active, so no shutdown runs its stop; Left, the record of a stop that no start
 // took, none under way, by its path; Closed, the gate closed with no start under way, so no
-// release or other change begins; GateDir, the gate's directory not the deploy user's with its
-// mode.
+// release or other change begins; Held, the project users whose own hold is closed with no start
+// under way; GateDir, the gate's directory not the deploy user's with its mode.
 type ShutdownFact struct {
-	Inactive bool   `json:"inactive,omitempty"`
-	Left     string `json:"left,omitempty"`
-	Closed   bool   `json:"closed,omitempty"`
-	GateDir  bool   `json:"gateDir,omitempty"`
+	Inactive bool     `json:"inactive,omitempty"`
+	Left     string   `json:"left,omitempty"`
+	Closed   bool     `json:"closed,omitempty"`
+	Held     []string `json:"held,omitempty"`
+	GateDir  bool     `json:"gateDir,omitempty"`
 }
 
-// Waiting says whether what the last stop left waits for a start: its record or its gate.
-func (f *ShutdownFact) Waiting() bool { return f != nil && (f.Left != "" || f.Closed) }
+// Waiting says whether what the last stop left waits for a start: its record, its gate or a
+// project user's hold.
+func (f *ShutdownFact) Waiting() bool { return f != nil && (f.Left != "" || f.Closed || len(f.Held) > 0) }
 
 // ShutdownInstalled says whether f holds either unit's file: --upgrade keeps an ordered
 // shutdown in step, and leaves its first install to --server-setup.

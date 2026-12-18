@@ -605,6 +605,55 @@ func TestServerSetupRestartRefusedUnderARelease(t *testing.T) {
 	}
 }
 
+// A restart lets go of the environments' release locks once Docker's restart is confirmed: the
+// boot unit's start, which Docker's start runs, waits for them, and the rest of the run (here the
+// ordered shutdown's units, put after it) needs none.
+func TestServerSetupRestartLetsGoOfTheLocksOnceConfirmed(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	base := filepath.Join(s.root, "shop", "prod")
+	write(t, filepath.Join(base, "releases", ".keep"), "", 0o644)
+	bin := filepath.Join(filepath.Dir(s.root), "bin")
+	write(t, filepath.Join(bin, "systemctl.real"), readString(filepath.Join(bin, "systemctl")), 0o755)
+	replaceFake(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\n"+testfile.Waits+`h=$DEVOPSY_INTERNAL_HOST_ROOT
+if [ "$*" = "start `+setup.ShutdownUnit+`" ]; then : >"$h/units-starting"; waitFor "$h/units-go"; fi
+exec "$(dirname "$0")/systemctl.real" "$@"
+`)
+	type result struct {
+		out  string
+		code int
+	}
+	ended := make(chan result, 1)
+	go func() {
+		out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+		ended <- result{out, code}
+	}()
+	starting := false
+	for deadline := time.Now().Add(startWait); time.Now().Before(deadline) && !starting; time.Sleep(10 * time.Millisecond) {
+		starting = fileExists(filepath.Join(host, "units-starting"))
+	}
+	var busy bool
+	if starting {
+		var l *os.File
+		var err error
+		l, busy, err = tryLock(filepath.Join(base, ".lock"), os.O_CREATE|os.O_WRONLY)
+		if err != nil {
+			t.Error(err)
+		}
+		if l != nil {
+			l.Close()
+		}
+	}
+	write(t, filepath.Join(host, "units-go"), "", 0o644)
+	r := <-ended
+	if r.code != 0 || !strings.Contains(readString(filepath.Join(host, "systemctl.log")), "restart --no-block docker.service") || !starting {
+		t.Fatalf("the setup (%d), its units started %v:\n%s", r.code, starting, r.out)
+	}
+	if busy {
+		t.Errorf("shop/prod's release lock still held once Docker's restart was confirmed:\n%s", r.out)
+	}
+}
+
 // --upgrade's apply asks nothing and restarts nothing: devopsy's parts and files put, a value
 // someone else set left and said, a missing release root said and not made, Docker marked to
 // take daemon.json at its next restart, and it exits 0.
@@ -3767,5 +3816,18 @@ func TestServerSetupShutdownUnits(t *testing.T) {
 	}
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || readString(filepath.Join(host, "boot-started")) != "start\n" {
 		t.Errorf("the boot's unit not started for the gate (%d):\n%s", code, out)
+	}
+	// A project user's own hold left, the gate open: said, and the boot's unit started to open it.
+	for _, f := range []string{setup.ShutdownGate, "boot-started"} {
+		if err := os.Remove(filepath.Join(host, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(host, setup.ShutdownGate+".devopsy-blog"), "", 0o644)
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, report.ShutdownLeft.Msg()) || !strings.Contains(out, "devopsy-blog") {
+		t.Errorf("a project user's hold left not said:\n%s", out)
+	}
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || readString(filepath.Join(host, "boot-started")) != "start\n" {
+		t.Errorf("the boot's unit not started for a project user's hold (%d):\n%s", code, out)
 	}
 }

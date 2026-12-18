@@ -448,6 +448,12 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		}
 		if sd.Closed {
 			lines = append(lines, "the shutdown's hold on new changes is still on: no release or other change begins on this server until "+setup.BootUnit+" ends it")
+		} else if len(sd.Held) > 0 {
+			whose := "theirs"
+			if len(sd.Held) == 1 {
+				whose = sd.Held[0] + "'s"
+			}
+			lines = append(lines, "the shutdown's hold on new changes is still on for "+strings.Join(sd.Held, ", ")+": no release or other change of "+whose+" begins until "+setup.BootUnit+" ends it")
 		}
 		e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: lines}
 		if fix != nil {

@@ -1339,10 +1339,14 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 
 	// The release locks of the deploy user's environments, held until the restart is
-	// confirmed or given up: Docker never restarts under a release.
+	// confirmed or given up: Docker never restarts under a release. Let go then, before the
+	// rest of the run: the boot unit's start, which Docker's start runs, waits for them.
+	var hold *serverHold
 	if restart {
 		// The apply holds the setup lock already (applyLock).
-		hold, busy, err := holdServer(f.Root, holdHow{})
+		var busy string
+		var err error
+		hold, busy, err = holdServer(f.Root, holdHow{})
 		if err != nil {
 			return failed(fmt.Errorf("%w: nothing changed", err))
 		}
@@ -1455,6 +1459,9 @@ func applySetup(h setupHost, a setupApply) int {
 			}
 			held.sayHeld(rootLineSayer(putNames))
 		}
+	}
+	if hold != nil {
+		hold.release()
 	}
 
 	// The activity log, by its own root run, the one with CAP_LINUX_IMMUTABLE (its flag):

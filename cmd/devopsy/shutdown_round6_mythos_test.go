@@ -272,13 +272,14 @@ func TestShutdownStartStartsNothingByIdUnderAChangeBegunSince(t *testing.T) {
 	s.bases = func() (map[string]string, error) { return bases, nil }
 	s.cutAs = func(context.Context, string, string) (string, error) { return envCut(blog) }
 	s.stop(context.Background())
-	// The sync into blog-prod: it waits for the gate, then holds blog-prod's lock while it copies;
+	// The sync into blog-prod: it waits for the gate and its user's own hold (releaseLock), then
+	// holds blog-prod's lock while it copies;
 	// a gate that stays closed while blog-prod starts lets that start go after two seconds.
 	begun, kept, done, ended := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(done); <-ended })
 	go func() {
 		defer close(ended)
-		for deadline := time.Now().Add(2 * time.Second); gateClosed(s.gate); {
+		for deadline := time.Now().Add(2 * time.Second); gateHolds(s.gate, "devopsy-blog"); {
 			if time.Now().After(deadline) {
 				close(kept)
 				return

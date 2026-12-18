@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -333,51 +332,34 @@ func runRebootStep(args []string) int {
 	// stays held, which the gate does not hold off. Where no start follows (the boot unit not
 	// enabled), the gate stays as it is and the locks held, as with no gate.
 	gate := h.path(setup.ShutdownGate)
-	var wasOpen, gated bool
+	closed := false
 	if exists(h.path(setup.ShutdownGateDir)) {
 		var err error
-		wasOpen, err = closeForShutdown(gate, h.path(setup.BootUnitLink))
-		gated = err == nil
+		if closed, err = closeForReboot(gate, h.path(setup.BootUnitLink)); err == nil {
+			hold.releaseEnvs()
+		}
 	}
-	if gated {
-		hold.releaseEnvs()
-	}
-	// Where no shutdown follows, a gate this act closed opens again; one it found closed is a
-	// start's still under way, which opens it. Ended before the reboot is asked (a session lost,
-	// Ctrl-C), it opens it too; once asked, the shutdown's own stop takes the gate on.
+	// Every way the act ends with the server still up (the reboot not asked, or asked and not
+	// come by the bound, a signal at any point: a session lost, Ctrl-C) opens the gate it closed,
+	// before it says anything: a write to a session gone fails, and nothing else may keep it
+	// closed. A stop since closed it as its own, which a shutdown then takes on.
 	reopen := func() {
-		if wasOpen {
-			if err := openGate(gate); err != nil {
+		if closed && !shuttingDown() {
+			if err := openRebootGate(gate); err != nil {
 				holdNotEnded(report.Default(), err)
 			}
 		}
 	}
-	var asking sync.Mutex
-	asked := false
+	// A write to a session gone fails, never ends the act: SIGPIPE taken, not ignored, which its
+	// root run would inherit.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	signals := make(chan os.Signal, 1)
-	if wasOpen {
-		signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
-	}
+	signal.Notify(signals, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
-		if _, ok := <-signals; !ok {
-			return
-		}
-		asking.Lock()
-		if !asked {
-			reopen()
-		}
+		<-signals
+		reopen()
 		os.Exit(1)
 	}()
-	settled := func(reboot bool) {
-		asking.Lock()
-		asked = reboot
-		asking.Unlock()
-		signal.Stop(signals)
-		close(signals)
-		if !reboot {
-			reopen()
-		}
-	}
 	// What the run says goes into its error, so stdout keeps the act's lines alone.
 	var said bytes.Buffer
 	run := rebootAsk(h, logind)
@@ -387,6 +369,7 @@ func runRebootStep(args []string) int {
 	written := holdSignals()
 	// A run that failed while systemd shuts down took the reboot: Docker went down under it.
 	if err := run.runReady(context.Background(), os.Stderr, func(err error) error { return err }); err != nil && !shuttingDown() {
+		reopen()
 		// A block taken since the check is logind's refusal, said by who holds it.
 		again, _ := logindInhibitors()
 		if len(blockers(again)) > 0 {
@@ -400,11 +383,9 @@ func runRebootStep(args []string) int {
 			why := cmp.Or(report.OnOneLine(said.String()), report.OnOneLine(err.Error()))
 			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
 		}
-		settled(false)
 		fmt.Println(remote.RebootFailed)
 		return 1
 	}
-	settled(true)
 	fmt.Println(remote.RebootAsked)
 	// The setup's lock, and the environments' where no gate holds them off, stay held until the
 	// shutdown ends this session: nothing starts in between.
@@ -414,9 +395,8 @@ func runRebootStep(args []string) int {
 	if shuttingDown() {
 		return 0
 	}
-	activityLog().Append(activityLine(activity.KindStillUp, activity.PhaseNote))
-	report.Say(report.ErrorLevel, "the reboot was asked, and the server is still up after "+boundWords(down), nil, asRoot)
 	reopen()
+	report.Say(report.ErrorLevel, "the reboot was asked, and the server is still up after "+boundWords(down), nil, asRoot)
 	fmt.Println(remote.RebootFailed)
 	return 1
 }

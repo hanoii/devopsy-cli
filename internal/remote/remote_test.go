@@ -3591,19 +3591,35 @@ func TestReleaseLockWaitsForTheShutdownsGate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run := func() (string, int) {
+	me, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The gate, or the hold beside it of the user the script runs as (the start's, while it
+	// starts that user's projects).
+	own := gate + "." + strings.TrimSpace(string(me))
+	run := func(closed string) (string, int) {
 		os.Remove(filepath.Join(root, "calls"))
-		write(t, gate, "")
+		write(t, closed, "")
 		cmd := exec.Command("sh", "-c", "set -eu\nbase=\"$BASE\"\n"+releaseLock(false, true)+"echo locked\n")
-		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "ROOT=" + root, "BASE=" + base, "GATE=" + gate, HostRootEnv + "=" + host}
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "ROOT=" + root, "BASE=" + base, "GATE=" + closed, HostRootEnv + "=" + host}
 		out, _ := cmd.CombinedOutput()
 		return string(out), cmd.ProcessState.ExitCode()
 	}
-	if out, code := run(); code != 0 || !strings.Contains(out, "locked") || readFile(filepath.Join(root, "calls")) != "flock\ngate\nflock\n" {
-		t.Errorf("a closed gate (%d), calls %q, want the lock let go, the gate waited for and the lock taken again:\n%s", code, readFile(filepath.Join(root, "calls")), out)
+	for _, closed := range []string{gate, own} {
+		if out, code := run(closed); code != 0 || !strings.Contains(out, "locked") || readFile(filepath.Join(root, "calls")) != "flock\ngate\nflock\n" {
+			t.Errorf("%s closed (%d), calls %q, want the lock let go, the gate waited for and the lock taken again:\n%s", closed, code, readFile(filepath.Join(root, "calls")), out)
+		}
 	}
+	// Another user's hold is not this script's.
+	os.Remove(filepath.Join(root, "calls"))
+	write(t, gate+".devopsy-other", "")
+	if out, code := run(filepath.Join(root, "none")); code != 0 || readFile(filepath.Join(root, "calls")) != "flock\n" {
+		t.Errorf("another user's hold closed (%d), calls %q, want the lock taken at once:\n%s", code, readFile(filepath.Join(root, "calls")), out)
+	}
+	os.Remove(gate + ".devopsy-other")
 	write(t, filepath.Join(root, "give-up"), "")
-	if out, code := run(); code != LockGaveUpExit || strings.Contains(out, "locked") {
+	if out, code := run(gate); code != LockGaveUpExit || strings.Contains(out, "locked") {
 		t.Errorf("a gate's wait given up (%d), want exit %d before anything:\n%s", code, LockGaveUpExit, out)
 	}
 }

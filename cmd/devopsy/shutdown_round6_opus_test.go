@@ -193,13 +193,13 @@ func TestShutdownGateOpensAfterTheProjectUsersReads(t *testing.T) {
 	blog := cutEnvs(t, t.TempDir(), map[string]string{"blog-prod": ""})["blog-prod"]
 	s.bases = func() (map[string]string, error) { return bases, nil }
 	s.stop(context.Background())
-	// The release of blog-prod, begun during the shutdown, waits for the gate, then holds its
-	// lock while it runs.
+	// The release of blog-prod, begun during the shutdown, waits for the gate and its user's own
+	// hold (releaseLock), then holds its lock while it runs.
 	held, done, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(done); <-ended })
 	go func() {
 		defer close(ended)
-		for gateClosed(s.gate) {
+		for gateHolds(s.gate, "devopsy-blog") {
 			select {
 			case <-done:
 				return
