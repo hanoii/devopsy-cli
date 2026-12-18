@@ -1536,12 +1536,12 @@ func (s *Set) record(ref, img, release, why string) {
 func (s *Set) Retry() { s.RetryOnly(nil) }
 
 // RetryOnly is Retry removing only the names only gives (Retryable's), every name for nil: a
-// line whose name it would remove and only leaves out stays recorded. It returns how many names
-// it removed.
-func (s *Set) RetryOnly(only func(Retried) bool) (removed int) {
+// line whose name it would remove and only leaves out stays recorded. It returns the names it
+// removed.
+func (s *Set) RetryOnly(only func(Retried) bool) (removed []Retried) {
 	ls := readLeft(s.Left)
 	if len(ls) == 0 {
-		return 0
+		return nil
 	}
 	// Said before the reads, whose count grows with the environments sharing images.
 	what := "the image name an earlier release left"
@@ -1564,7 +1564,7 @@ func (s *Set) RetryOnly(only func(Retried) bool) (removed int) {
 				continue
 			}
 			s.say(report.InfoLevel, "removed %s, left by release %s of %s", l.ref, l.release, l.name)
-			removed++
+			removed = append(removed, l.retried())
 		}
 	}
 	if len(keep) == 0 {

@@ -638,9 +638,9 @@ It exits 3 when something is left to remove
 lists; otherwise what it skipped, could not remove or could not read.
 0 says nothing is, so a timer or a monitor can run it.
 
-A run with something to remove writes what it removed and the space it
-freed to the server's [activity log](activity.md); a listing writes
-nothing.
+A run that removes something, or warns that something stays, writes
+what it removed, the space it freed and how many things stay to the
+server's [activity log](activity.md); a listing writes nothing.
 
 ```sh
 devopsy @vm1 --gc --dry-run   # what it would remove, with sizes

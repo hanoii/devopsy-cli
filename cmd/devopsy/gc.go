@@ -372,13 +372,51 @@ type gcScope struct {
 	// gens are the door's generations of starts, none without a door.
 	gens generations
 	// ctx ends a removal between two things (interruptible), never with none; op is its
-	// activity (startServerOp), none for a removal with nothing listed; went what it removed,
-	// counted by kind (gcWent), freed their bytes, left how many things stay.
-	ctx   context.Context
-	op    *goOp
-	went  map[string]int
-	freed int64
-	left  int
+	// activity, opened (startServerOp) at its first thing gone or warned as staying (open),
+	// till then one with no record holding its phase, none for a removal with nothing listed;
+	// went what it removed, counted by kind (gcWent), freed their bytes, left how many things
+	// stay.
+	ctx    context.Context
+	op     *goOp
+	opened bool
+	went   map[string]int
+	freed  int64
+	left   int
+}
+
+// gcPhases are a removal's phases (goOp.phase) in words, for an interrupt's.
+var gcPhases = map[string]string{"one-offs": "the one-offs", "build-cache": "the build cache", "starts": "the starts' files", "snapshots": "the release snapshots", "images": "the images"}
+
+// open starts the removal's operation (startServerOp) at its first thing gone or warned as
+// staying, once, its phase kept: a --gc --yes with nothing to remove, or whose every removal
+// was decided otherwise meanwhile, writes nothing. Nothing for a listing (no ctx).
+func (g *gcScope) open() {
+	if g.opened || g.ctx == nil {
+		return
+	}
+	g.opened = true
+	phase := g.op.phase
+	g.op = startServerOp(activity.KindGC, nil)
+	g.op.phase = phase
+}
+
+// stays counts n things that stay, each said as a warning where it stays (left).
+func (g *gcScope) stays(n int) {
+	if n <= 0 {
+		return
+	}
+	g.open()
+	g.left += n
+}
+
+// phase checks for an interrupt (interrupted) before the removal goes into phase: one that
+// came in the phase before is said in it.
+func (g *gcScope) phase(phase string) error {
+	if err := g.interrupted(); err != nil {
+		return err
+	}
+	g.op.phase = phase
+	return nil
 }
 
 // The kinds of what --gc removes, in a line's order, counted (gcScope.gone).
@@ -425,6 +463,7 @@ func (g *gcScope) gone(kind string, n int, bytes int64) {
 	}
 	g.went[kind] += n
 	g.freed += bytes
+	g.open()
 	g.op.changed = true
 	g.op.set(func(l *activity.Line) {
 		l.SetChanged(gcWentWords(g.went))
@@ -438,7 +477,7 @@ func (g *gcScope) interrupted() error {
 	if g.ctx == nil || g.ctx.Err() == nil {
 		return nil
 	}
-	return fmt.Errorf("%w: the rest stays, for the next --gc", errInterrupted)
+	return fmt.Errorf("%w while removing %s: the rest stays, for the next --gc", errInterrupted, cmp.Or(gcPhases[g.op.phase], "what it found"))
 }
 
 // runGCStep implements the hidden GCStepFlag list|remove|remove-listed, as the deploy user on
@@ -483,12 +522,12 @@ func runGCStep(args []string) int {
 	default:
 		g.listedAt = plan.Now
 	}
-	// A removal with something to remove is an operation of the server's, its interrupt taken
-	// between two removals.
+	// A removal with something to remove is an operation of the server's, opened at its first
+	// thing gone or warned as staying (open), its interrupt taken between two removals.
 	if plan.count() > 0 {
 		ctx, stop := interruptible()
 		defer stop()
-		g.ctx, g.op = ctx, startServerOp(activity.KindGC, nil)
+		g.ctx = ctx
 	}
 	return g.remove(plan)
 }
@@ -1079,7 +1118,7 @@ func (g *gcScope) removeOldUtil(tags []gcTag) {
 		size += t.Size
 	}
 	g.gone(gcWentUtil, len(gone), size)
-	g.left += stay
+	g.stays(stay)
 }
 
 // gcRemovable is an image --gc removes by docker image rm: by its key it is found again, by
@@ -1201,12 +1240,12 @@ func (g *gcScope) remove(p gcPlan) int {
 	if g.op == nil {
 		g.op = &goOp{}
 	}
-	op := g.op
+	// g.op once removeAll returned: it opens the operation where something went or stays.
 	if err := g.removeAll(p); err != nil {
-		return op.exit(err, failErr(err))
+		return g.op.exit(err, failErr(err))
 	}
-	op.set(func(l *activity.Line) { l.Left = g.left })
-	op.ok()
+	g.op.set(func(l *activity.Line) { l.Left = g.left })
+	g.op.ok()
 	if g.left > 0 {
 		return gcLeftWarned
 	}
@@ -1218,14 +1257,16 @@ func (g *gcScope) remove(p gcPlan) int {
 // stays it counts (left); an interrupt between two removals ends it, its error.
 func (g *gcScope) removeAll(p gcPlan) error {
 	log := report.Default()
-	g.left += len(p.Unread)
+	g.stays(len(p.Unread))
 	for _, u := range p.Unread {
 		log.Warn(u + ": nothing of it removed")
 	}
 	// 1. One-offs, decided again on a look of their own: docker rm without -f refuses one
 	// started since, and never with -v, since a database's compose run keeps its data in an
 	// anonymous volume.
-	g.op.phase = "one-offs"
+	if err := g.phase("one-offs"); err != nil {
+		return err
+	}
 	for _, c := range p.OneOffs {
 		if err := g.interrupted(); err != nil {
 			return err
@@ -1239,7 +1280,7 @@ func (g *gcScope) removeAll(p gcPlan) error {
 			// Docker's own words, else its exit.
 			why := report.OnOneLine(cmp.Or(string(out), err.Error()))
 			log.Warn(now[0].Name+" stays", why)
-			g.left++
+			g.stays(1)
 			continue
 		}
 		g.gone(gcWentOneOffs, 1, now[0].Size)
@@ -1269,10 +1310,16 @@ func (g *gcScope) removeAll(p gcPlan) error {
 				log.Info(b.who() + ": " + report.Bytes(freed) + " removed, as Docker counts it")
 			}
 		}
-		g.gone(gcWentBuilders, 1, freed)
+		// A builder whose prune removed nothing (its cache used again since the listing) is
+		// none removed.
+		if freed > 0 {
+			g.gone(gcWentBuilders, 1, freed)
+		}
 		return nil
 	}
-	g.op.phase = "build-cache"
+	if err := g.phase("build-cache"); err != nil {
+		return err
+	}
 	for _, b := range p.Builders {
 		if err := g.interrupted(); err != nil {
 			return err
@@ -1298,12 +1345,14 @@ func (g *gcScope) removeAll(p gcPlan) error {
 		}
 		if err != nil {
 			log.Warn("the build cache of "+b.who()+" stays", log.Words(err))
-			g.left++
+			g.stays(1)
 		}
 	}
 	// The door's lock files of ended starts, and the records of projects gone, each project's
 	// decided again under its mutex.
-	g.op.phase = "starts"
+	if err := g.phase("starts"); err != nil {
+		return err
+	}
 	for _, st := range p.Starts {
 		if err := g.interrupted(); err != nil {
 			return err
@@ -1316,7 +1365,7 @@ func (g *gcScope) removeAll(p gcPlan) error {
 			}
 			if err != nil {
 				log.Warn("the record of "+st.Project+"'s starts stays", log.Words(err))
-				g.left++
+				g.stays(1)
 			}
 			continue
 		}
@@ -1327,14 +1376,17 @@ func (g *gcScope) removeAll(p gcPlan) error {
 		}
 		if err != nil {
 			log.Warn("the lock files of "+st.Project+"'s starts that ended stay", log.Words(err))
-			g.left++
+			g.stays(1)
 		}
 	}
 	// 3. Release snapshots whose release is gone, each environment under its snapshot lock,
 	// a busy one skipped (its holder prunes), the image lock taken by each removal itself.
-	g.op.phase = "snapshots"
-	ended, snapsLeft := false, len(p.Snapshots)
+	if err := g.phase("snapshots"); err != nil {
+		return err
+	}
+	ended, visited := false, []string(nil)
 	for _, base := range uniqueBases(p.Snapshots) {
+		visited = append(visited, base)
 		if err := g.interrupted(); err != nil {
 			return err
 		}
@@ -1344,6 +1396,7 @@ func (g *gcScope) removeAll(p gcPlan) error {
 		unlock, ok, err := trySnapshotLock(base)
 		if err != nil || !ok {
 			log.Warn("the release snapshots of "+rel+" stay: a snapshot, a restore or a removal there holds them, and prunes them itself", errText(err)...)
+			g.stays(snapshotsStill(p.Snapshots, inBase))
 			continue
 		}
 		r := &snapshotRemoval{ctx: g.ctx, cwd: filepath.Join(base, "current"), name: composeNameOf(rel), of: rel, p: envSnapshotPaths(base), wait: waitBound}
@@ -1355,30 +1408,32 @@ func (g *gcScope) removeAll(p gcPlan) error {
 			if !r.remove(id, gone, why) {
 				return false
 			}
-			snapsLeft--
 			g.gone(gcWentSnapshots, 1, p.Snapshots[i].Size)
 			return true
 		}
 		pruneGone(r.p, listed)
 		unlock()
+		if err := g.interrupted(); err != nil {
+			return err
+		}
+		// What of it stayed (a removal that failed, said): a listed one gone meanwhile, by
+		// another's prune, is none.
+		g.stays(snapshotsStill(p.Snapshots, inBase))
 		if r.ended {
 			ended = true
 			break
 		}
 	}
-	// Each listed snapshot not removed stays, said where it stayed.
-	g.left += snapsLeft
-	if err := g.interrupted(); err != nil {
-		return err
-	}
 	// 4. Images, under the exclusive image lock taken once: each project's record retried,
 	// the old util images, then the dangling images. Never after a wait for that lock ended: it would wait again.
-	g.op.phase = "images"
+	if err := g.phase("images"); err != nil {
+		return err
+	}
 	imagesLeft := len(p.Left) + len(p.Util) + len(p.Dangling.Images)
 	switch {
 	case ended:
 		log.Warn("the server's images stayed busy: the other release snapshots and the images stay, for the next --gc")
-		g.left += imagesLeft
+		g.stays(snapshotsStill(p.Snapshots, func(s gcSnapshot) bool { return !slices.Contains(visited, s.Base) }) + imagesLeft)
 		return nil
 	case imagesLeft == 0:
 	default:
@@ -1388,7 +1443,7 @@ func (g *gcScope) removeAll(p gcPlan) error {
 				return err
 			}
 			log.SayErr(report.WarnLevel, fmt.Errorf("%w: the images stay, for the next --gc", err))
-			g.left += imagesLeft
+			g.stays(imagesLeft)
 			return nil
 		}
 		defer unlock()
@@ -1397,10 +1452,18 @@ func (g *gcScope) removeAll(p gcPlan) error {
 		}
 		for _, pd := range g.projects {
 			set := projectImages(pd, errOut)
-			g.gone(gcWentNames, set.RetryOnly(listed), 0)
+			// A name that was its image's last took the image, its size freed.
+			went := set.RetryOnly(listed)
+			size := int64(0)
+			for _, r := range went {
+				if i := slices.IndexFunc(p.Left, func(l gcLeft) bool { return leftKey(l.Retried) == leftKey(r) }); i >= 0 && p.Left[i].Last {
+					size += p.Left[i].Size
+				}
+			}
+			g.gone(gcWentNames, len(went), size)
 			for _, r := range set.Retryable() {
 				if listed(r) {
-					g.left++
+					g.stays(1)
 				}
 			}
 		}
@@ -1422,7 +1485,7 @@ func (g *gcScope) removeDangling(d gcDangling) {
 		report.Info(fmt.Sprintf("removed %s, %s", plural(len(gone), "dangling image"), report.Bytes(size)))
 		g.gone(gcWentDangling, len(gone), size)
 	}
-	g.left += stay
+	g.stays(stay)
 }
 
 // errText is err's text as a detail, none for nil.
@@ -1431,6 +1494,18 @@ func errText(err error) []string {
 		return nil
 	}
 	return []string{err.Error()}
+}
+
+// snapshotsStill are how many of snaps that in says are still there, each a release snapshot
+// that stays: one gone meanwhile (another's prune) is none.
+func snapshotsStill(snaps []gcSnapshot, in func(gcSnapshot) bool) int {
+	n := 0
+	for _, s := range snaps {
+		if in(s) && fileExists(filepath.Join(envSnapshotPaths(s.Base).snaps, s.ID)) {
+			n++
+		}
+	}
+	return n
 }
 
 // uniqueBases are the environments' directories of snapshots, once each, in order.

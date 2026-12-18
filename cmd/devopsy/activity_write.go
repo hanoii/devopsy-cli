@@ -1044,7 +1044,6 @@ func scriptPid(l *activity.Line) {
 	}
 }
 
-// ok ends op ok, its exit 0.
 // abandon lets op's record go with no end, as a kill would, for a test's cut: the next sweep
 // ends it as cut.
 func (op *goOp) abandon() {
@@ -1055,6 +1054,7 @@ func (op *goOp) abandon() {
 	}
 }
 
+// ok ends op ok, its exit 0.
 func (op *goOp) ok() int {
 	op.end(activity.ResultOK, "", 0, nil)
 	return 0

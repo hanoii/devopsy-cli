@@ -719,6 +719,11 @@ func projectUserWords(l Line) string {
 		if after == ", nothing changed" {
 			after = ""
 		}
+		// Its marks are claimed only once one went (a removal's keys, a destroy's first
+		// step), which they are written with.
+		if len(l.Changed) == 0 && l.More == 0 {
+			cut, _, _ = strings.Cut(cut, "; ")
+		}
 		return doing + " was cut off" + after + ": " + cut
 	}
 	return doing + " failed" + exitWords(l) + after

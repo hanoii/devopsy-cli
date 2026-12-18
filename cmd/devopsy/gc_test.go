@@ -508,12 +508,14 @@ esac
 		!strings.Contains(errs, "removed shop-web:old, left by release 20261001000000 of shop-prod") {
 		t.Fatalf("the listed removal (%d) removed %v, the build cache until %s:\n%s", code, removals(), until, errs)
 	}
+	// Freed: the one-off, the build cache, the util image, the dangling one, shop-web:old's image
+	// (its last name went), the snapshot's tars.
 	ls := activityLines(t, host)
 	wentWords := []string{"1 one-off", "the build cache of 1 builder", "1 release snapshot", "1 image name", "1 old util image", "1 dangling image"}
 	if len(ls) != 3 || ls[0].Kind != activity.KindGC || ls[0].Phase != activity.PhaseStart || ls[0].Env != "" ||
 		ls[1].Kind != activity.KindSnapshotPruned || ls[1].Env != "shop/prod" || ls[1].Snapshot != "20261020000001" || ls[1].Op != ls[0].Op ||
 		ls[2].Kind != activity.KindGC || ls[2].Result != activity.ResultOK || !slices.Equal(ls[2].Changed, wentWords) ||
-		ls[2].Freed < 12e6+1.5e6+24e6+600e6 || ls[2].Left != 1 || !strings.HasSuffix(ls[2].Msg, "; 1 thing stays, for the next --gc") {
+		ls[2].Freed != 12e6+1.5e6+24e6+600e6+100e6+3045 || ls[2].Left != 1 || !strings.HasSuffix(ls[2].Msg, "; 1 thing stays, for the next --gc") {
 		t.Errorf("the listed removal's lines: %+v", ls)
 	}
 
@@ -600,7 +602,7 @@ esac
 			if code := cmd.ProcessState.ExitCode(); code != 130 || fileExists(filepath.Join(tmp, "pruned")) || len(ls) != 2 || ls[1].Result != name {
 				t.Fatalf("(%d), its lines %+v:\n%s", code, ls, readString(log))
 			}
-			if name == "failed" && (!slices.Equal(ls[1].Changed, []string{"1 one-off"}) || ls[1].Msg != "the server's clean-up failed (its build-cache step, exit 130), after it removed 1 one-off (12.0 MB)") {
+			if name == "failed" && (!slices.Equal(ls[1].Changed, []string{"1 one-off"}) || ls[1].Msg != "the server's clean-up failed (its one-offs step, exit 130), after it removed 1 one-off (12.0 MB)") {
 				t.Errorf("its end: %+v", ls[1])
 			}
 		})
@@ -768,5 +770,134 @@ func TestGCUnreadSnapshotsSayWhy(t *testing.T) {
 	}
 	if !strings.Contains(line, "permission denied") {
 		t.Errorf("the unread line says no reason: %q", line)
+	}
+}
+
+// A builder whose prune removed nothing (its cache used again since the listing, BuildKit's
+// Total: 0B) is none removed: with nothing else, the removal writes nothing.
+func TestGCPruneThatRemovedNothingWritesNothing(t *testing.T) {
+	t.Parallel()
+	tmp, bin, home, host := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	// The daemon's build cache old at the listing; by the prune a build used it again, so
+	// BuildKit removes nothing and says so.
+	write(t, filepath.Join(bin, "docker"), `#!/bin/sh
+case "$*" in
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[{"ID":"a","Size":"1.5MB","LastUsedAt":"2026-01-01 00:00:00 +0000 UTC","InUse":"false","Shared":"false"}]}' ;;
+  'buildx prune '*) printf 'Total:\t0B\n' ;;
+  *) ;;
+esac
+`, 0o755)
+	write(t, filepath.Join(tmp, "shop", "prod", "releases", "1", "code", "x"), "", 0o644)
+	cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+	cmd.Dir = tmp
+	cmd.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "0 B removed, as Docker counts it") {
+		t.Fatalf("no prune:\n%s", out)
+	}
+	if ls := activityLines(t, host); len(ls) != 0 {
+		t.Errorf("a prune that removed nothing wrote %+v", ls)
+	}
+}
+
+// A listed release snapshot gone by its turn (another's prune, here as the one-off's rm runs)
+// is not counted as staying: the end says nothing stays, and the exit is 0.
+func TestGCSnapshotGoneMeanwhileIsNotLeft(t *testing.T) {
+	t.Parallel()
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, home, host := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	// shop/prod with a release snapshot of a release gone, and one old one-off: its rm, which
+	// comes before the snapshots' turn, is when the snapshot's own environment prunes it.
+	base := filepath.Join(tmp, "shop", "prod")
+	write(t, filepath.Join(base, "releases", "20261101000000", "code", "x"), "", 0o644)
+	if err := os.Symlink(filepath.Join(base, "releases", "20261101000000", "code"), filepath.Join(base, "current")); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := filepath.Join(base, "snapshots", "20261020000001")
+	write(t, filepath.Join(snapshot, remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t20261001000000\n", 0o600)
+	write(t, filepath.Join(snapshot, "data", "mnt.x.tar.zst"), strings.Repeat("x", 3000), 0o600)
+	removed := filepath.Join(tmp, "c1-removed")
+	write(t, filepath.Join(bin, "docker"), `#!/bin/sh
+case "$*" in
+  'ps -a -q --no-trunc --filter label=com.docker.compose.oneoff=True --filter status=exited') [ -e `+removed+` ] || echo c1 ;;
+  'container inspect --size --format {{json .}} c1') echo '{"Id":"c1","Name":"/shop-prod-web-run-1a2b","SizeRw":12000000,"State":{"Status":"exited","FinishedAt":"2026-01-01T00:00:00Z"},"Config":{"Labels":{"com.docker.compose.project":"shop-prod","com.docker.compose.oneoff":"True"}}}' ;;
+  'rm c1') rm -rf `+snapshot+`; : >`+removed+` ;;
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[]}' ;;
+  *) ;;
+esac
+`, 0o755)
+	cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+	cmd.Dir = tmp
+	cmd.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host}
+	out, _ := cmd.CombinedOutput()
+	code, ls := cmd.ProcessState.ExitCode(), activityLines(t, host)
+	// The setup holds: the snapshot was listed, the one-off went, and its rm took the snapshot.
+	if len(ls) != 2 || ls[1].Kind != activity.KindGC || ls[1].Result != activity.ResultOK || !slices.Equal(ls[1].Changed, []string{"1 one-off"}) || fileExists(snapshot) {
+		t.Fatalf("(%d) its lines %+v, the snapshot there %v:\n%s", code, ls, fileExists(snapshot), out)
+	}
+	if code != 0 || ls[1].Left != 0 {
+		t.Errorf("a listed snapshot gone by its turn counts as left: exit %d, left %d, %q:\n%s", code, ls[1].Left, ls[1].Msg, out)
+	}
+}
+
+// A --gc --yes on a clean server writes nothing, a project user's builder booted once
+// included: read where it is booted, with nothing old, nothing of it goes and nothing stays.
+func TestGCOnACleanServerWithABuilderWritesNothing(t *testing.T) {
+	t.Parallel()
+	tmp, bin, home, host, space := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	// shop's project user, its builder booted once and stopped, with nothing in its cache.
+	write(t, filepath.Join(home, remote.ConfigFile), "door:\n  space: "+space+"\n", 0o600)
+	write(t, filepath.Join(home, "door", "users", door.UserOf("shop")+".yaml"), "project: shop\n", 0o600)
+	log := filepath.Join(tmp, "docker.log")
+	write(t, filepath.Join(bin, "docker"), `#!/bin/sh
+echo "$*" >>`+log+`
+case "$*" in
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[]}' ;;
+  'buildx ls --format json') echo '{"Name":"devopsy-shop","Nodes":[{"Name":"devopsy-shop0","Status":"stopped"}]}' ;;
+  'container inspect --format {{range .NetworkSettings.Networks}}'*|'network ls -q --no-trunc --filter '*) echo netid ;;
+  'exec buildx_buildkit_devopsy-shop0 buildctl du --format {{json .}}') echo '[]' ;;
+  *) ;;
+esac
+`, 0o755)
+	cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+	cmd.Dir = tmp
+	cmd.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host}
+	out, _ := cmd.CombinedOutput()
+	// The builder's stopper, which --gc started for its read, ends once the builder is free:
+	// awaited, so the test leaves no process.
+	idle, err := os.OpenFile(door.BuilderIdleLockOf(space, "shop"), os.O_RDONLY, 0)
+	if err == nil {
+		defer idle.Close()
+		for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+			if ok, err := tryFlock(idle, syscall.LOCK_EX); ok || err != nil {
+				break
+			}
+			if time.Since(start) > startWait {
+				t.Fatalf("the builder's stopper never ended:\n%s", readString(log))
+			}
+		}
+	}
+	// The setup holds: the builder was read where it was booted, and nothing was pruned.
+	calls := readString(log)
+	if code := cmd.ProcessState.ExitCode(); code != 0 || !strings.Contains(calls, "buildctl du") || strings.Contains(calls, "prune") {
+		t.Fatalf("(%d) docker was asked:\n%s\n%s", code, calls, out)
+	}
+	if ls := activityLines(t, host); len(ls) != 0 {
+		t.Errorf("a --gc with nothing to remove wrote %d lines, the last %q:\n%s", len(ls), ls[len(ls)-1].Msg, out)
 	}
 }
