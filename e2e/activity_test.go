@@ -305,7 +305,8 @@ func TestActivityDataE2E(t *testing.T) {
 // calls devopsy exec its own line alone, --env a read, a forward its line, a --shell-host with
 // its stdin closed its line on the environment; the releases' own pulls and ups none. A --vars
 // set, list and unset write their lines by key, never a value, and a key added and removed on
-// the server its line each, by its fingerprint.
+// the server its line each, by its fingerprint. --gc after a one-off went past its age writes
+// its start and its end, by what it removed; its dry run writes nothing.
 func TestActivityAccessE2E(t *testing.T) {
 	activityLog(t)
 	t.Cleanup(func() { srv(t, "rm -f .config/devopsy/activity-counts") })
@@ -408,5 +409,43 @@ func TestActivityAccessE2E(t *testing.T) {
 		if want := []string{activity.KindSSHKeyAdded + " " + fp + " accesse2e@ci true", activity.KindSSHKeyRemoved + " " + fp + " accesse2e@ci true"}; !slices.Equal(keys, want) {
 			t.Errorf("the keys' lines: %q, want %q", keys, want)
 		}
+	}
+
+	// --gc: a one-off past its age (a second, gcAges) removed, its lines the server's own.
+	gcAges(t, "containers: 1s")
+	run("devopsy @server:prod run web true")
+	gcs := func() []string {
+		var out []string
+		for _, e := range activityJSON(t, dir, "@server:") {
+			if l := e.Line; l.Kind == activity.KindGC {
+				out = append(out, l.Phase+" "+l.Result+" "+l.Env+strings.Join(l.Changed, ","))
+			}
+		}
+		return out
+	}
+	eventually(t, time.Minute, "the one-off past its age", func() bool {
+		out, _ := op(t, dir, "devopsy @server: --gc --dry-run 2>&1")
+		return strings.Contains(out, "accesse2e-prod-web-run-")
+	})
+	if got := gcs(); len(got) != 0 {
+		t.Errorf("the dry runs wrote %q", got)
+	}
+	if out, code := op(t, dir, "devopsy @server: --gc --yes 2>&1"); code != 0 && code != 3 {
+		t.Fatalf("--gc --yes (%d):\n%s", code, out)
+	}
+	if got := gcs(); len(got) != 2 || got[0] != "start  " || !regexp.MustCompile(`^end ok [0-9]+ one-offs?(,|$)`).MatchString(got[1]) {
+		t.Errorf("--gc's lines: %q", got)
+	}
+}
+
+// gcAges writes the deploy user's gc: ages (ages its keys) into a config.yaml of the test's own,
+// removed after the test (resetLane too): the e2e server has none.
+func gcAges(t *testing.T, ages string) {
+	t.Helper()
+	t.Cleanup(func() {
+		srv(t, "c=.config/devopsy; [ ! -e $c/config.yaml.e2e-made ] || rm -f $c/config.yaml $c/config.yaml.e2e-made")
+	})
+	if out, code := srv(t, "c=.config/devopsy; [ ! -e $c/config.yaml ] && mkdir -p $c && touch $c/config.yaml.e2e-made && printf 'gc:\\n  %s\\n' "+quote(ages)+" >$c/config.yaml"); code != 0 {
+		t.Fatalf("gc: in the deploy user's config (%d): %s", code, out)
 	}
 }

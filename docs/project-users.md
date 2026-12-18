@@ -1049,6 +1049,10 @@ named for its admin to drop from there once nothing is under its names;
 while something is, the removal names `--destroy` first, since that line
 is the one record of them.
 
+Each add, removal and `--destroy` is a line of the server's
+[activity log](activity.md), naming the project, and a `--destroy` cut
+short says which of its steps went.
+
 ### Removing everything it holds
 
 `--destroy` after it removes the user, then everything it holds, and

@@ -638,6 +638,10 @@ It exits 3 when something is left to remove
 lists; otherwise what it skipped, could not remove or could not read.
 0 says nothing is, so a timer or a monitor can run it.
 
+A run that removes something is a line of the server's
+[activity log](activity.md), with what it removed and the space it
+freed; a listing writes nothing.
+
 ```sh
 devopsy @vm1 --gc --dry-run   # what it would remove, with sizes
 devopsy @vm1 --gc             # the same, asked, then removed
@@ -682,6 +686,10 @@ until the shutdown ends the session, so nothing starts in between.
 It fails when logind refuses the reboot, when the server is still up 2
 minutes after logind took it, and when the wait ends: on the same boot
 the server did not reboot, and with no answer it did not come back.
+
+The reboot asked, refused or failed is a line of the server's
+[activity log](activity.md), and the server back on its new boot a
+note under it.
 
 ```sh
 devopsy @vm1 --reboot         # the hostname typed, then rebooted
