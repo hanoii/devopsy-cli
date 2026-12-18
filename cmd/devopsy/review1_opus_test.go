@@ -266,3 +266,36 @@ func TestReview1OpusRunStepExiting78RunsAfterSteps(t *testing.T) {
 		t.Errorf("a release rolled back, its run step exiting 78, ran its local after steps (%d):\n%s", code, out)
 	}
 }
+
+// Review round 1 (Opus), a bug from before the branch: exit 75 means a wait gave up and nothing
+// changed (docs/local.md), but a run step's own code passes through as it is, so a sync whose
+// run step exits 75, its data replaced, and a release rolled back by its run step's 75 exit 75
+// too: a script retrying on 75 syncs or releases again what went through or was rolled back.
+func TestReview1OpusRunStepExiting75SaysNothingChanged(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"a sync", []string{"@dev", "--sync", "--yes"}},
+		{"a release", []string{"@prod", "--release"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := activitySetup(t)
+			deploy := filepath.Join(s.dot, "commands", "deploy")
+			write(t, deploy, strings.Replace(readString(deploy), "#!/bin/sh\n", "#!/bin/sh\n[ -z \"${FAKE_DEPLOY_75:-}\" ] || exit 75\n", 1), 0o755)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			out, code := s.run([]string{"FAKE_DEPLOY_75=1"}, c.args...)
+			if !strings.Contains(out, "running 'devopsy deploy'") || !strings.Contains(out, "failed (75)") {
+				t.Fatalf("the run step did not fail with 75 (%d):\n%s", code, out)
+			}
+			if code == 75 {
+				t.Errorf("%s whose run step exited 75 exits 75, which says a wait gave up and nothing changed:\n%s", c.name, out)
+			}
+		})
+	}
+}
