@@ -312,8 +312,9 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 	return shown, rest, pos, -1
 }
 
-// openRecords are the operations open in the deploy user's environments (deployEnvBases) and
-// its destroys' (destroyRecords, beside server.yaml), each as the reader prints it
+// openRecords are the operations open in the deploy user's environments (deployEnvBases), its
+// destroys' (destroyRecords) and the server's own (serverRecords), each a directory under
+// destroyRecordsRoot beside server.yaml, each as the reader prints it
 // (activity.OpenLine): running while its record's lock is held, cut once it is free (its
 // operation killed, the next lock-taker's sweep to end it), a taken one included (its end being
 // written); a new one is none. A project user's tree holds none: its scripts write no activity.
@@ -466,9 +467,9 @@ func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.Pid} }
 // activityOps are es as --activity's rows, in the order of their first line: a start with
 // its end, or its open record's state (none for a record whose end the log holds, written
 // after the record was listed); a note under the operation of its op (and environment)
-// that has a start (noteOwner), else under the nearest one-line end of its op and environment
-// before it (oneLineOwner), else a row of its own (an upload whose release stopped before its
-// start).
+// that has a start (noteOwner), else under a server's operation of its op open where it is
+// (serverOwner), else under the nearest one-line end of its op and environment before it, else
+// a row of its own (an upload whose release stopped before its start).
 func activityOps(es []activity.Entry) []*activityOp {
 	open := map[opKey]*activityOp{} // a start, its end not yet seen
 	started := map[string][]*activityOp{}
@@ -539,6 +540,10 @@ func activityOps(es []activity.Entry) []*activityOp {
 				op.notes = append(op.notes, *e)
 				continue
 			}
+			if op := serverOwner(started[e.Line.Op], i); op != nil {
+				op.notes = append(op.notes, *e)
+				continue
+			}
 			// A one-line end owns only the notes of its own process: an op may be a whole host
 			// shell, each command typed there a process of its own.
 			if op := oneLine[[2]string{e.Line.Op, e.Line.Env}]; op != nil && op.end.Line.Pid == e.Line.Pid && !openOnly(e.Line) {
@@ -581,6 +586,19 @@ func noteOwner(ops []*activityOp, e activity.Entry, i int) *activityOp {
 			continue
 		}
 		if !only || op.startAt < i && (op.endAt < 0 || op.endAt > i) {
+			return op
+		}
+	}
+	return nil
+}
+
+// serverOwner is the server's operation among ops (one invocation's, by its op, each with a
+// start) open where the note at i is, its start before it and its end after it or not read,
+// the first such: one whose env is empty (--gc) owns the notes of its op on any environment it
+// wrote while it ran (a release snapshot it pruned). Tried after noteOwner, whose rule stands.
+func serverOwner(ops []*activityOp, i int) *activityOp {
+	for _, op := range ops {
+		if op.start.Line.Env == "" && op.startAt < i && (op.endAt < 0 || op.endAt > i) {
 			return op
 		}
 	}

@@ -593,13 +593,6 @@ gone. In this order:
   or one under a project user's names. Their volumes stay: a database's
   `compose run` keeps its data in an anonymous volume. One only created,
   never started, stays too;
-- build cache unused for its `build_cache` age, on the server's Docker
-  and on each project user's builder, as `docker buildx prune -a
-  --filter until=` decides it. A project user's builder is stopped
-  between builds: `--gc`, its `--dry-run` included, starts each in
-  turn to read or prune it, and stops it again before the next, first
-  giving it back its network when a prune took it (its container made
-  again, its cache kept);
 - the door's lock files of project users' starts that ended
   ([Project users](project-users.md#shared-networks-roles-and-vets)),
   each removed once no start holds it, and the whole record of starts
@@ -613,7 +606,14 @@ gone. In this order:
   project's record), then the tags of `devopsy.internal/util` other than
   the one this devopsy uses that no container uses (an older devopsy's
   util image), by name and without `-f`, then the dangling images no
-  container uses, as `docker image prune` finds them (never `-a`).
+  container uses, as `docker image prune` finds them (never `-a`);
+- build cache unused for its `build_cache` age, on the server's Docker
+  and on each project user's builder, as `docker buildx prune -a
+  --filter until=` decides it. A project user's builder is stopped
+  between builds: `--gc`, its `--dry-run` included, starts each in
+  turn to read or prune it, and stops it again before the next, first
+  giving it back its network when a prune took it (its container made
+  again, its cache kept).
 
 It never removes a tagged image no release holds, a volume, a release, an
 environment, a project user's snapshots, the containers of a service, or
@@ -637,6 +637,10 @@ It exits 3 when something is left to remove
 ([exit codes](local.md#exit-codes)): with `--dry-run`, anything it
 lists; otherwise what it skipped, could not remove or could not read.
 0 says nothing is, so a timer or a monitor can run it.
+
+A run writes what it removed, the space it freed and how many things
+stay to the server's [activity log](activity.md), when its
+[`gc` line](activity.md#kinds) says; a listing writes nothing.
 
 ```sh
 devopsy @vm1 --gc --dry-run   # what it would remove, with sizes
@@ -682,6 +686,10 @@ until the shutdown ends the session, so nothing starts in between.
 It fails when logind refuses the reboot, when the server is still up 2
 minutes after logind took it, and when the wait ends: on the same boot
 the server did not reboot, and with no answer it did not come back.
+
+`--reboot` writes a line in the server's [activity log](activity.md)
+when it asks for the reboot, is refused or fails, and a note under that
+line once the server is back on its new boot.
 
 ```sh
 devopsy @vm1 --reboot         # the hostname typed, then rebooted

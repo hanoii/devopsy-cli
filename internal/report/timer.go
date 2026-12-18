@@ -54,6 +54,21 @@ func Took(d time.Duration) string {
 	return fmt.Sprintf("%dh%02dm", s/3600, s%3600/60)
 }
 
+// Bytes is n as a line says it: in B, kB, MB or GB (powers of 1000, one decimal).
+func Bytes(n int64) string {
+	if n < 1000 {
+		return fmt.Sprintf("%d B", n)
+	}
+	f := float64(n)
+	for _, unit := range []string{"kB", "MB", "GB"} {
+		f /= 1000
+		if f < 1000 || unit == "GB" {
+			return fmt.Sprintf("%.1f %s", f, unit)
+		}
+	}
+	return ""
+}
+
 // WithTook is msg followed by d in parentheses.
 func WithTook(msg string, d time.Duration) string { return msg + " (" + Took(d) + ")" }
 

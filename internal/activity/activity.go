@@ -6,6 +6,7 @@
 package activity
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/gitrepo"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/update"
 )
 
@@ -182,6 +184,12 @@ type Line struct {
 	Lock  string `json:"lock,omitempty"`
 	Held  string `json:"held,omitempty"`
 	Asked string `json:"asked,omitempty"`
+	// Code is a message for the server's admin said (report.Code's id): an admin-code note's, and
+	// an operation's end that said one. Freed and Left are --gc's: the bytes what it removed
+	// held, as its listing and Docker counted them, and how many things it left.
+	Code  string `json:"code,omitempty"`
+	Freed int64  `json:"freed,omitempty"`
+	Left  int    `json:"left,omitempty"`
 	// Count, Hour and Last are a counted line's count (AppendCounted): how many more of its key
 	// ran in the clock hour starting at Hour (HourFormat, RFC 3339 in UTC) after the one written
 	// in full, the last at Last (TimeFormat); its words say the count alone (countWords).
@@ -250,6 +258,10 @@ type Kind struct {
 	// before it, its end after it or not there), else is a row of its own: a lock wait given up
 	// happens inside the operation that waits, or in none.
 	OpenOnly bool
+	// RecordCut is an operation's whose cut its sweep words from its record alone, reading
+	// nothing of the place it ran in: a destroy's, whose environment may be gone, and the
+	// server's, which run in none.
+	RecordCut bool
 }
 
 // The locks a wait gives up on (Line.Lock): an environment's release, snapshot and sync locks,
@@ -352,6 +364,20 @@ const (
 	KindForward        = "forward"
 	KindDestroyInPlace = "destroy-in-place"
 	KindRead           = "read"
+	// The server's own (Env empty): its clean-up (--gc), a project user added, removed and
+	// destroyed (--project-users), operations with their records beside server.yaml; the project
+	// users' setup and a reboot asked, one line alone; the server back on a new boot, and still
+	// up past the reboot's bound, notes; a message for the admin said (report.Code), a note of
+	// its own.
+	KindGC                 = "gc"
+	KindProjectUserAdd     = "project-user-add"
+	KindProjectUserRemove  = "project-user-remove"
+	KindProjectUserDestroy = "project-user-destroy"
+	KindProjectUsersSetup  = "project-users-setup"
+	KindReboot             = "reboot"
+	KindRebooted           = "rebooted"
+	KindStillUp            = "still-up"
+	KindAdminCode          = "admin-code"
 )
 
 // What a read printed (Line.What): an environment's variables files (--vars), a child's read of
@@ -395,21 +421,7 @@ const (
 // Kinds is the registry, every kind once, which docs/activity.md lists: a line of another kind
 // is never written, and a reader shows one it does not know by its Msg.
 var Kinds = []Kind{
-	{Name: KindServerSetup, Phase: PhaseEnd, Words: func(l Line) string {
-		switch l.Result {
-		case ResultOK:
-			if len(l.Changed) == 0 {
-				return "the server's setup applied, nothing to change"
-			}
-			return "the server's setup applied: " + listWords(l)
-		case ResultRefused:
-			return "the server's setup refused before anything changed"
-		}
-		if len(l.Changed) == 0 {
-			return "the server's setup failed"
-		}
-		return "the server's setup failed, after it changed " + listWords(l)
-	}},
+	{Name: KindServerSetup, Phase: PhaseEnd, Words: setupWords("the server's setup")},
 	{Name: KindUpgrade, Phase: PhaseEnd, Words: func(l Line) string {
 		w := "devopsy upgraded to " + l.V
 		switch {
@@ -422,6 +434,8 @@ var Kinds = []Kind{
 		switch {
 		case l.Result == ResultRefused:
 			return w + ", its setup refused before anything changed"
+		case l.Result == ResultBusy:
+			return w + ", its setup not applied: another setup held the setup lock"
 		case l.Result != ResultOK && l.Result != "":
 			return w + ", its setup's apply failed"
 		case len(l.Changed) > 0:
@@ -521,7 +535,7 @@ var Kinds = []Kind{
 		}
 		return "snapshot " + l.Snapshot + " pruned past keep"
 	}},
-	{Name: KindDestroy, Phase: PhaseStart, Words: destroyWords},
+	{Name: KindDestroy, Phase: PhaseStart, RecordCut: true, Words: destroyWords},
 	{Name: KindReleasesRemove, Phase: PhaseStart, Words: removalWords},
 	{Name: KindPruned, Phase: PhaseNote, Words: func(l Line) string {
 		if len(l.Changed) == 1 && l.More == 0 {
@@ -576,6 +590,194 @@ var Kinds = []Kind{
 	{Name: KindRead, Phase: PhaseNote, Words: readWords, CountKey: func(l Line) (Line, bool) {
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, What: l.What, Shown: l.Shown, Child: l.Child, By: l.By}, true
 	}},
+	{Name: KindGC, Phase: PhaseStart, RecordCut: true, Words: gcWords},
+	{Name: KindProjectUserAdd, Phase: PhaseStart, RecordCut: true, Words: projectUserWords},
+	{Name: KindProjectUserRemove, Phase: PhaseStart, RecordCut: true, Words: projectUserWords},
+	{Name: KindProjectUserDestroy, Phase: PhaseStart, RecordCut: true, Words: projectUserWords},
+	{Name: KindProjectUsersSetup, Phase: PhaseEnd, Words: setupWords("the project users' setup")},
+	{Name: KindReboot, Phase: PhaseEnd, Words: func(l Line) string {
+		switch l.Result {
+		case ResultOK:
+			return "the reboot asked, systemd took it"
+		case ResultRefused:
+			return "the reboot refused before anything changed"
+		}
+		return "the reboot failed" + exitWords(l) + ": the server did not reboot"
+	}},
+	{Name: KindRebooted, Phase: PhaseNote, Words: func(Line) string { return "the server came back, on a new boot" }},
+	{Name: KindStillUp, Phase: PhaseNote, Words: func(Line) string {
+		return "the server was still up when --reboot stopped waiting for it to go down"
+	}},
+	{Name: KindAdminCode, Phase: PhaseNote, Words: func(l Line) string {
+		if c, ok := report.CodeOf(l.Code); ok {
+			return "said for the admin: " + c.Msg()
+		}
+		return "said for the admin: " + l.Code
+	}, CountKey: func(l Line) (Line, bool) {
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Code: l.Code}, true
+	}},
+}
+
+// setupWords are an apply's words, what its subject: what it changed, or how it ended.
+func setupWords(what string) func(Line) string {
+	return func(l Line) string {
+		switch l.Result {
+		case ResultOK:
+			if len(l.Changed) == 0 {
+				return what + " applied, nothing to change"
+			}
+			return what + " applied: " + listWords(l)
+		case ResultRefused:
+			return what + " refused before anything changed"
+		case ResultBusy:
+			return what + " not applied: another setup held the setup lock"
+		}
+		if len(l.Changed) == 0 {
+			return what + " failed"
+		}
+		return what + " failed, after it changed " + listWords(l)
+	}
+}
+
+// gcWords are --gc's: what it removed (Changed, counted by kind) and the bytes it freed, what
+// it left, or how it ended and what it removed before.
+func gcWords(l Line) string {
+	const s = "the server's clean-up"
+	if l.Phase == PhaseStart {
+		return s + " started"
+	}
+	removed := ", nothing removed"
+	if len(l.Changed) > 0 || l.More > 0 {
+		removed = ", after it removed " + listWords(l) + freedWords(l)
+	}
+	switch l.Result {
+	case ResultOK:
+		w := s + " removed nothing"
+		if len(l.Changed) > 0 || l.More > 0 {
+			w = s + " removed " + listWords(l) + freedWords(l)
+		}
+		switch {
+		case l.Left == 1:
+			w += "; 1 thing stays, for the next --gc"
+		case l.Left > 1:
+			w += fmt.Sprintf("; %d things stay, for the next --gc", l.Left)
+		}
+		return w
+	case ResultCancelled:
+		return s + " cancelled before anything was removed"
+	case ResultCut:
+		return s + " was cut off" + removed
+	}
+	return s + " failed" + exitWords(l) + removed
+}
+
+// freedWords are the bytes a --gc freed (Freed), "" for none counted.
+func freedWords(l Line) string {
+	if l.Freed <= 0 {
+		return ""
+	}
+	return " (" + report.Bytes(l.Freed) + ")"
+}
+
+// projectUserWords are a project user's add, removal and destroy: who, by its project (For), and
+// how it ended, what went before a failure or a cut (Changed: a removal's parts, a destroy's
+// steps), and where a cut leaves it.
+func projectUserWords(l Line) string {
+	who := forWords(l)
+	doing, done, cut := "adding "+who, who+" added", "the add run again redoes every step"
+	// A destroy's steps are nouns (after the removal, the names), a removal's parts not: a
+	// destroy cut in its removal holds that removal's parts.
+	went := ", after "
+	if len(l.Changed) > 0 && IsPart(l.Changed[0]) {
+		went = ", with "
+	}
+	switch l.Kind {
+	case KindProjectUserRemove:
+		doing, done = "removing "+who, who+" removed: its keys dropped, its processes ended"
+		cut = "the removal run again finishes it, as does the next edit or listing of the user's keys; the removal's marks hold the user until then"
+		went = ", with "
+	case KindProjectUserDestroy:
+		doing, done = "destroying "+who, who+" destroyed, with all it held"
+		cut = "the destroy run again goes on from what is left; the destroy's mark holds the user until then"
+	}
+	if l.Phase == PhaseStart {
+		return doing + " started"
+	}
+	after := ", nothing changed"
+	if len(l.Changed) > 0 || l.More > 0 {
+		after = went + namesWords(userParts(l.Changed), l.More)
+	} else if l.Kind == KindProjectUserAdd && l.Step != "" {
+		// An add learns no list: a step is past its first change.
+		after = ""
+	}
+	switch l.Result {
+	case ResultOK:
+		return done
+	case ResultRefused:
+		return doing + " refused before anything changed"
+	case ResultCancelled:
+		return doing + " cancelled before anything changed"
+	case ResultBusy:
+		return doing + " gave up waiting for a lock, nothing changed"
+	case ResultCut:
+		if after == ", nothing changed" {
+			after = ""
+		}
+		switch {
+		case l.Kind != KindProjectUserAdd && len(l.Changed) > 0 && !MarkHolds(l.Kind, l.Changed):
+			// Its marks went: nothing holds the user, and nothing is left for a run again.
+			return doing + " was cut off" + after
+		case len(l.Changed) == 0 && l.More == 0:
+			// Its marks are claimed only once they are written, its first change.
+			cut, _, _ = strings.Cut(cut, "; ")
+		}
+		return doing + " was cut off" + after + ": " + cut
+	}
+	return doing + " failed" + exitWords(l) + after
+}
+
+// The parts of a project user's removal that went (Line.Changed), a destroy's removal's too
+// until that step ends: its marks written, its keys dropped, its processes ended, what the door
+// kept for it removed, its marks cleared.
+const (
+	PartMarks        = "marks"
+	PartKeys         = "keys"
+	PartProcesses    = "processes"
+	PartKept         = "kept"
+	PartMarksCleared = "marks-cleared"
+)
+
+// StepMarkGone is a destroy's last step (Line.Changed), which removes its mark, written into
+// its record as the mark goes.
+const StepMarkGone = "the entry and the mark"
+
+// MarkHolds is whether a project user's removal or destroy (kind) whose changed is changed
+// left a mark holding the user: from its first change, its marks (PartMarks, or the ones a
+// removal asked again finds), until its record learns they went (PartMarksCleared, a destroy's
+// StepMarkGone).
+func MarkHolds(kind string, changed []string) bool {
+	gone := PartMarksCleared
+	if kind == KindProjectUserDestroy {
+		gone = StepMarkGone
+	}
+	return len(changed) > 0 && !slices.Contains(changed, gone)
+}
+
+// IsPart is whether a Line.Changed entry is a removal's part (PartMarks and the others), not a
+// destroy's step.
+func IsPart(c string) bool {
+	return slices.Contains([]string{PartMarks, PartKeys, PartProcesses, PartKept, PartMarksCleared}, c)
+}
+
+// userParts are a removal's parts in words (PartKeys and the others); a destroy's steps are
+// their words already.
+func userParts(changed []string) []string {
+	words := map[string]string{PartMarks: "its marks written", PartMarksCleared: "its marks cleared", PartKeys: "its keys dropped", PartProcesses: "its processes ended", PartKept: "what the door kept for it removed"}
+	out := make([]string, len(changed))
+	for i, c := range changed {
+		out[i] = cmp.Or(words[c], c)
+	}
+	return out
 }
 
 // composeWords are a compose word's: its verb, its services, and where it was pointed elsewhere.
@@ -1267,7 +1469,7 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	if l.T == "" {
 		l.T = Time(now)
 	}
-	l.Msg = k.Words(l) + countWords(l)
+	l.Msg = k.Words(l) + codeWords(l) + countWords(l)
 	b, err := json.Marshal(l)
 	if err != nil {
 		return nil, err
@@ -1290,6 +1492,15 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 		}
 	}
 	return append(b, '\n'), nil
+}
+
+// codeWords is the message for the admin an operation said (Code), after its words: an
+// admin-code note's words say it already.
+func codeWords(l Line) string {
+	if l.Code == "" || l.Kind == KindAdminCode {
+		return ""
+	}
+	return "; it said " + l.Code
 }
 
 // countWords is what a counted line's count adds to its words (AppendCounted): how many more of

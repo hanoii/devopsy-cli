@@ -1094,7 +1094,8 @@ func applySetup(h setupHost, a setupApply) int {
 	// fail says a failure; end is the apply's exit once it went as far as it could, 1 for a
 	// refusal or a failure, 0 under --upgrade, after the apply's line; failed both, for what
 	// ends the apply.
-	refused, failures := false, 0
+	// busy is another setup holding the apply lock past its wait: nothing applied.
+	refused, failures, busy := false, 0, false
 	var f setup.Facts
 	say := func(err error) {
 		if a.upgrade {
@@ -1130,7 +1131,7 @@ func applySetup(h setupHost, a setupApply) int {
 		if (refused || failures > 0) && !a.upgrade {
 			code = 1
 		}
-		setupLine(a.from, refused, failures, changed)
+		setupLine(activity.KindServerSetup, a.from, applyResult(busy, refused, failures, changed), changed)
 		switch now := activity.UnwrittenCount(activityUnwrittenFile()); {
 		case lost > 0 && now == 0:
 			report.Info(fmt.Sprintf("the activity log took this apply's line: it takes devopsy's lines again, %d of them lost before it", lost))
@@ -1178,10 +1179,14 @@ func applySetup(h setupHost, a setupApply) int {
 	lock, err := applyLock(record)
 	if err != nil {
 		// Another setup holding the lock past its bound: the apply's first act, nothing applied,
-		// run it again (lockGaveUp).
-		if !a.upgrade && errors.As(err, new(waitEnded)) {
+		// run it again (lockGaveUp), busy; under --upgrade a warning, and the upgrade went.
+		if errors.As(err, new(waitEnded)) {
+			busy = true
+			if a.upgrade {
+				say(err)
+				return end()
+			}
 			code := failErr(lockGaveUp(err))
-			failures++
 			end()
 			return code
 		}
@@ -1561,7 +1566,7 @@ func applyLock(record string) (*pathlock.Lock, error) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return nil, err
 	}
-	return takeLock(setup.LockPath(record), syscall.LOCK_EX, boundedWait{what: "another setup of this server", lock: activity.LockSetup}, report.Default())
+	return takeLock(context.Background(), setup.LockPath(record), syscall.LOCK_EX, boundedWait{what: "another setup of this server", lock: activity.LockSetup}, report.Default())
 }
 
 // refusalWords is how every command says a refusal of the setup's: its item and message, its

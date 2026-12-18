@@ -142,7 +142,7 @@ func runImport(cwd string, args []string) int {
 		return op.fail(err)
 	}
 	if fi, err := os.Stat(spool); err == nil {
-		receiving.Stop("received " + humanBytes(fi.Size()))
+		receiving.Stop("received " + report.Bytes(fi.Size()))
 	}
 
 	var it importTar

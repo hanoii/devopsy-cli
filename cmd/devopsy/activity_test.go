@@ -733,6 +733,12 @@ func TestActivityViewPairs(t *testing.T) {
 		line("11.k", "switch", "note", "shop/x", 110, ``),
 		line("12.l", "future-kind", "end", "shop/x", 120, `,"result":"ok"`),
 		line("12.l", "switch", "note", "shop/x", 120, ``),
+		// The server's own operation owns its op's notes on any environment while it runs, and
+		// none after its end.
+		line("13.m", "gc", "start", "", 130, ``),
+		line("13.m", "snapshot-pruned", "note", "shop/qa", 130, `,"snapshot":"s1","release":"r0"`),
+		line("13.m", "gc", "end", "", 130, `,"result":"ok"`),
+		line("13.m", "snapshot-pruned", "note", "shop/qa", 131, `,"snapshot":"s2","release":"r0"`),
 		// A count not yet written.
 		`{"pending":` + line("", "compose", "exec", "shop/prod", 0, `,"verb":"exec","count":3`) + `,"state":"so-far"}`,
 	}, "\n"))
@@ -768,6 +774,8 @@ func TestActivityViewPairs(t *testing.T) {
 		"shop/x switch note",
 		"shop/x future-kind ok",
 		"shop/x switch note",
+		"(server) gc ok  +snapshot-pruned",
+		"shop/qa snapshot-pruned note",
 		"shop/prod compose so-far",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

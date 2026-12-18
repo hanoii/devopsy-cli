@@ -687,7 +687,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 		return stop(err)
 	}
 	total := log.Start(fmt.Sprintf("releasing to @%s (%s:%s): %d files, %s, %s",
-		targetRef(t), t.Host, t.Path, len(files), humanBytes(size), src))
+		targetRef(t), t.Host, t.Path, len(files), report.Bytes(size), src))
 	for _, k := range t.KeepsOff() {
 		if k.Kind == "release" {
 			log.Say(report.WarnLevel, fmt.Sprintf("%s's snapshots: release: sets keep %s, and release snapshots are off there", t.Name, keepWord(k.Keep)),

@@ -30,14 +30,15 @@ import (
 // none. A key's removal (remote.EndProjectUserFlag) and --project-users remove both end a
 // user this way. Once its processes ended, it is a note of the activity log
 // (project-user-ended), whoever called it and whatever fails after, before anything is said
-// of it.
+// of it. Its wait for the lock is bounded, never ended by an interrupt: a removal whose keys
+// went ends its user.
 //
 // Its note is pid's, the script's whose key's removal asked it (its line's), else this
 // process' with 0: a one-line end owns only the notes of its own process.
 func endProjectUser(who string, pid int, end func(string) error) error {
 	file := remote.DoorSyncKeysFile(who)
 	ran, ended := false, error(nil)
-	err := lockedKeys(file, func([]string) ([]string, error) {
+	err := lockedKeys(context.Background(), file, func([]string) ([]string, error) {
 		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}

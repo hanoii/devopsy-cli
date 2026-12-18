@@ -491,7 +491,7 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 			}) || img.Containers > 0 {
 				continue
 			}
-			cells := []string{strings.Join(img.Tags, ", "), humanBytes(img.Size)}
+			cells := []string{strings.Join(img.Tags, ", "), report.Bytes(img.Size)}
 			leftovers = append(leftovers, remote.StatusEntry{Level: remote.StatusInfo, Section: section, Key: "images", Lines: []string{remote.CellsJoined(cells...)}, Cells: cells})
 			tags = append(tags, img.Tags...)
 			n++
@@ -618,7 +618,7 @@ func leftEntries(info remote.ServerInfo, host, ref string) (groups map[string][]
 		project, rest, _ := strings.Cut(env, "/")
 		hint := report.Offer(report.Hint, "in "+project+"'s checkout, run the destroy again, which finishes it:", environmentAt(host, "", env, "--destroy"))
 		// Under the environment's own name: its <base>.rm.<pid> would widen every key.
-		e := placed(project, rest, []string{"a --destroy cut off while it removed it left " + path.Base(r.Path) + ", " + humanBytes(r.Size)}, hint)
+		e := placed(project, rest, []string{"a --destroy cut off while it removed it left " + path.Base(r.Path) + ", " + report.Bytes(r.Size)}, hint)
 		groups[e.Group] = append(groups[e.Group], e)
 	}
 

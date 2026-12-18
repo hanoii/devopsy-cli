@@ -275,7 +275,7 @@ func TestActivityVarsLineKeepsWhatChanged(t *testing.T) {
 // opened inside another is read until its end gives the outer one back, and with none open, the
 // script's it runs in.
 //
-// Not parallel: it opens operations, which set package-level variables (openKinds, opStopper),
+// Not parallel: it opens operations, which set package-level variables (openOps, opStopper),
 // and sets remote.AskedEnv.
 func TestGoAskedTheOpenOperation(t *testing.T) {
 	t.Setenv(remote.AskedEnv, activity.KindRelease)

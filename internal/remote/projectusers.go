@@ -909,6 +909,11 @@ func DestroyCommand(server, project string) report.Offered {
 	return ServerCommand(server, "--project-users remove "+QuoteWord(project)+" --destroy")
 }
 
+// RemoveCommand is project's user's removal on server, as typed there (ServerCommand).
+func RemoveCommand(server, project string) report.Offered {
+	return ServerCommand(server, "--project-users remove "+QuoteWord(project))
+}
+
 // DestroyAgain is kind (report.Fix or report.Hint) offering project's destroy (DestroyCommand)
 // under text: the one way every line that names a project user's destroy offers it.
 func DestroyAgain(kind func(string, ...string) report.Remedy, server, project, text string) report.Remedy {

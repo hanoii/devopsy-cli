@@ -18,6 +18,10 @@ type Logger struct {
 	verbose int
 	mask    func(string) string
 	tee     func(string)
+	// OnCode, where set, is told each code a message for the server's admin says (SayCode,
+	// SayForAdmin, a Failure's Code through SayErr), before it is said and at any level: the
+	// activity log's record of it. Its copies (WithMask, Tee) keep it.
+	OnCode func(Code)
 }
 
 // New is a Logger writing to w: painted when color, debug lines shown
@@ -322,6 +326,13 @@ func (l *Logger) Fail(err error, more ...Remedy) { l.SayErr(ErrorLevel, err, mor
 // failure of its own to say under "as said above", says nothing more. Nothing at a level l
 // does not show but those lines, never hidden.
 func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
+	// The first code the chain carries (Failure.Code), told whether or not it shows.
+	for _, f := range failuresIn(err) {
+		if f.Code.ID != "" {
+			l.codeSaid(f.Code)
+			break
+		}
+	}
 	msg := l.wordsAt(lv, err)
 	if !l.Shows(lv) {
 		return

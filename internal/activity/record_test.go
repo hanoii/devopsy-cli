@@ -16,7 +16,7 @@ import (
 // cut one was, each where it has one.
 func TestOperationWords(t *testing.T) {
 	t.Parallel()
-	one := 1
+	one, interrupted := 1, 130
 	for _, c := range []struct {
 		l    Line
 		want string
@@ -158,6 +158,46 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/eu/", Changed: []string{LeftoverImages}}, "shop/eu/ removed with its list of images left for a later pruning: no environment is left in it"},
 		{Line{Kind: KindLeftoverRemoved, Phase: PhaseNote, Env: "shop/"}, "shop/ removed: no environment is left in it"},
 		{Line{Kind: KindLeftoverEmptied, Phase: PhaseNote, Env: "shop/", Changed: []string{LeftoverEnv, LeftoverImages}}, "shop/ emptied of its .env and its list of images left for a later pruning: no environment is left in it, and it stays, in a directory not this user's"},
+		{Line{Kind: KindServerSetup, Phase: PhaseEnd, Result: ResultBusy}, "the server's setup not applied: another setup held the setup lock"},
+		{Line{Kind: KindUpgrade, Phase: PhaseEnd, Result: ResultBusy, Was: "0.1.0", V: "0.2.0"}, "devopsy upgraded from 0.1.0 to 0.2.0, its setup not applied: another setup held the setup lock"},
+		{Line{Kind: KindProjectUsersSetup, Phase: PhaseEnd, Result: ResultOK, Changed: []string{"space", "config"}}, "the project users' setup applied: space, config"},
+		{Line{Kind: KindProjectUsersSetup, Phase: PhaseEnd, Result: ResultOK}, "the project users' setup applied, nothing to change"},
+		{Line{Kind: KindProjectUsersSetup, Phase: PhaseEnd, Result: ResultRefused}, "the project users' setup refused before anything changed"},
+		{Line{Kind: KindProjectUsersSetup, Phase: PhaseEnd, Result: ResultBusy}, "the project users' setup not applied: another setup held the setup lock"},
+		{Line{Kind: KindProjectUsersSetup, Phase: PhaseEnd, Result: ResultFailed, Changed: []string{"space"}}, "the project users' setup failed, after it changed space"},
+		{Line{Kind: KindGC, Phase: PhaseStart}, "the server's clean-up started"},
+		{Line{Kind: KindGC, Phase: PhaseEnd, Result: ResultOK, Changed: []string{"3 one-offs", "7 dangling images"}, Freed: 1_500_000}, "the server's clean-up removed 3 one-offs, 7 dangling images (1.5 MB)"},
+		{Line{Kind: KindGC, Phase: PhaseEnd, Result: ResultOK, Changed: []string{"1 old util image"}, Left: 2}, "the server's clean-up removed 1 old util image; 2 things stay, for the next --gc"},
+		{Line{Kind: KindGC, Phase: PhaseEnd, Result: ResultOK, Left: 1}, "the server's clean-up removed nothing; 1 thing stays, for the next --gc"},
+		{Line{Kind: KindGC, Phase: PhaseEnd, Result: ResultCancelled, Exit: &one}, "the server's clean-up cancelled before anything was removed"},
+		{Line{Kind: KindGC, Phase: PhaseEnd, Result: ResultFailed, Exit: &one, Changed: []string{"3 one-offs"}, Freed: 2000}, "the server's clean-up failed (exit 1), after it removed 3 one-offs (2.0 kB)"},
+		{Line{Kind: KindGC, Phase: PhaseEnd, Result: ResultCut}, "the server's clean-up was cut off, nothing removed"},
+		{Line{Kind: KindProjectUserAdd, Phase: PhaseStart, For: "shop"}, "adding project shop's user started"},
+		{Line{Kind: KindProjectUserAdd, Phase: PhaseEnd, Result: ResultOK, For: "shop"}, "project shop's user added"},
+		{Line{Kind: KindProjectUserAdd, Phase: PhaseEnd, Result: ResultRefused, For: "shop", Code: "W0002"}, "adding project shop's user refused before anything changed"},
+		{Line{Kind: KindProjectUserAdd, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Exit: &one}, "adding project shop's user failed (exit 1), nothing changed"},
+		{Line{Kind: KindProjectUserAdd, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "uid", Exit: &one}, "adding project shop's user failed (its uid step, exit 1)"},
+		{Line{Kind: KindProjectUserAdd, Phase: PhaseEnd, Result: ResultCut, For: "shop"}, "adding project shop's user was cut off: the add run again redoes every step"},
+		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultOK, For: "shop", Changed: []string{PartKeys, PartProcesses, PartKept}}, "project shop's user removed: its keys dropped, its processes ended"},
+		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultBusy, For: "shop"}, "removing project shop's user gave up waiting for a lock, nothing changed"},
+		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "end", Exit: &one, Changed: []string{PartKeys}}, "removing project shop's user failed (its end step, exit 1), with its keys dropped"},
+		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{PartKeys, PartProcesses}}, "removing project shop's user was cut off, with its keys dropped, its processes ended: the removal run again finishes it, as does the next edit or listing of the user's keys; the removal's marks hold the user until then"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultOK, For: "shop"}, "project shop's user destroyed, with all it held"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "images", Exit: &one, Changed: []string{"the removal", "the names"}}, "destroying project shop's user failed (its images step, exit 1), after the removal, the names"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop"}, "destroying project shop's user was cut off: the destroy run again goes on from what is left"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "removal", Exit: &interrupted, Changed: []string{PartMarks, PartKeys, PartProcesses}}, "destroying project shop's user failed (its removal step, exit 130), with its marks written, its keys dropped, its processes ended"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{PartMarks, PartKeys}}, "destroying project shop's user was cut off, with its marks written, its keys dropped: the destroy run again goes on from what is left; the destroy's mark holds the user until then"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{PartMarks, PartKeys, PartProcesses, PartKept, PartMarksCleared}}, "destroying project shop's user was cut off, with its marks written, its keys dropped, its processes ended, what the door kept for it removed, its marks cleared: the destroy run again goes on from what is left; the destroy's mark holds the user until then"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{"the removal", "the host step", StepMarkGone}}, "destroying project shop's user was cut off, after the removal, the host step, the entry and the mark"},
+		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{PartMarks, PartKeys, PartMarksCleared}}, "removing project shop's user was cut off, with its marks written, its keys dropped, its marks cleared"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{"the removal"}}, "destroying project shop's user was cut off, after the removal: the destroy run again goes on from what is left; the destroy's mark holds the user until then"},
+		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultCut, For: "shop"}, "removing project shop's user was cut off: the removal run again finishes it, as does the next edit or listing of the user's keys"},
+		{Line{Kind: KindReboot, Phase: PhaseEnd, Result: ResultOK}, "the reboot asked, systemd took it"},
+		{Line{Kind: KindReboot, Phase: PhaseEnd, Result: ResultRefused}, "the reboot refused before anything changed"},
+		{Line{Kind: KindReboot, Phase: PhaseEnd, Result: ResultFailed, Step: "ask", Exit: &one}, "the reboot failed (its ask step, exit 1): the server did not reboot"},
+		{Line{Kind: KindRebooted, Phase: PhaseNote}, "the server came back, on a new boot"},
+		{Line{Kind: KindStillUp, Phase: PhaseNote}, "the server was still up when --reboot stopped waiting for it to go down"},
+		{Line{Kind: KindAdminCode, Phase: PhaseNote, Code: "W0014"}, "said for the admin: W0014: the server's settings for project users cannot be read, so every project user is refused"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {

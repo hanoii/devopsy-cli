@@ -165,11 +165,11 @@ func checkDeployUser(h setupHost, me login, projectUser func() bool, s remote.Se
 	case err != nil:
 		// Root's own shell is the way in: --shell-host as any other login is checked too.
 		fix := report.Offer(report.Fix, "open root's shell and "+deployRecordWrite+":", remote.ServerCommand(s.Server, "--shell-host --root"))
-		return &report.Failure{Msg: report.DeployUserUnread.Msg(), Err: err, Remedies: []report.Remedy{fix}}
+		return &report.Failure{Msg: report.DeployUserUnread.Msg(), Code: report.DeployUserUnread, Err: err, Remedies: []report.Remedy{fix}}
 	case deploy == "" || deploy == me.name:
 		return nil
 	}
-	f := &report.Failure{Msg: report.NotDeployUser.Msg(), Details: []string{
+	f := &report.Failure{Msg: report.NotDeployUser.Msg(), Code: report.NotDeployUser, Details: []string{
 		"logged in as " + me.words() + ", but this server's deploy user is " + deploy + " (" + setup.DeployUserFile + ")",
 		"devopsy works on a server as one user only, so that every release, uid claim and setup there stays in one place"}}
 	switch c := s.CommandAs(deploy); {

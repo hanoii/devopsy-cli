@@ -524,6 +524,7 @@ func allScripts() map[string]string {
 	tg := &Target{Name: "prod", Host: "h", Path: "it's app/prod", Mode: ModeImage}
 	return map[string]string{
 		"upload":          UploadScript(tg, activity.KindRelease, false),
+		"rebooted":        RebootedScript(tg, 4242),
 		"upload sync":     UploadScript(tg, activity.KindRelease, true),
 		"activate":        ActivateScript(tg, "20261005120000", "", Phases{Run: []string{"deploy"}}, nil),
 		"activate+cmd":    ActivateScript(tg, "20261005120000", "app", Phases{Before: [][]string{{"x"}}, Prepare: [][]string{{"secrets"}}, Run: []string{"deploy", "a b"}, After: [][]string{{"warm"}}}, nil),

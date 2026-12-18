@@ -15,8 +15,14 @@ it ends, with notes between them (the upload, the switch, a role taken,
 a pruning that failed, a mark written or cleared, services started
 again, what a destroy, a `--purge` or a pruning removed, a fetch cut
 off recovered); `--inherit` and a `--vars` edit, one line each;
-and `--server-setup` and `--upgrade`, a line each when their apply
-ends. What is typed at a target or in a host shell writes a line as it
+`--server-setup`, `--upgrade` and `--project-users setup`, a line
+each when their apply ends; a `--gc` and a project user's
+`--project-users add`, `remove` and `remove --destroy`, a line as each
+starts and one as it ends, the `--gc` only when it has something to
+remove or could not read something (with build cache alone to remove,
+only once a prune removed some or it warned that some stays); `--reboot`
+writes a line as it asks for the reboot, and a note once the server is
+back. What is typed at a target or in a host shell writes a line as it
 runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
 a project command, a capability, `--shell`, `--shell-host`, `--forward`,
 a `--destroy` in place, and the reads of an environment's variables.
@@ -104,6 +110,8 @@ Its keys come in this order, each where it has a value:
 | `port` | on a forward's line, the service's port |
 | `what` | on a read, what it read: `vars` (`--vars` and `--vars get`, the environment's or a level's files), `inherit` (a parent's variables, read for its child's `--inherit`, sync or first release), `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
 | `shown` | on a read, values shown unmasked: `--show`, `--vars get`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false`; for `--vars`, what the operator's devopsy says it will print |
+| `code` | on an `admin-code` note, and on the end of an operation that said one, the code of a message for the server's admin ([Codes](codes.md)) |
+| `freed`, `left` | on a `gc` end, the bytes what it removed held, as its listing and Docker counted them, and how many things it left |
 | `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
@@ -353,6 +361,15 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `destroy-in-place` | `exec`, a `--destroy` or `--destroy-data` typed in a release, before anything goes | `a destroy in place started, of this environment's containers, volumes, built images and data` |
 | `read` | a note of its own, an environment's variables read (`what`) | `the variables files read` (`the level's variables file read`), `the variables read for <child>'s inherit`, `the environment's variables printed`, `the variables' definitions printed`, `the variables' definitions printed by --debug env`, `the release's imported values printed by --debug labels`, `the imported values of the host's projects printed by --debug imports`, `the env capability's variables printed` or `compose's resolved config printed`, with `, values shown` |
 | `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
+| `gc` | as a `--gc` starts and ends, on the server, when it has something to remove or could not read something (with build cache alone to remove, only once a prune removed some or it warned that some stays); its `changed` what went, counted by kind (`3 one-offs`, `the build cache of 2 builders`), its `freed` the bytes freed, its `left` how many things stay | `the server's clean-up started`, `removed <what> (<bytes>)` with `; <n> things stay, for the next --gc`, or how it ended and what it removed before |
+| `project-user-add` | as `--project-users add` starts and ends, on the server, `for` the user's project | `adding project <project>'s user started`, `project <project>'s user added`, or how it ended |
+| `project-user-remove` | as `--project-users remove` starts and ends, on the server; its `changed` the parts done (`marks`, `keys`, `processes`, `kept`: what the door kept) | `removing project <project>'s user started`, `project <project>'s user removed: its keys dropped, its processes ended`, or how it ended and the parts done before |
+| `project-user-destroy` | as `--project-users remove --destroy` starts and ends, on the server; its `changed` the steps done, or for a destroy stopped inside its first step, that step's parts done (as a removal's) | `destroying project <project>'s user started`, `project <project>'s user destroyed, with all it held`, or how it ended and the steps or parts done before |
+| `project-users-setup` | one line, as `--project-users setup`'s apply ends | `the project users' setup applied: <what changed>`, or that it changed nothing, was refused before anything changed, did not apply while another setup held the setup lock, or failed and what it changed before |
+| `reboot` | one line, as `--reboot` asks systemd for the reboot, or is refused or fails before it | `the reboot asked, systemd took it`, or how it ended: `the server did not reboot` |
+| `rebooted` | a note, once the server answers on a new boot after `--reboot` | `the server came back, on a new boot` |
+| `still-up` | a note, when the server is still up when `--reboot` stops waiting for it to go down | `the server was still up when --reboot stopped waiting for it to go down` |
+| `admin-code` | a note of its own, a message for the server's admin said ([Codes](codes.md)) where no operation is open; one an operation says goes in its end's `code` | `said for the admin: <code>: <its description>` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `kernel settings`, `daemon.json's logs`, `Docker's restart`).

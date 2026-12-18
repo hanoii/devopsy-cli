@@ -57,7 +57,7 @@ func (p *uploadProgress) add(n int64) {
 	if p.total > 0 {
 		pct = int(p.n * 100 / p.total)
 	}
-	line := report.Line(report.InfoLevel, fmt.Sprintf("uploading %s of %s (%d%%), %s/s", humanBytes(p.n), humanBytes(p.total), pct, humanBytes(rate(p.n, time.Since(p.start)))))
+	line := report.Line(report.InfoLevel, fmt.Sprintf("uploading %s of %s (%d%%), %s/s", report.Bytes(p.n), report.Bytes(p.total), pct, report.Bytes(rate(p.n, time.Since(p.start)))))
 	if p.color {
 		line = report.PaintOwn(line)
 	}
@@ -115,7 +115,7 @@ func (p *uploadProgress) done(id string) string {
 	p.mu.Lock()
 	d := p.last.Sub(p.first)
 	p.mu.Unlock()
-	return fmt.Sprintf("uploaded %s: %s in %s (%s/s)", id, humanBytes(p.total), report.Took(d), humanBytes(rate(p.total, d)))
+	return fmt.Sprintf("uploaded %s: %s in %s (%s/s)", id, report.Bytes(p.total), report.Took(d), report.Bytes(rate(p.total, d)))
 }
 
 func rate(n int64, d time.Duration) int64 {
@@ -123,19 +123,4 @@ func rate(n int64, d time.Duration) int64 {
 		return 0
 	}
 	return int64(float64(n) / d.Seconds())
-}
-
-// humanBytes is n in B, kB, MB or GB (powers of 1000, one decimal).
-func humanBytes(n int64) string {
-	if n < 1000 {
-		return fmt.Sprintf("%d B", n)
-	}
-	f := float64(n)
-	for _, unit := range []string{"kB", "MB", "GB"} {
-		f /= 1000
-		if f < 1000 || unit == "GB" {
-			return fmt.Sprintf("%.1f %s", f, unit)
-		}
-	}
-	return ""
 }

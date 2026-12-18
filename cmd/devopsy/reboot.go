@@ -11,11 +11,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -120,7 +123,20 @@ func runReboot(t *remote.Target, args []string) int {
 	if err := awaitBoot(context.Background(), report.Default(), end, rebootBackBound, rebootTryEvery, bootTry(t)); err != nil {
 		return failErr(err, remote.SeeHint(targetRef(t), "what it runs, once it answers", "--server-info"))
 	}
+	noteRebooted(t, end.pid)
 	return 0
+}
+
+// noteRebooted writes the server's rebooted note once it answered on its new boot, under the
+// act's line (its pid), in a session of its own, bounded and silent: optional (act_try), its
+// failure no failure of the reboot's, which went.
+func noteRebooted(t *remote.Target, pid int) {
+	if pid == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), rebootTryBound)
+	defer cancel()
+	_, _ = remote.Call{Target: t, Script: remote.RebootedScript(t, pid), Stdin: bytes.NewReader(nil), Stdout: io.Discard, Stderr: io.Discard, Options: rebootTryOptions}.Run(ctx)
 }
 
 // rebootWhat is what --reboot's prompt says it does, with the projects there and what the
@@ -145,10 +161,12 @@ func rebootWhat(t *remote.Target, look rebootLook) (string, []string) {
 	return what, projectLines(look.Projects, look.UserProjects, "the reboot")
 }
 
-// rebootEnd is what the act's stdout said: the boot it left and its hostname once it was about
-// to ask, asked once systemd took it, failed once it said an error of its own after.
+// rebootEnd is what the act's stdout said: the boot it left, its hostname and its pid (whose
+// line its rebooted note goes under, 0 from a devopsy that says none) once it was about to ask,
+// asked once systemd took it, failed once it said an error of its own after.
 type rebootEnd struct {
 	bootID, hostname string
+	pid              int
 	asked, failed    bool
 }
 
@@ -160,8 +178,11 @@ func readRebootAct(out []byte) rebootEnd {
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		switch {
-		case len(f) == 3 && f[0] == remote.RebootBoot:
+		case (len(f) == 3 || len(f) == 4) && f[0] == remote.RebootBoot:
 			e.bootID, e.hostname = f[1], f[2]
+			if len(f) == 4 {
+				e.pid, _ = strconv.Atoi(f[3])
+			}
 		case len(f) == 1 && f[0] == remote.RebootAsked:
 			e.asked = true
 		case len(f) == 1 && f[0] == remote.RebootFailed:
@@ -226,19 +247,35 @@ func runRebootStep(args []string) int {
 		down = time.Duration(n) * time.Second
 	}
 	look := args[0] == "look"
+	// The act's one line (goLine), written as its end is certain, before it is said: a refusal
+	// refused, a failure failed in its step, nothing rebooted by either; the look writes none.
+	line := func(result, step string) {
+		if look {
+			return
+		}
+		goLine(activity.KindReboot, result, func(l *activity.Line) {
+			if result != activity.ResultOK {
+				l.Step, l.Exit = step, new(int)
+				*l.Exit = 1
+			}
+		})
+	}
 	h := setupHost{root: os.Getenv(remote.HostRootEnv)}
 	r, err := remote.ReleaseSettings()
 	if err != nil {
+		line(activity.ResultFailed, "settings")
 		return failErr(err)
 	}
 	// Root's own shell is the way in, by the session's address where it carries one.
 	asRoot := report.Offer(report.Fix, "reboot it as root, in root's shell:", remote.ServerCommand(sessionServer(), "--shell-host --root"))
 	d := dockerInfo()
 	if d.Error != "" {
+		line(activity.ResultFailed, "docker")
 		report.Say(report.ErrorLevel, "Docker's daemon does not answer, and devopsy reboots the server through it: nothing rebooted", []string{d.Error}, asRoot)
 		return 1
 	}
 	if refusals := hostRefusals(h, d, "a reboot goes through"); len(refusals) > 0 {
+		line(activity.ResultRefused, "")
 		for _, rf := range refusals {
 			msg, remedies := refusalWords(rf)
 			report.Say(report.ErrorLevel, msg+": nothing rebooted", nil, append(remedies, asRoot)...)
@@ -246,21 +283,26 @@ func runRebootStep(args []string) int {
 		return 1
 	}
 	inhibitors, logind := logindInhibitors()
-	if blocked(inhibitors) {
+	if len(blockers(inhibitors)) > 0 {
+		line(activity.ResultRefused, "")
+		blocked(inhibitors)
 		return 1
 	}
 	if !look {
 		// Readied before any lock: a build holds none.
 		if err := ensureUtilImageSaying(context.Background(), "building "+remote.UtilImage+", which the reboot runs as root through", "docker"); err != nil {
+			line(activity.ResultFailed, "image")
 			report.SayErr(report.ErrorLevel, fmt.Errorf("%w: nothing rebooted", err), asRoot)
 			return 1
 		}
 	}
 	hold, busy, err := holdServer(r.Root, holdHow{Setup: true, Look: look})
 	if err != nil {
+		line(activity.ResultFailed, "hold")
 		return failErr(fmt.Errorf("%w: nothing rebooted", err))
 	}
 	if busy != "" {
+		line(activity.ResultRefused, "")
 		report.Say(report.ErrorLevel, busy+": nothing rebooted", nil, report.Fix("run --reboot again once it ends"))
 		return 1
 	}
@@ -268,6 +310,7 @@ func runRebootStep(args []string) int {
 	hostname, _ := os.Hostname()
 	bootID := bootIDOf(h)
 	if bootID == "" || hostname == "" {
+		line(activity.ResultFailed, "boot")
 		return fail("devopsy cannot read this server's hostname or boot id, which tell it came back: nothing rebooted")
 	}
 	if look {
@@ -282,15 +325,25 @@ func runRebootStep(args []string) int {
 		}
 		return 0
 	}
-	fmt.Println(remote.RebootBoot, bootID, hostname)
+	fmt.Println(remote.RebootBoot, bootID, hostname, os.Getpid())
 	// What the run says goes into its error, so stdout keeps the act's lines alone.
 	var said bytes.Buffer
 	run := rebootAsk(h, logind)
 	run.Stderr = &said
+	// The shutdown's TERM to the session may come before the run returns: held off until the
+	// act's line is written, then let end it.
+	written := holdSignals()
 	// A run that failed while systemd shuts down took the reboot: Docker went down under it.
 	if err := run.runReady(context.Background(), os.Stderr, func(err error) error { return err }); err != nil && !shuttingDown() {
 		// A block taken since the check is logind's refusal, said by who holds it.
-		if again, _ := logindInhibitors(); !blocked(again) {
+		again, _ := logindInhibitors()
+		if len(blockers(again)) > 0 {
+			line(activity.ResultRefused, "")
+			written()
+			blocked(again)
+		} else {
+			line(activity.ResultFailed, "ask")
+			written()
 			// What the reboot said, else its exit.
 			why := cmp.Or(report.OnOneLine(said.String()), report.OnOneLine(err.Error()))
 			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
@@ -298,6 +351,8 @@ func runRebootStep(args []string) int {
 		fmt.Println(remote.RebootFailed)
 		return 1
 	}
+	line(activity.ResultOK, "")
+	written()
 	fmt.Println(remote.RebootAsked)
 	// The locks stay held until the shutdown ends this session: nothing starts in between.
 	_ = (boundedWait{what: "the server to go down", bound: down, every: time.Second}).wait(context.Background(), report.Default(), func() (bool, error) { return false, nil })
@@ -306,9 +361,29 @@ func runRebootStep(args []string) int {
 	if shuttingDown() {
 		return 0
 	}
+	activityLog().Append(activityLine(activity.KindStillUp, activity.PhaseNote))
 	report.Say(report.ErrorLevel, "the reboot was asked, and the server is still up after "+boundWords(down), nil, asRoot)
 	fmt.Println(remote.RebootFailed)
 	return 1
+}
+
+// holdSignals catches devopsy's interrupts (interruptSignals) until its release is called,
+// which then ends this process as the first one caught would have, its exit 128 and the
+// signal's number: nothing it holds off is lost, and nothing runs past it.
+func holdSignals() (release func()) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, interruptSignals()...)
+	return func() {
+		signal.Stop(sigs)
+		select {
+		case sig := <-sigs:
+			if s, ok := sig.(syscall.Signal); ok {
+				os.Exit(128 + int(s))
+			}
+			os.Exit(1)
+		default:
+		}
+	}
 }
 
 // rebootAsk is the act's root run: logind's Reboot where logind answers (logind), so its
@@ -370,15 +445,23 @@ func parseInhibitors(out []byte) []inhibitor {
 // blocked says each inhibitor that blocks a shutdown as an error, the reboot refused, and
 // whether there was one: logind refuses the reboot while it holds, root's included.
 func blocked(is []inhibitor) bool {
-	found := false
+	bs := blockers(is)
+	for _, i := range bs {
+		report.Say(report.ErrorLevel, i.Who+" holds off a shutdown ("+i.Why+"), which logind refuses while it holds: nothing rebooted", nil,
+			report.Fix("run --reboot again once it ends"))
+	}
+	return len(bs) > 0
+}
+
+// blockers are the inhibitors of is that block a shutdown, which logind refuses a reboot for.
+func blockers(is []inhibitor) []inhibitor {
+	var out []inhibitor
 	for _, i := range is {
 		if i.Mode == "block" && slices.Contains(strings.Split(i.What, ":"), "shutdown") {
-			report.Say(report.ErrorLevel, i.Who+" holds off a shutdown ("+i.Why+"), which logind refuses while it holds: nothing rebooted", nil,
-				report.Fix("run --reboot again once it ends"))
-			found = true
+			out = append(out, i)
 		}
 	}
-	return found
+	return out
 }
 
 // shuttingDown says whether the system is on its way down, as any user may ask it: systemd

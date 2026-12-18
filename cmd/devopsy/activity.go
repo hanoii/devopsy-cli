@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -121,26 +122,60 @@ func waitEnv() string {
 // kept before its start locks: what asked a wait for them.
 var askedDid string
 
-// openKinds are the kinds of the operations this process has open (startOp), the innermost
-// last, each removed by its end (goOp.close): what runs when a wait is given up.
-var openKinds []string
+// openOps are the operations this process has open (openOp), the innermost last, each removed
+// by its end (goOp.close): what runs when a wait is given up or a code is said; openOpsMu
+// guards it, for the tests that run operations side by side in one process.
+var (
+	openOps   []*goOp
+	openOpsMu sync.Mutex
+)
 
-// close takes op out of openKinds, once: the operation it was opened inside is open again.
+// close takes op out of openOps, once: the operation it was opened inside is open again.
 func (op *goOp) close() {
-	if i := slices.Index(openKinds, op.kind); op.kind != "" && i >= 0 {
-		openKinds = slices.Delete(openKinds, i, i+1)
+	openOpsMu.Lock()
+	defer openOpsMu.Unlock()
+	if i := slices.Index(openOps, op); i >= 0 {
+		openOps = slices.Delete(openOps, i, i+1)
 	}
-	op.kind = ""
+}
+
+// innermostOp is the operation this process has open innermost (openOps), nil for none.
+func innermostOp() *goOp {
+	openOpsMu.Lock()
+	defer openOpsMu.Unlock()
+	if n := len(openOps); n > 0 {
+		return openOps[n-1]
+	}
+	return nil
+}
+
+// codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin goes
+// on the innermost operation open with a record, its end's code, its first one kept; with
+// none, it is a note of its own (admin-code, counted), on the release this devopsy runs in
+// (waitEnv). The code alone, never a value said with it. Nothing where this server writes no
+// log (a project user's devopsy, the door).
+func codeSaid(c report.Code) {
+	if op := innermostOp(); op != nil && op.f != nil {
+		op.set(func(l *activity.Line) { l.Code = cmp.Or(l.Code, c.ID) })
+		return
+	}
+	g := activityLog()
+	if g.Path == "" {
+		return
+	}
+	l := activityLine(activity.KindAdminCode, activity.PhaseNote)
+	l.Env, l.Code = waitEnv(), c.ID
+	g.AppendCounted(l)
 }
 
 // goAsked is what asked a wait this process gave up: the kind of the innermost operation it has
-// open (openKinds), else what asked for the script it runs in (remote.AskedEnv, its prelude's),
+// open (openOps), else what asked for the script it runs in (remote.AskedEnv, its prelude's),
 // else what main runs (askedDid), else the word devopsy was run with where it is one of
 // devopsy's flags (cli.IsFlag, past -v and --ssh-option), never an argument nor a flag it passes
 // to compose.
 func goAsked() string {
-	if n := len(openKinds); n > 0 {
-		return openKinds[n-1]
+	if op := innermostOp(); op != nil {
+		return op.kind
 	}
 	if a := os.Getenv(remote.AskedEnv); a != "" {
 		return a
@@ -519,24 +554,43 @@ func setupChanged(parts []string, sysctls, mounts, deployUser, root, restarted b
 	return w
 }
 
-// setupLine writes the activity log's line of an apply: --server-setup's, or, after an
-// upgrade that replaced devopsy (from), the upgrade's, from that devopsy to this one; an
-// --upgrade that replaced none applies as --server-setup does. Its result: ok with no refusal
-// or failure, refused where a refusal stopped it and nothing changed, else failed.
-func setupLine(from string, refused bool, failures int, changed []string) {
-	l := activityLine(activity.KindServerSetup, activity.PhaseEnd)
+// setupLine writes the activity log's line of an apply of kind (activity.KindServerSetup,
+// KindProjectUsersSetup), or, after an upgrade that replaced devopsy (from), the upgrade's, from
+// that devopsy to this one; an --upgrade that replaced none applies as --server-setup does. Its
+// result is the apply's (applyResult), its changed what it changed.
+func setupLine(kind, from, result string, changed []string) {
 	if from != "" {
-		l.Kind, l.Was = activity.KindUpgrade, from
+		kind = activity.KindUpgrade
 	}
-	l.V = version
+	goLine(kind, result, func(l *activity.Line) {
+		l.Was, l.V = from, version
+		l.SetChanged(changed)
+	})
+}
+
+// applyResult is an apply's result: busy where another setup held its lock past the wait, ok
+// with no refusal or failure, refused where a refusal stopped it and nothing changed, else
+// failed.
+func applyResult(busy, refused bool, failures int, changed []string) string {
 	switch {
+	case busy:
+		return activity.ResultBusy
 	case !refused && failures == 0:
-		l.Result = activity.ResultOK
+		return activity.ResultOK
 	case failures == 0 && len(changed) == 0:
-		l.Result = activity.ResultRefused
-	default:
-		l.Result = activity.ResultFailed
+		return activity.ResultRefused
 	}
-	l.SetChanged(changed)
+	return activity.ResultFailed
+}
+
+// goLine writes a line of kind alone, the Go twin of a script's act_line: one end with no start
+// and no record, with result and an empty env (the server's), set filling its own fields.
+// Nothing where this server writes no log.
+func goLine(kind, result string, set func(*activity.Line)) {
+	l := activityLine(kind, activity.PhaseEnd)
+	l.Result = result
+	if set != nil {
+		set(&l)
+	}
 	activityLog().Append(l)
 }

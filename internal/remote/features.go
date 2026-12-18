@@ -215,12 +215,16 @@ var (
 	// optionalFeatures are listed and never needed: a script's line of them goes through act_try
 	// (headDevopsy), which runs nothing on a server that does not list them, so a shell or a read
 	// is never refused for the log.
-	optionalFeatures = []string{ActivityExecFeature}
+	optionalFeatures = []string{ActivityExecFeature, ActivityServerFeature}
 )
 
 // ActivityExecFeature is the named feature of the activity of what devopsy runs on a target: its
 // writer takes a --shell-host's line.
 const ActivityExecFeature = "activity-exec"
+
+// ActivityServerFeature is the named feature of the activity of the server's own operations: its
+// writer takes a reboot's rebooted note.
+const ActivityServerFeature = "activity-server"
 
 // ImagesDirFeature is --release-settings naming where the user's image lock is (images=).
 const ImagesDirFeature = "images-dir"

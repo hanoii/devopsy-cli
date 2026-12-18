@@ -321,6 +321,9 @@ type Failure struct {
 	Remedies []Remedy
 	Also     []*Failure
 	Err      error
+	// Code is the code of a message for the server's admin whose Msg is its Msg (Code.Msg), told
+	// to the Logger's OnCode when it is said (SayErr).
+	Code Code
 	// worded: Msg holds Err's words (Wrapf), said no more.
 	worded bool
 }

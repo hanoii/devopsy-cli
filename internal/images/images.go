@@ -1533,11 +1533,12 @@ func (s *Set) record(ref, img, release, why string) {
 
 // Retry goes over the project's record (retried): a line goes once its name is gone, points
 // to another image or is removed; any other stays.
-func (s *Set) Retry() { s.RetryOnly(nil) }
+func (s *Set) Retry() { s.RetryOnly(nil, nil) }
 
 // RetryOnly is Retry removing only the names only gives (Retryable's), every name for nil: a
-// line whose name it would remove and only leaves out stays recorded.
-func (s *Set) RetryOnly(only func(Retried) bool) {
+// line whose name it would remove and only leaves out stays recorded. went (nil for none) is
+// told of each name it removed as it goes, before it is said.
+func (s *Set) RetryOnly(only func(Retried) bool, went func(Retried)) {
 	ls := readLeft(s.Left)
 	if len(ls) == 0 {
 		return
@@ -1561,6 +1562,9 @@ func (s *Set) RetryOnly(only func(Retried) bool) {
 			if err := s.Docker.Remove(l.ref); s.probed(err) != nil {
 				keep = append(keep, l)
 				continue
+			}
+			if went != nil {
+				went(l.retried())
 			}
 			s.say(report.InfoLevel, "removed %s, left by release %s of %s", l.ref, l.release, l.name)
 		}

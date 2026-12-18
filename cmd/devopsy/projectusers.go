@@ -383,88 +383,140 @@ func doorNameOwner(d *remote.Door, root, project, name string) (string, error) {
 	return "", nil
 }
 
+// addProjectUser adds project's user, who, its entry entry, as the server's operation
+// project-user-add (userOp).
 func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
+	return userOp(activity.KindProjectUserAdd, project, "no project user made", nil, func(ctx context.Context, op *goOp) (int, error) {
+		return addUser(ctx, op, d, project, who, entry, ref)
+	})
+}
+
+// userOp runs act as the server's operation kind on project's user (startServerOp, its for and
+// its project's id where the server keeps one: setFor), its interrupts taken (interruptible),
+// ended once by what act returns (resultOf): refused where a check refused it, busy where a
+// wait gave up, cancelled for an interrupt before its first change, else failed in the step it
+// was in (op.phase). act returns its exit with an error it said itself (a refusal, its own
+// words), or 0 with one it leaves to userOp, said here by whether anything changed: before the
+// first change with the kind's nothing (what did not happen, "nothing removed"), past it with
+// again's detail ("" for none) and fixes (again nil for none), told whether it was an
+// interrupt (run it again) or a failure (once that is fixed) and whether a mark holds the
+// user, as its record says (activity.MarkHolds); its exit failErr's.
+func userOp(kind, project, nothing string, again func(interrupted, holds bool) (detail string, fixes []report.Remedy), act func(ctx context.Context, op *goOp) (int, error)) int {
+	ctx, stop := interruptible()
+	defer stop()
+	op := startServerOp(kind, func(l *activity.Line) { setFor(l, project) })
+	code, err := act(ctx, op)
+	if err != nil && code == 0 {
+		switch {
+		case !op.changed:
+			code = failErr(fmt.Errorf("%w: %s", err, nothing))
+		case again != nil:
+			detail, fixes := again(errors.Is(err, errInterrupted), activity.MarkHolds(kind, op.went))
+			said := report.Wrapf(fixes, "%w", err)
+			if detail != "" {
+				said.Details = []string{detail}
+			}
+			code = failErr(said)
+		default:
+			code = failErr(err)
+		}
+	}
+	return op.exit(err, code)
+}
+
+// offerAgain is kind offering the operator's command (remote.CommandEnv), which a session on
+// the server carries, under text, else command, the server's own (remote.ServerCommand) by the
+// server the session names: the one way a removal or a destroy offers itself run again.
+func offerAgain(kind func(string, ...string) report.Remedy, text string, command func(server string) report.Offered) report.Remedy {
+	s := remote.SessionFrom(os.Getenv)
+	return report.Offer(kind, text, s.Again(command(s.Server)))
+}
+
+// addUser is addProjectUser's checks and steps, said: its exit and its error, nil when it went,
+// report.Refused for a refusal, errSaid for a failure said in its words, each step in op's phase
+// and its first change marked before the firewall's load.
+func addUser(ctx context.Context, op *goOp, d *remote.Door, project, who, entry, ref string) (int, error) {
+	refused, said := report.Refused(errSaid), errSaid
 	// A removal of the user's, or a key's removal's end, not seen through: what settles it
 	// would take what add writes now (its entry), so it goes first, its own refusal before any
 	// other's.
 	if fileExists(remote.DoorDestroyingFile(who)) {
 		report.Fail(errors.New("the destroy of "+project+"'s project user did not complete, and adding the user would undo it"),
 			remote.DestroyAgainFix(sessionServer(), project, ", then add the user"))
-		return 1
+		return 1, refused
 	}
 	if fileExists(remote.DoorRemovingFile(who)) || fileExists(remote.DoorEndingFile(who)) {
 		report.Fail(errors.New("a removal of "+who+"'s did not complete, and finishing it would undo this add"),
 			report.Fix("ask for the removal again, which finishes it, or list the user's keys if only a key was being removed, then add it"))
-		return 1
+		return 1, refused
 	}
 	// The door's tools, before anything else: without them the host's pieces fail halfway
 	// (visudo's check, a setfacl of the tree).
 	if missing := missingTools(doorTool); len(missing) > 0 {
 		report.Fail(errors.New("no "+strings.Join(missing, " or ")+" on this server, which project users need: no project user made"),
 			toolFix(true))
-		return 1
+		return 1, refused
 	}
 	// The release root a project user's tree goes in, as every release needs it.
 	r, err := remote.ReleaseSettings()
 	if err != nil {
-		return failErr(err)
+		return 0, err
 	}
 	if err := releaseRootReady(r.Root, "no project user made", ref); err != nil {
 		report.Fail(err)
-		return 1
+		return 1, refused
 	}
 	if err := spaceGuarded(d.Space); err != nil {
-		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Details: []string{report.Default().Words(err) + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
-		return 1
+		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Code: report.SpaceUnguarded, Details: []string{report.Default().Words(err) + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
+		return 1, refused
 	}
 	if err := staticSelf(); err != nil {
 		report.Fail(err, report.Fix("install a release of devopsy, which is static (install.sh)"))
-		return 1
+		return 1, refused
 	}
 	if errs := dockerReady("no project user made"); len(errs) > 0 {
 		for _, err := range errs {
 			report.Fail(err)
 		}
-		return 1
+		return 1, refused
 	}
 	// The door's pieces on the host as this devopsy writes them (--project-users setup's): a
 	// user made beside an older devopsy's would be served by rules this one does not write.
 	host, unread := doorPiecesStale(setupHost{root: os.Getenv(remote.HostRootEnv)}, true, false)
 	if unread != "" {
 		report.Fail(&report.Failure{Msg: "the door's pieces on the host could not be read: no project user made", Details: []string{unread}})
-		return 1
+		return 1, said
 	}
 	if len(host.Stale) > 0 {
 		report.Fail(&report.Failure{Msg: "the door's pieces on the host differ from this devopsy's: no project user made", Details: doorPiecesNames(host.Stale)}, doorPiecesFix(ref))
-		return 1
+		return 1, refused
 	}
 	// sshd checks the user's settings as it resolves them before the entry is written
 	// (doorSSHDTakes), which a config it refuses fails: said before anything changes.
 	if host.SSHDRefuses != "" {
 		lines, fix := sshdRefusesWarning(host.SSHDRefuses)
 		report.Fail(&report.Failure{Msg: lines[0] + ": no project user made", Details: lines[1:]}, fix)
-		return 1
+		return 1, refused
 	}
 	if u, ok := d.Users[who]; ok && u.Project != project {
-		return fail(who + " is " + u.Project + "'s already")
+		return fail(who + " is " + u.Project + "'s already"), refused
 	}
 	projects, err := serverProjects(doorProjects(d), r.Root)
 	if err != nil {
-		report.Fail(fmt.Errorf("%w: no project user made", err))
-		return 1
+		return 0, err
 	}
 	if f := projectNameClash(project, projects, r.Root, projectLive(r.Root, doorProjects(d))); f != nil {
 		report.Fail(f)
-		return 1
+		return 1, refused
 	}
 	// What runs under the project's names stays out of the door's reach (foreignUnder), so a
 	// project the deploy user runs moves only once it is down.
 	if err := foreignUnder(door.Policy{Project: project, User: who, Others: projects}, dockerCommand); err != nil {
-		return failErr(err)
+		return 0, err
 	}
 	me, err := currentUser()
 	if err != nil {
-		return failErr(err)
+		return 0, err
 	}
 	// With releases: root elsewhere than the deploy user's home (a block volume, say), the
 	// project's tree is there too, which only root may make the project user's.
@@ -472,19 +524,25 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	if r.Root != me.HomeDir {
 		tree, root = filepath.Join(r.Root, project), r.Root
 	}
+	// The first change: an interrupt before it changed nothing.
+	if ctx.Err() != nil {
+		return 0, errInterrupted
+	}
+	op.changed, op.phase = true, "firewall"
 	// The project users' firewall, loaded and checked before any project user can log in.
 	wrong, err := doorFirewallLoad(firewallRun(remote.FirewallInstall(true), true))
 	if err != nil {
-		return failErr(err)
+		return 0, interrupted(ctx, err)
 	}
 	if len(wrong) > 0 {
 		report.Error("the project users' firewall did not load as devopsy's: nothing else changed", wrong...)
-		return 1
+		return 1, said
 	}
 	// The deploy user's own projects, closed to project users: none reads another's.
+	op.phase = "close"
 	closed, err := closeDeployProjects(r.Root, d.Space, os.Getuid())
 	if err != nil {
-		return failErr(err)
+		return 0, interrupted(ctx, err)
 	}
 	if len(closed) > 0 {
 		report.Info("closed to project users the deploy user's projects in " + r.Root + ": " + strings.Join(closed, ", "))
@@ -492,6 +550,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	// An id given once (takeProjectID), and only to a user the host step makes: one there is
 	// taken as it is, and so is the group of its name an add cut after it left (leftGroupID),
 	// so that a failed or cut add takes no id again.
+	op.phase = "uid"
 	id := ""
 	_, had := d.Users[who]
 	if _, err := user.Lookup(who); errors.As(err, new(user.UnknownUserError)) {
@@ -502,41 +561,46 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 			n, err = takeProjectID(projectIDsGiven(), h.path("/etc/passwd"), h.path("/etc/group"))
 		}
 		if err != nil {
-			return failErr(fmt.Errorf("%w: no project user made", err))
+			return 0, interrupted(ctx, fmt.Errorf("%w: no project user made", err))
 		}
 		id = strconv.Itoa(n)
 	} else if err != nil {
-		return failErr(err)
+		return 0, interrupted(ctx, err)
 	}
 	// The project's id is its Unix user's: a new one, before its entry, for a user the host step
 	// makes now (given a uid above), whatever one of that name before left; else the one it has,
 	// one made if it has none.
+	op.phase = "id"
 	users := serverDoorUsers()
 	pid, made, err := users.idOf(project, id != "")
 	if err != nil {
 		report.Fail(err, report.Fix("remove that file, then add the user again, which gives it a new id"))
-		return 1
+		return 1, said
 	}
+	// The project's id, given here to a project that had none: its end carries it.
+	op.set(func(l *activity.Line) { l.Project = pid })
+	op.phase = "user"
 	var out bytes.Buffer
 	if err := addUserRun(me.Username, who, tree, root, id).run(&out, func(err error) error {
 		return fmt.Errorf("making %s failed: %w", who, err)
 	}); err != nil {
-		return failErr(err)
+		return 0, interrupted(ctx, err)
 	}
+	op.phase = "entry"
 	if _, ok := d.Users[who]; !ok {
 		body := "project: " + project + "\n"
 		if tree != "" {
 			body += "tree: " + tree + "\n"
 		}
 		if err := os.MkdirAll(filepath.Dir(entry), 0o700); err != nil {
-			return failErr(err)
+			return 0, interrupted(ctx, err)
 		}
 		if err := os.WriteFile(entry, []byte(body), 0o600); err != nil {
-			return failErr(err)
+			return 0, interrupted(ctx, err)
 		}
 	}
 	if err := users.rewrite(); err != nil {
-		return failErr(err)
+		return 0, interrupted(ctx, err)
 	}
 	gave := ""
 	if had && made {
@@ -560,7 +624,7 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 		report.Say(report.WarnLevel, lines[0], lines[1:], sshdReloadFix(ref, systemdHere(setupHost{root: os.Getenv(remote.HostRootEnv)})))
 	}
 	warnProcesses(report.Default(), setupHost{root: os.Getenv(remote.HostRootEnv)}, ref, groupOf)
-	return 0
+	return 0, nil
 }
 
 // sayTakenOver says the uid claims of project a first add of its user who takes over, which
@@ -596,7 +660,7 @@ func takeProjectID(record, passwd, group string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return 0, err
 	}
-	lock, err := takeLock(record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", lock: activity.LockProjectUsers, bound: time.Minute}, report.Default())
+	lock, err := takeLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", lock: activity.LockProjectUsers, bound: time.Minute}, report.Default())
 	if err != nil {
 		return 0, err
 	}
@@ -746,14 +810,47 @@ func removeKept(space, project string) error {
 // more first, so nothing it runs meanwhile gets a new call through. Its entry stays: a removed
 // project user is one with no key, as a fresh add leaves it, its names its own
 // (doorNameOwner), so no deploy project takes them while what it left is there, and its tree
-// known; a key added takes it back. Asked again, it does it all again.
+// known; a key added takes it back. Asked again, it does it all again. It is the server's
+// operation project-user-remove (userOp), its first change marked inside the keys' lock
+// (markRemoval), the parts that went its line's (activity.PartKeys and the others), each once it
+// went.
 func removeProjectUser(d *remote.Door, project, who, entry string, end func(who string) error) int {
+	// Run again, it finishes only while a mark or an entry is left (a door: users: line too):
+	// a removal finishing a cut one whose entry went since, past its marks, finds neither.
+	again := func(interrupted, holds bool) (string, []report.Remedy) {
+		inConfig := false
+		if d != nil {
+			_, inConfig = d.Users[who]
+		}
+		if !holds && !fileExists(entry) && !inConfig {
+			return "", nil
+		}
+		text := "to finish the removal, run it again once that is fixed:"
+		if interrupted {
+			text = "to finish the removal, run it again:"
+		}
+		fixes := []report.Remedy{offerAgain(report.Fix, text, func(server string) report.Offered { return remote.RemoveCommand(server, project) })}
+		if !holds {
+			return "", fixes
+		}
+		return "until the removal finishes, its marks hold " + who + " and the door answers " + who + " nothing", fixes
+	}
+	return userOp(activity.KindProjectUserRemove, project, "nothing removed", again, func(ctx context.Context, op *goOp) (int, error) {
+		return removeUser(ctx, op, d, project, who, entry, end)
+	})
+}
+
+// removeUser is removeProjectUser's checks and steps, said: its exit and its error, nil when it
+// went (userOp), 0 with an error userOp says. An interrupt (ctx) ends it at its next check, the
+// keys' lock wait of its first stretch included, never between that stretch and its user's end
+// (endRemoval).
+func removeUser(ctx context.Context, op *goOp, d *remote.Door, project, who, entry string, end func(who string) error) (int, error) {
 	removing, keys := remote.DoorRemovingFile(who), remote.DoorKeysFile(who)
 	// A destroy holds its marks until its last step: only it completes them.
 	if fileExists(remote.DoorDestroyingFile(who)) {
 		report.Fail(errors.New("the destroy of "+project+"'s project user did not complete"),
 			remote.DestroyAgainFix(sessionServer(), project, ""))
-		return 1
+		return 1, report.Refused(errSaid)
 	}
 	// A user the config names, under door: users:, has no entry file (remote.ServerDoor).
 	inConfig := false
@@ -764,19 +861,28 @@ func removeProjectUser(d *remote.Door, project, who, entry string, end func(who 
 		// A removal that did not see itself through, whose user's door: users: line went since:
 		// asked again, it does what is left, its keys first.
 		if _, err := os.Lstat(removing); err == nil {
-			if err := lockedKeys(keys, func([]string) ([]string, error) { return nil, nil }); err != nil {
-				return failErr(err)
+			if ctx.Err() != nil {
+				return 0, errInterrupted
 			}
-			return finishRemoval(d, project, who, end)
+			if err := lockedKeys(ctx, keys, func([]string) ([]string, error) { return nil, nil }); err != nil {
+				return 0, err
+			}
+			op.wentPart(activity.PartKeys, "keys")
+			return finishRemoval(ctx, op, d, project, who, end)
 		}
-		return fail("no project user for " + project + " here")
+		return fail("no project user for " + project + " here"), report.Refused(errSaid)
 	}
-	if err := markRemoval(project, who, nil); err != nil {
-		return failErr(err)
+	// The first change: an interrupt before it removed nothing.
+	if ctx.Err() != nil {
+		return 0, errInterrupted
 	}
-	if code := finishRemoval(d, project, who, end); code != 0 || !inConfig {
-		return code
+	if err := markRemoval(ctx, op, project, who, nil); err != nil {
+		return 0, err
 	}
+	if code, err := finishRemoval(ctx, op, d, project, who, end); err != nil || !inConfig {
+		return code, err
+	}
+	op.phase = "entry"
 	// A user the config names: its entry is the admin's to drop, everything else of a removal
 	// (its keys, which sshd takes from the keys file alone, its end, what the door kept) done
 	// here the same. Its line is the one record of its names: dropped while something is under
@@ -787,11 +893,24 @@ func removeProjectUser(d *remote.Door, project, who, entry string, end func(who 
 		if err != nil {
 			f.Err = fmt.Errorf("what it holds did not read: %w", err)
 		}
-		return failErr(f)
+		return failErr(f), f
 	}
 	report.Fail(errors.New(who+"'s keys and processes are gone, nothing is under its names, and door: users: in "+remote.UserConfigFile()+" still names it"),
 		report.Fix("remove it there"))
-	return 1
+	return 1, errSaid
+}
+
+// wentPart is a removal's part gone (activity.PartKeys and the others), its first change: kept
+// in its record, as it goes, with the step it was in (phase), so a cut or a failure says what
+// went.
+func (op *goOp) wentPart(part, phase string) {
+	op.changed, op.phase = true, phase
+	op.changes(func(went []string) []string {
+		if slices.Contains(went, part) {
+			return went
+		}
+		return append(went, part)
+	})
 }
 
 // heldBy is what of project's is still on the server, in words, as its destroy finds it and
@@ -814,46 +933,64 @@ func heldBy(d *remote.Door, project, who string) ([]string, error) {
 // end's, and the keys emptied, so a key's removal meanwhile, which holds that lock for its end,
 // finds them all or none, and clears only its own mark. A failure or a cut session past here
 // leaves the marks, which a removal asked again, or the next edit or listing of the user's
-// keys, finish, the door answering the user nothing meanwhile.
-func markRemoval(project, who string, also func() error) error {
-	return lockedKeys(remote.DoorKeysFile(who), func([]string) ([]string, error) {
+// keys, finish, the door answering the user nothing meanwhile. op, the removal's operation or
+// the destroy's, learns each as it is written (wentPart: activity.PartMarks, then
+// activity.PartKeys once the lock gave the keys up emptied); ctx's end ends the wait for that
+// lock.
+func markRemoval(ctx context.Context, op *goOp, project, who string, also func() error) error {
+	err := lockedKeys(ctx, remote.DoorKeysFile(who), func([]string) ([]string, error) {
 		if also != nil {
 			if err := also(); err != nil {
 				return nil, err
 			}
+			op.wentPart(activity.PartMarks, "keys")
 		}
 		if err := os.WriteFile(remote.DoorRemovingFile(who), []byte(project+"\n"), 0o600); err != nil {
 			return nil, err
 		}
+		op.wentPart(activity.PartMarks, "keys")
 		return nil, os.WriteFile(remote.DoorEndingFile(who), nil, 0o600)
 	})
+	if err == nil {
+		op.wentPart(activity.PartKeys, "keys")
+	}
+	return err
 }
 
-// finishRemoval is endRemoval, then says what stays.
-func finishRemoval(d *remote.Door, project, who string, end func(who string) error) int {
-	if err := endRemoval(d, project, who, end); err != nil {
-		return failErr(err)
+// finishRemoval is endRemoval, then says what stays: its exit and its error, 0 with one userOp
+// says.
+func finishRemoval(ctx context.Context, op *goOp, d *remote.Door, project, who string, end func(who string) error) (int, error) {
+	if err := endRemoval(ctx, op, d, project, who, end); err != nil {
+		return 0, err
 	}
 	// Its entry stays, and so it stays a live user, its containers still there.
+	op.phase = "live-users"
 	if err := serverDoorUsers().rewrite(); err != nil {
-		return failErr(err)
+		return 0, err
 	}
 	stays, hints := "its entry, Unix user, home and tree stay, holding its names", keptUserHints(project, sessionServer())
 	if _, err := user.Lookup(who); err != nil {
 		stays, hints = "its entry stays, holding its names; its Unix user was gone already", nil
 	}
 	report.Default().Say(report.InfoLevel, "removed "+who+"'s keys and ended its processes: it logs in no more, and the door answers it no more", []string{stays}, hints...)
-	return 0
+	return 0, nil
 }
 
 // endRemoval ends who's processes (end), clears the end's mark, and removes what the door
-// kept for it: the part of a removal that a failure lets it ask again.
-func endRemoval(d *remote.Door, project, who string, end func(who string) error) error {
-	// It ends before anything else may fail: what it left running must not outlive a removal
-	// that stopped halfway.
+// kept for it: the part of a removal that a failure lets it ask again. op, its operation (the
+// removal's or the destroy's), learns each part as it goes (wentPart). Its errors carry no
+// remedy: its caller's (userOp's again) knows whose run to ask again. The end comes whatever
+// came before it, an interrupt included, its wait bounded (endProjectUser): what the removal
+// left running must not outlive a removal that stopped halfway; an interrupt (ctx) stops it
+// after the end, and a step that failed as it came is its interrupt (interrupted).
+func endRemoval(ctx context.Context, op *goOp, d *remote.Door, project, who string, end func(who string) error) error {
+	op.phase = "end"
 	if err := endProjectUser(who, 0, end); err != nil {
-		return report.Wrapf([]report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")},
-			"removed %s's keys, but %w", who, err)
+		return fmt.Errorf("removed %s's keys, but %w", who, err)
+	}
+	op.wentPart(activity.PartProcesses, "kept")
+	if ctx.Err() != nil {
+		return errInterrupted
 	}
 	// What the door kept for it: its registry logins and the record of the images it claimed,
 	// under the record's lock (doorSide.whileAUser), so a door request past its sudo before
@@ -862,6 +999,7 @@ func endRemoval(d *remote.Door, project, who string, end func(who string) error)
 		if err := removeKept(d.Space, project); err != nil {
 			return err
 		}
+		op.wentPart(activity.PartKept, "kept")
 	}
 	// Its marks last, the removal's after the end's: what is left until then is done again.
 	for _, f := range []string{remote.DoorEndingFile(who), remote.DoorRemovingFile(who)} {
@@ -869,5 +1007,6 @@ func endRemoval(d *remote.Door, project, who string, end func(who string) error)
 			return err
 		}
 	}
+	op.wentPart(activity.PartMarksCleared, op.phase)
 	return nil
 }

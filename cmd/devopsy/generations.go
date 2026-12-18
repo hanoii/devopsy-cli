@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,7 +51,7 @@ func (g generations) mutex(project string) (*pathlock.Lock, error) {
 		return nil, err
 	}
 	w := boundedWait{what: "the record of " + project + "'s starts", held: "another request", bound: g.bound.within(cmp.Or(g.wait, generationsWait))}
-	return takeLock(door.GenerationMutexOf(g.doorDir, project), syscall.LOCK_EX, w, cmp.Or(g.log, report.Default()))
+	return takeLock(context.Background(), door.GenerationMutexOf(g.doorDir, project), syscall.LOCK_EX, w, cmp.Or(g.log, report.Default()))
 }
 
 // take holds project's current generation for a start: under the project's mutex, its counter

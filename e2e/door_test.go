@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -314,6 +315,40 @@ func doorUserOn(t *testing.T, alias, project string) string {
 		return code == 0
 	})
 	return user
+}
+
+// A project user added and removed on a real server writes the server's own lines, by its
+// project: the add's start and end, ok, and the removal's, ok, on no environment.
+func TestDoorActivityE2E(t *testing.T) {
+	const project = "dooract"
+	name := doorServer(t)
+	activityLogOn(t, name, func(t *testing.T, script string) (string, int) {
+		return execIn(t, []string{"-u", "devopsy", "-w", "/home/devopsy", name}, script)
+	})
+	t.Cleanup(func() { op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove "+project) })
+	for _, verb := range []string{"add", "remove"} {
+		if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users "+verb+" "+project+" 2>&1"); code != 0 {
+			t.Fatalf("--project-users %s (%d):\n%s", verb, code, out)
+		}
+	}
+	out, code := op(t, "/", "devopsy @devopsy@doorsrv: --activity --json")
+	if code != 0 {
+		t.Fatalf("--activity --json (%d):\n%s", code, out)
+	}
+	var got []string
+	for _, raw := range strings.Split(strings.TrimSpace(out), "\n") {
+		e := activity.Parse(raw)
+		if l := e.Line; l.Kind == activity.KindProjectUserAdd || l.Kind == activity.KindProjectUserRemove {
+			got = append(got, l.Kind+" "+l.Phase+" "+l.Result+" "+l.For+" "+l.Env)
+		}
+	}
+	want := []string{
+		activity.KindProjectUserAdd + " start  " + project + " ", activity.KindProjectUserAdd + " end ok " + project + " ",
+		activity.KindProjectUserRemove + " start  " + project + " ", activity.KindProjectUserRemove + " end ok " + project + " ",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the lines:\n%q\nwant:\n%q", got, want)
+	}
 }
 
 // doorProject is a project of user with the given compose file.

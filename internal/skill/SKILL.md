@@ -319,8 +319,10 @@ what `config.yaml` sets.
   `--upgrade` applies the setup once per devopsy version, asking nothing,
   and `--server-info` warns of what differs from devopsy's setup.
 - `devopsy @<server> --activity` lists what devopsy did on the server from
-  its activity log (releases, rollbacks, restores, reloads, `--server-setup`
-  and `--upgrade`, and what was typed on a target: compose's words, project
+  its activity log (releases, rollbacks, restores, reloads, `--server-setup`,
+  `--project-users setup` and `--upgrade`, project users added and removed,
+  `--gc`'s removals, `--reboot`, the codes said for the admin, and what was
+  typed on a target: compose's words, project
   commands, shells, forwards, reads of the variables; `--vars` edits, by
   key and never a value; SSH keys added and removed, by fingerprint; lock
   waits that gave up), an operation a row
