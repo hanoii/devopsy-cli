@@ -19,6 +19,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
 
 // Policy is what the server says of one project user.
@@ -38,6 +39,8 @@ type Policy struct {
 	Joinable []string
 	// Roles are the roles the admin gave it.
 	Roles []string
+	// ShutdownPriority is the shutdown priority the admin gave it, none when nil.
+	ShutdownPriority *int
 	// ForbiddenIDs are host ids no container may run as: a container as a host
 	// user's uid is that user's to reach through /proc.
 	ForbiddenIDs []int
@@ -775,7 +778,17 @@ func checkLabels(svc string, s map[string]any, p Policy, fail func(string, ...an
 		if v, _ := labels[k].(string); k == "devopsy.role" && !slices.Contains(p.Roles, v) {
 			fail("%s: the role %s is not this project's", svc, v)
 		}
+		// So is a shutdown priority: it says when the others stop and start.
+		if v, _ := labels[k].(string); k == shutdown.PriorityLabel && !p.givenPriority(v) {
+			fail("%s: the shutdown priority %s is not this project's", svc, v)
+		}
 	}
+}
+
+// givenPriority says whether v is the shutdown priority the admin gave the project.
+func (p Policy) givenPriority(v string) bool {
+	n, err := shutdown.ParsePriority(v)
+	return err == nil && p.ShutdownPriority != nil && n == *p.ShutdownPriority
 }
 
 // checkAliases refuses an alias on a network others share: it would answer for

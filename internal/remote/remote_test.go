@@ -28,6 +28,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -3570,6 +3571,57 @@ func TestScriptsLockAndLinks(t *testing.T) {
 	}
 	if !strings.Contains(act, "unset "+SyncFromTargetEnv) {
 		t.Errorf("the sync's variables reach the run step")
+	}
+}
+
+// A release lock taken while the shutdown's gate is closed is let go, the gate waited for
+// through the server's devopsy (ShutdownGateFlag), and taken again: nothing begins between a
+// shutdown and the start after it. A wait that gives up ends the script with its exit, before
+// anything changed.
+func TestReleaseLockWaitsForTheShutdownsGate(t *testing.T) {
+	t.Parallel()
+	bin, root, host := t.TempDir(), t.TempDir(), t.TempDir()
+	base := filepath.Join(root, "app", "prod")
+	gate := filepath.Join(host, setup.ShutdownGate)
+	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\necho flock >> \"$ROOT/calls\"\n")
+	// The gate's wait opens it, as the start's end does, or gives up.
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\ncase $1 in "+ShutdownGateFlag+") echo \"gate $2\" >> \"$ROOT/calls\"; [ -e \"$ROOT/give-up\" ] && exit 75; rm -f \"$GATE\" ;; esac\n")
+	for _, f := range []string{"flock", "devopsy"} {
+		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	me, err := exec.Command("id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The gate, or the hold beside it of the user the script runs as (the start's, while it
+	// starts that user's projects), the wait told that user.
+	user := strings.TrimSpace(string(me))
+	own := gate + "." + user
+	run := func(closed string) (string, int) {
+		os.Remove(filepath.Join(root, "calls"))
+		write(t, closed, "")
+		cmd := exec.Command("sh", "-c", "set -eu\nbase=\"$BASE\"\n"+releaseLock(false, true)+"echo locked\n")
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "ROOT=" + root, "BASE=" + base, "GATE=" + closed, HostRootEnv + "=" + host}
+		out, _ := cmd.CombinedOutput()
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	for _, closed := range []string{gate, own} {
+		if out, code := run(closed); code != 0 || !strings.Contains(out, "locked") || readFile(filepath.Join(root, "calls")) != "flock\ngate "+user+"\nflock\n" {
+			t.Errorf("%s closed (%d), calls %q, want the lock let go, the gate waited for and the lock taken again:\n%s", closed, code, readFile(filepath.Join(root, "calls")), out)
+		}
+	}
+	// Another user's hold is not this script's.
+	os.Remove(filepath.Join(root, "calls"))
+	write(t, gate+".devopsy-other", "")
+	if out, code := run(filepath.Join(root, "none")); code != 0 || readFile(filepath.Join(root, "calls")) != "flock\n" {
+		t.Errorf("another user's hold closed (%d), calls %q, want the lock taken at once:\n%s", code, readFile(filepath.Join(root, "calls")), out)
+	}
+	os.Remove(gate + ".devopsy-other")
+	write(t, filepath.Join(root, "give-up"), "")
+	if out, code := run(gate); code != LockGaveUpExit || strings.Contains(out, "locked") {
+		t.Errorf("a gate's wait given up (%d), want exit %d before anything:\n%s", code, LockGaveUpExit, out)
 	}
 }
 

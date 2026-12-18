@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
 // rebootBackBound is how long --reboot waits for the server to come back, rebootTryEvery how
@@ -147,9 +149,9 @@ func rebootWhat(t *remote.Target, look rebootLook) (string, []string) {
 	case 0:
 		what += "no container runs there"
 	case 1:
-		what += "its running container stops, and comes back with Docker if it restarts"
+		what += "its running container stops, and comes back once Docker starts if it has a restart policy"
 	default:
-		what += "its " + strconv.Itoa(look.Running) + " running containers stop, and those Docker restarts come back with it"
+		what += "its " + strconv.Itoa(look.Running) + " running containers stop, and those with a restart policy come back once Docker starts"
 	}
 	if look.Required {
 		what += "; it takes what waits for a reboot (" + remote.RebootRequired
@@ -326,24 +328,54 @@ func runRebootStep(args []string) int {
 		return 0
 	}
 	fmt.Println(remote.RebootBoot, bootID, hostname, os.Getpid())
+	gate := h.path(setup.ShutdownGate)
+	// Every way the act ends with the server still up (the reboot not asked, or asked and not
+	// come by the bound, a signal at any point: a session lost, Ctrl-C) opens the gate it closed,
+	// before it says anything: a write to a session gone fails, and nothing else may keep it
+	// closed. A stop since closed it as its own, which a shutdown then takes on. The signals are
+	// taken before it closes, the close and a signal's end one at a time, so a signal during
+	// the close still opens it.
+	closed := false
+	act := newActEnd(func() {
+		if closed && !shuttingDown() {
+			if err := openRebootGate(gate); err != nil {
+				holdNotEnded(report.Default(), "", err)
+			}
+		}
+	})
+	// A write to a session gone fails, never ends the act: SIGPIPE taken, not ignored, which its
+	// root run would inherit.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	// The shutdown's gate holds every new operation off from here to the start after the boot,
+	// so the environments' locks let go: the shutdown's stop would wait for them. The setup's
+	// stays held, which the gate does not hold off. Where no start follows (the boot unit not
+	// enabled), the gate stays as it is and the locks held, as with no gate.
+	if exists(h.path(setup.ShutdownGateDir)) {
+		var err error
+		act.locked(func() { closed, err = closeForReboot(gate, h.path(setup.BootUnitLink)) })
+		if err == nil {
+			hold.releaseEnvs()
+		}
+	}
 	// What the run says goes into its error, so stdout keeps the act's lines alone.
 	var said bytes.Buffer
 	run := rebootAsk(h, logind)
 	run.Stderr = &said
 	// The shutdown's TERM to the session may come before the run returns: held off until the
-	// act's line is written, then let end it.
-	written := holdSignals()
+	// act's lines are written, then let end it.
+	act.hold()
 	// A run that failed while systemd shuts down took the reboot: Docker went down under it.
 	if err := run.runReady(context.Background(), os.Stderr, func(err error) error { return err }); err != nil && !shuttingDown() {
+		act.reopen()
 		// A block taken since the check is logind's refusal, said by who holds it.
 		again, _ := logindInhibitors()
 		if len(blockers(again)) > 0 {
 			line(activity.ResultRefused, "")
-			written()
+			act.let()
 			blocked(again)
 		} else {
 			line(activity.ResultFailed, "ask")
-			written()
+			act.let()
 			// What the reboot said, else its exit.
 			why := cmp.Or(report.OnOneLine(said.String()), report.OnOneLine(err.Error()))
 			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
@@ -352,38 +384,87 @@ func runRebootStep(args []string) int {
 		return 1
 	}
 	line(activity.ResultOK, "")
-	written()
 	fmt.Println(remote.RebootAsked)
-	// The locks stay held until the shutdown ends this session: nothing starts in between.
+	act.let()
+	// The setup's lock, and the environments' where no gate holds them off, stay held until the
+	// shutdown ends this session: nothing starts in between.
 	_ = (boundedWait{what: "the server to go down", bound: down, every: time.Second}).wait(context.Background(), report.Default(), func() (bool, error) { return false, nil })
 	// A shutdown longer than the bound (a container's long stop) goes on: the operator's wait
 	// follows it.
 	if shuttingDown() {
 		return 0
 	}
+	act.reopen()
 	activityLog().Append(activityLine(activity.KindStillUp, activity.PhaseNote))
 	report.Say(report.ErrorLevel, "the reboot was asked, and the server is still up after "+boundWords(down), nil, asRoot)
 	fmt.Println(remote.RebootFailed)
 	return 1
 }
 
-// holdSignals catches devopsy's interrupts (interruptSignals) until its release is called,
-// which then ends this process as the first one caught would have, its exit 128 and the
-// signal's number: nothing it holds off is lost, and nothing runs past it.
-func holdSignals() (release func()) {
+// actEnd is the reboot act's one handler of devopsy's interrupts (interruptSignals), taken
+// before it closes the shutdown's gate: a signal ends the act as it would have, its exit 128 and
+// the signal's number, once open ran (opening the gate it closed on a server still up); one
+// caught while held (the root run, until the act's lines are written) ends it at let instead:
+// nothing it holds off is lost, and nothing runs past it. open runs one at a time with what
+// locked runs (the gate's close).
+type actEnd struct {
+	mu     sync.Mutex
+	open   func()
+	held   bool
+	caught os.Signal
+}
+
+func newActEnd(open func()) *actEnd {
+	a := &actEnd{open: open}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, interruptSignals()...)
-	return func() {
-		signal.Stop(sigs)
-		select {
-		case sig := <-sigs:
-			if s, ok := sig.(syscall.Signal); ok {
-				os.Exit(128 + int(s))
-			}
-			os.Exit(1)
-		default:
+	go func() {
+		sig := <-sigs
+		a.mu.Lock()
+		if a.held {
+			a.caught = sig
+			a.mu.Unlock()
+			return
 		}
+		a.end(sig)
+	}()
+	return a
+}
+
+// end runs open and exits as sig would have, a.mu held.
+func (a *actEnd) end(sig os.Signal) {
+	a.open()
+	if s, ok := sig.(syscall.Signal); ok {
+		os.Exit(128 + int(s))
 	}
+	os.Exit(1)
+}
+
+// hold holds a signal off until let.
+func (a *actEnd) hold() {
+	a.locked(func() { a.held = true })
+}
+
+// let ends the act on a signal caught while held, else lets the next one end it at once.
+func (a *actEnd) let() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.held = false
+	if a.caught != nil {
+		a.end(a.caught)
+	}
+}
+
+// reopen runs open, one at a time with a signal's end.
+func (a *actEnd) reopen() {
+	a.locked(a.open)
+}
+
+// locked runs f one at a time with a signal's end.
+func (a *actEnd) locked(f func()) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	f()
 }
 
 // rebootAsk is the act's root run: logind's Reboot where logind answers (logind), so its
@@ -480,7 +561,7 @@ func shuttingDown() bool {
 // rebootFix is the fix of what waits for a reboot: --reboot on ref, the server as an address
 // names it, its placeholder with none known.
 func rebootFix(ref string) report.Remedy {
-	return report.Offer(report.Fix, "reboot the server at a quiet time (its containers come back with Docker):", remote.ServerCommand(ref, "--reboot"))
+	return report.Offer(report.Fix, "reboot the server at a quiet time (its containers with a restart policy come back once Docker starts):", remote.ServerCommand(ref, "--reboot"))
 }
 
 // rebootFlag is the system's restart flag under root (remote.RebootRequired, "" the host's):

@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/shutdown"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -56,6 +58,9 @@ type DoorUser struct {
 	Joinable []string `yaml:"joinable"`
 	// Roles are the roles it was given.
 	Roles []string `yaml:"roles"`
+	// ShutdownPriority is the shutdown priority it was given (shutdown.PriorityLabel), none
+	// when nil: the only one its labels may say, and the one a server's shutdown takes for it.
+	ShutdownPriority *int `yaml:"shutdown-priority"`
 	// Space, Vets, Labels, Others and Users are the server's, filled in by DoorSettingsOf.
 	Space  string    `yaml:"-"`
 	Vets   []DoorVet `yaml:"-"`
@@ -137,7 +142,7 @@ func decodeDoorUser(name string, n yaml.Node) (DoorUser, error) {
 	if err := n.Decode(&fields); err != nil {
 		return DoorUser{}, fmt.Errorf("%s: %w", name, err)
 	}
-	if err := knownKeys(n, "project", "tree", "joinable", "roles"); err != nil {
+	if err := knownKeys(n, "project", "tree", "joinable", "roles", "shutdown-priority"); err != nil {
 		return DoorUser{}, fmt.Errorf("%s: %w", name, err)
 	}
 	var u DoorUser
@@ -146,6 +151,11 @@ func decodeDoorUser(name string, n yaml.Node) (DoorUser, error) {
 	}
 	if !nameRe.MatchString(u.Project) {
 		return DoorUser{}, fmt.Errorf("%s: project: lowercase letters, digits and -", name)
+	}
+	if p := u.ShutdownPriority; p != nil {
+		if _, err := shutdown.ParsePriority(strconv.Itoa(*p)); err != nil {
+			return DoorUser{}, fmt.Errorf("%s: shutdown-priority: %w", name, err)
+		}
 	}
 	// Every name of the user's comes from its project (door.UserOf): one named otherwise
 	// would have keys, a builder and logins nothing finds by its name.

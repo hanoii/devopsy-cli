@@ -229,6 +229,20 @@ func TestRunDoorRead(t *testing.T) {
 	if code := read("isdir", f); code != 1 {
 		t.Errorf("isdir of a file: %d", code)
 	}
+	// cut, the start after a shutdown's: what a cut left in the environment, a line.
+	cutRead := func(base string) string {
+		cmd := exec.Command(binary, doorReadFlag, "cut", base)
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		out, _ := cmd.Output()
+		return string(out)
+	}
+	if got := cutRead(dir); got != "\n" {
+		t.Errorf("cut of an environment no operation was cut in: %q", got)
+	}
+	write(t, filepath.Join(dir, remote.SyncIncompleteFile), "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", 0o600)
+	if got := cutRead(dir); got != cutSync+"\n" {
+		t.Errorf("cut of an environment a sync left its mark in: %q", got)
+	}
 	if code := read("remove", f); code != 0 {
 		t.Errorf("remove: %d", code)
 	}

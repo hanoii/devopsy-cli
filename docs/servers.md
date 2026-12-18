@@ -159,6 +159,9 @@ applies the rest, says what it did not apply and why, and exits 1:
   the metadata firewall;
 - a missing `logrotate` or `chattr`: the activity log's rotation, the
   log made all the same;
+- the server's devopsy's path, or the deploy user's `DEVOPSY_HOME` or
+  `XDG_CONFIG_HOME`, one a unit file cannot hold (a space, a quote, a
+  `%`): the ordered shutdown;
 - the activity log's path another user could change (a directory
   above it others may write or a link, its directory not root's or
   others' to write, the log no regular file (a link, a pipe) or a file
@@ -192,6 +195,7 @@ What it keeps as devopsy wants it:
 | Mounts drop-in | `/etc/systemd/system/docker.service.d/devopsy-mounts.conf`, `RequiresMountsFor=` the release root, and the project users' directory where `door: space:` names one and it is mounted with `nosuid` and `nodev`, so Docker waits at boot for the volumes they are on; putting it asks for no restart |
 | Activity log | `/var/lib/devopsy/activity.log`, append-only, its directory root's, rotated by `/etc/logrotate.d/devopsy` as the deploy user's `activity:` says, the deploy user added to `adm` to read the rotated files ([Activity](activity.md#the-file)) |
 | Metadata firewall | packets from containers on Docker's bridges (`docker0`, `br-*`) to the cloud's metadata services (`169.254.0.0/16` and the providers' others) dropped, DNS there let through; with `door:` in the server's config, or the door's firewall loaded already, the door's chains too ([Project users](project-users.md#the-firewall)); by `/usr/local/libexec/devopsy-firewall`, loaded at boot (`devopsy-firewall.service`), by `--server-setup` and `--project-users add`, and with the door's at every start of Docker |
+| Ordered shutdown | `devopsy-shutdown.service` and `devopsy-boot.service` in `/etc/systemd/system`, which run the server's devopsy as the deploy user ([Shutdown](#shutdown)). `devopsy-shutdown.service` is wanted by `multi-user.target` and started, and its stop runs at a shutdown before Docker stops. `devopsy-boot.service` is wanted by `docker.service` and runs after each start of Docker. `--server-setup` installs them first, and from then on `--upgrade` keeps them as devopsy writes them |
 
 What a server with project users needs beyond these is `--project-users
 setup`'s, which neither `--server-setup` nor `--upgrade` runs ([Project
@@ -655,8 +659,10 @@ asking logind for it as root through devopsy's util image (`systemctl
 reboot` where logind does not answer), then waits up to
 10 minutes for the server to answer on a new boot (its boot id, in
 `/proc/sys/kernel/random/boot_id`). The containers Docker restarts (a
-restart policy) come back with Docker; [`--server-info`](#--server-info)
-shows the server once it is back.
+restart policy) come back with Docker, and those the ordered shutdown
+stopped are started again once Docker has started
+([Shutdown](#shutdown));
+[`--server-info`](#--server-info) shows the server once it is back.
 
 It first looks, in a session that changes nothing, and says how many
 containers stop, what waits for a reboot (`/run/reboot-required` and its
@@ -680,8 +686,13 @@ inhibitor holds the shutdown off while its holder finishes (for example
 unattended-upgrades stopping an install cleanly), up to logind's
 `InhibitDelayMaxSec`. Where the host's AppArmor rules the system bus
 (Ubuntu), the util container runs without Docker's AppArmor profile for
-this call alone, which that profile would refuse. The locks stay held
-until the shutdown ends the session, so nothing starts in between.
+this call alone, which that profile would refuse.
+
+Before it asks for the reboot, `--reboot` puts on the shutdown's hold on
+new changes ([Shutdown](#shutdown)): no release or other change begins,
+and a setup of the server waits. When the server does not go down (the
+reboot not asked after all, the server still up 2 minutes later, or
+`--reboot` interrupted), `--reboot` ends the hold.
 
 It fails when logind refuses the reboot, when the server is still up 2
 minutes after logind took it, and when the wait ends: on the same boot
@@ -695,6 +706,123 @@ line once the server is back on its new boot.
 devopsy @vm1 --reboot         # the hostname typed, then rebooted
 devopsy @vm1 --reboot --yes   # rebooted without asking
 ```
+
+## Shutdown
+
+Docker keeps its containers running while it restarts or upgrades
+(`live-restore`), so it stops none when it stops. At a shutdown the
+system would kill them all at once at its end, in no order, so a
+database can go before the apps that use it. The ordered shutdown that
+`--server-setup` installs stops them first, in order, and starts them
+again after Docker starts.
+
+At a shutdown, before Docker stops, `devopsy-shutdown.service` runs the
+server's devopsy as the deploy user, which:
+
+- stops nothing unless Docker answers as this host's and
+  `devopsy-boot.service` is enabled: a stop with no start after it
+  would leave every container down;
+- records the running containers that Docker would start again (a
+  restart policy other than `no`) in `shutdown-stopped`, beside the
+  deploy user's `server.yaml`, before it stops any;
+- stops the projects by their priority, the highest first: the projects
+  of one priority together, each with `docker compose stop`, which
+  keeps the project's `depends_on` order, then the next priority once
+  they all stopped. Before each priority, it adds to the record the
+  containers that started since (for example a release finishing);
+- then stops the containers that belong to no project, and waits for
+  the project users' projects given no priority to stop, which no
+  priority waited for;
+- ends within 4 minutes and 30 seconds: what still runs then is killed
+  by the system, as without the ordered shutdown.
+
+A project's priority is its `devopsy.shutdown.priority` label, a whole
+number (for example `100` or `-10`) on any of its services: the highest
+counts when several services carry it, and without it the priority is
+0. A release refuses a value that is no whole number. With a high
+priority a proxy stops first, and can then tell a load balancer in
+front of it that it is going while the apps behind it still answer.
+With a negative one, a database several projects share stops last. A
+project user's project has the priority its entry gives
+([Project users](project-users.md#shared-networks-roles-and-vets)).
+A project given none has priority 0, and the next priority does not
+wait for it.
+
+After each start of Docker, `devopsy-boot.service` starts what that
+record lists and is still down, the lowest priority first. It starts
+each project's services with `docker compose start`, which starts their
+dependencies first, a one-off such as a migration included. When compose
+does not start a project (for example a dependency is unhealthy), the
+service starts the project container by container, as Docker would have.
+
+Where `--status` shows an operation cut in a project's environment (a
+sync, an import, a restore, a release or a rollback), the service never
+starts the project through compose: compose would also start the
+services that operation stopped, as dependencies of the ones it starts.
+At the start after a shutdown, the service starts the deploy user's
+project container by container and leaves a project user's project down.
+At a start with no shutdown before it (Docker restarted, or
+`--server-setup` run for a record left), an operation may have run
+since, and the service leaves the project down, the deploy user's too. A
+project left down this way is taken out of the record, and `--status`
+says how to settle the cut. When another command holds the lock of a
+project's environment (for example a `--status` there, or
+`--server-setup` until Docker's restart is confirmed), the service waits
+for it, until 2 minutes after the project's priority began. When a
+release or another change is still under way in the environment after
+that wait, or the service cannot read whether an operation was cut
+there, the project stays down and in the record, and the next start
+tries it again. A shutdown leaves out of its record the containers that
+an earlier start left down, in an environment where an operation was
+cut since or where a release or another change is under way: they stay
+down after the boot, until the cut is settled.
+
+The next priority starts once this one's starts ended and none of what
+they started is still `starting` by its healthcheck, or 2 minutes after
+this one began, whichever comes first; a start still under way then is
+waited for at the end, and the waits together leave time to try the last
+priorities. The service ends within 14 minutes and keeps in the record
+only what it could not start, or removes the record when nothing is
+left. A restart of Docker while the service runs cuts it, and Docker's
+next start runs the service again. With no record, the service does
+nothing.
+
+A shutdown puts a hold on new changes: from the shutdown until
+`devopsy-boot.service` has started the deploy user's projects, no
+release, sync or other change of an environment begins on the server, a
+project user's included. A project user's own changes are held longer,
+until the service has started that user's projects. A start with no
+shutdown before it puts the same hold on while it starts the projects.
+A change that tries to begin under the hold says it is waiting, waits at
+most 15 minutes, then fails.
+
+A change under way over SSH ends as the shutdown begins, since the
+system ends the login sessions and every process in them. A release
+ended before its switch changes nothing live, and one ended after its
+switch fails and brings the previous release back. This is no dropped
+connection, which a release past its switch outlives ([Dropped
+connections](releases.md#dropped-connections)): here the release's own
+processes on the server are ended. Before the shutdown stops anything,
+it waits up to a minute for the changes under way in the deploy user's
+environments, a release bringing the previous one back included. An
+environment still busy after that minute is left running and out of the
+record: the system kills that environment's containers at the end of the
+shutdown, which cuts the change under way, and Docker starts them again
+after the boot by their restart policy.
+
+Each run writes a line to the activity log, `shutdown` or `boot`
+([Activity](activity.md)). A record left with no start under way
+(something the start could not start, or Docker did not start), or a
+shutdown's hold on new changes that no start ended, is `W0017` in
+`--server-info` ([Codes](codes.md)). Run `--server-setup` to start
+`devopsy-boot.service` again, which starts what the record lists and
+ends the hold.
+
+A forced reboot, a crash or a power cut runs no stop: the containers
+come back by their restart policy, as without the ordered shutdown. A
+container whose restart policy is `unless-stopped`, once the ordered
+stop stopped it, comes back only through `devopsy-boot.service`'s
+start.
 
 ## uids
 

@@ -118,6 +118,11 @@ What devopsy requires:
   holding `devopsy.role=proxy`; devopsy-template-traefik is one such proxy.
 - `devopsy.shell=true` names the service `--shell` opens, and
   `devopsy.shell.user` as whom.
+- `devopsy.shutdown.priority=<whole number>`, on any service, orders the
+  server's shutdown: higher stops earlier and starts later, a project
+  without it at 0, the highest taken when several services say one. A
+  release refuses a value that is no number; a project user's needs the
+  server's admin to give that value in its entry.
 - Every service with `devopsy.data=true` sets `devopsy.data.version`
   (required): a version (`11.8`, dotted numbers) or `any`. devopsy never
   runs the data on a lower version, nor a pulled image on another tag at

@@ -711,7 +711,8 @@ func doorPolicy(who string, s remote.DoorUser) (door.Policy, error) {
 	}
 	p := door.Policy{
 		Project: s.Project, User: who, UID: u.Uid, Space: s.Space, Tree: tree, Joinable: s.Joinable, Roles: s.Roles,
-		ForbiddenIDs: ids, Others: others, Labels: s.Labels,
+		ShutdownPriority: s.ShutdownPriority,
+		ForbiddenIDs:     ids, Others: others, Labels: s.Labels,
 	}
 	p.Images, p.Names = claimedImages(p.ImagesFile())
 	return p, nil

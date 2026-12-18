@@ -143,6 +143,8 @@ type Line struct {
 	// Down are the services an operation stopped that did not start again, on its left-down
 	// note and its end.
 	Down []string `json:"down,omitempty"`
+	// DownMore counts the services Down leaves out (SetDown).
+	DownMore int `json:"downmore,omitempty"`
 	// Changed are what an operation changed, by name, the first MaxList (Count the rest).
 	Changed []string `json:"changed,omitempty"`
 	More    int      `json:"more,omitempty"`
@@ -224,6 +226,25 @@ func (l Line) When() (time.Time, bool) {
 // MaxList caps a list a line holds (Changed, Same): the first ones, and how many more.
 const MaxList = 20
 
+// SetDown puts names into l's Down, the first MaxList and the count of the rest (DownMore):
+// a line past MaxLine is lost.
+func (l *Line) SetDown(names []string) {
+	if len(names) > MaxList {
+		l.Down, l.DownMore = slices.Clone(names[:MaxList]), len(names)-MaxList
+		return
+	}
+	l.Down, l.DownMore = slices.Clone(names), 0
+}
+
+// downWords is l's Down in words, with the count of the rest.
+func downWords(l Line) string {
+	w := strings.Join(l.Down, ", ")
+	if l.DownMore > 0 {
+		w += fmt.Sprintf(" and %d more", l.DownMore)
+	}
+	return w
+}
+
 // SetChanged puts names into l's list, the first MaxList and the count of the rest.
 func (l *Line) SetChanged(names []string) {
 	l.Changed, l.More = capList(names)
@@ -289,6 +310,9 @@ const MaxHeld = 200
 const (
 	KindServerSetup = "server-setup"
 	KindUpgrade     = "upgrade"
+	// The server's ordered stop at a shutdown, and the start after Docker's of what it stopped.
+	KindShutdown = "shutdown"
+	KindBoot     = "boot"
 	// An activation's: a new release, a rollback, a full restore (a release made from a
 	// snapshot); a snapshot's data restored under the current release (--no-code); a reload.
 	KindRelease     = "release"
@@ -442,6 +466,43 @@ var Kinds = []Kind{
 			return w + ", its setup applied: " + listWords(l)
 		}
 		return w
+	}},
+	{Name: KindShutdown, Phase: PhaseEnd, Words: func(l Line) string {
+		switch {
+		case l.Result == ResultRefused:
+			return "nothing stopped for the server's shutdown: a check refused the stop"
+		case len(l.Changed) == 0 && len(l.Down) == 0:
+			return "nothing was running to stop for the server's shutdown"
+		case len(l.Down) == 0:
+			return "stopped for the server's shutdown: " + listWords(l)
+		case len(l.Changed) == 0:
+			return "nothing stopped for the server's shutdown; " + downWords(l) + " still ran, left for the system to kill"
+		}
+		return "stopped for the server's shutdown: " + listWords(l) + "; " + downWords(l) + " still ran, left for the system to kill"
+	}},
+	{Name: KindBoot, Phase: PhaseEnd, Words: func(l Line) string {
+		w := "started again after the server's shutdown: " + listWords(l)
+		switch {
+		case l.Result == ResultRefused:
+			return "nothing started again after the server's shutdown: Docker did not answer; devopsy-boot.service tries again at Docker's next start"
+		case l.Result == ResultCut && len(l.Changed) == 0 && len(l.Down) == 0:
+			return "nothing started again after the server's shutdown: the start was cut"
+		case l.Result == ResultCut && len(l.Changed) == 0:
+			return "nothing started again after the server's shutdown: " + downWords(l) + " was starting when the start was cut"
+		case l.Result == ResultCut && len(l.Down) == 0:
+			return w + "; then the start was cut"
+		case l.Result == ResultCut:
+			return w + "; " + downWords(l) + " was starting when the start was cut"
+		case len(l.Changed) == 0 && len(l.Down) == 0 && l.Result == ResultFailed:
+			return "nothing started again after the server's shutdown: the containers in the shutdown's record could not be read from Docker"
+		case len(l.Changed) == 0 && len(l.Down) == 0:
+			return "nothing was down to start again after the server's shutdown"
+		case len(l.Down) == 0:
+			return w
+		case len(l.Changed) == 0:
+			return "nothing started again after the server's shutdown: " + downWords(l) + " did not start"
+		}
+		return w + "; " + downWords(l) + " did not start"
 	}},
 	{Name: KindRelease, Phase: PhaseStart, Words: operationWords},
 	{Name: KindRollback, Phase: PhaseStart, Words: operationWords},

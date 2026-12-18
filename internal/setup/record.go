@@ -199,7 +199,16 @@ func WriteFile(path string, data []byte, mode os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// The new name kept too: a power cut right after a rename can lose it with the directory's
+	// journal (the shutdown's record, written just before its first stop).
+	if d, err := os.Open(filepath.Dir(tmp)); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
 }
 
 // linkTarget is the file path names once its symbolic links are followed, each relative one

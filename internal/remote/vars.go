@@ -255,12 +255,12 @@ printf '%s\n' "$ve_keys"
 // its next release to carry (lockOn): two edits at once would share $t.tmp and lose one.
 func varsLock(level *Level) string {
 	if level != nil {
-		return lockOn(lockFile, `"$base/.lock"`, `mkdir -p "$base"`, "another edit of $file", false)
+		return lockOn(lockFile, `"$base/.lock"`, `mkdir -p "$base"`, "another edit of $file", false, false)
 	}
 	return `if [ -z "$plain" ]; then
   ` + releaseLock(false, true) + `  mkdir -p "$(dirname "$file")"
 else
-` + indent(lockOn(lockDir, `"$base/.devopsy"`, `[ -d "$base/.devopsy" ] || { devopsy --say error "$base/.devopsy is gone"; exit 1; }`, "another edit of $file", false), "  ") + `fi
+` + indent(lockOn(lockDir, `"$base/.devopsy"`, `[ -d "$base/.devopsy" ] || { devopsy --say error "$base/.devopsy is gone"; exit 1; }`, "another edit of $file", false, false), "  ") + `fi
 `
 }
 

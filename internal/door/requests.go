@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
 
 // Known says what devopsy's own util containers run, from its constants: they are root
@@ -136,7 +137,7 @@ const (
 	taskLabel    = "devopsy.task"
 	// DoorLabel is on every container the door makes, its value the project user it made it
 	// for; a file or a caller never sets it, and an image under devopsy. refuses.
-	DoorLabel = "devopsy.door"
+	DoorLabel = shutdown.UserLabel
 )
 
 // ownLabels says whether a container's labels make it this project's: one the door made for

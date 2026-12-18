@@ -26,3 +26,11 @@ Then, in each listing:
    devopsy @devopsy@vm1: --ssh-keys remove SHA256:7Hq2xP
    devopsy @devopsy@vm1: --ssh-keys add ci.pub --restricted
    ```
+
+### The ordered shutdown
+
+After upgrading devopsy on a server, run `--server-setup` there. It installs two systemd units that stop the server's projects in order at a shutdown, by their `devopsy.shutdown.priority` label, and start them again after Docker starts. `--upgrade` does not install them. For example:
+
+```sh
+devopsy @devopsy@vm1: --server-setup
+```

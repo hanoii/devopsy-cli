@@ -375,8 +375,9 @@ user, the reason and the request.
   the shared network, so without this rule one project could take
   another's names.
 - A service holds none of compose's labels (`com.docker.compose.*`) or
-  the ones devopsy sets on what it runs, and a role (`devopsy.role`)
-  only one given to the project.
+  the ones devopsy sets on what it runs, no role (`devopsy.role`) but
+  one given to the project, and no shutdown priority
+  (`devopsy.shutdown.priority`) but the one given to the project.
 - A service that starts (`up`, `create`, `run`) holds only labels
   under `devopsy.`, a vet's, ones the admin lets through
   (`door: labels:`) and image metadata ([Shared networks, roles and
@@ -820,11 +821,22 @@ the deploy user may extend (`devopsy --debug schema` lists its keys):
 project: shop
 joinable: [traefik]
 roles: [app]
+shutdown-priority: 100
 ```
 
 `joinable` lists the shared networks the project may join, Traefik's
 for example. `roles` lists the roles its services may claim
-([Roles](roles.md)).
+([Roles](roles.md)). `shutdown-priority` is the only value its
+`devopsy.shutdown.priority` label may take, and the priority the
+server's shutdown gives the project
+([Shutdown](servers.md#shutdown)). Without it, the label is refused,
+and the project stops with those at 0, never waited for. With it, the
+shutdown waits for the project's stop as for the deploy user's, its
+`stop_grace_period` included, before the lower priorities stop. The
+shutdown does not wait for a project user's release or other change
+under way, and cuts it. The start after a shutdown leaves a project
+user's project down where `--status` shows an operation cut
+([Shutdown](servers.md#shutdown)).
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in

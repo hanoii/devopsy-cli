@@ -56,7 +56,7 @@ func TestContent(t *testing.T) {
 var publicLabels = []string{
 	"devopsy.data", "devopsy.data.version", "devopsy.data.copy", "devopsy.data.stop", "devopsy.data.exclude",
 	"devopsy.mnt.owner", "devopsy.role", "devopsy.export", "devopsy.import",
-	"devopsy.shell", "devopsy.shell.user",
+	"devopsy.shell", "devopsy.shell.user", "devopsy.shutdown.priority",
 }
 
 // Every flag the skill names is one of devopsy's (or a word one of them
@@ -82,7 +82,7 @@ func TestContentNamesWhatExists(t *testing.T) {
 	}
 
 	var src strings.Builder
-	for _, dir := range []string{"../cli", "../../cmd/devopsy", "../remote", "../images"} {
+	for _, dir := range []string{"../cli", "../../cmd/devopsy", "../remote", "../images", "../shutdown"} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {

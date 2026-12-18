@@ -24,6 +24,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
 // image is the servers' and the operator's image (Dockerfile here).
@@ -307,6 +308,12 @@ func resetLane(l lane) {
 	// The door server's vet held (doorVetHold), and the mounts a test made below the door's space
 	// (TestDoorReflinks' XFS), never the space's own: none there when the lane has no door server.
 	_, _ = docker("exec", "devopsy-e2e-door-"+l.run, "sh", "-c", "rm -f /etc/devopsy/deploy-user "+doorVetHold+"; rm -rf "+activityDir+"; c=/home/devopsy/.config/devopsy; rm -rf $c/activity $c/activity-counts; [ ! -e $c/server.yaml.e2e-made ] || rm -f $c/server.yaml $c/server.yaml.e2e-made; for m in $(awk '$2 ~ \"^"+doorSpace+"/.\" || $2 ~ \"^/var/tmp/door\" {print $2}' /proc/mounts | sort -r); do umount -l \"$m\"; done; true")
+	// A shutdown's record, gate and project users' holds a test left and its start still running
+	// (TestShutdownStepE2E): --server-info warns of a record no start took or a hold left, and a
+	// closed gate holds every release.
+	for _, name := range []string{l.server, "devopsy-e2e-door-" + l.run} {
+		_, _ = docker("exec", name, "sh", "-c", "pkill -f '[-]-shutdown-step'; rm -f /home/devopsy/.config/devopsy/"+setup.ShutdownRecordFile+" "+setup.ShutdownGate+" "+setup.ShutdownGate+".*; true")
+	}
 	// A drop-in a test put before devopsy's (doorFirstDropIn), on either door server.
 	for _, name := range []string{"devopsy-e2e-door-" + l.run, "devopsy-e2e-doorsrv2-" + l.run} {
 		_, _ = docker("exec", name, "sh", "-c", `set -- /etc/ssh/sshd_config.d/00-*.conf; if [ -e "$1" ]; then rm -f "$@"; `+doorSSHDReload+`; fi; true`)

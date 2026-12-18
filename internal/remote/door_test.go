@@ -30,7 +30,7 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 		}
 	}
 	entry := filepath.Join("door", "users", "devopsy-blog.yaml")
-	write(entry, "project: blog\njoinable: [tunnel]\n")
+	write(entry, "project: blog\njoinable: [tunnel]\nshutdown-priority: 100\n")
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "no door:") {
 		t.Errorf("an entry with no door: %v", err)
 	}
@@ -42,8 +42,11 @@ func TestServerDoorReadsUserEntries(t *testing.T) {
 	if u.Project != "blog" || u.Space != "/space" || !slices.Equal(u.Joinable, []string{"tunnel"}) || !slices.Contains(u.Others, "shop") || !slices.Equal(u.Labels, []string{"org.opencontainers.*"}) {
 		t.Errorf("the entry's user: %+v", u)
 	}
-	if u, err := DoorSettingsOf("devopsy-shop"); err != nil || !slices.Contains(u.Others, "blog") {
-		t.Errorf("config.yaml's user, beside the entry's: %+v %v", u, err)
+	if u.ShutdownPriority == nil || *u.ShutdownPriority != 100 {
+		t.Errorf("the entry's shutdown priority: %v, want 100", u.ShutdownPriority)
+	}
+	if u, err := DoorSettingsOf("devopsy-shop"); err != nil || !slices.Contains(u.Others, "blog") || u.ShutdownPriority != nil {
+		t.Errorf("config.yaml's user, beside the entry's, with no priority given: %+v %v", u, err)
 	}
 	write(filepath.Join("door", "users", "devopsy-shop.yaml"), "project: shop\n")
 	if _, err := ServerDoor(); err == nil || !strings.Contains(err.Error(), "too") {
@@ -110,6 +113,21 @@ func TestDoorUserIsNamedForItsProject(t *testing.T) {
 	}
 	if _, err := decodeDoorUser("alice", *n.Content[0]); err == nil || !strings.Contains(err.Error(), "named for its project, devopsy-shop") {
 		t.Errorf("an entry named otherwise: %v", err)
+	}
+}
+
+// A project user's shutdown-priority fits the 32 bits a label's does (shutdown.ParsePriority):
+// one beyond could never match its label, refused for good at every release.
+func TestDoorUserShutdownPriorityFits(t *testing.T) {
+	t.Parallel()
+	for value, ok := range map[string]bool{"2147483647": true, "-2147483648": true, "2147483648": false, "-9000000000": false} {
+		var n yaml.Node
+		if err := yaml.Unmarshal([]byte("project: shop\nshutdown-priority: "+value+"\n"), &n); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeDoorUser("devopsy-shop", *n.Content[0]); (err == nil) != ok {
+			t.Errorf("%s: %v", value, err)
+		}
 	}
 }
 

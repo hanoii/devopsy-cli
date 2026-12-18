@@ -29,6 +29,9 @@ type Facts struct {
 	Sysctls []SysctlFact `json:"sysctls"`
 	// Firewall is the metadata firewall's, nil from a devopsy that judges none.
 	Firewall *FirewallFact `json:"firewall,omitempty"`
+	// Shutdown is the ordered shutdown's besides its files (among Files), nil from a devopsy
+	// that judges none.
+	Shutdown *ShutdownFact `json:"shutdown,omitempty"`
 	// Activity is the activity log's (its rotation among Files).
 	Activity *ActivityFact `json:"activity,omitempty"`
 	// Pending: Docker has yet to take daemon.json (Pending); PendingParts the parts docker info
