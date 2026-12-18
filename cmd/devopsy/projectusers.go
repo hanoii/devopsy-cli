@@ -386,20 +386,40 @@ func doorNameOwner(d *remote.Door, root, project, name string) (string, error) {
 // addProjectUser adds project's user, who, its entry entry, as the server's operation
 // project-user-add (userOp).
 func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
-	return userOp(activity.KindProjectUserAdd, project, func(ctx context.Context, op *goOp) (int, error) {
+	return userOp(activity.KindProjectUserAdd, project, nil, func(ctx context.Context, op *goOp) (int, error) {
 		return addUser(ctx, op, d, project, who, entry, ref)
 	})
 }
 
 // userOp runs act as the server's operation kind on project's user (startServerOp, its for and
-// its project's id where the server keeps one: setFor), its interrupts taken (interruptible), ended once by what act returns (resultOf): refused where a
-// check refused it, busy where a wait gave up, cancelled for an interrupt, before its first
-// change, else failed in the step it was in (op.phase).
-func userOp(kind, project string, act func(ctx context.Context, op *goOp) (int, error)) int {
+// its project's id where the server keeps one: setFor), its interrupts taken (interruptible),
+// ended once by what act returns (resultOf): refused where a check refused it, busy where a
+// wait gave up, cancelled for an interrupt before its first change, else failed in the step it
+// was in (op.phase). act returns its exit with an error it said itself (a refusal, its own
+// words), or 0 with one it leaves to userOp, said here by whether anything changed: before the
+// first change nothing holds the user ("nothing removed"), past it again's detail ("" for
+// none: what holds the user meanwhile, which it knows) and fix (again nil for none), for an
+// interrupt (run it again) or a failure (once that is fixed); its exit failErr's.
+func userOp(kind, project string, again func(interrupted bool) (detail string, fix report.Remedy), act func(ctx context.Context, op *goOp) (int, error)) int {
 	ctx, stop := interruptible()
 	defer stop()
 	op := startServerOp(kind, func(l *activity.Line) { setFor(l, project) })
 	code, err := act(ctx, op)
+	if err != nil && code == 0 {
+		switch {
+		case !op.changed:
+			code = failErr(fmt.Errorf("%w: nothing removed", err))
+		case again != nil:
+			detail, fix := again(errors.Is(err, errInterrupted))
+			said := report.Wrapf([]report.Remedy{fix}, "%w", err)
+			if detail != "" {
+				said.Details = []string{detail}
+			}
+			code = failErr(said)
+		default:
+			code = failErr(err)
+		}
+	}
 	return op.exit(err, code)
 }
 
@@ -787,22 +807,26 @@ func removeKept(space, project string) error {
 // (markRemoval), the parts that went its line's (activity.PartKeys and the others), each once it
 // went.
 func removeProjectUser(d *remote.Door, project, who, entry string, end func(who string) error) int {
-	return userOp(activity.KindProjectUserRemove, project, func(ctx context.Context, op *goOp) (int, error) {
+	again := func(interrupted bool) (string, report.Remedy) {
+		fix := report.Fix("once that is fixed, run the removal again, which finishes it")
+		if interrupted {
+			fix = report.Fix("run the removal again, which finishes it")
+		}
+		if !fileExists(remote.DoorRemovingFile(who)) {
+			return "", fix
+		}
+		return "the removal's marks hold " + who + ", and the door answers " + who + " nothing until the removal finishes", fix
+	}
+	return userOp(activity.KindProjectUserRemove, project, again, func(ctx context.Context, op *goOp) (int, error) {
 		return removeUser(ctx, op, d, project, who, entry, end)
 	})
 }
 
 // removeUser is removeProjectUser's checks and steps, said: its exit and its error, nil when it
-// went (userOp). An interrupt (ctx) ends it at its next check, its lock waits included: before
-// its first change with nothing removed, after it with its marks kept, which the removal asked
-// again finishes.
+// went (userOp), 0 with an error userOp says. An interrupt (ctx) ends it at its next check, the
+// keys' lock wait of its first stretch included, never between that stretch and its user's end
+// (endRemoval).
 func removeUser(ctx context.Context, op *goOp, d *remote.Door, project, who, entry string, end func(who string) error) (int, error) {
-	fe := func(err error) (int, error) {
-		if errors.Is(err, errInterrupted) && !op.changed {
-			err = fmt.Errorf("%w: nothing removed", err)
-		}
-		return failErr(err), err
-	}
 	removing, keys := remote.DoorRemovingFile(who), remote.DoorKeysFile(who)
 	// A destroy holds its marks until its last step: only it completes them.
 	if fileExists(remote.DoorDestroyingFile(who)) {
@@ -820,13 +844,10 @@ func removeUser(ctx context.Context, op *goOp, d *remote.Door, project, who, ent
 		// asked again, it does what is left, its keys first.
 		if _, err := os.Lstat(removing); err == nil {
 			if ctx.Err() != nil {
-				return fe(errInterrupted)
+				return 0, errInterrupted
 			}
-			if err := lockedKeys(ctx, keys, func([]string) ([]string, error) {
-				op.changed, op.phase = true, "keys"
-				return nil, nil
-			}); err != nil {
-				return fe(err)
+			if err := lockedKeys(ctx, keys, func([]string) ([]string, error) { return nil, nil }); err != nil {
+				return 0, err
 			}
 			op.wentPart(activity.PartKeys, "keys")
 			return finishRemoval(ctx, op, d, project, who, end)
@@ -835,12 +856,11 @@ func removeUser(ctx context.Context, op *goOp, d *remote.Door, project, who, ent
 	}
 	// The first change: an interrupt before it removed nothing.
 	if ctx.Err() != nil {
-		return fe(errInterrupted)
+		return 0, errInterrupted
 	}
-	if err := markRemoval(ctx, project, who, func() { op.changed, op.phase = true, "keys" }, nil); err != nil {
-		return fe(err)
+	if err := markRemoval(ctx, op, project, who, nil); err != nil {
+		return 0, err
 	}
-	op.wentPart(activity.PartKeys, "keys")
 	if code, err := finishRemoval(ctx, op, d, project, who, end); err != nil || !inConfig {
 		return code, err
 	}
@@ -855,7 +875,7 @@ func removeUser(ctx context.Context, op *goOp, d *remote.Door, project, who, ent
 		if err != nil {
 			f.Err = fmt.Errorf("what it holds did not read: %w", err)
 		}
-		return fe(f)
+		return failErr(f), f
 	}
 	report.Fail(errors.New(who+"'s keys and processes are gone, nothing is under its names, and door: users: in "+remote.UserConfigFile()+" still names it"),
 		report.Fix("remove it there"))
@@ -894,34 +914,40 @@ func heldBy(d *remote.Door, project, who string) ([]string, error) {
 // end's, and the keys emptied, so a key's removal meanwhile, which holds that lock for its end,
 // finds them all or none, and clears only its own mark. A failure or a cut session past here
 // leaves the marks, which a removal asked again, or the next edit or listing of the user's
-// keys, finish, the door answering the user nothing meanwhile. began, once the lock is held, is
-// the removal's first change (nil for none to mark); ctx's end ends the wait for that lock.
-func markRemoval(ctx context.Context, project, who string, began func(), also func() error) error {
-	return lockedKeys(ctx, remote.DoorKeysFile(who), func([]string) ([]string, error) {
-		if began != nil {
-			began()
-		}
+// keys, finish, the door answering the user nothing meanwhile. op, the removal's operation or
+// the destroy's, learns each as it is written (wentPart: activity.PartMarks, then
+// activity.PartKeys once the lock gave the keys up emptied); ctx's end ends the wait for that
+// lock.
+func markRemoval(ctx context.Context, op *goOp, project, who string, also func() error) error {
+	err := lockedKeys(ctx, remote.DoorKeysFile(who), func([]string) ([]string, error) {
 		if also != nil {
 			if err := also(); err != nil {
 				return nil, err
 			}
+			op.wentPart(activity.PartMarks, "keys")
 		}
 		if err := os.WriteFile(remote.DoorRemovingFile(who), []byte(project+"\n"), 0o600); err != nil {
 			return nil, err
 		}
+		op.wentPart(activity.PartMarks, "keys")
 		return nil, os.WriteFile(remote.DoorEndingFile(who), nil, 0o600)
 	})
+	if err == nil {
+		op.wentPart(activity.PartKeys, "keys")
+	}
+	return err
 }
 
-// finishRemoval is endRemoval, then says what stays: its exit and its error (userOp).
+// finishRemoval is endRemoval, then says what stays: its exit and its error, 0 with one userOp
+// says.
 func finishRemoval(ctx context.Context, op *goOp, d *remote.Door, project, who string, end func(who string) error) (int, error) {
 	if err := endRemoval(ctx, op, d, project, who, end); err != nil {
-		return failErr(err), err
+		return 0, err
 	}
 	// Its entry stays, and so it stays a live user, its containers still there.
 	op.phase = "live-users"
 	if err := serverDoorUsers().rewrite(); err != nil {
-		return failErr(err), err
+		return 0, err
 	}
 	stays, hints := "its entry, Unix user, home and tree stay, holding its names", keptUserHints(project, sessionServer())
 	if _, err := user.Lookup(who); err != nil {
@@ -932,36 +958,27 @@ func finishRemoval(ctx context.Context, op *goOp, d *remote.Door, project, who s
 }
 
 // endRemoval ends who's processes (end), clears the end's mark, and removes what the door
-// kept for it: the part of a removal that a failure lets it ask again. op, its operation, learns
-// each part as it goes (wentPart). An interrupt (ctx) stops it before a part, or in the end's
-// wait for the lock, its marks kept.
+// kept for it: the part of a removal that a failure lets it ask again. op, its operation (the
+// removal's or the destroy's), learns each part as it goes (wentPart). Its errors carry no
+// remedy: its caller's (userOp's again) knows whose run to ask again. The end comes whatever
+// came before it, an interrupt included, its wait bounded (endProjectUser): what the removal
+// left running must not outlive a removal that stopped halfway; an interrupt (ctx) stops it
+// after the end, and a step that failed as it came is its interrupt (interrupted).
 func endRemoval(ctx context.Context, op *goOp, d *remote.Door, project, who string, end func(who string) error) error {
-	stopped := func(err error) error {
-		return report.Wrapf([]report.Remedy{report.Fix("ask for the removal again, which finishes it: its marks hold " + who + ", and the door answers it nothing meanwhile")},
-			"%w: the removal stopped once %s's keys were dropped", err, who)
-	}
-	// It ends before anything else may fail: what it left running must not outlive a removal
-	// that stopped halfway.
 	op.phase = "end"
-	if ctx.Err() != nil {
-		return stopped(errInterrupted)
-	}
-	if err := endProjectUser(ctx, who, 0, end); errors.Is(err, errInterrupted) {
-		return stopped(err)
-	} else if err != nil {
-		return report.Wrapf([]report.Remedy{report.Fix("ask for the removal again once that is fixed: the end is marked, and the door answers " + who + " nothing meanwhile")},
-			"removed %s's keys, but %w", who, err)
+	if err := endProjectUser(who, 0, end); err != nil {
+		return interrupted(ctx, fmt.Errorf("removed %s's keys, but %w", who, err))
 	}
 	op.wentPart(activity.PartProcesses, "kept")
 	if ctx.Err() != nil {
-		return stopped(errInterrupted)
+		return errInterrupted
 	}
 	// What the door kept for it: its registry logins and the record of the images it claimed,
 	// under the record's lock (doorSide.whileAUser), so a door request past its sudo before
 	// the removal, which writes them only while the user has a key, brings neither back.
 	if d != nil && d.Space != "" {
 		if err := removeKept(d.Space, project); err != nil {
-			return err
+			return interrupted(ctx, err)
 		}
 		op.wentPart(activity.PartKept, "kept")
 	}

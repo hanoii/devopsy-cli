@@ -16,9 +16,10 @@ a pruning that failed, a mark written or cleared, services started
 again, what a destroy, a `--purge` or a pruning removed, a fetch cut
 off recovered); `--inherit` and a `--vars` edit, one line each;
 `--server-setup`, `--upgrade` and `--project-users setup`, a line
-each when their apply ends; and a `--gc` that removes something, a
-line as it starts and one as it ends, and so does a project user's
-`--project-users add`, `remove` and `remove --destroy`; `--reboot`
+each when their apply ends; a `--gc` and a project user's
+`--project-users add`, `remove` and `remove --destroy`, a line as each
+starts and one as it ends, the `--gc` only when it removes something or
+warns that something stays; `--reboot`
 writes a line as it asks for the reboot, and a note once the server is
 back. What is typed at a target or in a host shell writes a line as it
 runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
@@ -361,8 +362,8 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
 | `gc` | as a `--gc` that removes something, or warns that something stays, starts and ends, on the server; its `changed` what went, counted by kind (`3 one-offs`, `the build cache of 2 builders`), its `freed` their bytes, its `left` how many things stay | `the server's clean-up started`, `removed <what> (<bytes>)` with `; <n> things stay, for the next --gc`, or how it ended and what it removed before |
 | `project-user-add` | as `--project-users add` starts and ends, on the server, `for` the user's project | `adding project <project>'s user started`, `project <project>'s user added`, or how it ended |
-| `project-user-remove` | as `--project-users remove` starts and ends, on the server; its `changed` the parts that went (`keys`, `processes`, `kept`: what the door kept) | `removing project <project>'s user started`, `project <project>'s user removed: its keys dropped, its processes ended`, or how it ended and what went before |
-| `project-user-destroy` | as `--project-users remove --destroy` starts and ends, on the server; its `changed` the steps that went | `destroying project <project>'s user started`, `project <project>'s user destroyed, with all it held`, or how it ended and what went before |
+| `project-user-remove` | as `--project-users remove` starts and ends, on the server; its `changed` the parts done (`marks`, `keys`, `processes`, `kept`: what the door kept) | `removing project <project>'s user started`, `project <project>'s user removed: its keys dropped, its processes ended`, or how it ended and the parts done before |
+| `project-user-destroy` | as `--project-users remove --destroy` starts and ends, on the server; its `changed` the steps done, or for a destroy stopped inside its first step, that step's parts done (as a removal's) | `destroying project <project>'s user started`, `project <project>'s user destroyed, with all it held`, or how it ended and the steps or parts done before |
 | `project-users-setup` | one line, as `--project-users setup`'s apply ends | `the project users' setup applied: <what changed>`, or that it changed nothing, was refused before anything changed, did not apply while another setup held the setup lock, or failed and what it changed before |
 | `reboot` | one line, as `--reboot` asks systemd for the reboot, or is refused or fails before it | `the reboot asked, systemd took it`, or how it ended: `the server did not reboot` |
 | `rebooted` | a note, once the server answers on a new boot after `--reboot` | `the server came back, on a new boot` |

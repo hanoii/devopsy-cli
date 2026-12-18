@@ -16,7 +16,7 @@ import (
 // cut one was, each where it has one.
 func TestOperationWords(t *testing.T) {
 	t.Parallel()
-	one := 1
+	one, interrupted := 1, 130
 	for _, c := range []struct {
 		l    Line
 		want string
@@ -185,6 +185,8 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultOK, For: "shop"}, "project shop's user destroyed, with all it held"},
 		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "images", Exit: &one, Changed: []string{"the removal", "the names"}}, "destroying project shop's user failed (its images step, exit 1), after the removal, the names"},
 		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop"}, "destroying project shop's user was cut off: the destroy run again goes on from what is left"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "removal", Exit: &interrupted, Changed: []string{PartMarks, PartKeys, PartProcesses}}, "destroying project shop's user failed (its removal step, exit 130), with its marks written, its keys dropped, its processes ended"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{PartMarks, PartKeys}}, "destroying project shop's user was cut off, with its marks written, its keys dropped: the destroy run again goes on from what is left; the destroy's mark holds the user until then"},
 		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{"the removal"}}, "destroying project shop's user was cut off, after the removal: the destroy run again goes on from what is left; the destroy's mark holds the user until then"},
 		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultCut, For: "shop"}, "removing project shop's user was cut off: the removal run again finishes it, as does the next edit or listing of the user's keys"},
 		{Line{Kind: KindReboot, Phase: PhaseEnd, Result: ResultOK}, "the reboot asked, systemd took it"},

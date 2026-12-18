@@ -685,8 +685,12 @@ func freedWords(l Line) string {
 func projectUserWords(l Line) string {
 	who := forWords(l)
 	doing, done, cut := "adding "+who, who+" added", "the add run again redoes every step"
-	// A destroy's steps are nouns (after the removal, the names), a removal's parts not.
+	// A destroy's steps are nouns (after the removal, the names), a removal's parts not: a
+	// destroy cut in its removal holds that removal's parts.
 	went := ", after "
+	if len(l.Changed) > 0 && IsPart(l.Changed[0]) {
+		went = ", with "
+	}
 	switch l.Kind {
 	case KindProjectUserRemove:
 		doing, done = "removing "+who, who+" removed: its keys dropped, its processes ended"
@@ -719,8 +723,8 @@ func projectUserWords(l Line) string {
 		if after == ", nothing changed" {
 			after = ""
 		}
-		// Its marks are claimed only once one went (a removal's keys, a destroy's first
-		// step), which they are written with.
+		// Its marks are claimed only once they are written (PartMarks, a destroy's first
+		// step), the first change of each.
 		if len(l.Changed) == 0 && l.More == 0 {
 			cut, _, _ = strings.Cut(cut, "; ")
 		}
@@ -729,18 +733,26 @@ func projectUserWords(l Line) string {
 	return doing + " failed" + exitWords(l) + after
 }
 
-// The parts of a project user's removal that went (Line.Changed): its keys dropped, its processes
-// ended, what the door kept for it removed.
+// The parts of a project user's removal that went (Line.Changed), a destroy's removal's too
+// until that step ends: its marks written, its keys dropped, its processes ended, what the door
+// kept for it removed.
 const (
+	PartMarks     = "marks"
 	PartKeys      = "keys"
 	PartProcesses = "processes"
 	PartKept      = "kept"
 )
 
+// IsPart is whether a Line.Changed entry is a removal's part (PartMarks and the others), not a
+// destroy's step.
+func IsPart(c string) bool {
+	return slices.Contains([]string{PartMarks, PartKeys, PartProcesses, PartKept}, c)
+}
+
 // userParts are a removal's parts in words (PartKeys and the others); a destroy's steps are
 // their words already.
 func userParts(changed []string) []string {
-	words := map[string]string{PartKeys: "its keys dropped", PartProcesses: "its processes ended", PartKept: "what the door kept for it removed"}
+	words := map[string]string{PartMarks: "its marks written", PartKeys: "its keys dropped", PartProcesses: "its processes ended", PartKept: "what the door kept for it removed"}
 	out := make([]string, len(changed))
 	for i, c := range changed {
 		out[i] = cmp.Or(words[c], c)

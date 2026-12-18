@@ -30,14 +30,15 @@ import (
 // none. A key's removal (remote.EndProjectUserFlag) and --project-users remove both end a
 // user this way. Once its processes ended, it is a note of the activity log
 // (project-user-ended), whoever called it and whatever fails after, before anything is said
-// of it. ctx's end ends its wait for the lock (errInterrupted), before anything of it.
+// of it. Its wait for the lock is bounded, never ended by an interrupt: a removal whose keys
+// went ends its user.
 //
 // Its note is pid's, the script's whose key's removal asked it (its line's), else this
 // process' with 0: a one-line end owns only the notes of its own process.
-func endProjectUser(ctx context.Context, who string, pid int, end func(string) error) error {
+func endProjectUser(who string, pid int, end func(string) error) error {
 	file := remote.DoorSyncKeysFile(who)
 	ran, ended := false, error(nil)
-	err := lockedKeys(ctx, file, func([]string) ([]string, error) {
+	err := lockedKeys(context.Background(), file, func([]string) ([]string, error) {
 		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
@@ -94,7 +95,7 @@ func endProjectUserWith(args []string, end func(string) error) int {
 		return fail(args[0] + " is no project user here: it is not in " + remote.DoorGroup)
 	}
 	// A key's script runs it as its child: the script's pid is the one its key's line has.
-	if err := endProjectUser(context.Background(), args[0], os.Getppid(), end); err != nil {
+	if err := endProjectUser(args[0], os.Getppid(), end); err != nil {
 		return failErr(fmt.Errorf("the key is removed, but %s: %w", args[0], err))
 	}
 	if err := finishPendingRemoval(args[0]); err != nil {

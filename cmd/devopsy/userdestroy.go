@@ -133,9 +133,21 @@ func runUserDestroy(d *remote.Door, project, who, entry string, list bool) int {
 	return x.runOp()
 }
 
-// runOp is the destroy as the server's operation project-user-destroy (userOp).
+// runOp is the destroy as the server's operation project-user-destroy (userOp), a step's
+// failure past its first change offering the destroy run again, from the step it stopped at.
 func (x *userDestroy) runOp() int {
-	return userOp(activity.KindProjectUserDestroy, x.project, func(ctx context.Context, op *goOp) (int, error) {
+	again := func(interrupted bool) (string, report.Remedy) {
+		how := "once that is fixed, run the destroy again, which goes on from what is left:"
+		if interrupted {
+			how = "run the destroy again, which goes on from what is left:"
+		}
+		stopped := "the destroy stopped"
+		if i := slices.Index(userDestroyStepIDs, x.op.phase); i >= 0 {
+			stopped += " at " + userDestroySteps[i]
+		}
+		return stopped + ", and the destroy's mark holds " + x.who + " until it finishes", x.runAgain(report.Fix, how)
+	}
+	return userOp(activity.KindProjectUserDestroy, x.project, again, func(ctx context.Context, op *goOp) (int, error) {
 		x.op, x.ctx = op, ctx
 		return x.run(false)
 	})
@@ -158,9 +170,9 @@ var userDestroySteps = []string{"the removal", "the names", "the project's claim
 // userDestroyStepIDs are userDestroySteps as a failed line's step names them.
 var userDestroyStepIDs = []string{"removal", "names", "claims", "images", "directories", "check", "host", "last"}
 
-// run is the destroy, or with list what it would remove: its exit and its error (userOp), each
-// step it went through in its operation's record as it goes (x.op), the removal's first change
-// marked inside the keys' lock (began).
+// run is the destroy, or with list what it would remove: its exit and its error (userOp), 0
+// with a step's error, which userOp says; each step it went through in its operation's record
+// as it goes (x.op), its removal's parts (its mark first, markRemoval) until that step ends.
 func (x *userDestroy) run(list bool) (int, error) {
 	refused := func(code int) (int, error) { return code, report.Refused(errSaid) }
 	fe := func(err error) (int, error) { return failErr(err), err }
@@ -200,28 +212,24 @@ func (x *userDestroy) run(list bool) (int, error) {
 	}
 	for i, step := range []func(*destroyMark) error{x.removal, x.names, x.projectClaims, x.images, x.doorDirs, x.endCheck, x.hostStep, x.last} {
 		x.op.phase = userDestroyStepIDs[i]
-		// An interrupt ends it before its next step, or in a lock's wait within one: before its
-		// first change with nothing removed, else with its mark kept, which the destroy asked
-		// again goes on from.
+		// An interrupt ends it before its next step, or in a wait within one that ends at it
+		// (the keys' lock, the images'), and a step that failed as it came is its interrupt
+		// (interrupted).
 		var err error
 		if x.ctx.Err() != nil {
 			err = errInterrupted
-		} else {
-			err = step(&m)
+		} else if err = step(&m); err != nil {
+			err = interrupted(x.ctx, err)
 		}
-		if errors.Is(err, errInterrupted) && !x.op.changed {
-			return fe(fmt.Errorf("%w: nothing removed", err))
-		}
+		// The removal's parts set phases of their own: the line names the destroy's step.
+		x.op.phase = userDestroyStepIDs[i]
 		if err != nil {
-			code := 1
-			if errors.Is(err, errInterrupted) {
-				code = 130
-			}
-			report.Fail(err, x.runAgain(report.Fix, "the destroy stopped at "+userDestroySteps[i]+", "+x.who+" held by its mark meanwhile: once that is fixed, run it again, which goes on from what is left:"))
-			return code, err
+			return 0, err
 		}
 		x.op.changed = true
-		x.op.set(func(l *activity.Line) { l.Changed = append(l.Changed, userDestroySteps[i]) })
+		x.op.set(func(l *activity.Line) {
+			l.Changed = append(slices.DeleteFunc(l.Changed, activity.IsPart), userDestroySteps[i])
+		})
 		if x.stopAfter == i+1 {
 			x.op.abandon()
 			return 1, errSaid
@@ -236,9 +244,6 @@ func (x *userDestroy) run(list bool) (int, error) {
 	report.Info("removed " + x.who + " with all it held: its environments, data, images, tree, home and Unix user")
 	return 0, nil
 }
-
-// began is the destroy's first change, its removal's marks under the keys' lock (markRemoval).
-func (x *userDestroy) began() { x.op.changed = true }
 
 // runAgain is kind offering the operator's command (remote.CommandEnv), which a session on the
 // server carries, under text, else the destroy's own on the server (remote.DestroyCommand).
@@ -629,11 +634,10 @@ func (x *userDestroy) removal(m *destroyMark) error {
 		}
 	}
 	report.Info("removing " + x.who + "'s keys and ending its processes")
-	if err := markRemoval(x.ctx, x.project, x.who, x.began, func() error { return m.write(x.mark) }); err != nil {
+	if err := markRemoval(x.ctx, x.op, x.project, x.who, func() error { return m.write(x.mark) }); err != nil {
 		return err
 	}
-	// Its parts are the destroy's first step, which its line names whole.
-	return endRemoval(x.ctx, &goOp{}, x.d, x.project, x.who, x.end)
+	return endRemoval(x.ctx, x.op, x.d, x.project, x.who, x.end)
 }
 
 // names removes what is under the project's compose names: devopsy's own containers of every

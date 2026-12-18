@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -322,7 +321,7 @@ func TestSyncKeysOpenNoLoginThroughTheEnd(t *testing.T) {
 	who := "devopsy-shop"
 	writeSyncKey(t, who)
 	var told bytes.Buffer
-	err := endProjectUser(context.Background(), who, 0, func(string) error {
+	err := endProjectUser(who, 0, func(string) error {
 		// What sshd is told of the user's sync keys while its processes are ended.
 		if code := printAuthorizedKeys(&told, remote.DoorSyncKeysFile(who)); code != 0 {
 			t.Errorf("--authorized-keys' read of the sync keys: exit %d", code)
@@ -382,7 +381,7 @@ func TestNoSyncKeyAddedPastTheEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The end: the user's processes (not this request's, past its sudo), then its sync keys.
-	if err := endProjectUser(context.Background(), "devopsy-shop", 0, func(string) error { return nil }); err != nil {
+	if err := endProjectUser("devopsy-shop", 0, func(string) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if code := side.syncKey([]string{"add", "1762600000.000009", tree + "/prod", "vm2:prod", "-", blob}); code == 0 &&
