@@ -3834,12 +3834,16 @@ func TestServerSetupShutdownUnits(t *testing.T) {
 
 // --server-info names the gate's directory where it is gone, a state of the ordered shutdown's item
 // the apply puts right (setup.ShutdownFact's GateDir), and not where it is there; the setup then
-// makes it again.
+// makes it again. Its line is one run with its units', under the item's one key.
 func TestServerInfoSaysTheShutdownGatesDirectoryGone(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
-	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 {
+	out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes")
+	if code != 0 {
 		t.Fatalf("the setup (%d):\n%s", code, out)
+	}
+	if n := strings.Count(out, "\n"+setup.ItemShutdown+" "); n != 1 || !strings.Contains(out, setup.ShutdownGateDir+" is missing") {
+		t.Errorf("the ordered shutdown's item keyed %d times, its directory's line among them: want once\n%s", n, out)
 	}
 	dir := filepath.Join(host, setup.ShutdownGateDir)
 	if _, err := os.Stat(dir); err != nil {

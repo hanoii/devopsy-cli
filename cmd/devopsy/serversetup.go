@@ -385,7 +385,40 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 	}
 	entry(remote.StatusWarning, "daemon.json", differ...)
 	entry(remote.StatusInfo, "daemon.json", said...)
-	for _, x := range f.Files {
+	// The ordered shutdown's own lines, under its key with its units' (shutdownFacts): one run
+	// of the report, after the last of its files, else after the other items' facts.
+	shutdownSaid := false
+	shutdownFacts := func() {
+		shutdownSaid = true
+		if sd := f.Shutdown; sd != nil && sd.Inactive {
+			entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownUnit+" is not active, so the next shutdown does not stop the projects in order")
+		}
+		if sd := f.Shutdown; sd != nil && sd.GateDir {
+			entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownGateDir+" is missing, or is not the deploy user's directory with mode 755, so a shutdown's hold on new changes cannot begin")
+		}
+		// A stop's record no start took: the code first, as it is.
+		if sd := f.Shutdown; sd.Waiting() {
+			lines := []string{report.ShutdownLeft.Msg()}
+			if sd.Left != "" {
+				lines = append(lines, "the containers it stopped are listed in "+sd.Left+", for "+setup.BootUnit+" to start once the setup starts it again")
+			}
+			if sd.Closed {
+				lines = append(lines, "the shutdown's hold on new changes is still on: no release or other change begins on this server until "+setup.BootUnit+" ends it")
+			} else if len(sd.Held) > 0 {
+				whose := "theirs"
+				if len(sd.Held) == 1 {
+					whose = sd.Held[0] + "'s"
+				}
+				lines = append(lines, "the shutdown's hold on new changes is still on for "+strings.Join(sd.Held, ", ")+": no release or other change of "+whose+" begins until "+setup.BootUnit+" ends it")
+			}
+			e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: lines}
+			if fix != nil {
+				e.Remedies = []report.Remedy{*fix}
+			}
+			es = append(es, e)
+		}
+	}
+	for i, x := range f.Files {
 		var lines []string
 		if !x.InSync {
 			lines = append(lines, fileWords(x))
@@ -398,6 +431,9 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 			}
 		}
 		entry(remote.StatusWarning, x.Item, lines...)
+		if x.Item == setup.ItemShutdown && (i == len(f.Files)-1 || f.Files[i+1].Item != setup.ItemShutdown) {
+			shutdownFacts()
+		}
 	}
 	// Docker yet to take daemon.json: a warning while nothing is to restart it, a line once a
 	// reboot asked for does (the reboot its own warning), --server-setup sooner a hint.
@@ -434,32 +470,8 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 			entry(remote.StatusInfo, setup.ItemActivity, "this server has no "+setup.AdmGroup+" group: the log is read by the deploy user's own group")
 		}
 	}
-	if sd := f.Shutdown; sd != nil && sd.Inactive {
-		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownUnit+" is not active, so the next shutdown does not stop the projects in order")
-	}
-	if sd := f.Shutdown; sd != nil && sd.GateDir {
-		entry(remote.StatusWarning, setup.ItemShutdown, setup.ShutdownGateDir+" is missing, or is not the deploy user's directory with mode 755, so a shutdown's hold on new changes cannot begin")
-	}
-	// A stop's record no start took: the code first, as it is.
-	if sd := f.Shutdown; sd.Waiting() {
-		lines := []string{report.ShutdownLeft.Msg()}
-		if sd.Left != "" {
-			lines = append(lines, "the containers it stopped are listed in "+sd.Left+", for "+setup.BootUnit+" to start once the setup starts it again")
-		}
-		if sd.Closed {
-			lines = append(lines, "the shutdown's hold on new changes is still on: no release or other change begins on this server until "+setup.BootUnit+" ends it")
-		} else if len(sd.Held) > 0 {
-			whose := "theirs"
-			if len(sd.Held) == 1 {
-				whose = sd.Held[0] + "'s"
-			}
-			lines = append(lines, "the shutdown's hold on new changes is still on for "+strings.Join(sd.Held, ", ")+": no release or other change of "+whose+" begins until "+setup.BootUnit+" ends it")
-		}
-		e := remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemShutdown), Lines: lines}
-		if fix != nil {
-			e.Remedies = []report.Remedy{*fix}
-		}
-		es = append(es, e)
+	if !shutdownSaid {
+		shutdownFacts()
 	}
 	// A refused allow leaves the door's firewall as it is: its chains, read, said as without it.
 	if fw := f.Firewall; fw != nil && (fw.State.Changes() || fw.State == setup.FirewallRefused && len(fw.Wrong) > 0) {
