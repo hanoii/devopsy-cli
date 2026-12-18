@@ -27,7 +27,8 @@ import (
 // environment, shop/prod, a host root with systemd and a boot id, and a docker that answers as
 // this host's, logs each call, and runs the reboot as the state files say (state/<name>):
 // shutdown gives the host a new boot id and kills the act once systemd answered, as a
-// shutdown does; cutrun does both before systemd answers; cutearly kills the act before it
+// shutdown does; cutrun does both before systemd answers, by a KILL; termrun TERMs the act
+// before the run returns, systemd stopping; cutearly kills the act before it
 // says its boot; runfail fails the root run; blocklate fails it as logind does on a block
 // inhibitor taken since the check, which it takes; rootless answers as a rootless daemon; stopping
 // has systemctl say the system is stopping. Its busctl is logind's as the state files say:
@@ -72,8 +73,12 @@ case "$*" in
     [ -e `+s.state+`/blocklate ] && { : >`+s.state+`/block; echo "Call failed: Operation denied due to active block inhibitor" >&2; exit 1; }
     # The cut ends the act before systemd's answer reaches it: this run returns only once the
     # act is gone, as a cut session's would never return to it, or the act could read its
-    # success first and say the reboot was asked.
-    if [ -e `+s.state+`/cutrun ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; p=$PPID; kill -TERM $p; waitPidGone $p; fi
+    # success first and say the reboot was asked. The act holds a TERM off during the run, so
+    # the end is the KILL a shutdown sends what outlived its TERM.
+    if [ -e `+s.state+`/cutrun ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; p=$PPID; kill -KILL $p; waitPidGone $p; fi
+    # systemd took the reboot and stops the system at once: the session's TERM comes before
+    # this run returns.
+    [ -e `+s.state+`/termrun ] && { echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; : >`+s.state+`/stopping; kill -TERM $PPID; exit 0; }
     # systemd answers, then the shutdown comes: the act says asked and holds the locks until
     # it is killed, which waits on nothing the test does.
     if [ -e `+s.state+`/shutdown ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; p=$PPID; (sleep 0.2; kill -TERM $p) >/dev/null 2>&1 </dev/null & fi ;;
@@ -353,6 +358,20 @@ func TestReboot(t *testing.T) {
 		s.set("cutrun")
 		if said, code := s.run("--yes"); code != 0 || !strings.Contains(said, "devopsy: "+host+" may reboot: the session was cut before devopsy could tell whether systemd took it\n") {
 			t.Errorf("(%d):\n%s", code, said)
+		}
+	})
+	// The shutdown's TERM before the run returned: the act's line, ok, is written first, and
+	// the TERM then ends the act, its asked unsaid.
+	t.Run("TERM at the run", func(t *testing.T) {
+		t.Parallel()
+		s := newRebootServer(t)
+		s.set("termrun")
+		out, errs, code := s.step("act", "1")
+		if out, _ = bootPid(out); code != 128+int(syscall.SIGTERM) || out != "boot boot-1 "+host+"\n" {
+			t.Errorf("act (%d): %q\n%s", code, out, errs)
+		}
+		if ls := s.lines(); len(ls) != 1 || ls[0].Kind != activity.KindReboot || ls[0].Result != activity.ResultOK {
+			t.Errorf("its lines %+v", ls)
 		}
 	})
 	// Cut before its boot was said: nothing tells whether it was asked.

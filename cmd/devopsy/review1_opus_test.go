@@ -3,7 +3,6 @@ package main
 import (
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -48,30 +47,5 @@ esac
 	}
 	if len(ls[1].Changed) != 0 || ls[1].More != 0 {
 		t.Errorf("a prune that removed nothing is said removed: %q (%s)", ls[1].Changed, ls[1].Msg)
-	}
-}
-
-// BUG: --reboot's ok line is lost to the shutdown. The act writes it once systemd took the reboot,
-// but catches no signal, so the shutdown's SIGTERM to the session (which may come before the
-// root run returns: docker run --rm still cleaning up) kills it before the line. The plan
-// (section 15, "--reboot"): ok is written "in process, with the step's signals caught, before
-// RebootAsked is printed: the shutdown then cannot take the line with the session".
-func TestReview1RebootLineOutlivesTheShutdownsTerm(t *testing.T) {
-	t.Parallel()
-	s := newRebootServer(t)
-	docker := filepath.Join(s.bin, "docker")
-	run := "'run --rm --network none -i --pid host '*)\n"
-	body := readString(docker)
-	if !strings.Contains(body, run) {
-		t.Fatal("the reboot's root run is not in the fake docker")
-	}
-	// systemd took the reboot and stops the system at once: the session's TERM comes before the
-	// root run returns.
-	write(t, docker, strings.Replace(body, run, run+"    [ -e "+s.state+"/termrun ] && { echo boot-2 >"+s.host+"/proc/sys/kernel/random/boot_id; : >"+s.state+"/stopping; kill -TERM $PPID; exit 0; }\n", 1), 0o755)
-	s.set("termrun")
-	out, errs, code := s.step("act", "1")
-	ls := s.lines()
-	if len(ls) == 0 || ls[0].Kind != activity.KindReboot || ls[0].Result != activity.ResultOK {
-		t.Errorf("a reboot systemd took has no ok line (act exit %d) %+v:\n%s\n%s", code, ls, out, errs)
 	}
 }

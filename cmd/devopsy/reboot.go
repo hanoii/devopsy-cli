@@ -11,9 +11,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -328,15 +330,20 @@ func runRebootStep(args []string) int {
 	var said bytes.Buffer
 	run := rebootAsk(h, logind)
 	run.Stderr = &said
+	// The shutdown's TERM to the session may come before the run returns: held off until the
+	// act's line is written, then let end it.
+	written := holdSignals()
 	// A run that failed while systemd shuts down took the reboot: Docker went down under it.
 	if err := run.runReady(context.Background(), os.Stderr, func(err error) error { return err }); err != nil && !shuttingDown() {
 		// A block taken since the check is logind's refusal, said by who holds it.
 		again, _ := logindInhibitors()
 		if len(blockers(again)) > 0 {
 			line(activity.ResultRefused, "")
+			written()
 			blocked(again)
 		} else {
 			line(activity.ResultFailed, "ask")
+			written()
 			// What the reboot said, else its exit.
 			why := cmp.Or(report.OnOneLine(said.String()), report.OnOneLine(err.Error()))
 			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
@@ -345,6 +352,7 @@ func runRebootStep(args []string) int {
 		return 1
 	}
 	line(activity.ResultOK, "")
+	written()
 	fmt.Println(remote.RebootAsked)
 	// The locks stay held until the shutdown ends this session: nothing starts in between.
 	_ = (boundedWait{what: "the server to go down", bound: down, every: time.Second}).wait(context.Background(), report.Default(), func() (bool, error) { return false, nil })
@@ -357,6 +365,25 @@ func runRebootStep(args []string) int {
 	report.Say(report.ErrorLevel, "the reboot was asked, and the server is still up after "+boundWords(down), nil, asRoot)
 	fmt.Println(remote.RebootFailed)
 	return 1
+}
+
+// holdSignals catches devopsy's interrupts (interruptSignals) until its release is called,
+// which then ends this process as the first one caught would have, its exit 128 and the
+// signal's number: nothing it holds off is lost, and nothing runs past it.
+func holdSignals() (release func()) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, interruptSignals()...)
+	return func() {
+		signal.Stop(sigs)
+		select {
+		case sig := <-sigs:
+			if s, ok := sig.(syscall.Signal); ok {
+				os.Exit(128 + int(s))
+			}
+			os.Exit(1)
+		default:
+		}
+	}
 }
 
 // rebootAsk is the act's root run: logind's Reboot where logind answers (logind), so its
