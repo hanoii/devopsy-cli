@@ -292,6 +292,11 @@ func TestStopperClosesWhatItInherits(t *testing.T) {
 	if _, err := inheritedR.Read(b); !errors.Is(err, io.EOF) {
 		t.Errorf("the stopper keeps a descriptor it inherited: %v", err)
 	}
+	// With no listing of its descriptors (no /proc behind /dev/fd), it cannot close them:
+	// that is its error, which its caller refuses the build with, never a silent pass.
+	if err := closeInherited(filepath.Join(t.TempDir(), "fd"), -1); err == nil {
+		t.Error("closeInherited with no listing returns no error")
+	}
 }
 
 // A key's or user's removal takes no lock: beside a build holding the builder's lock and a

@@ -225,7 +225,6 @@ func runBuilderIdle(args []string) int {
 		}
 		args = args[:1]
 	}
-	closeInherited(keep)
 	// answerFailed writes why on the answer, for its caller to say, and is the exit.
 	answerFailed := func(why string) int {
 		if answer != nil {
@@ -233,6 +232,9 @@ func runBuilderIdle(args []string) int {
 			answer.Close()
 		}
 		return 1
+	}
+	if err := closeInherited("/dev/fd", keep); err != nil {
+		return answerFailed("the file descriptors it inherited do not list: " + err.Error())
 	}
 	if len(args) != 1 || !remote.ValidName(args[0]) {
 		return 2
@@ -546,17 +548,19 @@ func outputWithin(c *exec.Cmd, within time.Duration) ([]byte, error) {
 }
 
 // closeInherited closes every descriptor the process inherited open across its exec, from 3
-// up, but keep: those /dev/fd lists without close-on-exec, which Go's own never lack. It
-// reads the names alone and closes what it read, never stats an entry: macOS refuses a
+// up, but keep: those fds (/dev/fd) lists without close-on-exec, which Go's own never lack.
+// It reads the names alone and closes what it read, never stats an entry: macOS refuses a
 // stat of some (a kqueue the runtime may open first, shared memory), and os.ReadDir then
-// returns an error for the whole listing, which would close nothing.
-func closeInherited(keep int) {
-	d, err := os.Open("/dev/fd")
+// returns an error for the whole listing, which would close nothing. A listing it cannot
+// have, or have whole, is its error: a descriptor left open is held for the stopper's life,
+// up to a day.
+func closeInherited(fds string, keep int) error {
+	d, err := os.Open(fds)
 	if err != nil {
-		return
+		return err
 	}
 	defer d.Close()
-	names, _ := d.Readdirnames(-1)
+	names, err := d.Readdirnames(-1)
 	for _, name := range names {
 		fd, err := strconv.Atoi(name)
 		if err != nil || fd < 3 || fd == keep {
@@ -566,4 +570,5 @@ func closeInherited(keep int) {
 			unix.Close(fd)
 		}
 	}
+	return err
 }
