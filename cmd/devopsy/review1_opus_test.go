@@ -3,11 +3,13 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // crashOnStart makes db of shop's environment env exit right after it starts, once the file the
@@ -82,5 +84,75 @@ func TestReview1OpusStartLeftCountsACrashAsStarted(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// holderCut leaves dev's holder killed outright in its run step (FAKE_KILL_RUN), its mark
+// there, the holder's kind on the current release.
+func holderCut(s *syncSetup) {
+	s.t.Helper()
+	killed := filepath.Join(s.t.TempDir(), "killed")
+	out, _ := s.run([]string{"FAKE_KILL_RUN=" + killed}, "@dev", "--sync", "--yes")
+	a := remote.ParseActivating(readString(filepath.Join(s.root, "shop", "dev", remote.ActivatingFile)))
+	if !fileExists(killed) || a == nil || !a.BySync() {
+		s.t.Fatalf("the holder was not cut in its run step, its mark %+v:\n%s", a, out)
+	}
+}
+
+// Review round 1 (Opus), a bug: a sync whose run step fails with its script alive ends
+// live-step-failed and leaves no mark (sync_cut, its own removed), but where an earlier holder,
+// killed in its run step, left its mark on the same release, cutMark keeps that one ("never
+// over a mark naming current") and the failed run step leaves it: --status still says a sync
+// was cut past its copy, and a reload stays refused, where the same sync after none leaves
+// neither. A sync's mark, the holder's own kind, says nothing the next holder's own would not:
+// it is no cut release's, whose fix differs.
+func TestReview1OpusFailedRunStepKeepsAnEarlierHoldersMark(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("FAKE_KILL_RUN reads /proc")
+	}
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	holderCut(s)
+	from := len(activityLines(t, host))
+	out, code := s.run([]string{"FAKE_FAIL_DEPLOY=1"}, "@dev", "--sync", "--yes")
+	end := syncEnd(activityLines(t, host)[from:], activity.KindSync, "shop/dev")
+	if end == nil || end.Result != activity.ResultLiveStepFailed || code != 3 {
+		t.Fatalf("the sync whose run step fails (%d): its end %+v\n%s", code, end, out)
+	}
+	if mark := filepath.Join(s.root, "shop", "dev", remote.ActivatingFile); fileExists(mark) {
+		status, _ := s.run(nil, "@dev", "--status")
+		t.Errorf("a sync whose run step failed left the cut holder's mark %q before it, which --status says as a cut:\n%s", readString(mark), status)
+	}
+}
+
+// Review round 1 (Opus), a bug: a holder's mark says the data is the parent's (Activating.Cut,
+// activity.AtCopied's words), in --status and in a reload's refusal, for as long as it stays,
+// but the mark is no record of the data: an import completed since (or a --no-code restore)
+// replaced it without touching the mark, which then states what is no longer so, its first fix
+// a sync that would replace the import with the parent's data.
+func TestReview1OpusHolderMarkClaimsTheDataAfterAnImport(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("FAKE_KILL_RUN reads /proc")
+	}
+	s, _ := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	holderCut(s)
+	if _, errs, code := s.runIO(nil, tarOf(t, map[string]string{"db/ibdata": "imported\n"}), "@dev", "--import", "db", "--yes"); code != 0 {
+		t.Fatalf("the import (%d):\n%s", code, errs)
+	}
+	if got := readString(filepath.Join(s.mnt("dev"), "db", "ibdata")); got != "imported\n" {
+		t.Fatalf("dev's db holds %q after the import", got)
+	}
+	status, _ := s.run(nil, "@dev", "--status")
+	if strings.Contains(status, "the data is the parent's") {
+		t.Errorf("--status after an import into a child whose holder was cut in its run step says its data is the parent's:\n%s", status)
 	}
 }
