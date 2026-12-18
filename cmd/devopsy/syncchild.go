@@ -633,9 +633,11 @@ func runSyncServices(cwd string, args []string) int {
 	case len(args) == 2 && args[0] == "import":
 	case len(args) == 3 && args[0] == "import" && args[2] == "last":
 	case len(args) == 2 && args[0] == "end-import":
+	case len(args) == 1 && args[0] == "start-left":
+		return startLeft(cwd)
 	default:
 		// Each step's words, after it.
-		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil}
+		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil, "start-left": nil}
 		u := cli.UsageError{Flag: cli.SyncServicesFlag, Needs: "a step"}
 		if len(args) > 0 {
 			u.Word = args[0]
@@ -643,7 +645,7 @@ func runSyncServices(cwd string, args []string) int {
 				u = cli.WordsError(cli.SyncServicesFlag, args, append(args[:1:1], words...)...)
 			}
 		}
-		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe"
+		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe | start-left"
 		return usage(nil, u)
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
@@ -888,6 +890,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 	}
 	hookEnv := env
 	var leftStops []string
+	var startErr error
 	if word == "go" {
 		// The copy may have brought a symbolic link that makes a bind
 		// source lead out of its entry (the parent's data, a restored
@@ -931,9 +934,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			}
 		}
 		if err := restoreServices(p.cwd, services, restoreOpts{create: true, recreate: true, fallback: cli.StoppedNames(set), written: written}); err != nil {
-			code = failErr(err)
 			// The data is complete and unmarked: what the record still names stays down (its
-			// stops, and what it could not make), named to the holder (leftDown).
+			// stops, and what it could not make), named to the holder (leftDown). Said once the
+			// hook decided: a warning where it accepts the copy, the sync going on to its run
+			// step, whose end says the one error for what still stays down.
+			startErr = err
 			leftStops = recordDown(p.cwd)
 		}
 	case "abort":
@@ -1019,9 +1024,16 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 	}
 	// Its services not all started again: their names for the holder's activity
 	// (remote.LeftDownFile), whatever the word; remote.LeftDownExit only once synced, a copy its
-	// finish accepted, else its own code.
-	if errors.Is(leftDown(p.base, leftStops), errLeftDown) && accepted {
+	// finish accepted, its start's failure then a warning, else its own code.
+	if errors.Is(leftDown(p.base, leftStops), errLeftDown) && accepted && startErr != nil {
+		report.SayErr(report.WarnLevel, startErr)
 		return remote.LeftDownExit
+	}
+	// Not accepted, it is an error, the hook's code kept where it failed.
+	if startErr != nil {
+		if c := failErr(startErr); code == 0 {
+			code = c
+		}
 	}
 	return code
 }

@@ -46,6 +46,7 @@
 - Once the push ended, the holder gets `cancel` and finishes as the files say, exit 130, or 0 when the copy had completed.
 - A second interrupt during the push's grace ends the push's session and the holder's at once (`endPush`, `endHolder`), exit 130.
 - After `go`, during the run step, the first Ctrl-C only says the step goes on and a second cuts the session.
+- A finish whose hook accepted the copy but that could not start what the sync stopped or was to make says it as a warning (`childFinish`) and exits `LeftDownExit`; `syncBlock` notes them (`act_left_down`) and goes on to the run step (`sync_left`), a holder's and a release's alike, after which the record's one step (`--sync-services start-left`, `startRecorded`) starts what the record still names, and the operation ends `live-services-down` naming what still stays down (`leftDownEnd`), else `ok`; a failed run step ends as one does and starts nothing after it, what stays down left in the record for the next settle.
 - A holder with a run step marks the child cut from its finish's accepting the copy to its run step's end (`ActivatingFile`, internals/sessions.md): killed there, the data is the parent's and its run step may not have run, which `--status`, `--releases` and a reload's refusal say as a cut activation's; a sync's run step clears it and a release replaces it.
 - A holder ending first (its connection dropped) has restored the child on its way out, so the push is cancelled the same way and the sync fails.
 - The push watches its session: its stdin is a pipe devopsy keeps open (`SyncWatchEnv`, `watchSession`), so `--sync-push` sees the session's end (EOF, or the heartbeat's silence) at once, not at its next write, which a silent copy may not make for minutes.
@@ -163,3 +164,4 @@
 - A reset skips the child guard, since nothing of the child runs under the copy, and the import mark's `copiesService`, since it replaces everything; the stream mismatches stay.
 - A reset refuses on a parent with no data (that would only empty the child, which `--destroy` does), on one whose labeled entries are all missing there with no stream (nothing would claim and wipe), and without a parent (`syncPreflight`).
 - `reset` is a named feature, found by `--sync-push reset` and `--sync-services wipe`: an older parent would sync without wiping.
+- `sync-start-left` is a named feature, found by `--sync-services start-left`, which every holder and release that syncs calls: an older child would refuse the word past its run step.

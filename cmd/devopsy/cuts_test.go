@@ -81,9 +81,10 @@ func TestRestoreAgainBringsBackRemoved(t *testing.T) {
 	}
 }
 
-// What a release snapshot or a restore stopped and could not start again past
+// What a release snapshot, a restore or a sync stopped and could not start again past
 // its run step stays in the record, so the next lock-taker starts it: the
-// warning alone left it down for good, the mark and the record gone. The
+// warning alone left it down for good, the mark and the record gone. A sync whose
+// finish could not start them goes on to its run step and tries once more after it. The
 // operation finishes, then fails (exit 1), its end live-services-down naming
 // them, as its left-down note does once they were found: it ended ok with a
 // service down. A release runs its local after steps before it fails, as its
@@ -102,42 +103,62 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 		}
 	}
 	release := func(*syncSetup) []string { return []string{"--release"} }
+	words := func(w ...string) func(*syncSetup) []string { return func(*syncSetup) []string { return w } }
 	snaps := "{snapshots: {release: true, mirror: true}}"
 	for _, c := range []struct {
 		name, config, kind, result string
 		failOnce                   bool
 		code                       int
 		args                       func(s *syncSetup) []string
+		// env is the environment it runs on, prod unless it is dev, a child of prod.
+		env string
 	}{
-		{"a release snapshot", snaps, activity.KindRelease, activity.ResultLiveServicesDown, false, 1, release},
-		{"a restore", "", activity.KindRestore, activity.ResultLiveServicesDown, false, 1, restore()},
-		{"a --no-code restore", "", activity.KindRestoreData, activity.ResultLiveServicesDown, false, 1, restore("--no-code")},
-		{"the restart after a failed release", snaps, activity.KindRelease, activity.ResultRolledBackDown, true, 3, release},
+		{"a release snapshot", snaps, activity.KindRelease, activity.ResultLiveServicesDown, false, 1, release, "prod"},
+		{"a restore", "", activity.KindRestore, activity.ResultLiveServicesDown, false, 1, restore(), "prod"},
+		{"a --no-code restore", "", activity.KindRestoreData, activity.ResultLiveServicesDown, false, 1, restore("--no-code"), "prod"},
+		{"the restart after a failed release", snaps, activity.KindRelease, activity.ResultRolledBackDown, true, 3, release, "prod"},
+		// Its release snapshot's set and its sync's, started once after its run step.
+		{"a release that syncs", snaps, activity.KindRelease, activity.ResultLiveServicesDown, false, 1, words("--release-sync", "--yes"), "dev"},
+		{"a sync", "", activity.KindSync, activity.ResultLiveServicesDown, false, 1, words("--sync", "--yes"), "dev"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s, host := activitySetup(t)
-			if c.config != "" {
-				s.envConfig("prod", c.config)
+			if conf := filepath.Join(s.dot, "config.yaml"); c.config != "" && c.env == "dev" {
+				data := readString(conf)
+				if !strings.Contains(data, "  dev: {parent: prod}\n") {
+					t.Fatalf("no dev: {parent: prod} in the setup's config:\n%s", data)
+				}
+				write(t, conf, strings.Replace(data, "  dev: {parent: prod}\n", "  dev: {parent: prod, snapshots: "+strings.TrimSuffix(strings.TrimPrefix(c.config, "{snapshots: "), "}")+"}\n", 1), 0o644)
+			} else if c.config != "" {
+				s.envConfig(c.env, c.config)
 			}
 			s.releaseProd(nil)
 			s.releaseProd(nil)
-			base := filepath.Join(s.root, "shop", "prod")
+			next := []string{"--release"}
+			if c.env == "dev" {
+				next = []string{"--release-no-sync"}
+				if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+					t.Fatalf("dev (%d):\n%s", code, out)
+				}
+			}
+			project := "shop-" + c.env
+			base := filepath.Join(s.root, "shop", c.env)
 			ran := filepath.Join(t.TempDir(), "after-ran")
 			if c.kind == activity.KindRelease {
 				config := filepath.Join(s.dot, "config.yaml")
 				write(t, config, strings.Replace(readString(config), "  release: deploy\n", "  release: {run: deploy, after: [local: noted]}\n", 1), 0o644)
 				write(t, filepath.Join(s.dot, "commands", "noted"), "#!/bin/sh\n: >"+ran+"\n", 0o755)
 			}
-			args := append([]string{"@prod"}, c.args(s)...)
+			args := append([]string{"@" + c.env}, c.args(s)...)
 			from := len(activityLines(t, host))
-			env := []string{"FAIL_START=shop-prod"}
+			env := []string{"FAIL_START=" + project}
 			if c.failOnce {
 				env = append(env, "FAKE_FAIL_ONCE="+filepath.Join(t.TempDir(), "failed-once"))
 			}
 			out, code := s.run(env, args...)
 			s.waitReleaseTars()
-			down := strings.Fields(readString(s.log + ".stopped.shop-prod"))
+			down := strings.Fields(readString(s.log + ".stopped." + project))
 			if code != c.code || !strings.Contains(out, "they stay stopped") || len(down) == 0 {
 				t.Fatalf("the start past the run step failing (%d), %v down:\n%s", code, down, out)
 			}
@@ -151,7 +172,7 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 			var note []string
 			for _, l := range activityLines(t, host)[from:] {
 				switch {
-				case l.Kind == c.kind && l.Phase == activity.PhaseEnd:
+				case l.Kind == c.kind && l.Phase == activity.PhaseEnd && l.Env == "shop/"+c.env:
 					end = &l
 				case l.Kind == activity.KindLeftDown:
 					note = l.Down
@@ -167,11 +188,11 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 			if fileExists(filepath.Join(base, remote.LeftDownFile)) {
 				t.Errorf("the names passed to the script stayed")
 			}
-			if out, code := s.run(nil, "@prod", "--release"); code != 0 {
+			if out, code := s.run(nil, append([]string{"@" + c.env}, next...)...); code != 0 {
 				t.Fatalf("the next release (%d):\n%s", code, out)
 			}
 			s.waitReleaseTars()
-			if left := strings.Fields(readString(s.log + ".stopped.shop-prod")); len(left) != 0 {
+			if left := strings.Fields(readString(s.log + ".stopped." + project)); len(left) != 0 {
 				t.Errorf("the next release left %v down", left)
 			}
 		})

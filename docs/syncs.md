@@ -118,6 +118,12 @@ sync lock, which makes syncs from one parent run one at a time. There:
 Then, on the child's server, its services start again, `finish child go`
 runs, and then its `run` step.
 
+When the child's services do not start again, devopsy warns, runs the
+`run` step anyway, then starts what is still stopped. A service that
+still does not start fails the sync once the rest of the sync went
+through (in a release that syncs, the after steps included): the error
+names what is down, with the `up -d` that starts it.
+
 The child's stopped services stay down through the imports, so an app
 never runs on a half-imported database. They also stay down after a copy
 that did not complete (When a sync fails, below).

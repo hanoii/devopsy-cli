@@ -1029,12 +1029,29 @@ func (a *activation) runStretch() string {
 		forRollback(ownRun),
 		// Its own steps (stepsWord).
 		forRestore(ownRun))
+	// What its sync's finish left down (sync_left), once the run step went through: the
+	// record's one step for all it still names, a release snapshot's set included, one start
+	// and one note.
+	var starts []string
+	if left := byKind(a.kind,
+		forRelease(a.syncStartLeft()),
+		// Neither syncs.
+		forRollback(""),
+		forRestore("")); left != "" {
+		starts = append(starts, left)
+	}
 	if a.releaseSnap() {
 		// Only once something started them: the run step, else the restart
 		// of the release before (below). A cut sync's copy or a failed
 		// restore keeps them down, its record saying so.
-		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || act_left_down $? || true
-`
+		starts = append(starts, `[ -n "${rs_id:-}" ]; then
+  `+a.snapStep("release-record", Quote("done"), `"$rel"`)+` || act_left_down $? || true
+`)
+	}
+	if len(starts) > 0 {
+		s += `if [ "$status" != 0 ]; then
+  :
+elif ` + strings.Join(starts, "elif ") + "fi\n"
 	}
 	// What ran on the data, failed or not, before a restart replaces it:
 	// the history the next activation's checks and holds go by.
@@ -1062,15 +1079,24 @@ func (a *activation) ownersSyncFollow(owners, follow string) string {
 	return owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
 ` + syncBlock(a.project, "the release does not go live", true, "") + `cd "$base"
-# A finish that left services down rolls the release back as any failed sync: its file never
-# stays, and its code, between devopsy's pieces, is the sync's failure, 1.
+# A finish it did not accept leaves no file of its own: whatever one left goes.
 rm -f "$base/` + LeftDownFile + `"
-[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || status=1
 [ "$status" = 0 ] || { failed="the sync"; act_fs=sync; }
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
 fi
 ` + follow
+}
+
+// syncStartLeft is a release's arm of the starts after its run step when it syncs (runStretch):
+// what its sync's finish left down (sync_left), started by the record's one step.
+func (a *activation) syncStartLeft() string {
+	if a.sync == nil {
+		return ""
+	}
+	return `[ -n "${sync_left:-}" ]; then
+  (cd "$base/current" && ` + devopsyCall(a.project, []string{"--sync-services", "start-left"}, false) + `) || act_left_down $? || true
+`
 }
 
 // failure is the way back from a failed run stretch.

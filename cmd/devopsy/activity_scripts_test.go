@@ -163,7 +163,7 @@ func TestActivityOfScripts(t *testing.T) {
 // child marked), the next sync clearing the mark, a release cut off on the parent (the push
 // ends it cut before it starts what it left), the run step failing, a check refusing before
 // anything stops, the push refusing; a release that syncs is one release naming its parent;
-// services left down after a complete copy, on either side.
+// services left down after a complete copy, on either side, the child's past its run step.
 func TestActivityOfSyncs(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -271,9 +271,12 @@ func TestActivityOfSyncs(t *testing.T) {
 	// noted, and the child goes on; the next push starts them first. The child's not started
 	// again after it: the holder leaves them down, noted.
 	step([]string{"FAIL_START=shop-prod"}, "sync start | push start | left-down note | push end live-services-down exit=1 | sync end ok", "@dev", "--sync", "--yes")
-	step([]string{"FAIL_START=shop-dev"}, "sync start | push start | started-again note | push end ok | left-down note | sync end live-services-down exit=1", "@dev", "--sync", "--yes")
-	// A release that syncs whose finish left the child's services down rolls back as any failed
-	// sync, exit 1: LeftDownExit, between devopsy's pieces, never reaches the operator.
+	// The child's not started again after it: the holder notes them and goes on to its run
+	// step, after which they stay down, noted again.
+	step([]string{"FAIL_START=shop-dev"}, "sync start | push start | started-again note | push end ok | left-down note | left-down note | sync end live-services-down exit=1", "@dev", "--sync", "--yes")
+	// A release that syncs whose finish left the child's services down goes live as the holder
+	// goes on, exit 1 once its after steps ran: LeftDownExit, between devopsy's pieces, never
+	// reaches the operator.
 	if out, code := s.run([]string{"FAIL_START=shop-dev"}, "@dev", "--release-sync", "--yes"); code != 1 || strings.Contains(out, "failed (7)") {
 		t.Errorf("a release whose sync left the child's services down (%d), want 1:\n%s", code, out)
 	}
@@ -733,9 +736,10 @@ func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
 	}
 }
 
-// A reset whose copy went in whole (its mark cleared) and whose services could not be made ends
-// live-services-down, exit 1, those it was to make (its record's make lines) on its end and in
-// its left-down note: its wipe left no stop line to name them.
+// A reset whose copy went in whole (its mark cleared) and whose services could not be made,
+// not by its finish nor once its run step went through, ends live-services-down, exit 1, those
+// it was to make (its record's make lines) on its end and in its left-down notes: its wipe left
+// no stop line to name them.
 func TestActivityOfAResetWhoseServicesWereNotMade(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -818,6 +822,43 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 	if holder := syncEnd(ls, activity.KindSync, "shop/dev"); code != 1 || holder == nil || holder.Result != activity.ResultFailed || holder.Step != "finish" || len(holder.Down) == 0 ||
 		len(notesOf(ls, activity.KindLeftDown, "shop/dev")) != 1 {
 		t.Errorf("a holder whose push failed, the child's services not started again by its abort (%d): its end %+v, %d left-down notes\n%s", code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), out)
+	}
+	// A holder whose finish accepted the copy, the child's services not started again, says it
+	// as a warning and goes on to its run step: one that brings them up ends ok with the
+	// finish's left-down note; one past which they stay down ends live-services-down, exit 1,
+	// noted again with what stays down; one whose run step fails ends live-step-failed and
+	// starts nothing after it, what stays down kept in the record for the next sync.
+	for _, c := range []struct {
+		name, deploy, result string
+		code, notes          int
+		down                 bool
+	}{
+		{"the run step brings them up", "FAKE_DEPLOY_UP=1", activity.ResultOK, 0, 1, false},
+		{"they stay down past the run step", "", activity.ResultLiveServicesDown, 1, 2, true},
+		{"the run step fails", "FAKE_FAIL_DEPLOY=1", activity.ResultLiveStepFailed, 3, 1, true},
+	} {
+		if out, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 || len(fakeDown(s, "shop-dev")) != 0 {
+			t.Fatalf("%s: dev synced before (%d), %v down:\n%s", c.name, code, fakeDown(s, "shop-dev"), out)
+		}
+		before = len(activityLines(t, host))
+		out, code = s.run([]string{"FAIL_START=shop-dev", c.deploy}, "@dev", "--sync", "--yes")
+		ls = activityLines(t, host)[before:]
+		left := fakeDown(s, "shop-dev")
+		holder := syncEnd(ls, activity.KindSync, "shop/dev")
+		if holder == nil || code != c.code || holder.Result != c.result || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) != c.notes || (len(left) > 0) != c.down ||
+			!strings.Contains(out, "devopsy: warning: docker compose start: exit status 1\n") || strings.Contains(out, "devopsy: error: docker compose start") {
+			t.Errorf("%s (%d): its end %+v, %d left-down notes, %v down\n%s", c.name, code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), left, out)
+			continue
+		}
+		rec := readString(filepath.Join(s.root, "shop", "dev", syncState))
+		for _, d := range left {
+			if !strings.Contains(rec, "stop "+d+" ") {
+				t.Errorf("%s: %s is down, and not in the record %q", c.name, d, rec)
+			}
+		}
+		if slices.Sort(left); c.result == activity.ResultLiveServicesDown && !slices.Equal(holder.Down, left) {
+			t.Errorf("%s: its end names %v down, %v are", c.name, holder.Down, left)
+		}
 	}
 }
 

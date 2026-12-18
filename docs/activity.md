@@ -142,7 +142,7 @@ An end's `result` is one of:
 | `busy` | it gave up waiting for a lock or another process, nothing changed (exit 75) |
 | `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |
 | `live-step-failed` | it went live, then a step after the switch failed (an after step, a restore's own last step): it stays live |
-| `live-services-down` | it went through, its after steps included, but services it stopped (a release snapshot, a restore) did not start again, named in `down`: it exits 1, and `devopsy @<env> up -d` starts them |
+| `live-services-down` | it went through, its after steps included, but services a release snapshot, a restore or a sync stopped did not start again, named in `down`: it exits 1, and `devopsy @<env> up -d` starts them |
 | `rolled-back` | its run step failed past the switch, and the release before is live again |
 | `rolled-back-down` | its run step failed past the switch, and the release before is current again, but its restart failed or could not run, so its services may be down |
 | `none-live` | a first release's run step failed: nothing is current |
@@ -175,11 +175,15 @@ what came of it. Interrupted before anything was copied, both end
 `cancelled`, but for a push across servers interrupted in a `custom`
 service's import: no word of whether the child had started writing
 comes back to it, so the push ends `failed` while the sync ends
-`cancelled`. Services either side stopped that did not start again are
-noted `left-down` and named in its end's `down`: `live-services-down`
-after a complete copy its finish accepted, else `failed`, in its
-`start` step (the push) or its `finish` step (the sync). A release that syncs is one `release`, its start naming its
-`parent`, its failure step `sync` where the sync failed. A push cut off
+`cancelled`. Services that either side stopped and that did not start
+again are noted `left-down` and named in `down` on that side's end.
+After a complete copy the finish accepted, that end is
+`live-services-down`; the sync's comes once its run step went through,
+`down` naming what did not start after it either, or is `ok` when
+everything started then. Otherwise the end is `failed`, in its `start`
+step (the push) or its `finish` step (the sync). A release that syncs
+is one `release`, its start naming its `parent`, its failure step `sync`
+where the sync failed. A push cut off
 is ended `cut` by the next push or export from that parent, or the next
 command that locks it; with nothing left stopped on the parent, its words leave what reached
 the child to the child's own end.

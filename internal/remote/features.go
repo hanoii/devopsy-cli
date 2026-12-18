@@ -59,6 +59,10 @@ var namedFeatures = []struct {
 	// through the child's --sync-services wipe. An older parent would
 	// sync without wiping, an older child refuse the word.
 	{ResetFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--sync-push[ '\\]{1,8}reset\b|devopsy[ '\\]{1,8}--sync-services[ '\\]{1,8}wipe\b`)},
+	// A sync whose finish left services down goes on to its run step, then starts what the
+	// record still names (--sync-services start-left). An older child would refuse the word
+	// as usage past its run step.
+	{SyncStartLeftFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}--sync-services[ '\\]{1,8}start-left\b`)},
 	// The images' history and holds: a release's img record, names, ran
 	// and restore against the release it replaces, a sync's data,
 	// sync-check and sync-done, and every script defining img (its
@@ -264,6 +268,9 @@ const DataImagesFeature = "data-images"
 // DataVersionFeature is the named feature of data following its version
 // (devopsy.data.version) and tag.
 const DataVersionFeature = "data-version"
+
+// SyncStartLeftFeature is --sync-services start-left's named feature.
+const SyncStartLeftFeature = "sync-start-left"
 
 // ResetFeature is --reset's named feature.
 const ResetFeature = "reset"

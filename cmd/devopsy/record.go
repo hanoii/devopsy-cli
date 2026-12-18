@@ -486,27 +486,61 @@ func releaseRecord(cwd, how, next string) error {
 	if !ok {
 		return nil
 	}
-	var down []string
-	switch how {
-	case "live":
-		for _, name := range rec.snaps {
-			if !slices.Contains(rec.stops, name) {
-				rec.stops = append(rec.stops, name)
-			}
-		}
-		rec.snaps, rec.snapID = nil, ""
-	case "done":
+	if how == "done" {
 		data, _ := os.ReadFile(filepath.Join(next, releaseStoppedFile))
-		names := strings.Fields(string(data))
-		// What it could not start stays in the record, for whatever takes
-		// the lock next: nothing else would start it.
-		down = startLeftDown(cwd, intersect(names, rec.stops))
-		rec.stops = slices.DeleteFunc(rec.stops, func(s string) bool { return slices.Contains(names, s) && !slices.Contains(down, s) })
+		return startRecorded(cwd, strings.Fields(string(data)))
+	}
+	for _, name := range rec.snaps {
+		if !slices.Contains(rec.stops, name) {
+			rec.stops = append(rec.stops, name)
+		}
+	}
+	rec.snaps, rec.snapID = nil, ""
+	return rec.save(cwd)
+}
+
+// startRecorded is the record's one step once a run step past a switch went through, for each
+// operation whose stops it may have left down (a release snapshot's, release-record done; a
+// restore's, restored; a sync whose finish could not start them, --sync-services start-left):
+// it starts what of names the record still names (its stop and make lines) that is down
+// (startLeftDown), drops from the record what runs, keeps the rest for whatever takes the lock
+// next (nothing else would start it), and names that to its script (leftDown). One step for
+// all three, so a release with a snapshot's and a sync's stops starts them once, in one note.
+func startRecorded(cwd string, names []string) error {
+	rec, ok := readSyncRecord(cwd)
+	if !ok {
+		return nil
+	}
+	names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !slices.Contains(rec.stops, n) && !slices.Contains(rec.make, n) })
+	down := startLeftDown(cwd, names)
+	gone := func(n string) bool { return slices.Contains(names, n) && !slices.Contains(down, n) }
+	rec.stops, rec.make, rec.own = slices.DeleteFunc(rec.stops, gone), slices.DeleteFunc(rec.make, gone), slices.DeleteFunc(rec.own, gone)
+	if len(rec.own) == 0 {
+		rec.ownID = ""
 	}
 	if err := rec.save(cwd); err != nil {
 		return err
 	}
 	return leftDown(filepath.Dir(cwd), down)
+}
+
+// startLeft is --sync-services start-left: a sync whose finish accepted the copy but left
+// services down, once its run step went through, starts what its record still names
+// (startRecorded).
+func startLeft(cwd string) int {
+	rec, _ := readSyncRecord(cwd)
+	names := slices.Clone(rec.stops)
+	for _, n := range rec.make {
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if err := startRecorded(cwd, names); errors.Is(err, errLeftDown) {
+		return remote.LeftDownExit
+	} else if err != nil {
+		return failErr(err)
+	}
+	return 0
 }
 
 // errLeftDown is a step past the switch that went through but left services down, named in

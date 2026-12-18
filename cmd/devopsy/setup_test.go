@@ -135,6 +135,8 @@ func newSyncSetup(t *testing.T) *syncSetup {
 		// (its first line its needs; its subshells have the same command
 		// line, and above it is ssh's sh -c of it, a connection).
 		"if [ -n \"${FAKE_KILL_RUN:-}\" ] && [ ! -e \"$FAKE_KILL_RUN\" ]; then : >\"$FAKE_KILL_RUN\"; p=$PPID; k=; while [ \"$p\" -gt 1 ]; do [ \"$(tr '\\0' '\\n' </proc/$p/cmdline | sed -n 3p | cut -c1-14)\" != devopsy_needs= ] || k=$p; p=$(cut -d' ' -f4 /proc/$p/stat); done; [ -z \"$k\" ] || kill -KILL $k; exit 0; fi\n"+
+		// FAKE_DEPLOY_UP: the run step runs devopsy up -d, as a project's usually does.
+		"[ -z \"${FAKE_DEPLOY_UP:-}\" ] || devopsy up -d\n"+
 		"if [ -n \"${FAKE_SLOW_RUN:-}\" ]; then touch \"$FAKE_SLOW_RUN\"; sleep 3; echo \"deployed slowly\"; fi\n"+
 		// FAKE_DEPLOY_WAIT: the run step says nothing until $FAKE_DEPLOY_WAIT.go exists, 20 s at most.
 		"if [ -n \"${FAKE_DEPLOY_WAIT:-}\" ]; then : >\"$FAKE_DEPLOY_WAIT\"; waitFor \"$FAKE_DEPLOY_WAIT.go\" 20; fi\n[ -z \"${FAKE_FAIL_DEPLOY:-}\" ] || exit 3\n", 0o755)
