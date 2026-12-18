@@ -16,6 +16,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
@@ -602,7 +603,8 @@ func TestShutdownStartWhereAnOperationWasCut(t *testing.T) {
 // user's environments itself, by the compose names their containers carry, an instance's included,
 // and at the start after a shutdown (the gate closed) starts by its container's id, never through
 // compose, an environment a cut sync left its mark in. Everything started, the record goes and the
-// gate opens.
+// gate opens. What docker prints on its stdout (docker start's ids) goes nowhere: every line the
+// start writes to its unit's journal is devopsy's.
 func TestShutdownStartFindsTheEnvironmentsOfTheReleaseRoot(t *testing.T) {
 	t.Parallel()
 	tmp, err := filepath.EvalSymlinks(t.TempDir())
@@ -634,7 +636,8 @@ case "$*" in
         c3) echo '`+container("c3", "blog-eu-prod", "web")+`' ;;
       esac
     done ;;
-  'compose -p app-prod start -- app'|'compose -p blog-eu-prod start -- web'|'start b2') ;;
+  'compose -p app-prod start -- app'|'compose -p blog-eu-prod start -- web') ;;
+  'start b2') echo b2 ;;
   *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `, 0o755)
@@ -669,6 +672,11 @@ esac
 	}
 	if gateClosed(gate) {
 		t.Errorf("the gate still closed after the start\n%s", out.String())
+	}
+	for l := range strings.Lines(out.String()) {
+		if !strings.HasPrefix(l, report.Prefix) {
+			t.Errorf("a line not devopsy's in the start's output: %q\n%s", l, out.String())
+		}
 	}
 }
 

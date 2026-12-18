@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -777,7 +778,9 @@ func parseShutdownContainers(out []byte) ([]shutdown.Container, error) {
 func (execDocker) run(ctx context.Context, args ...string) error {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Dir = "/"
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	// Its stdout is what it acted on (docker start's and stop's ids), nothing the journal needs;
+	// its stderr is compose's and Docker's own words.
+	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
 	// Its own group, ended whole: compose runs as a plugin, a child of the docker client.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
