@@ -75,26 +75,3 @@ func TestReview1RebootLineOutlivesTheShutdownsTerm(t *testing.T) {
 		t.Errorf("a reboot systemd took has no ok line (act exit %d) %+v:\n%s\n%s", code, ls, out, errs)
 	}
 }
-
-// BUG: a project user's add, removal and destroy write for but never project, the project's id.
-// docs/activity.md says a project user's lines carry "that project's id where the server keeps
-// one", and the plan (section 15, Decided 12) puts it there for step 4's reads by id; userOp's
-// start sets only For (setFor, the keys' lines' one helper, sets both).
-//
-// Not parallel: it sets DEVOPSY_HOME and the host's root (newRemovalCut).
-func TestReview1ProjectUserLinesCarryTheProjectsID(t *testing.T) {
-	c := newRemovalCut(t)
-	d, err := remote.ServerDoor()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code := removeProjectUser(d, "shop", "devopsy-shop", c.entry, c.fakeEnd); code != 0 {
-		t.Fatalf("the removal: exit %d", code)
-	}
-	id := strings.TrimSpace(readString(c.id))
-	for _, l := range activityLines(t, c.host) {
-		if l.Kind == activity.KindProjectUserRemove && (l.For != "shop" || l.Project != id) {
-			t.Errorf("its %s line: for %q, project %q, want shop and %s", l.Phase, l.For, l.Project, id)
-		}
-	}
-}

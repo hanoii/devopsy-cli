@@ -391,14 +391,14 @@ func addProjectUser(d *remote.Door, project, who, entry, ref string) int {
 	})
 }
 
-// userOp runs act as the server's operation kind on project's user (startServerOp), its
-// interrupts taken (interruptible), ended once by what act returns (resultOf): refused where a
+// userOp runs act as the server's operation kind on project's user (startServerOp, its for and
+// its project's id where the server keeps one: setFor), its interrupts taken (interruptible), ended once by what act returns (resultOf): refused where a
 // check refused it, busy where a wait gave up, cancelled for an interrupt, before its first
 // change, else failed in the step it was in (op.phase).
 func userOp(kind, project string, act func(ctx context.Context, op *goOp) (int, error)) int {
 	ctx, stop := interruptible()
 	defer stop()
-	op := startServerOp(kind, func(l *activity.Line) { l.For = project })
+	op := startServerOp(kind, func(l *activity.Line) { setFor(l, project) })
 	code, err := act(ctx, op)
 	return op.exit(err, code)
 }
@@ -549,6 +549,8 @@ func addUser(ctx context.Context, op *goOp, d *remote.Door, project, who, entry,
 		report.Fail(err, report.Fix("remove that file, then add the user again, which gives it a new id"))
 		return 1, said
 	}
+	// The project's id, given here to a project that had none: its end carries it.
+	op.set(func(l *activity.Line) { l.Project = pid })
 	op.phase = "user"
 	var out bytes.Buffer
 	if err := addUserRun(me.Username, who, tree, root, id).run(&out, func(err error) error {
