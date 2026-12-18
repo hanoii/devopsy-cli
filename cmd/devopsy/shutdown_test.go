@@ -146,7 +146,8 @@ func shutdownSetup(t *testing.T, f *fakeShutdownDocker) (*shutdownStep, *lockedB
 			}
 			return nil
 		},
-		log: report.New(&out, false, 0),
+		projectUser: func(u string) bool { return u == "devopsy-blog" || u == "devopsy-shop" },
+		log:         report.New(&out, false, 0),
 		line: func(l activity.Line) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -535,15 +536,15 @@ func TestShutdownGateWaitEndsWhenItOpens(t *testing.T) {
 			gate = userGate(gate, me.Username)
 		}
 		write(t, gate, "", 0o644)
-		gateWaitEnds(t, host, gate)
+		gateWaitEnds(t, host, gate, me.Username)
 	}
 }
 
-// gateWaitEnds runs the gate's wait on host, closed by gate, and checks it is said, then ends once
-// gate opens.
-func gateWaitEnds(t *testing.T, host, gate string) {
+// gateWaitEnds runs the gate's wait on host for user, closed by gate, and checks it is said, then
+// ends once gate opens.
+func gateWaitEnds(t *testing.T, host, gate, user string) {
 	t.Helper()
-	cmd := exec.Command(binary, remote.ShutdownGateFlag)
+	cmd := exec.Command(binary, remote.ShutdownGateFlag, user)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + host, remote.HostRootEnv + "=" + host}
 	var out lockedBuffer
 	cmd.Stdout, cmd.Stderr = &out, &out

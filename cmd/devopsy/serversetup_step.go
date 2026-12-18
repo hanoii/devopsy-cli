@@ -1433,6 +1433,10 @@ func applySetup(h setupHost, a setupApply) int {
 	}
 	if queued {
 		err := waitRestart(before, h, setup.OutsideParts(rd.states))
+		// Confirmed or given up, the restart holds no lock: what follows needs none.
+		if hold != nil {
+			hold.release()
+		}
 		if err == nil {
 			report.Info("Docker restarted, with daemon.json's values")
 		} else {

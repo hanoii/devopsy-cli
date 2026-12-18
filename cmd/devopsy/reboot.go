@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -327,26 +328,21 @@ func runRebootStep(args []string) int {
 		return 0
 	}
 	fmt.Println(remote.RebootBoot, bootID, hostname)
-	// The shutdown's gate holds every new operation off from here to the start after the boot,
-	// so the environments' locks let go: the shutdown's stop would wait for them. The setup's
-	// stays held, which the gate does not hold off. Where no start follows (the boot unit not
-	// enabled), the gate stays as it is and the locks held, as with no gate.
 	gate := h.path(setup.ShutdownGate)
-	closed := false
-	if exists(h.path(setup.ShutdownGateDir)) {
-		var err error
-		if closed, err = closeForReboot(gate, h.path(setup.BootUnitLink)); err == nil {
-			hold.releaseEnvs()
-		}
-	}
 	// Every way the act ends with the server still up (the reboot not asked, or asked and not
 	// come by the bound, a signal at any point: a session lost, Ctrl-C) opens the gate it closed,
 	// before it says anything: a write to a session gone fails, and nothing else may keep it
-	// closed. A stop since closed it as its own, which a shutdown then takes on.
+	// closed. A stop since closed it as its own, which a shutdown then takes on. The signals are
+	// taken before it closes, the close and the handler's open one at a time, so a signal
+	// during the close still opens it.
+	var gateMu sync.Mutex
+	closed := false
 	reopen := func() {
+		gateMu.Lock()
+		defer gateMu.Unlock()
 		if closed && !shuttingDown() {
 			if err := openRebootGate(gate); err != nil {
-				holdNotEnded(report.Default(), err)
+				holdNotEnded(report.Default(), "", err)
 			}
 		}
 	}
@@ -360,6 +356,19 @@ func runRebootStep(args []string) int {
 		reopen()
 		os.Exit(1)
 	}()
+	// The shutdown's gate holds every new operation off from here to the start after the boot,
+	// so the environments' locks let go: the shutdown's stop would wait for them. The setup's
+	// stays held, which the gate does not hold off. Where no start follows (the boot unit not
+	// enabled), the gate stays as it is and the locks held, as with no gate.
+	if exists(h.path(setup.ShutdownGateDir)) {
+		gateMu.Lock()
+		c, err := closeForReboot(gate, h.path(setup.BootUnitLink))
+		closed = c
+		gateMu.Unlock()
+		if err == nil {
+			hold.releaseEnvs()
+		}
+	}
 	// What the run says goes into its error, so stdout keeps the act's lines alone.
 	var said bytes.Buffer
 	run := rebootAsk(h, logind)

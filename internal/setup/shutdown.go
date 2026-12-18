@@ -74,7 +74,9 @@ type ShutdownFact struct {
 
 // Waiting says whether what the last stop left waits for a start: its record, its gate or a
 // project user's hold.
-func (f *ShutdownFact) Waiting() bool { return f != nil && (f.Left != "" || f.Closed || len(f.Held) > 0) }
+func (f *ShutdownFact) Waiting() bool {
+	return f != nil && (f.Left != "" || f.Closed || len(f.Held) > 0)
+}
 
 // ShutdownInstalled says whether f holds either unit's file: --upgrade keeps an ordered
 // shutdown in step, and leaves its first install to --server-setup.

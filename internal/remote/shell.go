@@ -287,7 +287,7 @@ func lockOn(open, file, mk, held string, shared, gated bool) string {
 	if gated {
 		then = `  if ! ` + gateClosed + `; then break; fi
   exec 9>&-
-  devopsy ` + ShutdownGateFlag + ` || exit $?
+  devopsy ` + ShutdownGateFlag + ` "$(id -un)" || exit $?
 `
 	}
 	return `while :; do

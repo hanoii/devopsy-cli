@@ -122,6 +122,11 @@ func shutdownSetupFix() report.Remedy {
 	return report.Offer(report.Fix, "start again what the shutdown stopped, which ends the shutdown's hold on new changes:", remote.ServerCommand(sessionServer(), "--server-setup"))
 }
 
+// startAgainFix is shutdownSetupFix where no hold is on.
+func startAgainFix() report.Remedy {
+	return report.Offer(report.Fix, "start again what the shutdown stopped:", remote.ServerCommand(sessionServer(), "--server-setup"))
+}
+
 // openGate opens the gate at path; an open one stays open.
 func openGate(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -130,11 +135,14 @@ func openGate(path string) error {
 	return nil
 }
 
-// holdNotEnded says, on log, that the gate did not open (err): what it holds off waits, then
-// fails, until a setup starts the boot unit again.
-func holdNotEnded(log *report.Logger, err error) {
-	log.Say(report.WarnLevel, "the shutdown's hold on new changes did not end: "+log.Words(err),
-		[]string{"releases and other changes on this server wait for its end, then fail"}, shutdownSetupFix())
+// holdNotEnded says, on log, that the gate, or user's own hold beside it, did not open (err):
+// what it holds off waits, then fails, until a setup starts the boot unit again.
+func holdNotEnded(log *report.Logger, user string, err error) {
+	msg, held := "the shutdown's hold on new changes did not end: ", "releases and other changes on this server wait for its end, then fail"
+	if user != "" {
+		msg, held = "the shutdown's hold on new changes did not end for "+user+": ", user+"'s releases and other changes wait for its end, then fail"
+	}
+	log.Say(report.WarnLevel, msg+log.Words(err), []string{held}, shutdownSetupFix())
 }
 
 // gateClosed says whether the gate at path is closed: anything there but nothing at all.
@@ -143,19 +151,18 @@ func gateClosed(path string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// runShutdownGate implements the hidden ShutdownGateFlag, a script's wait for the shutdown's gate,
-// and its own user's hold beside it (userGate), to open before it takes an environment's release lock again (releaseLock), as the deploy user
+// runShutdownGate implements the hidden ShutdownGateFlag <user>, a script's wait for the shutdown's
+// gate, and its user's own hold beside it (userGate), to open before it takes an environment's release lock again (releaseLock), as the deploy user
 // or a project user: announced and bounded as a lock's wait, exit LockGaveUpExit past it, before
 // anything changed.
 func runShutdownGate(args []string) int {
-	if len(args) != 0 {
-		return usage(nil, cli.WordsError(remote.ShutdownGateFlag, args))
+	if len(args) != 1 {
+		return usage(nil, cli.WordsError(remote.ShutdownGateFlag, args, "<user>"))
 	}
 	gate := deployUserHost().path(setup.ShutdownGate)
-	me := ""
-	if u, err := currentUser(); err == nil {
-		me = u.Username
-	}
+	// The script's user, as its own test of the hold read it: one name for both, or a script
+	// that found a hold this wait does not would take its lock and let it go without end.
+	me := args[0]
 	w := boundedWait{what: "this server's start after its shutdown", bound: gateWait, every: time.Second}
 	err := w.wait(context.Background(), report.Default(), func() (bool, error) { return !gateHolds(gate, me), nil })
 	if err != nil {

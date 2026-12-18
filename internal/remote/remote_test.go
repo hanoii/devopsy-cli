@@ -3585,7 +3585,7 @@ func TestReleaseLockWaitsForTheShutdownsGate(t *testing.T) {
 	gate := filepath.Join(host, setup.ShutdownGate)
 	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\necho flock >> \"$ROOT/calls\"\n")
 	// The gate's wait opens it, as the start's end does, or gives up.
-	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\ncase $1 in "+ShutdownGateFlag+") echo gate >> \"$ROOT/calls\"; [ -e \"$ROOT/give-up\" ] && exit 75; rm -f \"$GATE\" ;; esac\n")
+	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\ncase $1 in "+ShutdownGateFlag+") echo \"gate $2\" >> \"$ROOT/calls\"; [ -e \"$ROOT/give-up\" ] && exit 75; rm -f \"$GATE\" ;; esac\n")
 	for _, f := range []string{"flock", "devopsy"} {
 		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
 			t.Fatal(err)
@@ -3596,8 +3596,9 @@ func TestReleaseLockWaitsForTheShutdownsGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The gate, or the hold beside it of the user the script runs as (the start's, while it
-	// starts that user's projects).
-	own := gate + "." + strings.TrimSpace(string(me))
+	// starts that user's projects), the wait told that user.
+	user := strings.TrimSpace(string(me))
+	own := gate + "." + user
 	run := func(closed string) (string, int) {
 		os.Remove(filepath.Join(root, "calls"))
 		write(t, closed, "")
@@ -3607,7 +3608,7 @@ func TestReleaseLockWaitsForTheShutdownsGate(t *testing.T) {
 		return string(out), cmd.ProcessState.ExitCode()
 	}
 	for _, closed := range []string{gate, own} {
-		if out, code := run(closed); code != 0 || !strings.Contains(out, "locked") || readFile(filepath.Join(root, "calls")) != "flock\ngate\nflock\n" {
+		if out, code := run(closed); code != 0 || !strings.Contains(out, "locked") || readFile(filepath.Join(root, "calls")) != "flock\ngate "+user+"\nflock\n" {
 			t.Errorf("%s closed (%d), calls %q, want the lock let go, the gate waited for and the lock taken again:\n%s", closed, code, readFile(filepath.Join(root, "calls")), out)
 		}
 	}

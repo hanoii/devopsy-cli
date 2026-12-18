@@ -51,10 +51,13 @@ type shutdownStep struct {
 	docker shutdownDocker
 	// record is the record's file, bootLink the boot unit's link a stop checks.
 	record, bootLink string
-	// given is the shutdown priority the server's admin gave a project user, nil for none.
-	given func(user string) *int
-	log   *report.Logger
-	line  func(activity.Line)
+	// given is the shutdown priority the server's admin gave a project user, nil for none;
+	// projectUser whether the server's door names user, the only users a hold is made for
+	// (userGate): a container's devopsy.door label is the project's to write.
+	given       func(user string) *int
+	projectUser func(user string) bool
+	log         *report.Logger
+	line        func(activity.Line)
 	// bound is the run's, wait the start's per group, every how often it looks, lockWait the
 	// stop's for the operations under way.
 	bound, wait, every, lockWait time.Duration
@@ -79,9 +82,10 @@ func runShutdownStep(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	h := deployUserHost()
+	given, projectUser := doorEntries()
 	s := shutdownStep{
 		docker: execDocker{}, record: setup.ShutdownRecordPath(remote.UserConfigFile()), bootLink: h.path(setup.BootUnitLink),
-		given: givenPriorities(), log: report.Default(), line: func(l activity.Line) { activityLog().Append(l) },
+		given: given, projectUser: projectUser, log: report.Default(), line: func(l activity.Line) { activityLog().Append(l) },
 		bound: shutdownStopBound, wait: shutdownGroupWait, every: time.Second, lockWait: shutdownLockWait,
 		gate: h.path(setup.ShutdownGate), bases: ownBases, cutAs: (&doorCuts{}).cut,
 	}
@@ -94,18 +98,18 @@ func runShutdownStep(args []string) int {
 	return 0
 }
 
-// givenPriorities reads the project users' entries once: a config that does not read gives none
-// a priority, said, so their projects stop at 0, not waited for.
-func givenPriorities() func(user string) *int {
+// doorEntries reads the project users' entries once: the priority each was given, and whether
+// the door names a user. A config that does not read gives none a priority, said, so their
+// projects stop at 0, not waited for, and names no user.
+func doorEntries() (given func(user string) *int, projectUser func(user string) bool) {
 	d, err := remote.ServerDoor()
 	if err != nil {
 		report.Default().Warn("the project users' entries did not read: "+report.Default().Words(err), "their projects have priority 0")
-		return func(string) *int { return nil }
 	}
-	if d == nil {
-		return func(string) *int { return nil }
+	if err != nil || d == nil {
+		return func(string) *int { return nil }, func(string) bool { return false }
 	}
-	return func(user string) *int { return d.Users[user].ShutdownPriority }
+	return func(user string) *int { return d.Users[user].ShutdownPriority }, func(user string) bool { _, ok := d.Users[user]; return ok }
 }
 
 // stop stops the projects running, group by group, the highest priority first, each project by
@@ -263,7 +267,7 @@ func (s shutdownStep) start(ctx context.Context) {
 		}
 		opened = true
 		if err := openGate(s.gate); err != nil {
-			holdNotEnded(s.log, err)
+			holdNotEnded(s.log, "", err)
 		}
 	}
 	defer func() {
@@ -272,9 +276,7 @@ func (s shutdownStep) start(ctx context.Context) {
 		}
 		open()
 		for _, u := range userGates(s.gate) {
-			if err := openGate(userGate(s.gate, u)); err != nil {
-				holdNotEnded(s.log, err)
-			}
+			s.openUserGate(u)
 		}
 	}()
 	ids, there := s.readRecord()
@@ -305,7 +307,10 @@ func (s shutdownStep) start(ctx context.Context) {
 		end(activity.ResultRefused)
 		return
 	}
-	if !gateClosed(s.gate) {
+	// One found open (no shutdown before it) is closed; one found closed and unmarked (--reboot's,
+	// a stop that refused) becomes this start's own, so no --reboot opens it under the start.
+	closedHere := !gateClosed(s.gate)
+	if !trusted {
 		if err := closeGate(s.gate); err != nil {
 			s.log.Warn("the shutdown's hold on new changes was not put on: "+s.log.Words(err), "a release or another change may begin while "+setup.BootUnit+" starts the projects")
 		}
@@ -316,9 +321,13 @@ func (s shutdownStep) start(ctx context.Context) {
 			cutShort()
 			return
 		}
-		keepGate = true
-		s.log.Say(report.WarnLevel, "nothing started again after the server's shutdown: "+s.log.Words(err),
-			[]string{"the shutdown's record is kept as it was, and the shutdown's hold on new changes stays on"}, shutdownSetupFix())
+		// A gate this start closed held nothing before it: open again as it ends.
+		keepGate = !closedHere
+		kept, fix := "the shutdown's record is kept as it was", startAgainFix()
+		if keepGate {
+			kept, fix = kept+", and the shutdown's hold on new changes stays on", shutdownSetupFix()
+		}
+		s.log.Say(report.WarnLevel, "nothing started again after the server's shutdown: "+s.log.Words(err), []string{kept}, fix)
 		end(activity.ResultFailed)
 		return
 	}
@@ -329,9 +338,16 @@ func (s shutdownStep) start(ctx context.Context) {
 	starting := map[string]int{}
 	for _, g := range groups {
 		for _, p := range g.Projects {
-			if p.User != "" {
+			if p.User != "" && s.projectUser != nil && s.projectUser(p.User) {
 				starting[p.User]++
 			}
+		}
+	}
+	// A hold a cut start left, for a user with nothing to start now, is opened: the gate holds
+	// that user until it opens.
+	for _, u := range userGates(s.gate) {
+		if starting[u] == 0 {
+			s.openUserGate(u)
 		}
 	}
 	for _, u := range slices.Sorted(maps.Keys(starting)) {
@@ -340,15 +356,17 @@ func (s shutdownStep) start(ctx context.Context) {
 		}
 	}
 	userDone := func(user string) {
-		if user == "" || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		holdMu.Lock()
 		defer holdMu.Unlock()
+		if starting[user] == 0 {
+			// No hold of its own: none at all (the deploy user's), or not the door's.
+			return
+		}
 		if starting[user]--; starting[user] == 0 {
-			if err := openGate(userGate(s.gate, user)); err != nil {
-				holdNotEnded(s.log, err)
-			}
+			s.openUserGate(user)
 		}
 	}
 	var bases map[string]string
@@ -359,6 +377,8 @@ func (s shutdownStep) start(ctx context.Context) {
 	settle := "--status of that environment says how to settle the cut"
 	r := s.each(bounded, groups, "start", nil, func(ctx context.Context, p shutdown.Project) error {
 		defer userDone(p.User)
+		// The group's projects begin at once: its wait's end.
+		deadline := time.Now().Add(s.wait)
 		ids, services := p.IDs, p.Services
 		read := func() (string, error) {
 			switch base := bases[p.Name]; {
@@ -374,8 +394,8 @@ func (s shutdownStep) start(ctx context.Context) {
 			return "", nil
 		}
 		cut, err := read()
-		if err == nil && cut == cutBusy {
-			w := boundedWait{what: "the command under way in " + p.Name, bound: s.wait, every: s.every}
+		if bound := time.Until(deadline); err == nil && cut == cutBusy && bound > 0 {
+			w := boundedWait{what: "the command under way in " + p.Name, bound: bound, every: s.every}
 			_ = w.wait(ctx, s.log, func() (bool, error) {
 				cut, err = read()
 				return err != nil || cut != cutBusy, nil
@@ -440,6 +460,13 @@ func (s shutdownStep) start(ctx context.Context) {
 		return
 	}
 	end(activity.ResultOK)
+}
+
+// openUserGate opens user's own hold, saying a failure.
+func (s shutdownStep) openUserGate(user string) {
+	if err := openGate(userGate(s.gate, user)); err != nil {
+		holdNotEnded(s.log, user, err)
+	}
 }
 
 // keptDown is a project the start leaves down, why in msg and details, and in the record, for

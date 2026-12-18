@@ -13,8 +13,8 @@ import (
 // at the system's shutdown, before Docker stops; start after each start of Docker.
 const ShutdownStepFlag = "--shutdown-step"
 
-// ShutdownGateFlag is the hidden flag a script runs, as the deploy user or a project user, to
-// wait while the shutdown's gate, or its own user's hold beside it, is closed (setup.ShutdownGate) before it takes an environment's
+// ShutdownGateFlag <user> is the hidden flag a script runs, as the deploy user or a project user, to
+// wait while the shutdown's gate, or its user's own hold beside it, is closed (setup.ShutdownGate) before it takes an environment's
 // release lock again (releaseLock).
 const ShutdownGateFlag = "--shutdown-gate"
 
