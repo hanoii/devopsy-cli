@@ -295,9 +295,14 @@ func (s shutdownStep) start(ctx context.Context) {
 		took()
 		s.line(l)
 	}
-	cutShort := func() {
+	// cutShort says the cut, naming the projects whose start it cut (cutting).
+	cutShort := func(cutting []string) {
 		keepGate = true
-		s.log.Info("the start after the server's shutdown was cut", "the shutdown's record stays whole, and "+setup.BootUnit+" tries again at Docker's next start")
+		details := []string{setup.BootUnit + " tries again at Docker's next start: the shutdown's record stays whole"}
+		if len(cutting) > 0 {
+			details = append([]string{"it was starting " + strings.Join(cutting, ", ")}, details...)
+		}
+		s.log.Info("the start after the server's shutdown was cut", details...)
 		end(activity.ResultCut)
 	}
 	bounded, cancel := context.WithTimeout(ctx, s.bound)
@@ -319,7 +324,7 @@ func (s shutdownStep) start(ctx context.Context) {
 	recorded, err := s.docker.containers(bounded, ids)
 	if err != nil {
 		if ctx.Err() != nil {
-			cutShort()
+			cutShort(nil)
 			return
 		}
 		// A gate this start closed held nothing before it: open again as it ends.
@@ -429,9 +434,12 @@ func (s shutdownStep) start(ctx context.Context) {
 		}
 		return stillDown{ids, err}
 	})
-	if len(loose) > 0 {
+	// After a cut, as after a group's, nothing begins, and the start the cut ended goes unsaid.
+	if len(loose) > 0 && ctx.Err() == nil {
 		if err := s.docker.run(bounded, append([]string{"start"}, loose...)...); err != nil {
-			s.log.Warn("containers of no compose project did not start: " + s.log.Words(err))
+			if ctx.Err() == nil {
+				s.log.Warn("containers of no compose project did not start: " + s.log.Words(err))
+			}
 			r.failed(loose, shortIDs(loose)...)
 		} else {
 			r.did(shortIDs(loose)...)
@@ -447,7 +455,7 @@ func (s shutdownStep) start(ctx context.Context) {
 	l.SetChanged(started)
 	l.SetDown(left)
 	if ctx.Err() != nil {
-		cutShort()
+		cutShort(left)
 		return
 	}
 	if err := s.writeRecord(kept); err != nil {
@@ -574,11 +582,16 @@ func (r *progress) wait() (done, left, kept []string) {
 // containers first, then wait (progress.wait). A stop waits for a group's waited projects
 // before the next group; a start, until they ended and, after each group but the last, none of
 // what they started is starting, at most s.wait from the group's beginning and, all its waits
-// together, s.waitBudget. before, when set, runs before each group begins.
+// together, s.waitBudget. before, when set, runs before each group begins. A start ctx cut
+// begins no group after, and a project's start the cut ended is left unsaid, for the cut's own
+// line to name: it was cut, not refused.
 func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb string, before func(context.Context), act func(context.Context, shutdown.Project) error) *progress {
 	r := &progress{}
 	budget := newSharedBound(s.waitBudget())
 	for i, g := range groups {
+		if verb == "start" && ctx.Err() != nil {
+			break
+		}
 		var waited sync.WaitGroup
 		if before != nil && i > 0 {
 			before(ctx)
@@ -608,6 +621,10 @@ func (s shutdownStep) each(ctx context.Context, groups []shutdown.Group, verb st
 					}
 					if err == nil {
 						r.did(p.Name)
+						return
+					}
+					if verb == "start" && ctx.Err() != nil {
+						r.failed(ids, p.Name)
 						return
 					}
 					s.log.SayErr(report.WarnLevel, report.Wrapf(nil, "%s did not %s: %w", p.Name, verb, err))
@@ -663,7 +680,8 @@ func (s shutdownStep) settle(ctx context.Context, g shutdown.Group, waited *sync
 		}), nil
 	}
 	w := boundedWait{what: "the start of " + strings.Join(names, ", "), bound: bound, every: s.every}
-	if err := w.wait(ctx, s.log, settled); err != nil {
+	// A cut goes on to nothing: the start's own line says it.
+	if err := w.wait(ctx, s.log, settled); err != nil && ctx.Err() == nil {
 		next := "going on to the next priority: "
 		if !health {
 			next = "going on without waiting longer: "

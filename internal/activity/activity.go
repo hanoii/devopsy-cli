@@ -485,10 +485,14 @@ var Kinds = []Kind{
 		switch {
 		case l.Result == ResultRefused:
 			return "nothing started again after the server's shutdown: Docker did not answer; devopsy-boot.service tries again at Docker's next start"
-		case l.Result == ResultCut && len(l.Changed) == 0:
+		case l.Result == ResultCut && len(l.Changed) == 0 && len(l.Down) == 0:
 			return "nothing started again after the server's shutdown: the start was cut"
-		case l.Result == ResultCut:
+		case l.Result == ResultCut && len(l.Changed) == 0:
+			return "nothing started again after the server's shutdown: " + downWords(l) + " was starting when the start was cut"
+		case l.Result == ResultCut && len(l.Down) == 0:
 			return w + "; then the start was cut"
+		case l.Result == ResultCut:
+			return w + "; " + downWords(l) + " was starting when the start was cut"
 		case len(l.Changed) == 0 && len(l.Down) == 0 && l.Result == ResultFailed:
 			return "nothing started again after the server's shutdown: the containers in the shutdown's record could not be read from Docker"
 		case len(l.Changed) == 0 && len(l.Down) == 0:

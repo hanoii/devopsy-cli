@@ -61,6 +61,8 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindBoot, Phase: PhaseEnd, Result: ResultRefused}, "nothing started again after the server's shutdown: Docker did not answer; devopsy-boot.service tries again at Docker's next start"},
 		{Line{Kind: KindBoot, Phase: PhaseEnd, Result: ResultCut}, "nothing started again after the server's shutdown: the start was cut"},
 		{Line{Kind: KindBoot, Phase: PhaseEnd, Result: ResultCut, Changed: []string{"app"}}, "started again after the server's shutdown: app; then the start was cut"},
+		{Line{Kind: KindBoot, Phase: PhaseEnd, Result: ResultCut, Down: []string{"shop"}}, "nothing started again after the server's shutdown: shop was starting when the start was cut"},
+		{Line{Kind: KindBoot, Phase: PhaseEnd, Result: ResultCut, Changed: []string{"app"}, Down: []string{"shop"}}, "started again after the server's shutdown: app; shop was starting when the start was cut"},
 		{Line{Kind: KindRelease, Phase: PhaseStart, Release: "r2", Parent: "vm1:prod"}, "release r2 started, with a sync from vm1:prod"},
 		{Line{Kind: KindSync, Phase: PhaseStart, Parent: "vm1:prod"}, "the sync from vm1:prod started"},
 		{Line{Kind: KindSync, Phase: PhaseEnd, Result: ResultOK, Parent: "vm1:prod"}, "data synced from vm1:prod"},

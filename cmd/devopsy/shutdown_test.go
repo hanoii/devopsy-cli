@@ -721,10 +721,13 @@ func TestShutdownStartWritesItsLineHoweverItEnds(t *testing.T) {
 			t.Errorf("the start with Docker not answering wrote no boot line that says so: %+v", *lines)
 		}
 	})
+	// Cut while it starts app-prod: no group after begins, nothing says it goes on, and app-prod
+	// is named as the start the cut ended, never as one that did not start.
 	t.Run("cut", func(t *testing.T) {
 		t.Parallel()
 		f := shutdownServer()
-		s, _, lines := shutdownSetup(t, f)
+		s, out, lines := shutdownSetup(t, f)
+		s.docker = endedShutdownDocker{f}
 		s.stop(context.Background())
 		hold := "compose -p app-prod start -- app database"
 		f.mu.Lock()
@@ -737,8 +740,20 @@ func TestShutdownStartWritesItsLineHoweverItEnds(t *testing.T) {
 		}()
 		s.start(ctx)
 		cancel()
-		if len(*lines) != 2 || (*lines)[1].Kind != activity.KindBoot || (*lines)[1].Result == activity.ResultOK {
-			t.Errorf("the start a shutdown cut wrote no boot line that says so: %+v", *lines)
+		if len(*lines) != 2 || (*lines)[1].Kind != activity.KindBoot || (*lines)[1].Result != activity.ResultCut || !slices.Contains((*lines)[1].Down, "app-prod") {
+			t.Errorf("the start a shutdown cut wrote no boot line that says so, app-prod the start it cut: %+v", *lines)
+		}
+		f.mu.Lock()
+		events := slices.Clone(f.events)
+		f.mu.Unlock()
+		for _, later := range []string{"traefik-prod", "cloudflared-prod", "shop-prod"} {
+			if slices.ContainsFunc(events, func(e string) bool { return strings.HasPrefix(e, "begin compose -p "+later+" start") }) {
+				t.Errorf("%s, a group after the cut, began: %v", later, events)
+			}
+		}
+		said := out.String()
+		if strings.Contains(said, "going on") || strings.Contains(said, "did not start") || !strings.Contains(said, "| it was starting app-prod\n") {
+			t.Errorf("the cut start said it went on, or a start the cut ended as one that did not start:\n%s", said)
 		}
 	})
 }
