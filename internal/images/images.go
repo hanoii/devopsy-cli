@@ -1533,15 +1533,15 @@ func (s *Set) record(ref, img, release, why string) {
 
 // Retry goes over the project's record (retried): a line goes once its name is gone, points
 // to another image or is removed; any other stays.
-func (s *Set) Retry() { s.RetryOnly(nil) }
+func (s *Set) Retry() { s.RetryOnly(nil, nil) }
 
 // RetryOnly is Retry removing only the names only gives (Retryable's), every name for nil: a
-// line whose name it would remove and only leaves out stays recorded. It returns the names it
-// removed.
-func (s *Set) RetryOnly(only func(Retried) bool) (removed []Retried) {
+// line whose name it would remove and only leaves out stays recorded. went (nil for none) is
+// told of each name it removed as it goes, before it is said.
+func (s *Set) RetryOnly(only func(Retried) bool, went func(Retried)) {
 	ls := readLeft(s.Left)
 	if len(ls) == 0 {
-		return nil
+		return
 	}
 	// Said before the reads, whose count grows with the environments sharing images.
 	what := "the image name an earlier release left"
@@ -1563,13 +1563,15 @@ func (s *Set) RetryOnly(only func(Retried) bool) (removed []Retried) {
 				keep = append(keep, l)
 				continue
 			}
+			if went != nil {
+				went(l.retried())
+			}
 			s.say(report.InfoLevel, "removed %s, left by release %s of %s", l.ref, l.release, l.name)
-			removed = append(removed, l.retried())
 		}
 	}
 	if len(keep) == 0 {
 		os.Remove(s.Left)
-		return removed
+		return
 	}
 	var b strings.Builder
 	for _, l := range keep {
@@ -1578,7 +1580,6 @@ func (s *Set) RetryOnly(only func(Retried) bool) (removed []Retried) {
 	if err := writeFile(s.Left, b.String()); err != nil {
 		s.say(report.WarnLevel, "could not rewrite %s (%v): it is retried as it was", s.Left, err)
 	}
-	return removed
 }
 
 // What Retry does with a line of the record (retried).

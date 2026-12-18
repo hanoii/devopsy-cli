@@ -978,3 +978,127 @@ esac
 		t.Errorf("a removal that warned that 1 thing stays wrote %+v", ls)
 	}
 }
+
+// A --gc killed among its images (a reboot, a KILL) leaves a record naming each image that
+// went before the kill: each is counted as it goes, never a batch at its end.
+func TestGCCutAmongItsImagesNamesThoseThatWent(t *testing.T) {
+	t.Parallel()
+	tmp, bin, home, host, state := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	// Two dangling images, nothing else: the first's rm goes, the second's holds until hold goes.
+	started, hold := filepath.Join(state, "rm-started"), filepath.Join(state, "hold")
+	write(t, hold, "", 0o644)
+	write(t, filepath.Join(bin, "docker"), "#!/bin/sh\n"+testfile.Waits+`gone() { [ -e "`+state+`/rm-$1" ]; }
+case "$*" in
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[]}' ;;
+  'image ls -q --no-trunc --filter dangling=true') gone d1 || echo sha256:d1; gone d2 || echo sha256:d2; true ;;
+  'image inspect --format {{.Id}} {{.Size}} '*) shift 4; for i; do echo "$i 1000"; done ;;
+  'image rm sha256:d1') : >`+state+`/rm-d1 ;;
+  'image rm sha256:d2') : >`+started+`; waitGone `+hold+`; : >`+state+`/rm-d2 ;;
+  *) ;;
+esac
+`, 0o755)
+	env := []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host}
+	said := filepath.Join(t.TempDir(), "said")
+	f, err := os.Create(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+	cmd.Dir, cmd.Env, cmd.Stderr = tmp, env, f
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	waitFile(t, started, "the second dangling image's rm", startWait, func() string { return readString(said) })
+	if !fileExists(filepath.Join(state, "rm-d1")) {
+		t.Fatalf("the first dangling image did not go:\n%s", readString(said))
+	}
+	// Killed as a reboot ends it, once the first image went.
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	os.Remove(hold)
+	// The next sweep ends its record as cut, as the next server operation's start does.
+	if out, code := activityWrite(t, env, "sweep", t.TempDir()); code != 0 {
+		t.Fatalf("the sweep (%d):\n%s", code, out)
+	}
+	var ends []activity.Line
+	for _, l := range activityLines(t, host) {
+		if l.Kind == activity.KindGC && l.Phase == activity.PhaseEnd {
+			ends = append(ends, l)
+		}
+	}
+	if len(ends) != 1 || ends[0].Result != activity.ResultCut {
+		t.Fatalf("the --gc's ends %+v:\n%s", ends, readString(said))
+	}
+	if !slices.Equal(ends[0].Changed, []string{"1 dangling image"}) || ends[0].Freed != 1000 {
+		t.Errorf("a --gc killed once a dangling image went is cut with changed %q, freed %d: %q", ends[0].Changed, ends[0].Freed, ends[0].Msg)
+	}
+}
+
+// A --gc whose last removal (a builder's prune) fails as the interrupt comes (a Ctrl-C at a
+// terminal on the server and a session's TERM both reach its docker) is interrupted, exit 130,
+// never a thing that stays: with build cache alone it writes nothing, and after a one-off went
+// it ends failed with what went.
+func TestGCInterruptedInItsLastPruneIsInterrupted(t *testing.T) {
+	t.Parallel()
+	for name, oneOff := range map[string]string{activity.ResultCancelled: "", activity.ResultFailed: "echo c1"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tmp, bin, home, host := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+			write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+			write(t, filepath.Join(host, activity.Path), "", 0o640)
+			// The daemon's old build cache, whose prune holds until hold goes and then fails, as
+			// one its signal ended does; in the failed case one old one-off goes before it.
+			started, hold := filepath.Join(tmp, "prune-started"), filepath.Join(tmp, "hold")
+			write(t, hold, "", 0o644)
+			write(t, filepath.Join(bin, "docker"), "#!/bin/sh\n"+testfile.Waits+`case "$*" in
+  'ps -a -q --no-trunc --filter label=com.docker.compose.oneoff=True --filter status=exited') `+oneOff+` ;;
+  'container inspect --size --format {{json .}} c1') echo '{"Id":"c1","Name":"/shop-prod-web-run-1a2b","SizeRw":12000000,"State":{"Status":"exited","FinishedAt":"2026-01-01T00:00:00Z"},"Config":{"Labels":{"com.docker.compose.project":"shop-prod","com.docker.compose.oneoff":"True"}}}' ;;
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[{"ID":"a","Size":"1.5MB","LastUsedAt":"2026-01-01 00:00:00 +0000 UTC","InUse":"false","Shared":"false"}]}' ;;
+  'buildx prune '*) : >`+started+`; waitGone `+hold+`; echo "signal: interrupt" >&2; exit 1 ;;
+  *) ;;
+esac
+`, 0o755)
+			write(t, filepath.Join(tmp, "shop", "prod", "releases", "1", "code", "x"), "", 0o644)
+			cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+			cmd.Dir = tmp
+			cmd.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host, "DEVOPSY_VERBOSE=1"}
+			log := filepath.Join(tmp, "said")
+			f, err := os.Create(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			cmd.Stderr = f
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			// Ended already, but where the test stops before its end.
+			defer func() { _ = cmd.Process.Kill() }()
+			waitFile(t, started, "the build cache's prune", startWait, func() string { return readString(log) })
+			_ = cmd.Process.Signal(syscall.SIGINT)
+			// The interrupt taken before the prune ends, as one that comes during a removal is.
+			waitText(t, log, "debug: interrupted by interrupt", "the interrupt taken")
+			os.Remove(hold)
+			_ = cmd.Wait()
+			code, ls := cmd.ProcessState.ExitCode(), activityLines(t, host)
+			if code != 130 {
+				t.Errorf("a --gc interrupted in its last prune, which failed as the interrupt came, exits %d, want 130, an interrupt's; its lines %+v:\n%s", code, ls, readString(log))
+			}
+			for _, l := range ls {
+				if l.Phase == activity.PhaseEnd && l.Result == activity.ResultOK {
+					t.Errorf("a --gc interrupted in its last prune ends ok: %q", l.Msg)
+				}
+			}
+			// What went before the interrupt is in its end, failed in the build cache's step.
+			if name == activity.ResultFailed && (len(ls) != 2 || ls[1].Result != activity.ResultFailed || !slices.Equal(ls[1].Changed, []string{"1 one-off"})) {
+				t.Errorf("its lines, want a start and an end failed after 1 one-off: %+v", ls)
+			}
+		})
+	}
+}
