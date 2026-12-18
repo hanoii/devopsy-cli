@@ -737,7 +737,7 @@ func (x *userDestroy) projectClaims(*destroyMark) error {
 // image lock exclusive, taken once, no start lock held: never -f, so a name a container still
 // uses fails, and the run stops there to go on later.
 func (x *userDestroy) images(*destroyMark) error {
-	unlock, err := imagesLock{root: x.root, how: syscall.LOCK_EX, who: "--project-users remove " + x.project + " --destroy", doing: "removing"}.take(context.Background(), report.Default())
+	unlock, err := imagesLock{root: x.root, how: syscall.LOCK_EX, who: "--project-users remove " + x.project + " --destroy", doing: "removing"}.take(x.ctx, report.Default())
 	if err != nil {
 		return err
 	}

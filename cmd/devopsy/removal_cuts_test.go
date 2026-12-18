@@ -711,6 +711,65 @@ func TestDestroyCutInItsRemovalClaimsItsMark(t *testing.T) {
 	}
 }
 
+// A destroy interrupted while it waits for the server's images (its images step) stops there,
+// exit 130, failed in that step, never waiting on to the end of that wait.
+//
+// Not parallel: it sets DEVOPSY_HOME, PATH and the host's root (newRemovalCut, t.Setenv), and
+// sends this process SIGINT while the destroy has it caught.
+func TestDestroyStopsInItsImagesWait(t *testing.T) {
+	c := newRemovalCut(t)
+	s := c.destroyServer()
+	t.Setenv("PATH", c.bin+":/usr/bin:/bin")
+	// This test's own channel too, so the signal is never Go's default (the test binary's exit).
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGINT)
+	defer signal.Stop(sigs)
+	// Another holds the server's images.
+	lock, err := os.OpenFile(filepath.Join(s.root, remote.ImagesLock), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() { done <- c.destroy(s, 0) }()
+	// Its steps before the images went: it waits for the server's images.
+	record := filepath.Join(serverRecords(), activity.RecordName(activity.KindProjectUserDestroy, os.Getpid()))
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		if l, ok := activity.ReadRecord(record); ok && slices.Contains(l.Changed, "the project's claims") {
+			break
+		}
+		if time.Since(start) > startWait {
+			t.Fatal("the destroy never reached its images")
+		}
+	}
+	_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
+	select {
+	case <-sigs:
+	case <-time.After(startWait):
+		t.Fatal("the interrupt never came")
+	}
+	var code int
+	select {
+	case code = <-done:
+	case <-time.After(5 * time.Second):
+		t.Errorf("a destroy interrupted in its wait for the server's images waits on")
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case code = <-done:
+		case <-time.After(startWait):
+			t.Fatal("the destroy never ended")
+		}
+	}
+	if ends := c.ends(activity.KindProjectUserDestroy); code != 130 || len(ends) != 1 || ends[0].Result != activity.ResultFailed || ends[0].Step != "images" {
+		t.Errorf("an interrupted destroy (exit %d), its ends %+v", code, ends)
+	}
+}
+
 // A removal or a destroy interrupted once its keys were dropped, while its user's end waits for
 // the sync keys' lock, still ends the user (its processes, its sync keys) once that lock is
 // free, then stops, exit 130, its marks kept; a destroy's fixes are its own, never a plain
