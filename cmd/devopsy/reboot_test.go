@@ -508,16 +508,107 @@ func TestAwaitBoot(t *testing.T) {
 	}
 }
 
-// TestRebootActHoldsTheSetupWithNoRecord keeps the act holding the setup's lock on a server
-// whose record's home is not there yet: it makes the home, as an apply does, so an apply
-// started once the reboot was asked waits on it rather than running into the shutdown.
-func TestRebootActHoldsTheSetupWithNoRecord(t *testing.T) {
+// TestRebootActHoldsTheSetup keeps the act holding the setup's lock once the reboot is asked, so
+// an apply started then waits on it rather than running into the shutdown: on a server whose
+// record's home is not there yet, which it makes as an apply does, and on one with the gate's
+// directory, where the act closes the gate, though the stop waits only for the environments'
+// locks.
+func TestRebootActHoldsTheSetup(t *testing.T) {
 	t.Parallel()
+	for name, server := range map[string]func(*testing.T) *rebootServer{
+		"no record's home": func(t *testing.T) *rebootServer {
+			s := newRebootServer(t)
+			if err := os.RemoveAll(s.config); err != nil {
+				t.Fatal(err)
+			}
+			return s
+		},
+		"the gate's directory": func(t *testing.T) *rebootServer {
+			s, _ := rebootWithGate(t, true)
+			return s
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := server(t)
+			cmd := s.cmd(remote.RebootStepFlag, "act", "3")
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer cmd.Wait()
+			sc := bufio.NewScanner(out)
+			for sc.Scan() && sc.Text() != remote.RebootAsked {
+			}
+			// What applyLock does, as an apply started now would.
+			record := setup.RecordPath(filepath.Join(s.config, remote.ConfigFile))
+			if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			l, err := os.OpenFile(setup.LockPath(record), os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			if ok, _ := tryFlock(l, syscall.LOCK_EX); ok {
+				t.Error("a setup took its lock while the reboot's act held the server")
+			}
+			_, _ = io.Copy(io.Discard, out)
+		})
+	}
+}
+
+// rebootWithGate is a server for --reboot whose ordered shutdown made its gate's directory, and,
+// with boot, enabled its boot unit.
+func rebootWithGate(t *testing.T, boot bool) (*rebootServer, string) {
+	t.Helper()
 	s := newRebootServer(t)
-	if err := os.RemoveAll(s.config); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.host, setup.ShutdownGateDir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := s.cmd(remote.RebootStepFlag, "act", "3")
+	if boot {
+		write(t, filepath.Join(s.host, setup.BootUnitLink), "", 0o644)
+	}
+	return s, filepath.Join(s.host, setup.ShutdownGate)
+}
+
+// TestRebootClosesNoGateWithoutABootUnit keeps --reboot from closing the gate where the boot unit
+// is not enabled: the stop refuses there, and nothing would open the gate after the boot.
+func TestRebootClosesNoGateWithoutABootUnit(t *testing.T) {
+	t.Parallel()
+	s, gate := rebootWithGate(t, false)
+	s.set("shutdown")
+	s.step("act", "3")
+	if gateClosed(gate) {
+		t.Errorf("the reboot closed the shutdown's gate on a server whose boot unit is not enabled: nothing opens it after the boot")
+	}
+}
+
+// TestRebootNotDownOpensTheGate keeps a reboot asked that does not come (the server still up past
+// the act's bound) failing, saying so, and opening the gate it closed: no shutdown, and so no
+// start, follows.
+func TestRebootNotDownOpensTheGate(t *testing.T) {
+	t.Parallel()
+	s, gate := rebootWithGate(t, true)
+	out, errs, code := s.step("act", "1")
+	if code != 1 || !strings.HasSuffix(out, remote.RebootAsked+"\n"+remote.RebootFailed+"\n") {
+		t.Fatalf("act (%d): %q\n%s", code, out, errs)
+	}
+	if gateClosed(gate) {
+		t.Errorf("the shutdown's gate left closed by a reboot that did not come:\n%s", errs)
+	}
+}
+
+// TestRebootAskedAndCutOpensTheGateOnAServerStillUp keeps the act opening the gate it closed when
+// its session ends (the watcher's signal) once the reboot was asked, the server still up: a
+// shutdown that follows closes the gate again itself.
+func TestRebootAskedAndCutOpensTheGateOnAServerStillUp(t *testing.T) {
+	t.Parallel()
+	s, gate := rebootWithGate(t, true)
+	cmd := s.cmd(remote.RebootStepFlag, "act", "5")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -525,22 +616,69 @@ func TestRebootActHoldsTheSetupWithNoRecord(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Wait()
-	sc := bufio.NewScanner(out)
-	for sc.Scan() && sc.Text() != remote.RebootAsked {
+	asked := false
+	for sc := bufio.NewScanner(out); sc.Scan(); {
+		if sc.Text() == remote.RebootAsked {
+			asked = true
+			break
+		}
 	}
-	// What applyLock does, as an apply started now would.
-	record := setup.RecordPath(filepath.Join(s.config, remote.ConfigFile))
-	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
+	if !asked || !gateClosed(gate) {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		t.Fatalf("the act: asked %v, the gate closed %v: want the reboot asked under a closed gate", asked, gateClosed(gate))
+	}
+	// The session ends: the watcher's signal.
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	l, err := os.OpenFile(setup.LockPath(record), os.O_CREATE|os.O_WRONLY, 0o600)
+	_, _ = io.Copy(io.Discard, out)
+	_ = cmd.Wait()
+	if gateClosed(gate) {
+		t.Errorf("the shutdown's gate left closed by a reboot asked that did not come, its act ended by a signal on a server still up")
+	}
+}
+
+// TestRebootNotAskedKeepsAGateItFoundClosed keeps a reboot not asked (the root run failing) from
+// opening a gate it found closed: a start still under way after a boot keeps it closed.
+func TestRebootNotAskedKeepsAGateItFoundClosed(t *testing.T) {
+	t.Parallel()
+	s, gate := rebootWithGate(t, true)
+	write(t, gate, "", 0o644)
+	s.set("runfail")
+	if out, errs, code := s.step("act", "1"); code != 1 || !strings.HasSuffix(out, remote.RebootFailed+"\n") {
+		t.Fatalf("act (%d): %q\n%s", code, out, errs)
+	}
+	if !gateClosed(gate) {
+		t.Errorf("a reboot not asked opened the shutdown's gate it found closed, the start after a shutdown still under way")
+	}
+}
+
+// TestRebootNotAskedOpensTheGateWithItsSessionGone keeps a reboot not asked (the root run failing)
+// opening the gate the act closed though its session is gone: its write of the failure to a pipe
+// nothing reads never ends it with the gate closed.
+func TestRebootNotAskedOpensTheGateWithItsSessionGone(t *testing.T) {
+	t.Parallel()
+	s, gate := rebootWithGate(t, true)
+	s.set("runfail")
+	cmd := s.cmd(remote.RebootStepFlag, "act", "1")
+	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
-	if ok, _ := tryFlock(l, syscall.LOCK_EX); ok {
-		t.Error("a setup took its lock while the reboot's act held the server")
+	var stdout bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, w
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
-	_, _ = io.Copy(io.Discard, out)
+	// The session's stderr gone: nothing reads what the act says.
+	w.Close()
+	r.Close()
+	_ = cmd.Wait()
+	if s.rebooted() == "" || !strings.HasPrefix(stdout.String(), remote.RebootBoot+" ") {
+		t.Fatalf("the act ended before it asked the reboot: %q, the root run %q", stdout.String(), s.rebooted())
+	}
+	if gateClosed(gate) {
+		t.Errorf("the shutdown's gate left closed by a reboot not asked, the act ended by its write to a session gone: %q", stdout.String())
+	}
 }

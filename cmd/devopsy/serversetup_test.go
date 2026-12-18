@@ -3831,3 +3831,34 @@ func TestServerSetupShutdownUnits(t *testing.T) {
 		t.Errorf("the boot's unit not started for a project user's hold (%d):\n%s", code, out)
 	}
 }
+
+// --server-info names the gate's directory where it is gone, a state of the ordered shutdown's item
+// the apply puts right (setup.ShutdownFact's GateDir), and not where it is there; the setup then
+// makes it again.
+func TestServerInfoSaysTheShutdownGatesDirectoryGone(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 {
+		t.Fatalf("the setup (%d):\n%s", code, out)
+	}
+	dir := filepath.Join(host, setup.ShutdownGateDir)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("the setup made no gate's directory: %v", err)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, setup.ShutdownGateDir) {
+		t.Fatalf("the gate's directory named with nothing wrong:\n%s", out)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); !strings.Contains(out, setup.ShutdownGateDir) {
+		t.Errorf("the gate's directory gone, and --server-info names it nowhere:\n%s", out)
+	}
+	// The apply makes it again.
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 {
+		t.Fatalf("the setup again (%d):\n%s", code, out)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("the setup did not make the gate's directory again: %v", err)
+	}
+}

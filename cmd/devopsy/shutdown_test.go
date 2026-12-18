@@ -2,20 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"github.com/hanoii/devopsy-cli/internal/setup"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
+	"text/template"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
-	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
@@ -177,6 +177,69 @@ func shutdownServer() *fakeShutdownDocker {
 	}}
 }
 
+// failingShutdownDocker is fakeShutdownDocker with docker commands that fail.
+type failingShutdownDocker struct {
+	*fakeShutdownDocker
+	fails []string
+}
+
+func newFailing(f *fakeShutdownDocker, fails ...string) failingShutdownDocker {
+	return failingShutdownDocker{f, fails}
+}
+
+func (f failingShutdownDocker) run(ctx context.Context, args ...string) error {
+	if slices.Contains(f.fails, strings.Join(args, " ")) {
+		return errors.New("exit status 1")
+	}
+	return f.fakeShutdownDocker.run(ctx, args...)
+}
+
+// endedShutdownDocker is fakeShutdownDocker refusing a command whose context has ended, as
+// exec.CommandContext does: the fake alone runs one all the same.
+type endedShutdownDocker struct{ *fakeShutdownDocker }
+
+func (f endedShutdownDocker) run(ctx context.Context, args ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return f.fakeShutdownDocker.run(ctx, args...)
+}
+
+// endingShutdownDocker is fakeShutdownDocker where the containers of ends stop running once
+// the command after went through: what its start started ends on its own (a job done, exit 0),
+// or is stopped by hand while the start goes on.
+type endingShutdownDocker struct {
+	*fakeShutdownDocker
+	after string
+	ends  []string
+}
+
+func (f endingShutdownDocker) run(ctx context.Context, args ...string) error {
+	err := f.fakeShutdownDocker.run(ctx, args...)
+	if err == nil && strings.Join(args, " ") == f.after {
+		f.mu.Lock()
+		for _, c := range f.cs {
+			if slices.Contains(f.ends, c.ID) {
+				c.Running = false
+			}
+		}
+		f.mu.Unlock()
+	}
+	return err
+}
+
+// awaitEvent polls f's events for event for at most bound, and says whether it came.
+func awaitEvent(f *fakeShutdownDocker, event string, bound time.Duration) bool {
+	deadline := time.Now().Add(bound)
+	for f.at(event) < 0 {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return true
+}
+
 // A stop goes from the highest priority down, a group's projects together, each group done
 // before the next begins, a project user given none not waited for (the shared database's stop
 // begins while the blog's still runs), then the loose containers; before its first stop it
@@ -218,6 +281,95 @@ func TestShutdownStopsByPriority(t *testing.T) {
 	}
 	if len(*lines) != 1 || (*lines)[0].Kind != activity.KindShutdown || (*lines)[0].Result != activity.ResultOK || len((*lines)[0].Changed) != 9 {
 		t.Errorf("the line: %+v", *lines)
+	}
+}
+
+// A project's stop that fails is said as a stop that failed ("did not stop"), never in a start's
+// words.
+func TestShutdownStopSaysAStopFailed(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, out, _ := shutdownSetup(t, f)
+	s.docker = newFailing(f, "compose -p app-prod stop")
+	s.stop(context.Background())
+	if !strings.Contains(out.String(), "app-prod did not stop") {
+		t.Errorf("a failed stop not said as one:\n%s", out.String())
+	}
+}
+
+// The containers of no project and the one-offs never wait for a project user's project given no
+// priority, at the stop or at the start: its stop_grace_period, or a start held on its
+// healthchecks, would hold them to the step's bound.
+func TestShutdownLooseNotHeldByAProjectUser(t *testing.T) {
+	t.Parallel()
+	t.Run("stop", func(t *testing.T) {
+		t.Parallel()
+		f := shutdownServer()
+		release := make(chan struct{})
+		f.hold = map[string]chan struct{}{"compose -p blog-prod stop": release}
+		s, _, _ := shutdownSetup(t, f)
+		done := make(chan struct{})
+		go func() { s.stop(context.Background()); close(done) }()
+		began := awaitEvent(f, "begin stop 1c e0", 3*time.Second)
+		close(release)
+		<-done
+		if !began {
+			t.Errorf("the loose containers' stop waited for the blog's: %v", f.events)
+		}
+	})
+	t.Run("start", func(t *testing.T) {
+		t.Parallel()
+		f := shutdownServer()
+		s, _, lines := shutdownSetup(t, f)
+		s.stop(context.Background())
+		release := make(chan struct{})
+		f.mu.Lock()
+		f.events, f.hold = nil, map[string]chan struct{}{"compose -p blog-prod start -- web": release}
+		f.mu.Unlock()
+		done := make(chan struct{})
+		go func() { s.start(context.Background()); close(done) }()
+		began := awaitEvent(f, "begin start 1c", 3*time.Second)
+		close(release)
+		<-done
+		if !began {
+			t.Errorf("the loose containers' start waited for the blog's: %v", f.events)
+		}
+		if len(*lines) != 2 || (*lines)[1].Kind != activity.KindBoot {
+			t.Errorf("the start's line: %+v", *lines)
+		}
+	})
+}
+
+// Whatever the step's own stops stop and Docker would have brought back is in the record: a
+// container that starts once the record was written, before its project's stop (here an app's,
+// while the proxy still stops), is recorded too.
+func TestShutdownStopRecordsWhatStartsBeforeItsProjectsStop(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	release := make(chan struct{})
+	f.hold = map[string]chan struct{}{"compose -p traefik-prod stop": release}
+	s, _, _ := shutdownSetup(t, f)
+	// A writer the step's goroutines, one a project, may write at once.
+	s.log = report.New(&lockedBuffer{}, false, 0)
+	done := make(chan struct{})
+	go func() { s.stop(context.Background()); close(done) }()
+	began := awaitEvent(f, "begin compose -p traefik-prod stop", startWait)
+	// The proxy still stops, the apps' group not begun: a container of an app starts.
+	f.mu.Lock()
+	f.cs = append(f.cs, sc("a9", "app-prod", "app", "unless-stopped"))
+	f.mu.Unlock()
+	close(release)
+	<-done
+	if !began {
+		t.Fatalf("the proxy's stop never began: %v", f.events)
+	}
+	late, err := f.containers(context.Background(), []string{"a9"})
+	if err != nil || len(late) != 1 {
+		t.Fatalf("the late container: %+v, %v", late, err)
+	}
+	data, _ := os.ReadFile(s.record)
+	if kept := shutdown.ParseRecord(data); !late[0].Running && !slices.Contains(kept, "a9") {
+		t.Errorf("a9 was stopped by its project's stop and is not in the record %v: nothing starts it after the boot", kept)
 	}
 }
 
@@ -270,6 +422,30 @@ func TestShutdownStopBoundAndEarlierRecord(t *testing.T) {
 	}
 }
 
+// A stop's line fits the activity log however many projects it left: what it lists of them is
+// capped as what it changed is, the rest counted.
+func TestShutdownLineFitsTheLogWhateverItLeft(t *testing.T) {
+	t.Parallel()
+	f := &fakeShutdownDocker{}
+	for i := range 300 {
+		f.cs = append(f.cs, sc(fmt.Sprintf("%012x", i), fmt.Sprintf("project-%03d-prod", i), "web", "unless-stopped"))
+	}
+	s, _, lines := shutdownSetup(t, f)
+	// A writer the step's goroutines, one a project, may write at once.
+	s.log = report.New(&lockedBuffer{}, false, 0)
+	s.docker = endedShutdownDocker{f}
+	// Cut as it begins: every project is left for the system to kill.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s.stop(ctx)
+	if len(*lines) != 1 || len((*lines)[0].Down)+(*lines)[0].DownMore+len((*lines)[0].Changed)+(*lines)[0].More != 300 {
+		t.Fatalf("the stop's line: %+v, want the 300 projects left", *lines)
+	}
+	if _, err := activity.Encode((*lines)[0], time.Now(), activity.MaxLine); err != nil {
+		t.Errorf("the log refuses the stop's line: %v", err)
+	}
+}
+
 // A start goes through the stop's groups backwards, the lowest priority first, starting only
 // the recorded containers that do not run, and, after each group but the last, waits until
 // what it started of its waited projects is no longer starting; then it removes the record.
@@ -304,151 +480,190 @@ func TestShutdownStartsBackwards(t *testing.T) {
 	}
 }
 
-// cutEnvs makes an environment's directory under root for each compose name, with what an
-// operation cut there left (a file's name, "" for none), and gives them as a step's bases.
-func cutEnvs(t *testing.T, root string, envs map[string]string) map[string]string {
-	t.Helper()
-	bases := map[string]string{}
-	for name, leftover := range envs {
-		dir := filepath.Join(root, name)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if leftover != "" {
-			write(t, filepath.Join(dir, leftover), "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", 0o600)
-		}
-		bases[name] = dir
-	}
-	return bases
-}
-
-// The stop closes the gate before anything, then waits for the operations under way in the
-// deploy user's environments, holding their locks while it stops: one still under way past its
-// wait owns its environment, whose containers it leaves running, out of the record.
-func TestShutdownStopWaitsForTheChangesUnderWay(t *testing.T) {
+// A start takes a project's priority from its recorded containers, those Docker brought back
+// (restart: always) included: a proxy whose labelled service runs again starts after the apps, as
+// it stopped before them.
+func TestShutdownStartTakesARunningContainersPriority(t *testing.T) {
 	t.Parallel()
-	f := shutdownServer()
-	s, out, _ := shutdownSetup(t, f)
-	bases := cutEnvs(t, t.TempDir(), map[string]string{"app-prod": "", "traefik-prod": ""})
-	s.bases = func() (map[string]string, error) { return bases, nil }
-	s.lockWait = 300 * time.Millisecond
-	release, err := pathlock.Take(filepath.Join(bases["app-prod"], ".lock"), "app", syscall.LOCK_EX, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release.Close()
-	var mu sync.Mutex
-	free := false
-	f.during = func(what string) {
-		if strings.HasPrefix(what, "compose -p traefik-prod stop") && lockFree(t, bases["traefik-prod"]) {
-			mu.Lock()
-			free = true
-			mu.Unlock()
-		}
-	}
+	f := &fakeShutdownDocker{cs: []*shutdown.Container{
+		sc("b0", "proxy-prod", "proxy", "always", shutdown.PriorityLabel+"=100"),
+		sc("b1", "proxy-prod", "sidecar", "unless-stopped"),
+		sc("a1", "app-prod", "app", "unless-stopped"),
+	}}
+	s, _, _ := shutdownSetup(t, f)
 	s.stop(context.Background())
-	if !gateClosed(s.gate) {
-		t.Errorf("the gate open after the stop")
-	}
-	if !strings.Contains(out.String(), "waiting for the releases and other changes under way") {
-		t.Errorf("the wait not said:\n%s", out.String())
-	}
-	data, _ := os.ReadFile(s.record)
-	got := shutdown.ParseRecord(data)
-	if slices.Contains(got, "a1") || !slices.Contains(got, "7f") {
-		t.Errorf("the record %v: want app-prod's left out, its release under way, and traefik-prod's in", got)
-	}
-	// Left running, Docker's policy brings it back: stopped, it would be stopped by hand,
-	// with no record to start it.
-	if f.at("begin compose -p app-prod stop") >= 0 {
-		t.Errorf("app-prod stopped, its release under way: %v", f.events)
-	}
-	if !gateMarked(s.gate) {
-		t.Errorf("the gate not marked once the record was written")
-	}
-	if free {
-		t.Errorf("traefik-prod stopped without its release lock held")
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.cs[0].Running = true // Docker brings back an always container at its start
+	f.events, f.hold = nil, map[string]chan struct{}{"compose -p app-prod start -- app": release}
+	f.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.start(context.Background()); close(done) }()
+	awaitEvent(f, "begin compose -p proxy-prod start -- sidecar", time.Second)
+	close(release)
+	<-done
+	if ia, ip := f.at("end compose -p app-prod start -- app"), f.at("begin compose -p proxy-prod start -- sidecar"); ia < 0 || ip < 0 || ip < ia {
+		t.Errorf("the proxy's project started before the apps it stopped after: %v", f.events)
 	}
 }
 
-// Where an operation was cut, a compose start would start what it stopped. At the start after a
-// shutdown (the gate closed), a deploy user's project there starts container by container, the
-// cut from before the shutdown; a project user's, whose operations the stop did not wait for,
-// stays down and leaves the record, as does one whose cut nothing tells (kept in the record).
-// At a later start (the gate open: a record left, an operation since), a cut keeps any project
-// down and out of the record. The start opens the gate.
-func TestShutdownStartWhereAnOperationWasCut(t *testing.T) {
+// A start hands compose its service names after "--", so none is read as a flag (a service named
+// --dry-run, a valid compose name, would make the start a dry run).
+func TestShutdownStartServicesNeverFlags(t *testing.T) {
+	t.Parallel()
+	f := &fakeShutdownDocker{cs: []*shutdown.Container{
+		sc("a1", "shop-prod", "--dry-run", "unless-stopped"),
+		sc("a2", "shop-prod", "web", "unless-stopped"),
+	}}
+	s, _, _ := shutdownSetup(t, f)
+	s.stop(context.Background())
+	f.mu.Lock()
+	f.events = nil
+	f.mu.Unlock()
+	s.start(context.Background())
+	for _, e := range f.events {
+		what, ok := strings.CutPrefix(e, "begin compose -p shop-prod start ")
+		if !ok {
+			continue
+		}
+		if args := strings.Fields(what); len(args) == 0 || args[0] != "--" {
+			t.Errorf("the service names reach compose where it reads flags: %q", e)
+		}
+	}
+}
+
+// The start's wait for a group says its bound in words, as every other wait's does, never as Go
+// writes a duration.
+func TestShutdownStartSaysItsWaitInWords(t *testing.T) {
 	t.Parallel()
 	f := shutdownServer()
-	s, out, _ := shutdownSetup(t, f)
-	bases := cutEnvs(t, t.TempDir(), map[string]string{
-		"app-prod": "", "traefik-prod": "", "whoami-prod": remote.SyncStartedFile, "shared-prod": remote.SyncIncompleteFile,
-	})
-	s.bases = func() (map[string]string, error) { return bases, nil }
-	s.cutAs = func(_ context.Context, user, name string) (string, error) {
-		if user == "devopsy-shop" && name == "shop-prod" {
-			return cutSync, nil
-		}
-		return "", errors.New("no environment of " + user + "'s was found for " + name)
-	}
+	s, _, _ := shutdownSetup(t, f)
 	s.stop(context.Background())
-	f.events = nil
-	s.start(context.Background())
-	if gateClosed(s.gate) {
-		t.Errorf("the gate still closed after the start")
+	// A writer the test reads while the step's goroutines write it.
+	var out lockedBuffer
+	s.log = report.New(&out, false, 0)
+	release := make(chan struct{})
+	f.mu.Lock()
+	f.hold = map[string]chan struct{}{"compose -p shared-prod start -- db": release}
+	f.mu.Unlock()
+	done := make(chan struct{})
+	go func() { s.start(context.Background()); close(done) }()
+	for deadline := time.Now().Add(startWait); !strings.Contains(out.String(), "waiting for the start of shared-prod") && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
 	}
-	for _, e := range []string{"begin start e1", "begin start db", "begin compose -p traefik-prod start -- traefik", "begin compose -p app-prod start -- app database"} {
-		if f.at(e) < 0 {
-			t.Errorf("no %q: %v", e, f.events)
-		}
+	close(release)
+	<-done
+	words := regexp.MustCompile(`waiting for the start of shared-prod, up to (a minute|a second|[0-9]+ (minutes|seconds))\n`)
+	if said := out.String(); !words.MatchString(said) {
+		t.Errorf("the wait's bound, a minute here, is not said in words:\n%s", said)
 	}
-	for _, p := range []string{"whoami-prod", "shared-prod", "shop-prod", "blog-prod"} {
-		if slices.ContainsFunc(f.events, func(e string) bool { return strings.HasPrefix(e, "begin compose -p "+p+" ") }) {
-			t.Errorf("%s started through compose: %v", p, f.events)
-		}
-	}
-	if f.at("begin start 5b") >= 0 || f.at("begin start b1") >= 0 {
-		t.Errorf("a project user's project started where a cut was, or nothing told: %v", f.events)
-	}
-	data, _ := os.ReadFile(s.record)
-	if got := shutdown.ParseRecord(data); !slices.Equal(got, []string{"b1"}) {
-		t.Errorf("the record %v, want only blog-prod's, whose cut nothing told\n%s", got, out.String())
-	}
+}
 
-	// A later start, the gate open: what the record keeps, its environment cut since, stays down.
-	if err := testfile.Write(s.record, []byte("e1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.cs[6].Running = false
-	f.events = nil
+// One project whose compose start hangs (waiting on a dependency's health inside a long
+// start_period) never keeps the groups after it from starting: the proxy runs once the start ended.
+// The hung start is let go as soon as the proxy's began.
+func TestShutdownStartNotHeldByOneProject(t *testing.T) {
+	t.Parallel()
+	f := shutdownServer()
+	s, _, _ := shutdownSetup(t, f)
+	s.stop(context.Background())
+	hung := make(chan struct{})
+	f.hold = map[string]chan struct{}{"compose -p app-prod start -- app database": hung}
+	s.docker = endedShutdownDocker{f}
+	s.wait, s.bound = 20*time.Millisecond, 2*time.Second
+	ended := make(chan struct{})
+	go func() {
+		defer close(hung)
+		for f.at("begin compose -p traefik-prod start -- traefik") < 0 {
+			select {
+			case <-ended:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
 	s.start(context.Background())
-	if len(f.events) != 0 {
-		t.Errorf("a later start acted where a cut was: %v", f.events)
+	close(ended)
+	proxy, err := f.containers(context.Background(), []string{"7f"})
+	if err != nil || len(proxy) != 1 {
+		t.Fatalf("the proxy's container: %+v, %v", proxy, err)
 	}
+	if !proxy[0].Running {
+		t.Errorf("the proxy is down after a start in which another project's start hung to the bound: %v", f.events)
+	}
+}
+
+// A container the stop stopped is never left down with nothing to start it again: a project compose
+// refuses to start (a dependency unhealthy at boot) is started container by container, as Docker's
+// policy would have, and what still does not start stays in the record (W0017), the line failed
+// naming its project.
+func TestShutdownStartLeavesNoneDownForGood(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string][]string{
+		"compose refuses":      {"compose -p app-prod start -- app database"},
+		"each container fails": {"compose -p app-prod start -- app database", "start a1 ad"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := shutdownServer()
+			s, _, lines := shutdownSetup(t, f)
+			s.stop(context.Background())
+			s.docker = newFailing(f, fails...)
+			s.start(context.Background())
+			record, _ := os.ReadFile(s.record)
+			kept := shutdown.ParseRecord(record)
+			app, err := f.containers(context.Background(), []string{"a1"})
+			if err != nil || len(app) != 1 {
+				t.Fatalf("the app's container: %+v, %v", app, err)
+			}
+			if app[0].Running == slices.Contains(kept, "a1") {
+				t.Errorf("the app's container running %v, the record %v: want it running or kept", app[0].Running, kept)
+			}
+			boot := (*lines)[len(*lines)-1]
+			if !app[0].Running && (boot.Result != activity.ResultFailed || !slices.Contains(boot.Down, "app-prod")) {
+				t.Errorf("the boot line: %+v, want failed naming app-prod", boot)
+			}
+		})
+	}
+}
+
+// What the start started leaves the record, whatever it does next (a job with on-failure that ends
+// on its own, a service stopped by hand while the start goes on), and the line is ok with nothing
+// down: the record is for what the shutdown stopped and no start brought back.
+func TestShutdownStartKeepsOnlyWhatDidNotStart(t *testing.T) {
+	t.Parallel()
+	f := &fakeShutdownDocker{cs: []*shutdown.Container{
+		sc("a1", "app-prod", "app", "unless-stopped"),
+		sc("b1", "job-prod", "job", "on-failure"),
+	}}
+	s, _, lines := shutdownSetup(t, f)
+	s.stop(context.Background())
+	// A writer the step's goroutines may write at once.
+	s.log = report.New(&lockedBuffer{}, false, 0)
+	s.docker = endingShutdownDocker{f, "compose -p job-prod start -- job", []string{"b1"}}
+	s.start(context.Background())
+	if !slices.Contains(f.events, "end compose -p job-prod start -- job") {
+		t.Fatalf("the job's start did not go through: %v", f.events)
+	}
+	if data, err := os.ReadFile(s.record); err == nil {
+		t.Errorf("the record keeps %v, started and ended since: W0017 until the container is removed, and started again at every start of Docker", shutdown.ParseRecord(data))
+	}
+	if boot := (*lines)[len(*lines)-1]; boot.Kind != activity.KindBoot || boot.Result != activity.ResultOK || len(boot.Down) != 0 {
+		t.Errorf("the boot line: %+v, want ok with nothing down", boot)
+	}
+}
+
+// A start removes the record of a stop that had nothing to record (only containers whose policy is
+// no running), so --server-info says no W0017 for it.
+func TestShutdownStartRemovesAnEmptyRecord(t *testing.T) {
+	t.Parallel()
+	f := &fakeShutdownDocker{cs: []*shutdown.Container{sc("a0", "app-prod", "cron", "no")}}
+	s, _, _ := shutdownSetup(t, f)
+	s.stop(context.Background())
+	s.start(context.Background())
 	if _, err := os.Stat(s.record); !os.IsNotExist(err) {
-		t.Errorf("the record kept whoami-prod, left to its cut's settling: %v", err)
+		t.Errorf("a record of nothing left after the start (%v): W0017 for good", err)
 	}
-}
-
-// lockFree says whether the release lock of the environment at base is free, taking it and
-// letting it go when it is.
-func lockFree(t *testing.T, base string) bool {
-	t.Helper()
-	busy := errors.New("busy")
-	l, err := pathlock.Take(filepath.Join(base, ".lock"), base, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
-		if ok, err := try(); err != nil || ok {
-			return err
-		}
-		return busy
-	})
-	if errors.Is(err, busy) {
-		return false
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	l.Close()
-	return true
 }
 
 // A start with no record does nothing, not even a line; with Docker not answering it keeps the
@@ -491,147 +706,130 @@ func TestShutdownStartKeepsTheRecord(t *testing.T) {
 	}
 }
 
-// What a cut left, as --status reads it (remote.CutLines, run by sweepState): a sync's mark or
-// files, a stop record's services, a cut activation's mark on the release current, never one
-// cut before its switch.
-func TestShutdownCutKind(t *testing.T) {
+// A start that found a record says how it ended in the activity log, whatever ended it (Docker not
+// answering, a cut): its boot line, never ok.
+func TestShutdownStartWritesItsLineHoweverItEnds(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ file, text, want string }{
-		{remote.SyncIncompleteFile, "2026-01-01T00:00:00Z\tcopy\tvm1:prod\n", cutSync},
-		{remote.SyncStartedFile, "x\n", cutSync},
-		{remote.SyncTakenFile, "x\n", cutSync},
-		{remote.SyncStateFile, "stop db op1\n", cutStops},
-		{remote.ActivatingFile, "r1\tx\n", cutRelease},
-		{remote.ActivatingFile, "r2\tx\n", ""},
-		{"", "", ""},
-	} {
-		base := t.TempDir()
-		if err := os.MkdirAll(filepath.Join(base, "releases", "r1", remote.CodeDir), 0o755); err != nil {
-			t.Fatal(err)
+	t.Run("Docker not answering", func(t *testing.T) {
+		t.Parallel()
+		f := shutdownServer()
+		s, _, lines := shutdownSetup(t, f)
+		s.stop(context.Background())
+		f.notHere = true
+		s.start(context.Background())
+		if len(*lines) != 2 || (*lines)[1].Kind != activity.KindBoot || (*lines)[1].Result == activity.ResultOK {
+			t.Errorf("the start with Docker not answering wrote no boot line that says so: %+v", *lines)
 		}
-		if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(base, "current")); err != nil {
-			t.Fatal(err)
+	})
+	t.Run("cut", func(t *testing.T) {
+		t.Parallel()
+		f := shutdownServer()
+		s, _, lines := shutdownSetup(t, f)
+		s.stop(context.Background())
+		hold := "compose -p app-prod start -- app database"
+		f.mu.Lock()
+		f.hold = map[string]chan struct{}{hold: make(chan struct{})}
+		f.mu.Unlock()
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			awaitEvent(f, "begin "+hold, startWait)
+			cancel()
+		}()
+		s.start(ctx)
+		cancel()
+		if len(*lines) != 2 || (*lines)[1].Kind != activity.KindBoot || (*lines)[1].Result == activity.ResultOK {
+			t.Errorf("the start a shutdown cut wrote no boot line that says so: %+v", *lines)
 		}
-		if c.file != "" {
-			write(t, filepath.Join(base, c.file), c.text, 0o600)
-		}
-		if got, err := cutKind(base); err != nil || got != c.want {
-			t.Errorf("%s %q: %q, want %q", c.file, c.text, got, c.want)
-		}
+	})
+}
+
+// A boot line with nothing started and nothing down (every recorded container back with Docker, or
+// gone) ends with no empty list after its colon.
+func TestShutdownBootLineWithNothingStartedListsNothing(t *testing.T) {
+	t.Parallel()
+	k, _ := activity.KindOf(activity.KindBoot)
+	if w := k.Words(activity.Line{Kind: activity.KindBoot}); strings.HasSuffix(w, ": ") {
+		t.Errorf("an empty list: %q", w)
 	}
 }
 
-// A script's wait for the shutdown's gate (ShutdownGateFlag), through the binary: said while the
-// gate, or the hold beside it of the user it runs as (userGate), is closed, ended once it opens.
-func TestShutdownGateWaitEndsWhenItOpens(t *testing.T) {
-	t.Parallel()
-	me, err := currentUser()
+// inspected is a container as Docker's CLI holds it for an inspect's --format, the fields
+// containerFormat reads, named and tagged as Docker's own type is (container.InspectResponse):
+// the id is the field ID, Id only in its JSON, and a container with no healthcheck has no
+// Health, the key left out of its JSON.
+type inspected struct {
+	ID    string `json:"Id"`
+	State struct {
+		Running bool
+		Health  *inspectedHealth `json:",omitempty"`
+	}
+	HostConfig struct {
+		RestartPolicy struct{ Name string }
+	}
+	Config struct{ Labels map[string]string }
+}
+
+type inspectedHealth struct{ Status string }
+
+// dockerFormats is format run over c the way Docker's CLI runs an inspect's --format
+// (docker/cli's inspect.TemplateInspector): against its typed object first and, when that
+// fails (a name that is no field of it), against the object's raw JSON, where a key that is
+// not there is an error, the one its stderr then says as "template parsing error".
+func dockerFormats(format string, c inspected) (string, error) {
+	tmpl, err := template.New("").Funcs(template.FuncMap{"json": func(v any) (string, error) {
+		b, err := json.Marshal(v)
+		return string(b), err
+	}}).Parse(format)
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
-	for _, own := range []bool{false, true} {
-		host := t.TempDir()
-		gate := filepath.Join(host, setup.ShutdownGate)
-		if own {
-			gate = userGate(gate, me.Username)
-		}
-		write(t, gate, "", 0o644)
-		gateWaitEnds(t, host, gate, me.Username)
+	var typed strings.Builder
+	if err := tmpl.Execute(&typed, c); err == nil {
+		return typed.String(), nil
 	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	var raw any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return "", err
+	}
+	var out strings.Builder
+	if err := tmpl.Option("missingkey=error").Execute(&out, raw); err != nil {
+		return "", fmt.Errorf("template parsing error: %w", err)
+	}
+	return out.String(), nil
 }
 
-// gateWaitEnds runs the gate's wait on host for user, closed by gate, and checks it is said, then
-// ends once gate opens.
-func gateWaitEnds(t *testing.T, host, gate, user string) {
-	t.Helper()
-	cmd := exec.Command(binary, remote.ShutdownGateFlag, user)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + host, remote.HostRootEnv + "=" + host}
-	var out lockedBuffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
-	for deadline := time.Now().Add(startWait); !strings.Contains(out.String(), "waiting for this server's start after its shutdown"); {
-		select {
-		case err := <-ended:
-			t.Fatalf("the wait ended (%v) with the gate closed:\n%s", err, out.String())
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the wait not said:\n%s", out.String())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if err := os.Remove(gate); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-ended:
+// The step's inspect (containerFormat) reads a container with no healthcheck, and one with, as
+// Docker's CLI runs its format: against the typed object, else against the raw JSON, where a key
+// missing (State.Health, with no healthcheck) fails.
+func TestShutdownReadsAContainerWithNoHealthcheck(t *testing.T) {
+	t.Parallel()
+	plain := inspected{ID: "0a1b"}
+	plain.State.Running = true
+	plain.HostConfig.RestartPolicy.Name = "unless-stopped"
+	plain.Config.Labels = map[string]string{"com.docker.compose.project": "app-prod", shutdown.PriorityLabel: "100"}
+	checked := plain
+	checked.ID = "0c2d"
+	checked.State.Health = &inspectedHealth{Status: "starting"}
+	for name, c := range map[string]struct {
+		c      inspected
+		health string
+	}{"no healthcheck": {plain, ""}, "a healthcheck": {checked, "starting"}} {
+		line, err := dockerFormats(containerFormat, c.c)
 		if err != nil {
-			t.Errorf("the wait, the gate open: %v\n%s", err, out.String())
+			t.Errorf("%s: docker inspect fails on the step's format: %v", name, err)
+			continue
 		}
-	case <-time.After(startWait):
-		cmd.Process.Kill()
-		t.Errorf("the wait did not end once the gate opened:\n%s", out.String())
-	}
-}
-
-// A start with no shutdown before it (a record left, Docker restarted or --server-setup run for
-// it) finds the gate open: it closes it while it starts, so no change begins under its starts,
-// and opens it as it ends.
-func TestShutdownStartHoldsChangesOffWithNoShutdownBefore(t *testing.T) {
-	t.Parallel()
-	f := shutdownServer()
-	s, out, _ := shutdownSetup(t, f)
-	for _, c := range f.cs {
-		if c.ID == "e1" {
-			c.Running = false
+		cs, err := parseShutdownContainers([]byte(line + "\n"))
+		if err != nil || len(cs) != 1 {
+			t.Errorf("%s: %q read as %+v (%v), want one container", name, line, cs, err)
+			continue
 		}
-	}
-	if err := testfile.Write(s.record, shutdown.RecordText([]string{"e1"}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	hung := make(chan struct{})
-	f.mu.Lock()
-	f.hold = map[string]chan struct{}{"compose -p whoami-prod start -- whoami": hung}
-	f.mu.Unlock()
-	done := make(chan struct{})
-	go func() { s.start(context.Background()); close(done) }()
-	started := awaitEvent(f, "begin compose -p whoami-prod start -- whoami", startWait)
-	closed := gateClosed(s.gate)
-	close(hung)
-	<-done
-	if !started || !closed || gateClosed(s.gate) {
-		t.Errorf("whoami-prod's start began %v, the gate closed under it %v, closed after %v: want it closed while it starts, then open\n%s", started, closed, gateClosed(s.gate), out.String())
-	}
-}
-
-// --reboot opens again only the gate it closed, as it closed it: one found closed is a stop's or
-// a start's, and one a stop closed since as its own is that shutdown's. A stop keeps a gate found
-// marked as it is: closed since its record was written, no operation ran since.
-func TestShutdownGateKeepsWhoClosedIt(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	link, gate := filepath.Join(dir, "boot.service"), filepath.Join(dir, "closed")
-	write(t, link, "", 0o644)
-	if closed, err := closeForReboot(gate, link); !closed || err != nil || !gateClosed(gate) {
-		t.Fatalf("--reboot's close of an open gate: %v, %v", closed, err)
-	}
-	if marked, err := closeForStop(gate, link); marked || err != nil {
-		t.Fatalf("the stop's close of --reboot's gate: marked %v, %v", marked, err)
-	}
-	if err := openRebootGate(gate); err != nil || !gateClosed(gate) {
-		t.Errorf("--reboot opened a gate the stop closed since as its own (%v)", err)
-	}
-	if closed, err := closeForReboot(gate, link); closed || err != nil {
-		t.Errorf("--reboot took a gate it found closed for its own: %v, %v", closed, err)
-	}
-	if err := markGate(gate); err != nil {
-		t.Fatal(err)
-	}
-	if marked, err := closeForStop(gate, link); !marked || err != nil || !gateMarked(gate) {
-		t.Errorf("the stop's close of a marked gate: marked %v, still marked %v, %v", marked, gateMarked(gate), err)
+		if got := cs[0]; got.ID != c.c.ID || !got.Running || got.Restart != "unless-stopped" || got.Health != c.health || got.Project() != "app-prod" || got.Labels[shutdown.PriorityLabel] != "100" {
+			t.Errorf("%s: read as %+v, want its id, running, unless-stopped, health %q and its labels", name, got, c.health)
+		}
 	}
 }
