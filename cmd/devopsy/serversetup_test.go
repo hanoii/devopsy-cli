@@ -1959,6 +1959,42 @@ func TestProjectUsersAddRefusesARootNotReady(t *testing.T) {
 	}
 }
 
+// A message for the server's admin goes into the activity log by its code alone: on the end of
+// the operation that said it (an add refused for W0002, the space unguarded), else in a note of
+// its own, counted (a listing refused for W0014, the door's settings that do not read: the first
+// in an hour written, the next counted).
+func TestAdminCodesLogged(t *testing.T) {
+	t.Parallel()
+	home, host, root := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	write(t, filepath.Join(home, "config.yaml"), "releases:\n  root: "+root+"\ndoor:\n  space: "+filepath.Join(home, "space")+"\n", 0o644)
+	tools := t.TempDir()
+	for _, name := range []string{"sudo", "visudo", "setfacl"} {
+		write(t, filepath.Join(tools, name), "#!/bin/sh\n", 0o755)
+	}
+	run := func(args ...string) string {
+		c := exec.Command(binary, args...)
+		c.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + home, "PATH=" + tools + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host}
+		out, _ := c.CombinedOutput()
+		return string(out)
+	}
+	out := run(remote.ProjectUsersFlag, "add", "shop")
+	ls := activityLines(t, host)
+	if len(ls) != 2 || ls[1].Kind != activity.KindProjectUserAdd || ls[1].Result != activity.ResultRefused || ls[1].Code != report.SpaceUnguarded.ID ||
+		!strings.HasSuffix(ls[1].Msg, "(W0002)") || !strings.Contains(out, report.SpaceUnguarded.Msg()) {
+		t.Fatalf("the add's lines %+v:\n%s", ls, out)
+	}
+	write(t, filepath.Join(home, "door", "users", "devopsy-x.yaml"), "project: x\nshell: /bin/sh\n", 0o644)
+	for range 2 {
+		out = run(remote.ProjectUsersFlag, "list")
+	}
+	ls = activityLines(t, host)
+	if len(ls) != 3 || ls[2].Kind != activity.KindAdminCode || ls[2].Code != report.DoorConfigUnread.ID || ls[2].Env != "" || !strings.Contains(out, report.DoorConfigUnread.Msg()) {
+		t.Errorf("the listings' lines %+v:\n%s", ls[2:], out)
+	}
+}
+
 // The apply waits for another holding its lock, saying so and how long it took, and goes on
 // once it is free.
 func TestServerSetupApplyWaitsForAnother(t *testing.T) {

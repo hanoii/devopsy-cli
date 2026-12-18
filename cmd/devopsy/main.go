@@ -138,7 +138,9 @@ func run() int {
 	// Everything devopsy says goes through report, on errOut: never a
 	// broken pipe when the session that called a server's devopsy is
 	// gone.
-	report.SetDefault(report.New(errOut, color, verboseLevel))
+	l := report.New(errOut, color, verboseLevel)
+	l.OnCode = codeSaid
+	report.SetDefault(l)
 	if badSSHOption != nil {
 		return usage(nil, *badSSHOption)
 	}

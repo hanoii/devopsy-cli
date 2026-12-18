@@ -149,6 +149,25 @@ func innermostOp() *goOp {
 	return nil
 }
 
+// codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin goes
+// on the innermost operation open with a record, its end's code, its first one kept; with
+// none, it is a note of its own (admin-code, counted), on the release this devopsy runs in
+// (waitEnv). The code alone, never a value said with it. Nothing where this server writes no
+// log (a project user's devopsy, the door).
+func codeSaid(c report.Code) {
+	if op := innermostOp(); op != nil && op.f != nil {
+		op.set(func(l *activity.Line) { l.Code = cmp.Or(l.Code, c.ID) })
+		return
+	}
+	g := activityLog()
+	if g.Path == "" {
+		return
+	}
+	l := activityLine(activity.KindAdminCode, activity.PhaseNote)
+	l.Env, l.Code = waitEnv(), c.ID
+	g.AppendCounted(l)
+}
+
 // goAsked is what asked a wait this process gave up: the kind of the innermost operation it has
 // open (openOps), else what asked for the script it runs in (remote.AskedEnv, its prelude's),
 // else what main runs (askedDid), else the word devopsy was run with where it is one of

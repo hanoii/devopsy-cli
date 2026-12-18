@@ -1,8 +1,12 @@
 package report
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,5 +61,25 @@ func TestCodedMessages(t *testing.T) {
 		"devopsy: | $ devopsy @vm1: --server-setup\n"
 	if b.String() != want {
 		t.Errorf("%q, want %q", b.String(), want)
+	}
+}
+
+// Each code a message for the admin says is told to OnCode before it is said, at any level, once
+// per message: SayCode's, SayForAdmin's and the first Failure's in a chain said whole (SayErr),
+// never one a message only words (Words). A copy of the Logger keeps it.
+func TestOnCode(t *testing.T) {
+	t.Parallel()
+	var told []string
+	l := New(io.Discard, false, 0)
+	l.OnCode = func(c Code) { told = append(told, c.ID) }
+	l.SayCode(WarnLevel, FirewallNotLoaded, nil)
+	l.SayForAdmin(ErrorLevel, SpaceUnguarded)
+	inner := &Failure{Msg: NotDeployUser.Msg(), Code: NotDeployUser}
+	outer := &Failure{Msg: DeployUserUnread.Msg(), Code: DeployUserUnread, Err: inner}
+	l.WithMask(strings.ToUpper).SayErr(DebugLevel, fmt.Errorf("x: %w", outer))
+	_ = l.Words(inner)
+	l.SayErr(ErrorLevel, errors.New("no code"))
+	if want := []string{"W0001", "W0002", "W0010"}; !slices.Equal(told, want) {
+		t.Errorf("told %v, want %v", told, want)
 	}
 }

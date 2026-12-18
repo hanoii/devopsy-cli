@@ -95,9 +95,20 @@ func (c Code) ForAdmin() string { return "report " + c.ID + " to the server's ad
 // SayCode says c at lv, its first line Msg, with the details and remedies of a reader who acts
 // on it.
 func (l *Logger) SayCode(lv Level, c Code, details []string, remedies ...Remedy) {
+	l.codeSaid(c)
 	l.Say(lv, c.Msg(), details, remedies...)
+}
+
+// codeSaid tells OnCode of c, where it is set.
+func (l *Logger) codeSaid(c Code) {
+	if l.OnCode != nil && c.ID != "" {
+		l.OnCode(c)
+	}
 }
 
 // SayForAdmin says c at lv to a reader who can only pass it on: Msg, then ForAdmin, and no
 // remedy (a warning of what goes on, an error of what the reader's command could not do).
-func (l *Logger) SayForAdmin(lv Level, c Code) { l.Say(lv, c.Msg(), []string{c.ForAdmin()}) }
+func (l *Logger) SayForAdmin(lv Level, c Code) {
+	l.codeSaid(c)
+	l.Say(lv, c.Msg(), []string{c.ForAdmin()})
+}

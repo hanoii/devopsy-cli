@@ -439,7 +439,7 @@ func addUser(ctx context.Context, op *goOp, d *remote.Door, project, who, entry,
 		return 1, refused
 	}
 	if err := spaceGuarded(d.Space); err != nil {
-		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Details: []string{report.Default().Words(err) + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
+		report.Fail(&report.Failure{Msg: report.SpaceUnguarded.Msg(), Code: report.SpaceUnguarded, Details: []string{report.Default().Words(err) + ": no project user made"}}, projectUsersSetup(report.Fix, ref, howto.ProjectUsers)...)
 		return 1, refused
 	}
 	if err := staticSelf(); err != nil {
