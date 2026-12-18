@@ -9,12 +9,15 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -24,7 +27,7 @@ import (
 // states these build, cumulatively, in the order a removal writes them.
 type removalCut struct {
 	t                                                                   *testing.T
-	home, space, bin, ended                                             string
+	home, space, bin, ended, host                                       string
 	entry, keys, syncKeys, logins, record, ending, removing, destroying string
 	id                                                                  string
 }
@@ -38,19 +41,25 @@ const (
 // sync key, its logins and its record of claimed images. Its keys scripts run with a devopsy
 // that is this test binary's end flag (TestMain, DEVOPSY_TEST_ENDED), a fake flock and id.
 //
-// Not parallel: it sets DEVOPSY_HOME (t.Setenv), where the door's config, keys and marks are.
+// Not parallel: it sets DEVOPSY_HOME (t.Setenv), where the door's config, keys and marks are,
+// and the host's root, where its activity log is: a server set up.
 func newRemovalCut(t *testing.T) *removalCut {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("DEVOPSY_HOME", home)
-	return newRemovalCutIn(t, home)
+	c := newRemovalCutIn(t, home)
+	t.Setenv(remote.HostRootEnv, c.host)
+	return c
 }
 
 // newRemovalCutIn is newRemovalCut with its config in home (DEVOPSY_HOME), unset: for a test
-// that runs devopsy's binary on it. Its user has its project id, in the live users' list.
+// that runs devopsy's binary on it (env). Its user has its project id, in the live users' list;
+// its server is set up, its activity log in host.
 func newRemovalCutIn(t *testing.T, home string) *removalCut {
 	t.Helper()
-	c := &removalCut{t: t, home: home, space: t.TempDir(), bin: t.TempDir()}
+	c := &removalCut{t: t, home: home, space: t.TempDir(), bin: t.TempDir(), host: t.TempDir()}
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(c.host, activity.Path), "", 0o640)
 	c.ended = filepath.Join(c.bin, "ended")
 	who := door.UserOf("shop")
 	doorDir := filepath.Join(home, "door")
@@ -220,6 +229,12 @@ func TestRemovalCuts(t *testing.T) {
 				if left := c.removedLeft(); len(left) > 0 {
 					t.Errorf("left %v:\n%s", left, out)
 				}
+				// The removal asked again is an operation that went: its start, the user's end, its
+				// end ok.
+				if ls := activityLines(t, c.host); how == "a removal asked again" &&
+					(len(ls) != 3 || ls[2].Kind != activity.KindProjectUserRemove || ls[2].Result != activity.ResultOK || ls[2].For != "shop") {
+					t.Errorf("its lines: %+v", ls)
+				}
 			})
 		}
 	}
@@ -350,9 +365,20 @@ esac`,
 	return s
 }
 
-// env is what devopsy's binary runs with on c's server: its config and its fakes.
+// env is what devopsy's binary runs with on c's server: its config, its host and its fakes.
 func (c *removalCut) env() []string {
-	return []string{"DEVOPSY_HOME=" + c.home, "PATH=" + c.bin + ":/usr/bin:/bin"}
+	return []string{"DEVOPSY_HOME=" + c.home, "PATH=" + c.bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + c.host}
+}
+
+// ends are the ends of kind in c's activity log, in order.
+func (c *removalCut) ends(kind string) []activity.Line {
+	var out []activity.Line
+	for _, l := range activityLines(c.t, c.host) {
+		if l.Kind == kind && l.Phase == activity.PhaseEnd {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // destroy runs the user's destroy on s as the server's step does, cut after step stopAfter
@@ -373,7 +399,7 @@ func (c *removalCut) destroy(s *destroyServer, stopAfter int) int {
 	}
 	// Every user of s's is in the project users' group, as its id says.
 	x.projectUser = func(string) bool { return true }
-	return x.run(false)
+	return x.runOp()
 }
 
 // destroyedLeft is what a destroyed user still has, or another project lost: nil once its
@@ -461,6 +487,11 @@ func TestRemovalCutsOfADestroy(t *testing.T) {
 			if code := removeProjectUser(d, "shop", who, c.entry, c.fakeEnd); code == 0 {
 				t.Error("a plain removal over a destroy passed")
 			}
+			// Both refused, each its line.
+			if a, r := c.ends(activity.KindProjectUserAdd), c.ends(activity.KindProjectUserRemove); len(a) != 1 || a[0].Result != activity.ResultRefused ||
+				len(r) != 1 || r[0].Result != activity.ResultRefused {
+				t.Errorf("the add's ends %+v, the removal's %+v", a, r)
+			}
 			if n == 1 {
 				// Its fix offers the destroy by the server's address, by its placeholder without one.
 				for name, c2 := range map[string]struct{ script, server string }{"a listing": {remote.KeysReadScript(who, "vm1:"), "vm1:"}, "a key's add": {remote.KeysAddScript(who, ""), "{server}:"}} {
@@ -476,6 +507,12 @@ func TestRemovalCutsOfADestroy(t *testing.T) {
 			}
 			if left := c.destroyedLeft(s); len(left) > 0 {
 				t.Errorf("left %v\n%s", left, readString(filepath.Join(s.state, "calls")))
+			}
+			// The cut destroy's end, written by the sweep of the run again, says the steps that
+			// went; the run again's says it went.
+			if ends := c.ends(activity.KindProjectUserDestroy); len(ends) != 2 || ends[0].Result != activity.ResultCut || !slices.Equal(ends[0].Changed, userDestroySteps[:n]) ||
+				ends[1].Result != activity.ResultOK {
+				t.Errorf("the destroy's ends %+v", ends)
 			}
 		})
 	}
@@ -507,7 +544,9 @@ func TestRemovalCutsOfADestroy(t *testing.T) {
 // naming both, when the tree its entry names is not a directory (a disk not mounted, or removed
 // by hand), or one its host step does not remove as root (not named for its project), when the
 // claims' directory is missing while containers are under its names, and when the release root
-// does not read: nothing of the user's or another's is touched, its keys included.
+// does not read: nothing of the user's or another's is touched, its keys included. Its line is
+// refused, a release root that does not read failed, both changing nothing; a listing writes
+// none.
 func TestUserDestroyRefusesBeforeAnything(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -561,6 +600,13 @@ func TestUserDestroyRefusesBeforeAnything(t *testing.T) {
 				if code != 1 || !strings.Contains(out, c.says) || !strings.Contains(out, "nothing removed") {
 					t.Errorf("%v (%d):\n%s", args, code, out)
 				}
+			}
+			want := activity.ResultRefused
+			if name == "a release root that does not read" {
+				want = activity.ResultFailed
+			}
+			if ends := r.ends(activity.KindProjectUserDestroy); len(ends) != 1 || ends[0].Result != want || len(ends[0].Changed) > 0 {
+				t.Errorf("its ends %+v, want one %s", ends, want)
 			}
 			if !remote.KeysLeft(r.keys) || fileExists(r.destroying) || fileExists(r.removing) || !fileExists(r.logins) || !fileExists(s.home) ||
 				!fileExists(filepath.Join(r.space, "mnt", "shop-prod", "db", "f")) || state() != before {

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -108,8 +109,11 @@ type userDestroy struct {
 	projectUser func(who string) bool
 	host        func(r hostRun, stdout io.Writer) error
 	readAs      func(who string, args ...string) *exec.Cmd
-	// stopAfter cuts the run after that step, for TestRemovalCuts; 0 never.
+	// stopAfter cuts the run after that step, for TestRemovalCuts, as a kill would: its record
+	// left with no end; 0 never.
 	stopAfter int
+	// op is its activity (userOp), none for a listing.
+	op *goOp
 }
 
 // runUserDestroy is --project-users remove <project> --destroy on the server (list: only what
@@ -119,13 +123,26 @@ func runUserDestroy(d *remote.Door, project, who, entry string, list bool) int {
 	if err != nil {
 		return failErr(err)
 	}
-	return newUserDestroy(d, project, who, entry, r.Root).run(list)
+	x := newUserDestroy(d, project, who, entry, r.Root)
+	if list {
+		code, _ := x.run(true)
+		return code
+	}
+	return x.runOp()
+}
+
+// runOp is the destroy as the server's operation project-user-destroy (userOp).
+func (x *userDestroy) runOp() int {
+	return userOp(activity.KindProjectUserDestroy, x.project, func(_ context.Context, op *goOp) (int, error) {
+		x.op = op
+		return x.run(false)
+	})
 }
 
 // newUserDestroy is project's destroy, its user who, its entry file entry, root the release
 // root, with the host's own ways to end, look up and run as root.
 func newUserDestroy(d *remote.Door, project, who, entry, root string) *userDestroy {
-	return &userDestroy{d: d, project: project, who: who, entry: entry, root: root, store: claimsStore(root),
+	return &userDestroy{d: d, project: project, who: who, entry: entry, root: root, store: claimsStore(root), op: &goOp{},
 		mark: remote.DoorDestroyingFile(who), end: endUser, lookup: user.Lookup, projectUser: inDoorGroup, readAs: doorRead,
 		host: func(h hostRun, stdout io.Writer) error {
 			return h.run(stdout, func(err error) error { return fmt.Errorf("the host step failed: %w", err) })
@@ -136,56 +153,74 @@ func newUserDestroy(d *remote.Door, project, who, entry, root string) *userDestr
 // one is done again from what is left.
 var userDestroySteps = []string{"the removal", "the names", "the project's claims", "the images", "the door's directories", "the end's check", "the host step", "the entry and the mark"}
 
-func (x *userDestroy) run(list bool) int {
+// userDestroyStepIDs are userDestroySteps as a failed line's step names them.
+var userDestroyStepIDs = []string{"removal", "names", "claims", "images", "directories", "check", "host", "last"}
+
+// run is the destroy, or with list what it would remove: its exit and its error (userOp), each
+// step it went through in its operation's record as it goes (x.op), the removal's first change
+// marked inside the keys' lock (began).
+func (x *userDestroy) run(list bool) (int, error) {
+	refused := func(code int) (int, error) { return code, report.Refused(errSaid) }
+	fe := func(err error) (int, error) { return failErr(err), err }
 	m, marked, err := readDestroyMark(x.mark)
 	if err != nil {
-		return failErr(err)
+		return fe(err)
 	}
 	if marked && m.project != x.project {
-		return fail(x.mark + " is " + m.project + "'s destroy, not " + x.project + "'s")
+		return refused(fail(x.mark + " is " + m.project + "'s destroy, not " + x.project + "'s"))
 	}
 	u, known := x.d.Users[x.who]
 	if !known {
 		if !marked {
-			return fail("no project user for " + x.project + " here")
+			return refused(fail("no project user for " + x.project + " here"))
 		}
 		if list {
 			report.Default().Say(report.InfoLevel, "what was "+x.who+"'s is gone but its mark", nil, x.runAgain(report.Hint, "run it again, which checks and removes it:"))
-			return 0
+			return 0, nil
 		}
+		// What is left past the entry: the destroy's last step, a change of its own.
+		x.op.changed, x.op.phase = true, "entry"
 		return x.afterEntry()
 	}
 	x.tree, x.config = u.Tree, !fileExists(x.entry)
 	if err := x.ready(m, marked); err != nil {
-		return failErr(err)
+		return fe(err)
 	}
 	f, err := x.find()
 	if err == nil {
 		err = x.checked(f)
 	}
 	if err != nil {
-		return failErr(fmt.Errorf("%w: nothing removed", err))
+		return fe(fmt.Errorf("%w: nothing removed", err))
 	}
 	if list {
-		return x.print(f, m)
+		return x.print(f, m), nil
 	}
 	for i, step := range []func(*destroyMark) error{x.removal, x.names, x.projectClaims, x.images, x.doorDirs, x.endCheck, x.hostStep, x.last} {
+		x.op.phase = userDestroyStepIDs[i]
 		if err := step(&m); err != nil {
 			report.Fail(err, x.runAgain(report.Fix, "the destroy stopped at "+userDestroySteps[i]+", "+x.who+" held by its mark meanwhile: once that is fixed, run it again, which goes on from what is left:"))
-			return 1
+			return 1, err
 		}
+		x.op.changed = true
+		x.op.set(func(l *activity.Line) { l.Changed = append(l.Changed, userDestroySteps[i]) })
 		if x.stopAfter == i+1 {
-			return 1
+			x.op.abandon()
+			return 1, errSaid
 		}
 	}
 	if x.config {
+		x.op.phase = "entry"
 		report.Fail(errors.New(x.who+" is gone with all it held, and door: users: in "+remote.UserConfigFile()+" still names it"),
 			x.runAgain(report.Fix, "remove it there, then run it again, which removes its mark:"))
-		return 1
+		return 1, errSaid
 	}
 	report.Info("removed " + x.who + " with all it held: its environments, data, images, tree, home and Unix user")
-	return 0
+	return 0, nil
 }
+
+// began is the destroy's first change, its removal's marks under the keys' lock (markRemoval).
+func (x *userDestroy) began() { x.op.changed = true }
 
 // runAgain is kind offering the operator's command (remote.CommandEnv), which a session on the
 // server carries, under text, else the destroy's own on the server (remote.DestroyCommand).
@@ -208,23 +243,23 @@ func (x *userDestroy) ready(m destroyMark, marked bool) error {
 		return err
 	}
 	if _, err := x.lookup(x.who); err == nil && !x.projectUser(x.who) {
-		return errors.New(x.who + " is no project user, not in " + remote.DoorGroup + ": nothing removed")
+		return report.Refused(errors.New(x.who + " is no project user, not in " + remote.DoorGroup + ": nothing removed"))
 	}
 	if x.tree != "" && !(marked && m.hostBegun) {
 		if fi, err := os.Lstat(x.tree); err != nil || !fi.IsDir() {
-			return &report.Failure{Msg: x.tree + ", the tree " + x.who + "'s entry names, is not a directory (a disk not mounted, or removed by hand): nothing removed",
-				Remedies: []report.Remedy{report.Fix("mount the disk it is on, or make the directory again, then run it again")}}
+			return report.Refused(&report.Failure{Msg: x.tree + ", the tree " + x.who + "'s entry names, is not a directory (a disk not mounted, or removed by hand): nothing removed",
+				Remedies: []report.Remedy{report.Fix("mount the disk it is on, or make the directory again, then run it again")}})
 		}
 	}
 	home, _ := x.homeOf(m)
 	if err := x.removablePaths(x.tree, home); err != nil {
-		return fmt.Errorf("%w: nothing removed", err)
+		return report.Refused(fmt.Errorf("%w: nothing removed", err))
 	}
 	if home != "" && !(marked && m.hostBegun) {
 		// Lstat: a link is no directory, and the host step removes nothing through one.
 		if fi, err := os.Lstat(home); err == nil && !fi.IsDir() {
-			return &report.Failure{Msg: home + ", " + x.who + "'s home, is a link or no directory, which the destroy never removes: nothing removed",
-				Remedies: []report.Remedy{report.Fix("remove it by hand, with what it links to if that is the user's, then run it again")}}
+			return report.Refused(&report.Failure{Msg: home + ", " + x.who + "'s home, is a link or no directory, which the destroy never removes: nothing removed",
+				Remedies: []report.Remedy{report.Fix("remove it by hand, with what it links to if that is the user's, then run it again")}})
 		}
 	}
 	return nil
@@ -413,11 +448,11 @@ func ownWorkName(p door.Policy, name string) bool {
 func (x *userDestroy) checked(f destroyFound) error {
 	for _, n := range f.names {
 		if err := x.ownName(n); err != nil {
-			return err
+			return report.Refused(err)
 		}
 	}
 	if _, err := os.Lstat(x.store.Dir); errors.Is(err, os.ErrNotExist) && (len(f.containers) > 0 || len(f.volumes) > 0) {
-		return fmt.Errorf("the uid claims' directory %s is not there, and containers or volumes are under %s's names: the release root's disk may not be mounted", x.store.Dir, x.project)
+		return report.Refused(fmt.Errorf("the uid claims' directory %s is not there, and containers or volumes are under %s's names: the release root's disk may not be mounted", x.store.Dir, x.project))
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -576,10 +611,11 @@ func (x *userDestroy) removal(m *destroyMark) error {
 		}
 	}
 	report.Info("removing " + x.who + "'s keys and ending its processes")
-	if err := markRemoval(x.project, x.who, func() error { return m.write(x.mark) }); err != nil {
+	if err := markRemoval(x.project, x.who, x.began, func() error { return m.write(x.mark) }); err != nil {
 		return err
 	}
-	return endRemoval(x.d, x.project, x.who, x.end)
+	// Its parts are the destroy's first step, which its line names whole.
+	return endRemoval(&goOp{}, x.d, x.project, x.who, x.end)
 }
 
 // names removes what is under the project's compose names: devopsy's own containers of every
@@ -840,9 +876,9 @@ func dropBuilderLocks(space, project string) error {
 // is left and the Unix user is gone. A cut between the entry's removal and the mark's leaves
 // the names unguarded, so a deploy project may take them, and the check then fails for good:
 // the mark is then the admin's to remove by hand.
-func (x *userDestroy) afterEntry() int {
+func (x *userDestroy) afterEntry() (int, error) {
 	if err := x.withPolicy(); err != nil {
-		return failErr(err)
+		return failErr(err), err
 	}
 	left, err := x.left()
 	if err == nil && len(left) == 0 {
@@ -851,24 +887,24 @@ func (x *userDestroy) afterEntry() int {
 		}
 	}
 	if err != nil {
-		return failErr(err)
+		return failErr(err), err
 	}
 	if len(left) > 0 {
 		report.Fail(errors.New(x.who+"'s destroy did not complete, and its entry or door: users: line is gone: left "+strings.Join(left, "; ")),
 			report.Fix("once what is left is known to be no longer "+x.project+"'s, remove "+x.mark+" by hand"))
-		return 1
+		return 1, errSaid
 	}
 	// A cut in last's own may have left the live users' list unwritten, and an entry removed by
 	// hand its id.
 	if err := serverDoorUsers().drop(x.project); err != nil {
-		return failErr(err)
+		return failErr(err), err
 	}
 	if err := dropUserLocks(x.who, x.policy.Space); err != nil {
-		return failErr(err)
+		return failErr(err), err
 	}
 	if err := os.Remove(x.mark); err != nil {
-		return failErr(err)
+		return failErr(err), err
 	}
 	report.Info("removed " + x.who + " with all it held")
-	return 0
+	return 0, nil
 }

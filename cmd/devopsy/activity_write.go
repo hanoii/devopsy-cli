@@ -865,7 +865,9 @@ func openOp(dir, env string, server bool, kind string, set func(*activity.Line))
 	if !server {
 		opStopper = activity.RecordID(kind, os.Getpid())
 	}
+	openOpsMu.Lock()
 	openOps = append(openOps, op)
+	openOpsMu.Unlock()
 	g := activityLog()
 	if g.Path == "" || dir == "" || env == "" && !server {
 		return op
@@ -1038,6 +1040,16 @@ func scriptPid(l *activity.Line) {
 }
 
 // ok ends op ok, its exit 0.
+// abandon lets op's record go with no end, as a kill would, for a test's cut: the next sweep
+// ends it as cut.
+func (op *goOp) abandon() {
+	op.close()
+	if op.f != nil {
+		op.f.Close()
+		op.f = nil
+	}
+}
+
 func (op *goOp) ok() int {
 	op.end(activity.ResultOK, "", 0, nil)
 	return 0

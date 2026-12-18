@@ -183,7 +183,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "end", Exit: &one, Changed: []string{PartKeys}}, "removing project shop's user failed (its end step, exit 1), after its keys taken"},
 		{Line{Kind: KindProjectUserRemove, Phase: PhaseEnd, Result: ResultCut, For: "shop", Changed: []string{PartKeys, PartProcesses}}, "removing project shop's user was cut off, after its keys taken, its processes ended: its marks hold the user, and the removal asked again, or the next edit or listing of its keys, finishes it"},
 		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultOK, For: "shop"}, "project shop's user destroyed, with all it held"},
-		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "images", Exit: &one, Changed: []string{"the removal", "the names of 3 environments"}}, "destroying project shop's user failed (its images step, exit 1), after the removal, the names of 3 environments"},
+		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultFailed, For: "shop", Step: "images", Exit: &one, Changed: []string{"the removal", "the names"}}, "destroying project shop's user failed (its images step, exit 1), after the removal, the names"},
 		{Line{Kind: KindProjectUserDestroy, Phase: PhaseEnd, Result: ResultCut, For: "shop"}, "destroying project shop's user was cut off: its mark holds the user, and the destroy asked again goes on from what is left"},
 		{Line{Kind: KindReboot, Phase: PhaseEnd, Result: ResultOK}, "the reboot asked, systemd took it"},
 		{Line{Kind: KindReboot, Phase: PhaseEnd, Result: ResultRefused}, "the reboot refused before anything changed"},

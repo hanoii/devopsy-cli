@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -122,11 +123,17 @@ func waitEnv() string {
 var askedDid string
 
 // openOps are the operations this process has open (openOp), the innermost last, each removed
-// by its end (goOp.close): what runs when a wait is given up or a code is said (openOp).
-var openOps []*goOp
+// by its end (goOp.close): what runs when a wait is given up or a code is said; openOpsMu
+// guards it, for the tests that run operations side by side in one process.
+var (
+	openOps   []*goOp
+	openOpsMu sync.Mutex
+)
 
 // close takes op out of openOps, once: the operation it was opened inside is open again.
 func (op *goOp) close() {
+	openOpsMu.Lock()
+	defer openOpsMu.Unlock()
 	if i := slices.Index(openOps, op); i >= 0 {
 		openOps = slices.Delete(openOps, i, i+1)
 	}
@@ -134,6 +141,8 @@ func (op *goOp) close() {
 
 // innermostOp is the operation this process has open innermost (openOps), nil for none.
 func innermostOp() *goOp {
+	openOpsMu.Lock()
+	defer openOpsMu.Unlock()
 	if n := len(openOps); n > 0 {
 		return openOps[n-1]
 	}
