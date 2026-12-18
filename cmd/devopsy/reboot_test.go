@@ -28,7 +28,8 @@ import (
 // this host's, logs each call, and runs the reboot as the state files say (state/<name>):
 // shutdown gives the host a new boot id and kills the act once systemd answered, as a
 // shutdown does; cutrun does both before systemd answers, by a KILL; termrun TERMs the act
-// before the run returns, systemd stopping; cutearly kills the act before it
+// before the run returns, systemd stopping; termfail TERMs it before the run fails, the system
+// still running; cutearly kills the act before it
 // says its boot; runfail fails the root run; blocklate fails it as logind does on a block
 // inhibitor taken since the check, which it takes; rootless answers as a rootless daemon; stopping
 // has systemctl say the system is stopping. Its busctl is logind's as the state files say:
@@ -78,6 +79,8 @@ case "$*" in
     if [ -e `+s.state+`/cutrun ]; then echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; p=$PPID; kill -KILL $p; waitPidGone $p; fi
     # systemd took the reboot and stops the system at once: the session's TERM comes before
     # this run returns.
+    # The session ends while the run fails: the act holds the TERM off until its lines.
+    [ -e `+s.state+`/termfail ] && { kill -TERM $PPID; echo "Failed to reboot: Access denied" >&2; exit 1; }
     [ -e `+s.state+`/termrun ] && { echo boot-2 >`+s.host+`/proc/sys/kernel/random/boot_id; : >`+s.state+`/stopping; kill -TERM $PPID; exit 0; }
     # systemd answers, then the shutdown comes: the act says asked and holds the locks until
     # it is killed, which waits on nothing the test does.
@@ -374,6 +377,21 @@ func TestReboot(t *testing.T) {
 			t.Errorf("its lines %+v", ls)
 		}
 	})
+	// A TERM at a run that failed ends the act once its failure and its failed line are
+	// written: the operator ends at once, with no wait for a boot that does not come.
+	t.Run("TERM at a run that fails", func(t *testing.T) {
+		t.Parallel()
+		s := newRebootServer(t)
+		s.set("termfail")
+		out, errs, code := s.step("act", "1")
+		if out, _ = bootPid(out); code != 128+int(syscall.SIGTERM) || out != "boot boot-1 "+host+"\nfailed\n" ||
+			!strings.Contains(errs, "devopsy: error: the reboot was not asked: Failed to reboot: Access denied\n") || strings.Contains(errs, "interrupted") {
+			t.Errorf("act (%d): %q\n%s", code, out, errs)
+		}
+		if said, code := s.run("--yes"); code != 1 || strings.Contains(said, "reboots\n") || strings.Contains(said, "waiting for") {
+			t.Errorf("--yes (%d):\n%s", code, said)
+		}
+	})
 	// Cut before its boot was said: nothing tells whether it was asked.
 	t.Run("cut early", func(t *testing.T) {
 		t.Parallel()
@@ -451,6 +469,26 @@ func TestReboot(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestRebootActEndSaysNotAsked keeps a signal that ends the act before it told how it ended (the
+// gate's close, before the root run) saying the reboot was not asked, with its failed line, once
+// the gate opened: the operator, still connected, ends at once. Once told, it says nothing more.
+func TestRebootActEndSaysNotAsked(t *testing.T) {
+	t.Parallel()
+	var out, said bytes.Buffer
+	opened := false
+	a := &actEnd{open: func() { opened = true }, out: &out, log: report.New(&said, false, 0)}
+	if code := a.ended(syscall.SIGTERM); code != 128+int(syscall.SIGTERM) || !opened || out.String() != remote.RebootFailed+"\n" ||
+		said.String() != "devopsy: error: interrupted: nothing rebooted\n" {
+		t.Errorf("before it told (%d, opened %v): %q\n%s", code, opened, out.String(), said.String())
+	}
+	out.Reset()
+	said.Reset()
+	a.tell(remote.RebootAsked)
+	if code := a.ended(syscall.SIGTERM); code != 128+int(syscall.SIGTERM) || out.String() != remote.RebootAsked+"\n" || said.Len() != 0 {
+		t.Errorf("once told (%d): %q\n%s", code, out.String(), said.String())
+	}
 }
 
 // TestReadRebootAct keeps how the act's lines read: a line the reboot cut is ignored.
