@@ -224,8 +224,9 @@ func TestReview1OpusStartLeftDropsCreatedContainers(t *testing.T) {
 	created := filepath.Join(t.TempDir(), "created")
 	write(t, s.log+".shop-dev", `case "$*" in
   *" up -d --wait "*|*" up -d --no-deps --wait "*) : >'`+created+`'; exit 1 ;;
-  *" ps --all --format json") [ ! -e '`+created+`' ] || { printf '{"Service":"app","State":"created"}\n{"Service":"db","State":"created"}\n'; exit 0; } ;;
-  *" start "*|*" up -d") rm -f '`+created+`' ;;
+  *" ps --all --format json"*) [ ! -e '`+created+`' ] || { printf '{"Service":"app","State":"created"}\n{"Service":"db","State":"created"}\n'; exit 0; } ;;
+  *" start "*) [ ! -e '`+created+`' ] || exit 1 ;;
+  *" up -d") rm -f '`+created+`' ;;
 esac
 `, 0o644)
 	from := len(activityLines(t, host))

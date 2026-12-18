@@ -947,11 +947,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			// failed, no record at all), or labels unread now: only what this sync stopped
 			// itself starts again, the rest of the record left to whatever settles next; the
 			// hook told what it starts.
-			own, err := restoreOwnStops(p.cwd)
+			own, down, err := restoreOwnStops(p.cwd)
 			hookEnv = dataHookEnv(services, own)
 			if err != nil {
 				code = failErr(err)
-				leftStops = own
+				leftStops = down
 			}
 			break
 		}
@@ -976,11 +976,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			}
 		}
 		if !fileExists(filepath.Join(p.base, remote.SyncTakenFile)) {
-			if own, err := restoreOwnStops(p.cwd); err != nil {
+			if _, down, err := restoreOwnStops(p.cwd); err != nil {
 				code = failErr(err)
 				// What it stopped itself and could not start again; the rest stays down by
 				// design, under the mark.
-				leftStops = own
+				leftStops = down
 			}
 		}
 		// A reset cut in its wipe took every container: nothing stays down that it stopped.

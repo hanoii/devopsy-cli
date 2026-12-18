@@ -296,27 +296,27 @@ func endSyncFacts(cwd string) error {
 // restoreOwnStops starts what a sync that wrote nothing stopped itself
 // (the record's own lines with its id: none when its prepare failed
 // before stopping, or another sync's) and keeps the rest recorded, for
-// whatever settles next. own are its own lines, started or not.
-func restoreOwnStops(cwd string) (own []string, err error) {
+// whatever settles next. own are its own lines, started or not, and down what of them is still
+// down (bringBack), which stays recorded.
+func restoreOwnStops(cwd string) (own, down []string, err error) {
 	rec, ok := readSyncRecord(cwd)
 	id := os.Getenv(remote.SyncIDEnv)
 	if !ok || id == "" || rec.ownID != id {
-		return nil, nil
+		return nil, nil, nil
 	}
-	own = rec.own
-	s, err := planStarts(cwd, own, startOpts{exited: true})
-	if err != nil {
-		return own, err
-	}
-	if len(s.start) > 0 {
-		report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
-		if err := s.startWaiting(cwd); err != nil {
-			return own, err
+	// A copy: the record's own lines change below, and DeleteFunc clears what it drops.
+	own = slices.Clone(rec.own)
+	down, err = bringBack(cwd, own, startOpts{exited: true}, func(s starts) {
+		if len(s.start) > 0 {
+			report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
 		}
+	})
+	up := func(name string) bool { return slices.Contains(own, name) && !slices.Contains(down, name) }
+	rec.stops, rec.own = slices.DeleteFunc(rec.stops, up), slices.DeleteFunc(rec.own, up)
+	if len(rec.own) == 0 {
+		rec.ownID = ""
 	}
-	rec.stops = slices.DeleteFunc(rec.stops, func(name string) bool { return slices.Contains(own, name) })
-	rec.own, rec.ownID = nil, ""
-	return own, rec.save(cwd)
+	return own, down, errors.Join(err, rec.save(cwd))
 }
 
 // save writes the record, or removes it once it holds no line (empty).
@@ -424,7 +424,7 @@ func settleStops(cwd, base string) error {
 	}
 	if start := intersect(rec.snaps, names); len(start) > 0 {
 		report.Info("starting what snapshot " + rec.snapID + ", cut off, left stopped: " + strings.Join(start, " "))
-		if err := startStops(cwd, start); err != nil {
+		if _, err := startStops(cwd, start); err != nil {
 			return err
 		}
 		goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.Snapshot = rec.snapID; l.SetChanged(start) })
@@ -436,21 +436,27 @@ func settleStops(cwd, base string) error {
 		if len(start) > 0 {
 			report.Info("starting what an earlier operation left stopped: " + strings.Join(start, " "))
 		}
-		if err := startStops(cwd, start); err != nil {
+		down, err := startStops(cwd, start)
+		if err != nil {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
-		} else {
-			if len(start) > 0 {
-				goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(start) })
-			}
-			rec.stops, rec.own, rec.ownID = nil, nil, ""
+		}
+		if up := slices.DeleteFunc(slices.Clone(start), func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {
+			goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(up) })
+		}
+		// What is still down stays, its own lines with it; what the release no longer has goes.
+		gone := func(n string) bool { return !slices.Contains(down, n) }
+		rec.stops, rec.own = slices.DeleteFunc(rec.stops, gone), slices.DeleteFunc(rec.own, gone)
+		if len(rec.own) == 0 {
+			rec.ownID = ""
 		}
 	}
 	if makes {
-		if _, err := makeServices(cwd, services, rec.make, true); err != nil {
+		down, err := makeServices(cwd, services, rec.make, true)
+		if err != nil && len(down) > 0 {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to make")
-		} else {
-			rec.make = nil
 		}
+		// What the release no longer has goes with what runs: nothing can make it.
+		rec.make = down
 	}
 	ranOnData(cwd, base)
 	if !syncing {
