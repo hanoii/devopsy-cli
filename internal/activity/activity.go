@@ -723,9 +723,12 @@ func projectUserWords(l Line) string {
 		if after == ", nothing changed" {
 			after = ""
 		}
-		// Its marks are claimed only once they are written (PartMarks, a destroy's first
-		// step), the first change of each.
-		if len(l.Changed) == 0 && l.More == 0 {
+		switch {
+		case l.Kind != KindProjectUserAdd && len(l.Changed) > 0 && !MarkHolds(l.Kind, l.Changed):
+			// Its marks went: nothing holds the user, and nothing is left for a run again.
+			return doing + " was cut off" + after
+		case len(l.Changed) == 0 && l.More == 0:
+			// Its marks are claimed only once they are written, its first change.
 			cut, _, _ = strings.Cut(cut, "; ")
 		}
 		return doing + " was cut off" + after + ": " + cut
@@ -735,24 +738,41 @@ func projectUserWords(l Line) string {
 
 // The parts of a project user's removal that went (Line.Changed), a destroy's removal's too
 // until that step ends: its marks written, its keys dropped, its processes ended, what the door
-// kept for it removed.
+// kept for it removed, its marks cleared.
 const (
-	PartMarks     = "marks"
-	PartKeys      = "keys"
-	PartProcesses = "processes"
-	PartKept      = "kept"
+	PartMarks        = "marks"
+	PartKeys         = "keys"
+	PartProcesses    = "processes"
+	PartKept         = "kept"
+	PartMarksCleared = "marks-cleared"
 )
+
+// StepMarkGone is a destroy's last step (Line.Changed), which removes its mark, written into
+// its record as the mark goes.
+const StepMarkGone = "the entry and the mark"
+
+// MarkHolds is whether a project user's removal or destroy (kind) whose changed is changed
+// left a mark holding the user: from its first change, its marks (PartMarks, or the ones a
+// removal asked again finds), until its record learns they went (PartMarksCleared, a destroy's
+// StepMarkGone).
+func MarkHolds(kind string, changed []string) bool {
+	gone := PartMarksCleared
+	if kind == KindProjectUserDestroy {
+		gone = StepMarkGone
+	}
+	return len(changed) > 0 && !slices.Contains(changed, gone)
+}
 
 // IsPart is whether a Line.Changed entry is a removal's part (PartMarks and the others), not a
 // destroy's step.
 func IsPart(c string) bool {
-	return slices.Contains([]string{PartMarks, PartKeys, PartProcesses, PartKept}, c)
+	return slices.Contains([]string{PartMarks, PartKeys, PartProcesses, PartKept, PartMarksCleared}, c)
 }
 
 // userParts are a removal's parts in words (PartKeys and the others); a destroy's steps are
 // their words already.
 func userParts(changed []string) []string {
-	words := map[string]string{PartMarks: "its marks written", PartKeys: "its keys dropped", PartProcesses: "its processes ended", PartKept: "what the door kept for it removed"}
+	words := map[string]string{PartMarks: "its marks written", PartMarksCleared: "its marks cleared", PartKeys: "its keys dropped", PartProcesses: "its processes ended", PartKept: "what the door kept for it removed"}
 	out := make([]string, len(changed))
 	for i, c := range changed {
 		out[i] = cmp.Or(words[c], c)

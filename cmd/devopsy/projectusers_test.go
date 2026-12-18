@@ -1,16 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"bytes"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -841,5 +844,55 @@ func TestProjectUsersAddSaysAFailedFirewallOnce(t *testing.T) {
 	_, err := doorFirewallLoad(run)
 	if !errors.As(err, new(saidAbove)) {
 		t.Errorf("a load the run said failed came back as %v, said again as an error", err)
+	}
+}
+
+// userOp decides once what an add's, a removal's or a destroy's error means: before the first
+// change with its kind's words of what did not happen, after it with again's detail and fixes,
+// told whether it was an interrupt (exit 130) and whether the record says a mark holds the
+// user, and an error the body said itself with the exit it gave.
+//
+// Not parallel: it sets DEVOPSY_HOME, the host's root (t.Setenv) and report's default.
+func TestUserOpDecidesOnce(t *testing.T) {
+	t.Setenv("DEVOPSY_HOME", t.TempDir())
+	t.Setenv(remote.HostRootEnv, t.TempDir())
+	old := report.Default()
+	defer report.SetDefault(old)
+	var said strings.Builder
+	report.SetDefault(report.New(&said, false, 0))
+	var told []bool
+	again := func(interrupted, holds bool) (string, []report.Remedy) {
+		told = []bool{interrupted, holds}
+		return "held", []report.Remedy{report.Fix("run it again")}
+	}
+	for _, c := range []struct {
+		name, kind, nothing string
+		act                 func(*goOp) (int, error)
+		code                int
+		says                string
+		told                []bool
+	}{
+		{"an add before its first change", activity.KindProjectUserAdd, "no project user made", func(*goOp) (int, error) { return 0, errors.New("the root did not read") },
+			1, "devopsy: error: the root did not read: no project user made\n", nil},
+		{"a removal interrupted past its marks", activity.KindProjectUserRemove, "nothing removed", func(op *goOp) (int, error) {
+			op.wentPart(activity.PartMarks, "keys")
+			return 0, errInterrupted
+		}, 130, "devopsy: error: interrupted\ndevopsy: | held\ndevopsy: | to fix it:\ndevopsy: | run it again\n", []bool{true, true}},
+		{"a removal failed once its marks were cleared", activity.KindProjectUserRemove, "nothing removed", func(op *goOp) (int, error) {
+			op.wentPart(activity.PartMarks, "keys")
+			op.wentPart(activity.PartMarksCleared, "kept")
+			return 0, errors.New("the list did not write")
+		}, 1, "devopsy: error: the list did not write\ndevopsy: | held\ndevopsy: | to fix it:\ndevopsy: | run it again\n", []bool{false, false}},
+		{"a failure said by the body", activity.KindProjectUserDestroy, "nothing removed", func(op *goOp) (int, error) {
+			op.changed = true
+			return 1, errSaid
+		}, 1, "", nil},
+	} {
+		said.Reset()
+		told = nil
+		code := userOp(c.kind, "shop", c.nothing, again, func(_ context.Context, op *goOp) (int, error) { return c.act(op) })
+		if code != c.code || said.String() != c.says || !slices.Equal(told, c.told) {
+			t.Errorf("%s: exit %d, again told %v, said:\n%s", c.name, code, told, said.String())
+		}
 	}
 }

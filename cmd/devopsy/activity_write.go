@@ -834,6 +834,16 @@ type goOp struct {
 	changed bool
 	// downNoted is whether its left-down note is written (noteDown).
 	downNoted bool
+	// went is its Changed as it goes (changes), kept here too, record or none, so what it says
+	// knows what its record says.
+	went []string
+}
+
+// changes is f applied to op's Changed as it goes, in op (went) and in its record.
+func (op *goOp) changes(f func([]string) []string) {
+	op.went = f(op.went)
+	went := slices.Clone(op.went)
+	op.set(func(l *activity.Line) { l.Changed = went })
 }
 
 // startOp starts a Go operation of kind on the environment at base, from the release at

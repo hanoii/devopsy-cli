@@ -772,8 +772,8 @@ func TestDestroyStopsInItsImagesWait(t *testing.T) {
 
 // A removal or a destroy interrupted once its keys were dropped, while its user's end waits for
 // the sync keys' lock, still ends the user (its processes, its sync keys) once that lock is
-// free, then stops, exit 130, its marks kept; a destroy's fixes are its own, never a plain
-// removal, which its mark refuses.
+// free, then stops, exit 130, its marks kept; a removal offers itself run again by its
+// command, and a destroy's fixes are its own, never a plain removal, which its mark refuses.
 func TestRemovalEndsItsUserPastAnInterrupt(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{"remove", "shop"}, {"remove", "shop", "--destroy"}} {
@@ -822,8 +822,11 @@ func TestRemovalEndsItsUserPastAnInterrupt(t *testing.T) {
 				t.Fatalf("interrupted once its keys were dropped (exit %d): its keys there %v, its user ended %v, its sync keys there %v:\n%s",
 					code, remote.KeysLeft(c.keys), ended, fileExists(c.syncKeys), readString(said))
 			}
-			if len(args) == 3 && strings.Contains(readString(said), "run the removal again") {
-				t.Errorf("an interrupted destroy offers a plain removal, which its mark refuses:\n%s", readString(said))
+			// A removal offers itself run again, by its command; a destroy never offers a plain
+			// removal, which its mark refuses.
+			offersRemoval := strings.Contains(readString(said), "--project-users remove shop\n")
+			if offersRemoval != (len(args) == 2) {
+				t.Errorf("%s interrupted offers the removal run again %v:\n%s", args, offersRemoval, readString(said))
 			}
 		})
 	}
@@ -1285,5 +1288,142 @@ func TestProjectUsersArgs(t *testing.T) {
 				t.Errorf("%v (step %v): %q, want %q", c.args, step, got, want)
 			}
 		}
+	}
+}
+
+// A removal killed once its marks were cleared (here in its wait for the live users' list) is
+// cut with words that claim no mark holding the user and nothing for a listing of its keys to
+// finish: its record learns the marks went as they go.
+func TestRemovalCutPastItsMarksClaimsNone(t *testing.T) {
+	t.Parallel()
+	c := newRemovalCutIn(t, t.TempDir())
+	c.destroyServer()
+	// Another rewrite of the live users' list holds its lock: the removal waits there, its
+	// marks cleared.
+	lock, err := os.OpenFile(door.LiveUsersOf(filepath.Join(c.home, "door"))+".lock", os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	said := filepath.Join(t.TempDir(), "said")
+	f, err := os.Create(said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cmd := exec.Command(binary, remote.ProjectUsersFlag, "remove", "shop")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(c.env(), "HOME="+t.TempDir())
+	cmd.Stderr = f
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	waitText(t, said, "waiting for another rewrite of the live project users' list", "the removal's wait for the live users' list")
+	if fileExists(c.removing) || fileExists(c.ending) {
+		t.Fatalf("its marks are there in its wait for the live users' list:\n%s", readString(said))
+	}
+	// Killed as a reboot ends it.
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := activityWrite(t, c.env(), "sweep", t.TempDir()); code != 0 {
+		t.Fatalf("the sweep (%d):\n%s", code, out)
+	}
+	ends := c.ends(activity.KindProjectUserRemove)
+	if len(ends) != 1 || ends[0].Result != activity.ResultCut {
+		t.Fatalf("the removal's ends %+v:\n%s", ends, readString(said))
+	}
+	// The words are what this checks: what a cut line says holds the user.
+	if strings.Contains(ends[0].Msg, "marks hold the user") || strings.Contains(ends[0].Msg, "listing of the user's keys") {
+		t.Errorf("a removal cut once its marks were cleared says they hold the user: %q", ends[0].Msg)
+	}
+}
+
+// A destroy cut once its last step removed its mark is cut with words that claim no mark
+// holding the user: its record learns the mark went as it goes.
+//
+// Not parallel: it sets DEVOPSY_HOME, PATH and the host's root (newRemovalCut, t.Setenv), which
+// the destroy's in-process run and the sweep read.
+func TestDestroyCutPastItsMarkClaimsNone(t *testing.T) {
+	c := newRemovalCut(t)
+	s := c.destroyServer()
+	t.Setenv("PATH", c.bin+":/usr/bin:/bin")
+	if code := c.destroy(s, len(userDestroySteps)); code == 0 {
+		t.Fatal("a cut destroy passed")
+	}
+	if fileExists(c.destroying) {
+		t.Fatal("the destroy's mark is there after its last step")
+	}
+	sweepServer(false)
+	ends := c.ends(activity.KindProjectUserDestroy)
+	if len(ends) != 1 || ends[0].Result != activity.ResultCut {
+		t.Fatalf("its ends %+v", ends)
+	}
+	// The words are what this checks: what a cut line says holds the user.
+	if strings.Contains(ends[0].Msg, "mark holds the user") {
+		t.Errorf("a destroy cut once its mark went says its mark holds the user: %q", ends[0].Msg)
+	}
+}
+
+// A destroy of a user under door: users: never records its last step, the entry and the mark,
+// as done: the config still names the user and its mark stays, so the step fails, said.
+func TestConfigUsersDestroyNamesNoMarkGone(t *testing.T) {
+	t.Parallel()
+	c := newRemovalCutIn(t, t.TempDir())
+	s := c.destroyServer()
+	// Under door: users: in the config, with no entry file.
+	if err := os.Remove(c.entry); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(c.home, remote.ConfigFile)
+	write(t, config, readString(config)+"  users:\n    devopsy-shop: {project: shop, tree: "+s.tree+"}\n", 0o600)
+	out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop", "--destroy")
+	// The setup holds: everything went but its line, the admin's, and its mark with it.
+	if code != 1 || !fileExists(c.destroying) || !strings.Contains(readString(config), "devopsy-shop") {
+		t.Fatalf("a config user's destroy (%d), its mark there %v:\n%s", code, fileExists(c.destroying), out)
+	}
+	ends := c.ends(activity.KindProjectUserDestroy)
+	if len(ends) != 1 || ends[0].Result != activity.ResultFailed {
+		t.Fatalf("its ends, want one failed: %+v", ends)
+	}
+	if last := userDestroySteps[len(userDestroySteps)-1]; slices.Contains(ends[0].Changed, last) {
+		t.Errorf("its end lists %q among the steps done, its mark still there and the config still naming it: %q", last, ends[0].Msg)
+	}
+}
+
+// A removal that finishes a cut one (its entry gone since) and fails past its marks' clearing
+// offers no run again, which would find neither an entry nor a mark and refuse, and claims no
+// mark.
+func TestFinishingRemovalOffersNoRunThatRefuses(t *testing.T) {
+	t.Parallel()
+	c := newRemovalCutIn(t, t.TempDir())
+	c.destroyServer()
+	// A removal cut after its marks, its entry dropped since (its door: users: line gone).
+	c.cutAfter(2)
+	if err := os.Remove(c.entry); err != nil {
+		t.Fatal(err)
+	}
+	// The live users' list's lock does not open: its rewrite fails.
+	lockPath := door.LiveUsersOf(filepath.Join(c.home, "door")) + ".lock"
+	if err := os.MkdirAll(lockPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop")
+	if code == 0 || fileExists(c.removing) {
+		t.Fatalf("the finishing removal (%d), its mark there %v:\n%s", code, fileExists(c.removing), out)
+	}
+	// The words are what this checks: the run it offers, which would refuse.
+	if strings.Contains(out, "--project-users remove shop\n") || strings.Contains(out, "marks hold") {
+		t.Errorf("a finishing removal past its marks, its entry gone, offers a run again or claims a mark:\n%s", out)
+	}
+	// Run again, it refuses: nothing is left for it to finish.
+	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop"); code == 0 || !strings.Contains(out, "no project user for shop here") {
+		t.Errorf("the removal run again (%d):\n%s", code, out)
 	}
 }
