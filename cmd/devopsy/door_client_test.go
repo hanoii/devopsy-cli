@@ -195,8 +195,10 @@ func TestDoorIsAnsweredBeforeAnyProject(t *testing.T) {
 
 // Who the socket lets in has no door: found as `docker`, devopsy hands the command to the
 // real one as it is, for the deploy user and for a project an admin put in the docker group,
-// with no token (the fake docker's proofKept). Anyone else's goes to the door through sudo, as
-// the binary's owner, with nothing run here, the session's token set for sudo to keep.
+// with no token (the fake docker's proofKept). So does the deploy user its record names with
+// the socket gone (Docker down): the door is its own, and the real docker says Docker is down.
+// Anyone else's goes to the door through sudo, as the binary's owner, with nothing run here, the
+// session's token set for sudo to keep.
 func TestDockerHasNoDoorForWhoReachesTheSocket(t *testing.T) {
 	t.Parallel()
 	link, log := t.TempDir(), filepath.Join(t.TempDir(), "sudo.log")
@@ -238,6 +240,14 @@ func TestDockerHasNoDoorForWhoReachesTheSocket(t *testing.T) {
 	want := strings.Join([]string{"-n", "-u", me.Username, "-g", remote.DoorRunGroup, self, doorFlag, "request", filepath.Join(home, ".docker", "config.json"), "ps", "-a", proofToken}, "\n") + "\n"
 	if got := readString(log); code != 0 || got != want || strings.Contains(out, "[ps]") {
 		t.Errorf("with no socket (%d), sudo was asked:\n%s\nwant:\n%s\nand docker said:\n%s", code, got, want, out)
+	}
+	if err := os.Remove(log); err != nil {
+		t.Fatal(err)
+	}
+	h := recordAt(t, me.Username+"\n")
+	write(t, h.path("/etc/passwd"), loginLine(me.Username), 0o644)
+	if out, code := run(remote.HostRootEnv + "=" + h.root); code != 0 || !strings.HasPrefix(out, "[ps][-a]\n") || fileExists(log) {
+		t.Errorf("as the deploy user with no socket (%d), sudo asked %v:\n%s", code, fileExists(log), out)
 	}
 }
 

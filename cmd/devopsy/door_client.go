@@ -36,9 +36,16 @@ const (
 	dockerSocket = "/var/run/docker.sock"
 )
 
-// reachesDocker says whether this user has Docker of its own: then it has no door.
+// reachesDocker says whether this user has Docker of its own: then it has no door. The deploy
+// user its record names has, its socket there or not: with Docker down, the door it would go
+// through is its own, which sudo then asks a password for.
 func reachesDocker() bool {
-	return os.Getenv("DOCKER_HOST") != "" || syscall.Access(dockerSocket, 2) == nil
+	if os.Getenv("DOCKER_HOST") != "" || syscall.Access(dockerSocket, 2) == nil {
+		return true
+	}
+	h := deployUserHost()
+	name, _, err := deployUserRecord(h)
+	return err == nil && name != "" && name == loginOn(h).name
 }
 
 // behindDoor says whether this user's docker is the door: the docker it

@@ -371,20 +371,19 @@ func runRebootStep(args []string) int {
 		again, _ := logindInhibitors()
 		if len(blockers(again)) > 0 {
 			line(activity.ResultRefused, "")
-			act.let()
 			blocked(again)
 		} else {
 			line(activity.ResultFailed, "ask")
-			act.let()
 			// What the reboot said, else its exit.
 			why := cmp.Or(report.OnOneLine(said.String()), report.OnOneLine(err.Error()))
 			report.Say(report.ErrorLevel, "the reboot was not asked: "+why, nil, asRoot)
 		}
-		fmt.Println(remote.RebootFailed)
+		act.tell(remote.RebootFailed)
+		act.let()
 		return 1
 	}
 	line(activity.ResultOK, "")
-	fmt.Println(remote.RebootAsked)
+	act.tell(remote.RebootAsked)
 	act.let()
 	// The setup's lock, and the environments' where no gate holds them off, stay held until the
 	// shutdown ends this session: nothing starts in between.
@@ -397,7 +396,7 @@ func runRebootStep(args []string) int {
 	act.reopen()
 	activityLog().Append(activityLine(activity.KindStillUp, activity.PhaseNote))
 	report.Say(report.ErrorLevel, "the reboot was asked, and the server is still up after "+boundWords(down), nil, asRoot)
-	fmt.Println(remote.RebootFailed)
+	act.tell(remote.RebootFailed)
 	return 1
 }
 
@@ -406,16 +405,22 @@ func runRebootStep(args []string) int {
 // the signal's number, once open ran (opening the gate it closed on a server still up); one
 // caught while held (the root run, until the act's lines are written) ends it at let instead:
 // nothing it holds off is lost, and nothing runs past it. open runs one at a time with what
-// locked runs (the gate's close).
+// locked runs (the gate's close). A signal before the act told how it ended (tell) says the
+// reboot was not asked, with RebootFailed: the operator, still connected, would otherwise wait
+// for a boot that does not come.
 type actEnd struct {
 	mu     sync.Mutex
 	open   func()
 	held   bool
 	caught os.Signal
+	told   bool
+	// out takes the act's lines, log what it says.
+	out io.Writer
+	log *report.Logger
 }
 
 func newActEnd(open func()) *actEnd {
-	a := &actEnd{open: open}
+	a := &actEnd{open: open, out: os.Stdout, log: report.Default()}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, interruptSignals()...)
 	go func() {
@@ -431,13 +436,32 @@ func newActEnd(open func()) *actEnd {
 	return a
 }
 
-// end runs open and exits as sig would have, a.mu held.
+// end exits as sig would have once ended ran, a.mu held.
 func (a *actEnd) end(sig os.Signal) {
+	os.Exit(a.ended(sig))
+}
+
+// ended runs open, says the reboot was not asked where the act told nothing yet, and returns the
+// exit sig would have given, a.mu held.
+func (a *actEnd) ended(sig os.Signal) int {
 	a.open()
-	if s, ok := sig.(syscall.Signal); ok {
-		os.Exit(128 + int(s))
+	if !a.told {
+		a.log.SayErr(report.ErrorLevel, fmt.Errorf("%w: nothing rebooted", errInterrupted))
+		fmt.Fprintln(a.out, remote.RebootFailed)
 	}
-	os.Exit(1)
+	if s, ok := sig.(syscall.Signal); ok {
+		return 128 + int(s)
+	}
+	return 1
+}
+
+// tell writes line, the act's last (remote.RebootAsked or RebootFailed), one at a time with a
+// signal's end, which then says nothing more.
+func (a *actEnd) tell(line string) {
+	a.locked(func() {
+		fmt.Fprintln(a.out, line)
+		a.told = true
+	})
 }
 
 // hold holds a signal off until let.
