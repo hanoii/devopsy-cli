@@ -425,17 +425,18 @@ once compose's required variables are set.
 
 Lists the releases on the target, newest first: id, who made it, mode,
 branch and commit (+dirty when made with uncommitted changes), FAILED
-for releases that never went live or whose run step failed, ROLLED BACK
-for one a rollback left (never kept nor rolled back to again), IN
+for releases that never went live or whose run step failed, ROLLED
+BACK for one a rollback left (never kept nor rolled back to again), IN
 PROGRESS for one being released now, INCOMPLETE for one cut off before
-it went live, SYNCING for the current one while a sync into it runs, and
-CUT for the current one when its run step may not have run, cut off past
-its switch or in a sync's run step (--status says what finishes it). * marks the current one.
-Under each, the images it runs: what a rollback to it restores, and what
-removing it may free. Then the images the project's removals left,
-because a container (even a stopped one) uses them: each pruning on the
-server retries them. --borders draws the list in a box, --no-borders
-without one, whatever borders: in the user config says.
+it went live, SYNCING for the current one while a sync into it runs,
+and CUT for the current one when its run step may not have run, cut
+off past its switch or in a sync's run step (--status says what
+finishes it). * marks the current one. Under each, the images it runs:
+what a rollback to it restores, and what removing it may free. Then
+the images the project's removals left, because a container (even a
+stopped one) uses them: each pruning on the server retries them. With
+--borders the list is drawn in a box, with --no-borders without one,
+whatever borders: in the user config says.
 
 remove takes releases away, each with its images, as pruning does: its
 tags, and the images no other release on the server still tags (any
