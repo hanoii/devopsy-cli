@@ -997,13 +997,16 @@ func syncDecision(taken, incomplete string) string {
 // and sync_step, the step it is in (prepare, copy, images, finish), for a
 // holder's activity, never act_result or act_ph: an activation runs it at
 // its own phase, and its outcome is the release's. A mark it writes goes
-// through mark_write, with its note.
-func syncBlock(projectName, failed string, release bool) string {
+// through mark_write, with its note. cut is a holder's kind when a run step follows it: once its
+// finish accepted the copy it writes the activating mark (ActivatingFile) of that kind, the
+// current release ($id) and the parent, unless one names current already, and sets sync_cut;
+// none in an activation, which has its own mark.
+func syncBlock(projectName, failed string, release bool, cut string) string {
 	open, started, taken, incomplete := `"$base/`+SyncOpenPrefix+`$sync_id"`, `"$base/`+SyncStartedFile+`"`, `"$base/`+SyncTakenFile+`"`, `"$base/`+SyncIncompleteFile+`"`
 	// The sync's id, in the gate and in the copy's last write
 	// (DoneLine).
 	return syncFinish(projectName) + markWrite + timerStart("sync_t") + `sync_id=$` + SyncIDEnv + `
-sync_r= sync_step= sync_fx=0
+sync_r= sync_step= sync_fx=0 sync_cut=
 : >"$base/` + SyncHoldingFile + `"
 ` + syncKinds + `[ "$status" = 0 ] || sync_r=` + activity.ResultRefused + `
 # Across servers, the host keys the push checks this server by, before
@@ -1124,7 +1127,7 @@ if [ "$status" = 0 ]; then
         ` + strconv.Itoa(LeftDownExit) + `) sync_r=` + activity.ResultLiveServicesDown + ` ;;
         *) sync_r=` + activity.ResultFailed + ` ;;
       esac
-    fi
+` + cutMark(cut) + `    fi
   else
     # A finish that fails after a refusal or a cancel ends the sync failed in its finish, as
     # the push's does: refused or cancelled says its restore went through. An earlier failure
@@ -1140,6 +1143,21 @@ fi
 [ -z "${` + SyncKeyEnv + `:-}" ] || devopsy ` + SyncKeyFlag + ` remove "$sync_id" || true
 rm -f "$base/` + SyncHoldingFile + `"
 [ "$status" != 0 ] || ` + sayTook("sync_t", `"data synced"`) + syncRestorePipe
+}
+
+// cutMark is syncBlock's activating mark of a holder of kind cut whose run step follows ("" for
+// none): written once its finish accepted the copy, before the taken record goes, so a kill
+// before it leaves the sync's files, which the next settle marks, and a kill after it this mark
+// (the data the parent's, its run step perhaps not run); never over a mark naming current, a cut
+// release's kept with its own fix.
+func cutMark(cut string) string {
+	if cut == "" {
+		return ""
+	}
+	return `      if [ "$status" = 0 ] && { ! read_activating || [ "$ra_id" != "$id" ]; }; then
+        printf '%s\t` + cut + `\t%s\t\n' "$id" "$` + SyncFromTargetEnv + `" >"$base/` + ActivatingFile + `" && sync_cut=1 || true
+      fi
+`
 }
 
 // markWrite is mark_write <code> <since> <from> <why>, the one way syncBlock marks the child's
@@ -1250,7 +1268,7 @@ act_ph=run
 # A left-down file is a finish's of this holder alone: one an earlier holder, killed before it
 # read its own, left goes first (the release lock is held exclusively).
 rm -f "$base/` + LeftDownFile + `"
-` + syncBlock(projectName, "the run step does not run", false) + `# The sync's result, as syncBlock decided it. Services its finish left down (LeftDownFile, read
+` + syncBlock(projectName, "the run step does not run", false, map[bool]string{true: kind}[run]) + `# The sync's result, as syncBlock decided it. Services its finish left down (LeftDownFile, read
 # only when that finish exited non-zero, whatever the copy) are noted and on its end:
 # live-services-down only after a complete copy its finish accepted, else failed in its finish,
 # never cancelled or refused; the run step does not run.
@@ -1270,8 +1288,11 @@ fi
 		s += "[ \"$rs\" = 0 ] || act_result " + activity.ResultLiveStepFailed + " run\n"
 		// What ran on the data, as after a release's run step; and an
 		// activation cut off past its switch has had its run step now,
-		// the one it skipped (clearCut).
-		s += "img ran \"$base\" \"$rel\" || true\nif [ \"$rs\" = 0 ]; then\n" + clearCut(`"$id"`) + "fi\nexit \"$rs\"\n"
+		// the one it skipped (clearCut), as has this holder (its own mark). A run step that
+		// failed with the script alive is said and ended: its own mark goes, as an
+		// activation's failure path removes its own, since the mark means cut wherever it is
+		// read.
+		s += "img ran \"$base\" \"$rel\" || true\nif [ \"$rs\" = 0 ]; then\n" + clearCut(`"$id"`) + "elif [ -n \"$sync_cut\" ]; then\n  rm -f \"$base/" + ActivatingFile + "\"\nfi\nexit \"$rs\"\n"
 	}
 	return s
 }

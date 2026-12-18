@@ -313,6 +313,12 @@ recorded in `<environment>/.devopsy-sync.services` meanwhile. A service
 that was down before the sync, stopped for maintenance for example,
 stays down.
 
+When the child's side is killed outright (the OOM killer, `kill -9`, a
+reboot) during the sync's run step, the copy is in but the run step may
+not have run. `--releases` marks the current release `CUT`, a reload
+refuses, and `--status` names what finishes the sync: a `--sync` again,
+or a release.
+
 When a side's devopsy on the server is killed outright (the OOM killer,
 `kill -9`), it starts nothing itself. What it stopped stays down until
 the next release, sync, import, export or snapshot of that environment

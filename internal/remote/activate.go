@@ -1061,7 +1061,7 @@ func (a *activation) ownersSyncFollow(owners, follow string) string {
 	}
 	return owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
-` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
+` + syncBlock(a.project, "the release does not go live", true, "") + `cd "$base"
 # A finish that left services down rolls the release back as any failed sync: its file never
 # stays, and its code, between devopsy's pieces, is the sync's failure, 1.
 rm -f "$base/` + LeftDownFile + `"

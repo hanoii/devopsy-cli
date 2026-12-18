@@ -309,7 +309,7 @@ func TestSyncDecisionRestoreMark(t *testing.T) {
 	if err := os.WriteFile(mark, []byte(IncompleteLine("2026-10-26 00:00:00", "20261026000000", IncompleteRestore, "why", "")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	block := syncBlock("app-dev", "the sync fails", false)
+	block := syncBlock("app-dev", "the sync fails", false, "")
 	i := strings.Index(block, "*.partial)")
 	j := strings.Index(block[i:], ";;")
 	if i < 0 || j < 0 {

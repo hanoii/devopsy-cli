@@ -128,6 +128,8 @@ func TestActivityWriteSweep(t *testing.T) {
 		// Current with no activating mark: past its complete, cut in what follows its switch.
 		{"r2", "", "r2", "", "", activity.AtLive, ""},
 		{"r2", "r0\trollback\tr1\t\n", "r2", "", "", "", ""},
+		// A sync's holder's mark on its release names no activation's switch.
+		{"r2", "r2\tsync\tvm1:prod\t\n", "r2", "", "", "", ""},
 		// A mark whose release never became current is no cut past a switch (--status says none):
 		// killed between the mark and its switch, or the restart's mark and the switch back.
 		{"r2", "r2\trelease\tr1\t\n", "r1", "", "", activity.AtBefore, ""},

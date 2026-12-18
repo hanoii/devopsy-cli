@@ -674,8 +674,11 @@ fi
 }
 
 // A sync's holder killed outright in its run step, past its complete copy (its mark cleared, its
-// record gone), is swept by the next lock-taker as cut past its copy, by the last sync's id: the
-// child holds the parent's data, its run step perhaps not run.
+// record gone), leaves the child marked cut as an activation past its switch is (ActivatingFile,
+// the holder's kind, the parent): --status warns of it with its fixes, a sync again or a
+// release, --releases marks the release CUT, and a reload is refused. The next lock-taker sweeps
+// the holder as cut past its copy, by the last sync's id. A sync's run step clears the mark, and
+// a release replaces it.
 func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS != "linux" {
@@ -686,13 +689,31 @@ func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
 	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
 		t.Fatalf("dev (%d):\n%s", code, out)
 	}
-	killed := filepath.Join(t.TempDir(), "killed")
-	out, _ := s.run([]string{"FAKE_KILL_RUN=" + killed}, "@dev", "--sync", "--yes")
-	if !fileExists(killed) {
-		t.Fatalf("the holder's run step never ran:\n%s", out)
+	dev := filepath.Join(s.root, "shop", "dev")
+	mark := filepath.Join(dev, remote.ActivatingFile)
+	cut := func() string {
+		t.Helper()
+		killed := filepath.Join(t.TempDir(), "killed")
+		out, _ := s.run([]string{"FAKE_KILL_RUN=" + killed}, "@dev", "--sync", "--yes")
+		if !fileExists(killed) {
+			t.Fatalf("the holder's run step never ran:\n%s", out)
+		}
+		return out
 	}
-	if next, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
-		t.Fatalf("the next release (%d):\n%s", code, next)
+	out := cut()
+	a := remote.ParseActivating(readString(mark))
+	if a == nil || a.Kind != activity.KindSync || "releases/"+a.ID != s.current("dev") || a.From == "" {
+		t.Fatalf("the holder killed in its run step left the mark %q, want its kind, the current release and the parent\n%s", readString(mark), out)
+	}
+	words := "the sync from " + a.From + " was cut off past its copy"
+	if status, _ := s.run(nil, "@dev", "--status"); !strings.Contains(status, words) || !strings.Contains(status, "@dev --sync") || !strings.Contains(status, "@dev --release") {
+		t.Errorf("--status on a holder cut in its run step does not say it with its fixes:\n%s", status)
+	}
+	if releases, _ := s.run(nil, "@dev", "--releases"); !strings.Contains(releases, "CUT") {
+		t.Errorf("--releases on a holder cut in its run step marks no release CUT:\n%s", releases)
+	}
+	if reload, code := s.run(nil, "@dev", "--reload"); code == 0 || !strings.Contains(reload, words) || !strings.Contains(reload, "nothing reloaded") {
+		t.Errorf("a reload of a child whose holder was cut in its run step (%d):\n%s", code, reload)
 	}
 	var end *activity.Line
 	for _, l := range activityLines(t, host) {
@@ -702,6 +723,13 @@ func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
 	}
 	if end == nil || end.Result != activity.ResultCut || end.At != activity.AtCopied {
 		t.Errorf("the holder killed in its run step: %+v, want cut past its copy\n%s", end, out)
+	}
+	if again, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 || fileExists(mark) {
+		t.Errorf("a sync's run step left the cut holder's mark (%d), %q:\n%s", code, readString(mark), again)
+	}
+	cut()
+	if next, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 || fileExists(mark) {
+		t.Errorf("a release over the cut holder's mark left it (%d), %q:\n%s", code, readString(mark), next)
 	}
 }
 

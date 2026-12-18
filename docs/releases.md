@@ -287,6 +287,9 @@ and `--status` says so and names what finishes it:
   back.
 - for a restore, the restore again, or on a child a `--sync`.
 
+A sync killed the same way during its run step leaves the current
+release marked `CUT` too ([When a sync fails](syncs.md#when-a-sync-fails)).
+
 ## Logs
 
 Each release and rollback is recorded on the server, in the release's
@@ -495,9 +498,10 @@ write those names.
   removes it; newer, it may still be a release on its way, so only its
   id does.
 - `SYNCING`: the current release, while a sync into it runs.
-- `CUT`: the current release, made so by an activation cut off past its
-  switch, its run step perhaps never run; `--status` says what finishes
-  it (Dropped connections, above).
+- `CUT`: the current release, when its run step may not have run: the
+  activation that made it current was cut off past its switch, or a sync
+  into it was cut off during that step. `--status` says what finishes it
+  (Dropped connections, above).
 
 ## Removing releases by hand
 

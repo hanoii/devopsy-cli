@@ -334,6 +334,9 @@ func TestReloadCut(t *testing.T) {
 		id + "\trestart\t29990101000000\t\n": {"the restart of " + id + " after 29990101000000 failed was cut off", "release it again:\ndevopsy: | $ devopsy @prod --release\n"},
 		id + "\trestore\t\t20261027000000\n": {"the restore of snapshot 20261027000000 as " + id + " was cut off past its switch", "run it again:\ndevopsy: | $ devopsy @prod --snapshots restore 20261027000000\n"},
 		id + "\trehearsal\t\t\n":             {"release " + id + " was cut off past its switch", "release it again:\ndevopsy: | $ devopsy @prod --release\n"},
+		// A sync's holder cut in its run step, its parent the mark's third field.
+		id + "\tsync\tvm1:prod\t\n":  {"the sync from vm1:prod was cut off past its copy", "sync it again:\ndevopsy: |    $ devopsy @prod --sync\n"},
+		id + "\treset\tvm1:prod\t\n": {"the reset from vm1:prod was cut off past its copy", "sync it again:\ndevopsy: |    $ devopsy @prod --sync\n"},
 	} {
 		write(t, filepath.Join(base, remote.ActivatingFile), line, 0o644)
 		out, code := s.run(nil, "@prod", "--reload")
@@ -703,9 +706,9 @@ func TestReloadNeverReleased(t *testing.T) {
 }
 
 // --vars set and --inherit on an environment whose activation was cut off
-// past its switch (ActivatingFile, nothing holding the lock) name what
-// finishes it (--release here), as the reload's refusal (cutRefusal) and
-// --status say, never --reload, which refuses there.
+// past its switch (ActivatingFile, nothing holding the lock), or whose sync's holder was cut in
+// its run step, say so, as the reload's refusal (cutRefusal) and --status do, never --reload,
+// which refuses there.
 func TestVarsHintCut(t *testing.T) {
 	t.Parallel()
 	s := newSyncSetup(t)
@@ -715,10 +718,10 @@ func TestVarsHintCut(t *testing.T) {
 		t.Fatalf("dev's release (%d):\n%s", code, out)
 	}
 	s.logs()
-	for _, env := range []string{"prod", "dev"} {
+	for env, kind := range map[string]string{"prod": "release\t", "dev": "sync\tprod"} {
 		base := filepath.Join(s.root, "shop", env)
 		id := strings.TrimPrefix(s.current(env), "releases/")
-		write(t, filepath.Join(base, remote.ActivatingFile), id+"\trelease\t\t\n", 0o644)
+		write(t, filepath.Join(base, remote.ActivatingFile), id+"\t"+kind+"\t\n", 0o644)
 	}
 	reload, rcode := s.run(nil, "@prod", "--reload")
 	if rcode == 0 || !strings.Contains(reload, "cut off past its switch") {
@@ -736,8 +739,8 @@ func TestVarsHintCut(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("--inherit (%d):\n%s", code, out)
 	}
-	if strings.Contains(out, "--reload") {
-		t.Errorf("--inherit into a cut child names --reload, which refuses there:\n%s", out)
+	if strings.Contains(out, "--reload") || !strings.Contains(out, "a release or a sync there was cut off before its run step ended: a reload applies the change") {
+		t.Errorf("--inherit into a child whose holder was cut in its run step names --reload, which refuses there, or not the cut:\n%s", out)
 	}
 }
 

@@ -253,7 +253,7 @@ const (
 // cutKind says what an operation cut in the environment at base left there, read as --status
 // reads it (sweepState): a sync's, an import's or a restore's mark or files (cutSync), services a
 // stop record keeps down (cutStops), a cut activation's mark on the current release
-// (cutRelease); "" for nothing. A compose start there would start what the operation stopped, as
+// or a sync's holder's (cutRelease); "" for nothing. A compose start there would start what the operation stopped, as
 // a dependency of what runs.
 func cutKind(base string) (string, error) {
 	st, err := readSweepState(base)
@@ -294,7 +294,7 @@ func cutKindWords(kind string) string {
 	case cutSync:
 		return "a sync, an import or a restore was cut there"
 	case cutRelease:
-		return "a release, a rollback or a restore was cut there"
+		return "a release, a rollback, a restore or a sync was cut there before its run step ended"
 	}
 	return "an operation was cut there"
 }

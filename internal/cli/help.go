@@ -429,8 +429,8 @@ for releases that never went live or whose run step failed, ROLLED BACK
 for one a rollback left (never kept nor rolled back to again), IN
 PROGRESS for one being released now, INCOMPLETE for one cut off before
 it went live, SYNCING for the current one while a sync into it runs, and
-CUT for the current one cut off past its switch, its run step perhaps
-never run (--status says what finishes it). * marks the current one.
+CUT for the current one when its run step may not have run, cut off past
+its switch or in a sync's run step (--status says what finishes it). * marks the current one.
 Under each, the images it runs: what a rollback to it restores, and what
 removing it may free. Then the images the project's removals left,
 because a container (even a stopped one) uses them: each pruning on the

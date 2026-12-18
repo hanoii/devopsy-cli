@@ -538,7 +538,7 @@ func outcomeOf(t *remote.Target, a remote.Applied, edit cli.Edit) outcome {
 	case "marked":
 		return outcome{details: []string{"its data is from a sync, an import or a restore that did not complete: a reload or a release applies it once that is settled"}, hints: []report.Remedy{status}}
 	case "cut":
-		return outcome{details: []string{"its release was cut off past its switch: a reload applies it once that is finished"}, hints: []report.Remedy{status}}
+		return outcome{details: []string{"a release or a sync there was cut off before its run step ended: a reload applies the change once that is finished"}, hints: []report.Remedy{status}}
 	case "0":
 		return outcome{details: []string{"running containers keep their old values until a reload recreates them"}, hints: []report.Remedy{reload}}
 	case strconv.Itoa(remote.CheckImagesReleaseExit):
