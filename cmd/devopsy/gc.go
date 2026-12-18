@@ -371,27 +371,29 @@ type gcScope struct {
 	self   string
 	// gens are the door's generations of starts, none without a door.
 	gens generations
-	// ctx ends a removal between two things (interruptible), never with none; op is its
-	// activity, opened (startServerOp) at its first thing gone or warned as staying (open),
-	// till then one with no record holding its phase, none for a removal with nothing listed;
-	// went what it removed, counted by kind (gcWent), freed their bytes, left how many things
-	// stay.
-	ctx    context.Context
-	op     *goOp
-	opened bool
-	went   map[string]int
-	freed  int64
-	left   int
+	// ctx ends a removal between two things (interruptible), never with none; removing is a
+	// removal with something listed or unread, whose operation op is, opened (startServerOp)
+	// before its first effect (open), till then one with no record holding its phase; went what
+	// it removed, counted by kind (gcWent), freed their bytes, left how many things stay.
+	ctx      context.Context
+	removing bool
+	op       *goOp
+	opened   bool
+	went     map[string]int
+	freed    int64
+	left     int
 }
 
 // gcPhases are a removal's phases (goOp.phase) in words, for an interrupt's.
 var gcPhases = map[string]string{"one-offs": "the one-offs", "build-cache": "the build cache", "starts": "the starts' files", "snapshots": "the release snapshots", "images": "the images"}
 
-// open starts the removal's operation (startServerOp) at its first thing gone or warned as
-// staying, once, its phase kept: a --gc --yes with nothing to remove, or whose every removal
-// was decided otherwise meanwhile, writes nothing. Nothing for a listing (no ctx).
+// open starts the removal's operation (startServerOp) once, its phase kept, before its first
+// effect: its first removal, a wait that may write a note (a snapshot's prune, the images'
+// lock), a warning that something stays; a builder's prune only once it removed something
+// (gone). A --gc --yes with nothing to remove but a builder's cache unused for less than its
+// age writes nothing. Nothing for a listing, or a removal with nothing listed.
 func (g *gcScope) open() {
-	if g.opened || g.ctx == nil {
+	if g.opened || !g.removing {
 		return
 	}
 	g.opened = true
@@ -522,12 +524,12 @@ func runGCStep(args []string) int {
 	default:
 		g.listedAt = plan.Now
 	}
-	// A removal with something to remove is an operation of the server's, opened at its first
-	// thing gone or warned as staying (open), its interrupt taken between two removals.
-	if plan.count() > 0 {
+	// A removal with something to remove, or something unread, is an operation of the server's,
+	// opened before its first effect (open), its interrupt taken between two removals.
+	if plan.count() > 0 || len(plan.Unread) > 0 {
 		ctx, stop := interruptible()
 		defer stop()
-		g.ctx = ctx
+		g.ctx, g.removing = ctx, true
 	}
 	return g.remove(plan)
 }
@@ -1257,6 +1259,11 @@ func (g *gcScope) remove(p gcPlan) int {
 // stays it counts (left); an interrupt between two removals ends it, its error.
 func (g *gcScope) removeAll(p gcPlan) error {
 	log := report.Default()
+	// Its first effect, but for the builders' prunes, last, which open it only once one removed
+	// something: on a clean server they are all it runs.
+	if len(p.Unread) > 0 || p.count() > len(p.Builders) {
+		g.open()
+	}
 	g.stays(len(p.Unread))
 	for _, u := range p.Unread {
 		log.Warn(u + ": nothing of it removed")
@@ -1279,15 +1286,153 @@ func (g *gcScope) removeAll(p gcPlan) error {
 		if out, err := exec.Command(g.docker, "rm", c.ID).CombinedOutput(); err != nil {
 			// Docker's own words, else its exit.
 			why := report.OnOneLine(cmp.Or(string(out), err.Error()))
-			log.Warn(now[0].Name+" stays", why)
 			g.stays(1)
+			log.Warn(now[0].Name+" stays", why)
 			continue
 		}
 		g.gone(gcWentOneOffs, 1, now[0].Size)
 	}
-	// 2. Build cache, decided by BuildKit itself, by the listing's cutoff: prune takes only a
-	// duration, so the time since the listing is added, a second over, so that no record
-	// used after the cutoff goes.
+	// The door's lock files of ended starts, and the records of projects gone, each project's
+	// decided again under its mutex.
+	if err := g.phase("starts"); err != nil {
+		return err
+	}
+	for _, st := range p.Starts {
+		if err := g.interrupted(); err != nil {
+			return err
+		}
+		if st.Gone {
+			removed, err := g.gens.forget(st.Project)
+			if removed && err == nil {
+				log.Info("removed the record of " + st.Project + "'s starts, no project user's any more")
+				g.gone(gcWentRecords, 1, 0)
+			}
+			if err != nil {
+				g.stays(1)
+				log.Warn("the record of "+st.Project+"'s starts stays", log.Words(err))
+			}
+			continue
+		}
+		n, err := g.gens.sweep(st.Project)
+		if n > 0 {
+			log.Info("removed " + plural(n, "lock file") + " of " + st.Project + "'s starts that ended")
+			g.gone(gcWentStarts, 1, 0)
+		}
+		if err != nil {
+			g.stays(1)
+			log.Warn("the lock files of "+st.Project+"'s starts that ended stay", log.Words(err))
+		}
+	}
+	// 2. Release snapshots whose release is gone, each environment under its snapshot lock,
+	// a busy one skipped (its holder prunes), the image lock taken by each removal itself.
+	if err := g.phase("snapshots"); err != nil {
+		return err
+	}
+	ended, visited := false, []string(nil)
+	for _, base := range uniqueBases(p.Snapshots) {
+		visited = append(visited, base)
+		if err := g.interrupted(); err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(g.root, base)
+		rel = filepath.ToSlash(rel)
+		inBase := func(s gcSnapshot) bool { return s.Base == base }
+		unlock, ok, err := trySnapshotLock(base)
+		if err != nil || !ok {
+			g.stays(snapshotsStill(p.Snapshots, inBase))
+			log.Warn("the release snapshots of "+rel+" stay: a snapshot, a restore or a removal there holds them, and prunes them itself", errText(err)...)
+			continue
+		}
+		r := &snapshotRemoval{ctx: g.ctx, cwd: filepath.Join(base, "current"), name: composeNameOf(rel), of: rel, p: envSnapshotPaths(base), wait: waitBound}
+		listed := func(id, gone, why string) bool {
+			i := slices.IndexFunc(p.Snapshots, func(s gcSnapshot) bool { return inBase(s) && s.ID == id })
+			if i < 0 {
+				return true // not listed: it stays
+			}
+			if !r.remove(id, gone, why) {
+				return false
+			}
+			g.gone(gcWentSnapshots, 1, p.Snapshots[i].Size)
+			return true
+		}
+		pruneGone(r.p, listed)
+		unlock()
+		if err := g.interrupted(); err != nil {
+			return err
+		}
+		// What of it stayed (a removal that failed, said): a listed one gone meanwhile, by
+		// another's prune, is none.
+		g.stays(snapshotsStill(p.Snapshots, inBase))
+		if r.ended {
+			ended = true
+			break
+		}
+	}
+	if err := g.removeImages(p, ended, visited); err != nil {
+		return err
+	}
+	return g.removeBuildCache(p)
+}
+
+// removeImages is a removal's images, under the exclusive image lock taken once: each
+// project's record retried, the old util images, then the dangling images; never after a wait
+// for that lock ended (ended, a snapshot's prune's, the environments it visited), which would
+// wait again.
+func (g *gcScope) removeImages(p gcPlan, ended bool, visited []string) error {
+	log := report.Default()
+	if err := g.phase("images"); err != nil {
+		return err
+	}
+	imagesLeft := len(p.Left) + len(p.Util) + len(p.Dangling.Images)
+	switch {
+	case ended:
+		g.stays(snapshotsStill(p.Snapshots, func(s gcSnapshot) bool { return !slices.Contains(visited, s.Base) }) + imagesLeft)
+		log.Warn("the server's images stayed busy: the other release snapshots and the images stay, for the next --gc")
+		return nil
+	case imagesLeft == 0:
+	default:
+		unlock, err := imagesLock{root: g.root, how: syscall.LOCK_EX, docker: g.docker, who: "--gc", doing: "removing"}.take(g.ctx, log)
+		if err != nil {
+			if err := g.interrupted(); err != nil {
+				return err
+			}
+			g.stays(imagesLeft)
+			log.SayErr(report.WarnLevel, fmt.Errorf("%w: the images stay, for the next --gc", err))
+			return nil
+		}
+		defer unlock()
+		listed := func(r images.Retried) bool {
+			return slices.ContainsFunc(p.Left, func(l gcLeft) bool { return leftKey(l.Retried) == leftKey(r) })
+		}
+		for _, pd := range g.projects {
+			set := projectImages(pd, errOut)
+			// A name that was its image's last took the image, its size freed.
+			went := set.RetryOnly(listed)
+			size := int64(0)
+			for _, r := range went {
+				if i := slices.IndexFunc(p.Left, func(l gcLeft) bool { return leftKey(l.Retried) == leftKey(r) }); i >= 0 && p.Left[i].Last {
+					size += p.Left[i].Size
+				}
+			}
+			g.gone(gcWentNames, len(went), size)
+			for _, r := range set.Retryable() {
+				if listed(r) {
+					g.stays(1)
+				}
+			}
+		}
+		g.removeOldUtil(p.Util)
+		g.removeDangling(p.Dangling)
+	}
+	return nil
+}
+
+// removeBuildCache is a removal's build cache, last, decided by BuildKit itself, by the
+// listing's cutoff.
+func (g *gcScope) removeBuildCache(p gcPlan) error {
+	log := report.Default()
+	// Prune takes only a duration, so the time since the listing is added, a second over, so
+	// that no record used after the cutoff goes.
 	prune := func(b gcBuilder, held *os.File) error {
 		// Taken at the prune itself: a builder's boot, and the previous one's stop, come between
 		// the removal's start and its prune, and would move a cutoff taken before them past the
@@ -1344,131 +1489,9 @@ func (g *gcScope) removeAll(p gcPlan) error {
 			})
 		}
 		if err != nil {
+			g.stays(1)
 			log.Warn("the build cache of "+b.who()+" stays", log.Words(err))
-			g.stays(1)
 		}
-	}
-	// The door's lock files of ended starts, and the records of projects gone, each project's
-	// decided again under its mutex.
-	if err := g.phase("starts"); err != nil {
-		return err
-	}
-	for _, st := range p.Starts {
-		if err := g.interrupted(); err != nil {
-			return err
-		}
-		if st.Gone {
-			removed, err := g.gens.forget(st.Project)
-			if removed && err == nil {
-				log.Info("removed the record of " + st.Project + "'s starts, no project user's any more")
-				g.gone(gcWentRecords, 1, 0)
-			}
-			if err != nil {
-				log.Warn("the record of "+st.Project+"'s starts stays", log.Words(err))
-				g.stays(1)
-			}
-			continue
-		}
-		n, err := g.gens.sweep(st.Project)
-		if n > 0 {
-			log.Info("removed " + plural(n, "lock file") + " of " + st.Project + "'s starts that ended")
-			g.gone(gcWentStarts, 1, 0)
-		}
-		if err != nil {
-			log.Warn("the lock files of "+st.Project+"'s starts that ended stay", log.Words(err))
-			g.stays(1)
-		}
-	}
-	// 3. Release snapshots whose release is gone, each environment under its snapshot lock,
-	// a busy one skipped (its holder prunes), the image lock taken by each removal itself.
-	if err := g.phase("snapshots"); err != nil {
-		return err
-	}
-	ended, visited := false, []string(nil)
-	for _, base := range uniqueBases(p.Snapshots) {
-		visited = append(visited, base)
-		if err := g.interrupted(); err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(g.root, base)
-		rel = filepath.ToSlash(rel)
-		inBase := func(s gcSnapshot) bool { return s.Base == base }
-		unlock, ok, err := trySnapshotLock(base)
-		if err != nil || !ok {
-			log.Warn("the release snapshots of "+rel+" stay: a snapshot, a restore or a removal there holds them, and prunes them itself", errText(err)...)
-			g.stays(snapshotsStill(p.Snapshots, inBase))
-			continue
-		}
-		r := &snapshotRemoval{ctx: g.ctx, cwd: filepath.Join(base, "current"), name: composeNameOf(rel), of: rel, p: envSnapshotPaths(base), wait: waitBound}
-		listed := func(id, gone, why string) bool {
-			i := slices.IndexFunc(p.Snapshots, func(s gcSnapshot) bool { return inBase(s) && s.ID == id })
-			if i < 0 {
-				return true // not listed: it stays
-			}
-			if !r.remove(id, gone, why) {
-				return false
-			}
-			g.gone(gcWentSnapshots, 1, p.Snapshots[i].Size)
-			return true
-		}
-		pruneGone(r.p, listed)
-		unlock()
-		if err := g.interrupted(); err != nil {
-			return err
-		}
-		// What of it stayed (a removal that failed, said): a listed one gone meanwhile, by
-		// another's prune, is none.
-		g.stays(snapshotsStill(p.Snapshots, inBase))
-		if r.ended {
-			ended = true
-			break
-		}
-	}
-	// 4. Images, under the exclusive image lock taken once: each project's record retried,
-	// the old util images, then the dangling images. Never after a wait for that lock ended: it would wait again.
-	if err := g.phase("images"); err != nil {
-		return err
-	}
-	imagesLeft := len(p.Left) + len(p.Util) + len(p.Dangling.Images)
-	switch {
-	case ended:
-		log.Warn("the server's images stayed busy: the other release snapshots and the images stay, for the next --gc")
-		g.stays(snapshotsStill(p.Snapshots, func(s gcSnapshot) bool { return !slices.Contains(visited, s.Base) }) + imagesLeft)
-		return nil
-	case imagesLeft == 0:
-	default:
-		unlock, err := imagesLock{root: g.root, how: syscall.LOCK_EX, docker: g.docker, who: "--gc", doing: "removing"}.take(cmp.Or[context.Context](g.ctx, context.Background()), log)
-		if err != nil {
-			if err := g.interrupted(); err != nil {
-				return err
-			}
-			log.SayErr(report.WarnLevel, fmt.Errorf("%w: the images stay, for the next --gc", err))
-			g.stays(imagesLeft)
-			return nil
-		}
-		defer unlock()
-		listed := func(r images.Retried) bool {
-			return slices.ContainsFunc(p.Left, func(l gcLeft) bool { return leftKey(l.Retried) == leftKey(r) })
-		}
-		for _, pd := range g.projects {
-			set := projectImages(pd, errOut)
-			// A name that was its image's last took the image, its size freed.
-			went := set.RetryOnly(listed)
-			size := int64(0)
-			for _, r := range went {
-				if i := slices.IndexFunc(p.Left, func(l gcLeft) bool { return leftKey(l.Retried) == leftKey(r) }); i >= 0 && p.Left[i].Last {
-					size += p.Left[i].Size
-				}
-			}
-			g.gone(gcWentNames, len(went), size)
-			for _, r := range set.Retryable() {
-				if listed(r) {
-					g.stays(1)
-				}
-			}
-		}
-		g.removeOldUtil(p.Util)
-		g.removeDangling(p.Dangling)
 	}
 	return nil
 }

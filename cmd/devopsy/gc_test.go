@@ -901,3 +901,80 @@ esac
 		t.Errorf("a --gc with nothing to remove wrote %d lines, the last %q:\n%s", len(ls), ls[len(ls)-1].Msg, out)
 	}
 }
+
+// A --gc whose first thing gone is a release snapshot starts before that snapshot's pruned note,
+// so the view shows the note under the --gc that pruned it.
+func TestGCOwnsTheSnapshotItPrunesFirst(t *testing.T) {
+	t.Parallel()
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin, home, host := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	// Nothing on Docker to remove: the release snapshot is the first and only thing that goes.
+	write(t, filepath.Join(bin, "docker"), `#!/bin/sh
+case "$*" in
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[]}' ;;
+  *) ;;
+esac
+`, 0o755)
+	base := filepath.Join(tmp, "shop", "prod")
+	write(t, filepath.Join(base, "releases", "20261101000000", "code", "x"), "", 0o644)
+	if err := os.Symlink(filepath.Join(base, "releases", "20261101000000", "code"), filepath.Join(base, "current")); err != nil {
+		t.Fatal(err)
+	}
+	snap := filepath.Join(base, "snapshots", "20261020000001")
+	write(t, filepath.Join(snap, remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t20261001000000\n", 0o600)
+	write(t, filepath.Join(snap, "data", "mnt.x.tar.zst"), strings.Repeat("x", 3000), 0o600)
+	cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+	cmd.Dir = tmp
+	cmd.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host}
+	if out, err := cmd.CombinedOutput(); err != nil || fileExists(snap) {
+		t.Fatalf("the removal (%v) left the snapshot %v:\n%s", err, fileExists(snap), out)
+	}
+	var rows []string
+	for _, op := range activityOps(activityEntries(readString(filepath.Join(host, activity.Path)))) {
+		c := op.cells(time.UTC)
+		row := c[1] + " " + c[2] + " " + c[3]
+		for _, n := range op.notes {
+			row += " +" + n.Line.Kind
+		}
+		rows = append(rows, row)
+	}
+	if want := []string{"(server) gc ok +" + activity.KindSnapshotPruned}; !slices.Equal(rows, want) {
+		t.Errorf("the view's rows %q, want %q; the lines:\n%s", rows, want, readString(filepath.Join(host, activity.Path)))
+	}
+}
+
+// A --gc that removes nothing and warns that something stays (the one-offs unread) writes its
+// line, how many things stay in it.
+func TestGCThatOnlyWarnsWritesItsLine(t *testing.T) {
+	t.Parallel()
+	tmp, bin, home, host := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(home, setup.RecordFile), "devopsy: 0.1.0\n", 0o600)
+	write(t, filepath.Join(host, activity.Path), "", 0o640)
+	// The one-offs do not read; nothing else is there to remove.
+	write(t, filepath.Join(bin, "docker"), `#!/bin/sh
+case "$*" in
+  'ps -a -q --no-trunc --filter label=com.docker.compose.oneoff=True --filter status=exited') echo "error during connect" >&2; exit 1 ;;
+  'context show') echo ctx1 ;;
+  'system df -v --format {{json .}}') echo '{"BuildCache":[]}' ;;
+  *) ;;
+esac
+`, 0o755)
+	write(t, filepath.Join(tmp, "shop", "prod", "releases", "1", "code", "x"), "", 0o644)
+	cmd := exec.Command(binary, remote.GCStepFlag, "remove")
+	cmd.Dir = tmp
+	cmd.Env = []string{"DEVOPSY_HOME=" + home, "HOME=" + tmp, "PATH=" + bin + ":/usr/bin:/bin", remote.HostRootEnv + "=" + host}
+	out, _ := cmd.CombinedOutput()
+	if code := cmd.ProcessState.ExitCode(); code != gcLeftWarned || !strings.Contains(string(out), "the one-off containers") {
+		t.Fatalf("the removal (%d) warned of no one-offs left:\n%s", code, out)
+	}
+	ls := activityLines(t, host)
+	if len(ls) != 2 || ls[1].Kind != activity.KindGC || ls[1].Result != activity.ResultOK || ls[1].Left != 1 {
+		t.Errorf("a removal that warned that 1 thing stays wrote %+v", ls)
+	}
+}
