@@ -204,3 +204,39 @@ func TestReview1OpusHolderKilledAfterItsRunStepKeepsItsMark(t *testing.T) {
 		t.Errorf("a holder killed after its run step went through left its mark %q, which says its run step may not have run:\n%s", readString(mark), status)
 	}
 }
+
+// Review round 1 (Opus), a bug: what a finish could not make (the record's make lines) is made
+// by the next settle or finish go unless it runs (makeServices: any other state is made, a
+// container left created included), but start-left now takes them to startLeftDown, which brings
+// back only an exited service or one with no container (planStarts' exited): a container left
+// created, as an up whose start failed leaves it, is taken for started, dropped from the record,
+// and the reset ends ok, exit 0, nothing running and nothing left to make them. On main it ended
+// live-services-down naming them. Two helpers, two readings of "down" for one line.
+func TestReview1OpusStartLeftDropsCreatedContainers(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// An up that waits fails once its containers are made, leaving them created, as an up whose
+	// start fails (a port taken, say) leaves them; a start or an up that starts them ends that.
+	created := filepath.Join(t.TempDir(), "created")
+	write(t, s.log+".shop-dev", `case "$*" in
+  *" up -d --wait "*|*" up -d --no-deps --wait "*) : >'`+created+`'; exit 1 ;;
+  *" ps --all --format json") [ ! -e '`+created+`' ] || { printf '{"Service":"app","State":"created"}\n{"Service":"db","State":"created"}\n'; exit 0; } ;;
+  *" start "*|*" up -d") rm -f '`+created+`' ;;
+esac
+`, 0o644)
+	from := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--reset", "--yes")
+	ls := activityLines(t, host)[from:]
+	if !fileExists(created) {
+		t.Fatalf("the reset's services were not left created (%d):\n%s", code, out)
+	}
+	end := syncEnd(ls, activity.KindReset, "shop/dev")
+	rec := readString(filepath.Join(s.root, "shop", "dev", syncState))
+	if end == nil || code != 1 || end.Result != activity.ResultLiveServicesDown || len(end.Down) == 0 || !strings.Contains(rec, "make ") {
+		t.Errorf("a reset whose services were left created, never started (%d): its end %+v, the record %q, want live-services-down naming them, kept to make\n%s", code, end, rec, out)
+	}
+}
