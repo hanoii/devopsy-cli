@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -154,5 +155,52 @@ func TestReview1OpusHolderMarkClaimsTheDataAfterAnImport(t *testing.T) {
 	status, _ := s.run(nil, "@dev", "--status")
 	if strings.Contains(status, "the data is the parent's") {
 		t.Errorf("--status after an import into a child whose holder was cut in its run step says its data is the parent's:\n%s", status)
+	}
+}
+
+// Review round 1 (Opus), a bug: a holder's mark says its run step may not have run, and the
+// holder clears it (clearCut) only after the record's step that follows a run step that went
+// through (--sync-services start-left, its waits up to healthyTimeout a service): killed there,
+// the run step having run, the mark stays, a reload is refused and --status says the run step
+// may not have run. What it left down is the record's (stop lines), which the next settle starts
+// with or without the mark.
+func TestReview1OpusHolderKilledAfterItsRunStepKeepsItsMark(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("FAKE_CUT_HOW=kill reads /proc")
+	}
+	staged := func() *syncSetup {
+		s, _ := activitySetup(t)
+		s.releaseProd(nil)
+		if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+			t.Fatalf("dev (%d):\n%s", code, out)
+		}
+		return s
+	}
+	// The start-left's start: the last start of dev's services, once its finish's failed.
+	s := staged()
+	count := filepath.Join(t.TempDir(), "count")
+	if out, code := s.run([]string{"FAIL_START=shop-dev", "FAKE_CUT_COUNT=" + count}, "@dev", "--sync", "--yes"); code != 1 {
+		t.Fatalf("the sync whose starts fail (%d):\n%s", code, out)
+	}
+	at := 0
+	for i, l := range strings.Split(strings.TrimSpace(readString(count)), "\n") {
+		if strings.HasPrefix(l, "shop-dev ") && strings.Contains(l, " start ") {
+			at = i + 1
+		}
+	}
+	if at == 0 {
+		t.Fatalf("no start of dev's services among the calls:\n%s", readString(count))
+	}
+	s = staged()
+	count = filepath.Join(t.TempDir(), "count")
+	out, _ := s.run([]string{"FAIL_START=shop-dev", "FAKE_CUT_COUNT=" + count, "FAKE_CUT_AT=" + strconv.Itoa(at), "FAKE_CUT_HOW=kill"}, "@dev", "--sync", "--yes")
+	log := readString(filepath.Join(s.root, "shop", "dev", s.current("dev"), remote.ServerLogFile))
+	if !strings.Contains(log, "deploy in shop-dev") || !strings.Contains(readString(count), " start ") {
+		t.Fatalf("the holder was not killed past its run step:\n%s\n--- the server's log:\n%s", out, log)
+	}
+	if mark := filepath.Join(s.root, "shop", "dev", remote.ActivatingFile); fileExists(mark) {
+		status, _ := s.run(nil, "@dev", "--status")
+		t.Errorf("a holder killed after its run step went through left its mark %q, which says its run step may not have run:\n%s", readString(mark), status)
 	}
 }
