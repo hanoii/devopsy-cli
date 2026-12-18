@@ -240,3 +240,29 @@ esac
 		t.Errorf("a reset whose services were left created, never started (%d): its end %+v, the record %q, want live-services-down naming them, kept to make\n%s", code, end, rec, out)
 	}
 }
+
+// Review round 1 (Opus), a bug from before the branch: a release's script exits
+// LiveServicesDownExit (78) only once it went live with services left down, its operator then
+// running the local after steps and failing; but a run step's own exit passes through the
+// script as it is (exit "$status" on its way back), so a run step that exits 78 rolls the
+// release back and its operator still runs the local after steps of a release that is not
+// live, as a step's 255 would be ssh's (NoExit255 maps it).
+func TestReview1OpusRunStepExiting78RunsAfterSteps(t *testing.T) {
+	t.Parallel()
+	s, _ := activitySetup(t)
+	s.releaseProd(nil)
+	ran := filepath.Join(t.TempDir(), "after-ran")
+	config := filepath.Join(s.dot, "config.yaml")
+	write(t, config, strings.Replace(readString(config), "  release: deploy\n", "  release: {run: deploy, after: [local: noted]}\n", 1), 0o644)
+	write(t, filepath.Join(s.dot, "commands", "noted"), "#!/bin/sh\n: >"+ran+"\n", 0o755)
+	deploy := filepath.Join(s.dot, "commands", "deploy")
+	write(t, deploy, strings.Replace(readString(deploy), "#!/bin/sh\n", "#!/bin/sh\n[ -z \"${FAKE_DEPLOY_78:-}\" ] || exit 78\n", 1), 0o755)
+	was := s.current("prod")
+	out, code := s.run([]string{"FAKE_DEPLOY_78=1"}, "@prod", "--release")
+	if s.current("prod") != was {
+		t.Fatalf("the release whose run step exits 78 stayed live (%d):\n%s", code, out)
+	}
+	if fileExists(ran) {
+		t.Errorf("a release rolled back, its run step exiting 78, ran its local after steps (%d):\n%s", code, out)
+	}
+}
