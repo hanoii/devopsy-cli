@@ -1043,7 +1043,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 // hook's, the record's).
 func finishExit(code int, accepted bool, down []string, startErr error) int {
 	if len(down) > 0 && accepted && startErr != nil && code == 0 {
-		report.SayAll(report.WarnLevel, report.JoinAnd(down)+" did not start again: the run step runs anyway, then devopsy starts what is still down", startErr)
+		report.SayErr(report.WarnLevel, &report.Failure{Msg: report.JoinAnd(down) + " did not start again", Details: []string{"the run step runs anyway, then devopsy starts what is still down"}, Err: startErr})
 		return remote.LeftDownExit
 	}
 	if startErr != nil {

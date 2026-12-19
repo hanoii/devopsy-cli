@@ -808,21 +808,21 @@ func startLeftDown(cwd string, stops, makes []string, all bool) (down []string) 
 	})
 	// What stays down is said as the operation's error once it ended, with the way to start it.
 	if err != nil {
-		report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", report.JoinAnd(down)+stays(down, "down"), err))
+		verb := " stay down"
+		if len(down) == 1 {
+			verb = " stays down"
+		}
+		report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", report.JoinAnd(down)+verb, err))
 	}
 	unmade, err := makeLeft(cwd, intersect(makes, have), all)
 	if err != nil {
-		report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", report.JoinAnd(unmade)+stays(unmade, "unmade"), err))
+		verb := " are still not created"
+		if len(unmade) == 1 {
+			verb = " is still not created"
+		}
+		report.SayAll(report.WarnLevel, report.JoinAnd(unmade)+verb, err)
 	}
 	return append(down, unmade...)
-}
-
-// stays is " stays <how>" for one of names, " stay <how>" for several.
-func stays(names []string, how string) string {
-	if len(names) == 1 {
-		return " stays " + how
-	}
-	return " stay " + how
 }
 
 // makeLeft makes names, a record's make lines, the one way (makeOpts), with all judging every
@@ -834,7 +834,7 @@ func makeLeft(cwd string, names []string, all bool) (down []string, err error) {
 	var back []string
 	down, err = bringBack(cwd, names, o, func(s starts) {
 		if back = s.names; len(back) > 0 {
-			report.Info("making what an earlier operation left unmade: " + strings.Join(back, " "))
+			report.Info("creating " + report.JoinAnd(back) + ", which an earlier operation did not create")
 		}
 	})
 	if up := slices.DeleteFunc(slices.Clone(back), func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {

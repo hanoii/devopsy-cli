@@ -323,8 +323,9 @@ When the child's side is killed outright (the OOM killer, `kill -9`, a
 reboot) during the sync's run step, the copy is in but the run step may
 not have run. `--releases` marks the current release `CUT`, a reload
 refuses, and `--status` names what finishes the sync: a `--sync` again,
-or a release. The same goes for a run step that fails while Docker does
-not answer (the server shutting down, or the daemon gone).
+or a release. A run step that fails while Docker does not answer (the
+server is shutting down, or the daemon is gone) is marked and finished
+the same way.
 
 When a side's devopsy on the server is killed outright (the OOM killer,
 `kill -9`), it starts nothing itself. What it stopped stays down until

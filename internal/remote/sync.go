@@ -1303,7 +1303,7 @@ rs=0
 	// while Docker does not answer leaves it all as cut, as an activation's failure path does;
 	// one that failed otherwise is said and ended, its own mark removed, as that path removes
 	// its own, since the mark means cut wherever it is read.
-	s += ranStep(t, "rs", `"$id"`, "the "+kind+"'s run step failed ($rs) and Docker does not answer: the "+kind+" is left as one cut off past its copy",
+	s += ranStep(t, "rs", `"$id"`, "the run step failed ($rs) and Docker does not answer: the "+kind+" is left as one cut off past its copy",
 		`[ -z "$sync_cut" ] || rm -f "$base/`+ActivatingFile+`"
 `)
 	// A failed run step is said here: the operator would otherwise say only that the sync failed.

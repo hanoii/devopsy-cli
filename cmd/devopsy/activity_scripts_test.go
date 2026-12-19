@@ -947,8 +947,9 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 		holder := syncEnd(ls, activity.KindSync, "shop/dev")
 		notes := notesOf(ls, activity.KindLeftDown, "shop/dev")
 		if holder == nil || code != c.code || holder.Result != c.result || len(notes) != c.notes || (len(left) > 0) != c.down ||
-			!strings.Contains(out, "devopsy: warning: "+report.JoinAnd(notes[0].Down)+" did not start again: the run step runs anyway, then devopsy starts what is still down\n") ||
-			!strings.Contains(out, "devopsy: | docker compose start: exit status 1\n") || strings.Contains(out, "devopsy: error: docker compose start") {
+			!strings.Contains(out, "devopsy: warning: "+report.JoinAnd(notes[0].Down)+" did not start again\n"+
+				"devopsy: | the run step runs anyway, then devopsy starts what is still down\n"+
+				"devopsy: | docker compose start: exit status 1\n") || strings.Contains(out, "devopsy: error: docker compose start") {
 			t.Errorf("%s (%d): its end %+v, %d left-down notes, %v down\n%s", c.name, code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), left, out)
 			continue
 		}
