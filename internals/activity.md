@@ -171,15 +171,20 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A line's `env` is the environment the site read from what it acts on (`door.EnvOfDir`, a name through the claims), else the project's level, never the caller's word.
 - A code the door says goes through its loggers' `OnCode` (`doorCodeSaid`): a server's condition (`doorServerCodes`) the server's line, with no `as`, the rest the request's.
 - Every door line is `activity.MaxDoorLine` at most and always encodes, its words and lists cut to fit.
+- No line is longer than the smallest page, `MaxLine` and `MaxDoorLine` included (`TestLinesFitAPage`): a write is cut only between two pages, so pieces of cut lines never join with no newline between them, which the reader's fix and its 64 KiB a line rely on.
+- `as`, `project` and `claim` come first after `t` in a line: a line cut short says whose it was in its first bytes.
+- `--json` prints a line that does not parse as an object of the reader's own (`activity.UnparsedLine`): every line it prints parses.
 - A project's lines take a turn under its own lock, `door/activity/<id>/lock` (`doorTurns`, `activity.Log.DoorTurn`), its wait announced and bounded (`doorTurnWait`, within the request's bound), what the wait says at its end held until the lock is let go: a caller that does not read its pipe would hold every request of the project.
 - No site takes its turn under the images' lock, the claims' store's or the live users' list's: every project's request would wait behind one held turn.
 - A turn reads the log from its state's last position (`tail.read`, 4 MiB at most, the rest skipped), counting only lines whose `as` and `project` are its own, decides the line's fate (`DoorState.Fate`), writes the state whole (rename), then the log in one write, and syncs it once the lock is let go.
 - A place is spent only by a line the log holds: the state keeps only what the log cannot say (counts, owed counts), so a state lost counts the hour again from the log.
-- A fact's turn that runs out refuses its request (`turnRanOut`, a wait that ran out), its refusal writing `refused.log`'s line alone; a note's is left out and counted unwritten.
+- A fact's turn that runs out refuses its request (`turnRanOut`, a wait that ran out), its refusal writing `refused.log`'s line alone; a note's is left out.
+- A wait for a project's turn that runs out counts in no file of the server's (`Unwritten`, `W0016`), and leaves the project's mark (`activity.DoorGaveUp`, an empty file made with no lock), which its next turn, a door's or the flush's, writes as one `lock-gave-up` on its `activity` lock, a fact capped as any, before its own line, and removes once that write went through: a project user holding its own lock would otherwise raise `W0016` at will.
+- A take that finds its directory removed by the flush makes it again and takes the lock again, within its bound (`doorLines.take`): a failure there would let the request through with no line.
 - A turn whose state or log fails writes nothing more, counts its lines unwritten and lets the request go on: a cap is no gate on a request.
 - The server's lines from the door take their turn under `activity/.server/` tried once (`doorTurns.once`), never waited for: every tenant's door takes it.
 - An hour's counts become owed at the next turn, appended before its line (50 at most from a door, 1000 owed at most), and leave the state only once a read finds them in the log.
-- The deploy user's flush (`FlushDoorTurns`) runs in the sweep (2 seconds at most, the longest owed first), in `--gc` and in `doorUsers.drop`, tries each lock once, and removes a directory the live users' list does not name once it owes nothing.
+- The deploy user's flush (`FlushDoorTurns`) runs in the sweep (2 seconds at most, the longest owed first), in `--gc` and in `doorUsers.drop`, tries each lock once, and removes a directory the live users' list does not name once it owes nothing and holds no mark.
 - `--activity` reads the states' pending counts with no lock (`activity.DoorPendingLines`), leaving out a count whose line it read.
 
 ## The counter

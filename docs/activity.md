@@ -116,7 +116,7 @@ Its keys come in this order, each where it has a value:
 | `shown` | on a read, values shown unmasked: `--show`, `--vars get`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false`; for `--vars`, what the operator's devopsy says it will print |
 | `code` | on an `admin-code` note, and on the end of an operation that said one, the code of a message for the server's admin ([Codes](codes.md)) |
 | `freed`, `left` | on a `gc` end, the bytes what it removed held, as its listing and Docker counted them, and how many things it left |
-| `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
+| `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`, a project's `activity`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
 | `for` | on a project user's lines, its project by name |
@@ -485,9 +485,11 @@ as it shows any count not yet written ([Reading it](#reading-it)).
 
 A project's requests write to the log one at a time, each in its
 turn. A request that waits more than 10 seconds for its turn is
-refused for now, with nothing changed; that refusal's own line is
-left out, and counted as a line not written
-([`W0016`](codes.md#w0016)).
+refused for now, with nothing changed, and that refusal's own line is
+left out. The project's next turn then writes a `lock-gave-up` on its
+`activity` lock, one for however many waits ran out, which
+`--activity` shows as not yet written until then; `refused.log` has
+each refusal.
 
 ### Counted lines
 

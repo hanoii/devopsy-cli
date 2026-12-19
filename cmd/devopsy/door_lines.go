@@ -231,40 +231,50 @@ func (w *doorLines) note(l activity.Line) {
 // take has l's turn (activity.Log.DoorTurn) under the project's lock, its wait announced and
 // bounded (doorTurnWait, within the request's bound): what the wait says once the lock is taken
 // is said after it is let go, since a caller that does not read its pipe would hold the door
-// there. A wait that ran out counts l unwritten and is its error (turnRanOut); a lock or a state
-// that fails counts it unwritten and goes on, as does a turn the server's lines find held,
-// which leaves its line out. waited says the lock was not free at first.
+// there. A wait that ran out leaves the project's mark (activity.DoorGaveUp), which its next turn
+// writes as a lock-gave-up, and is l's error (turnRanOut); counted in no file of the server's,
+// where a project user that holds its own lock would raise W0016 at will. A directory the flush
+// removed while the wait went on is made again and the lock taken again, within the same bound.
+// A lock or a state that fails counts l unwritten and goes on, as does a turn the server's lines
+// find held, which leaves its line out. waited says the lock was not free at first.
 func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 	t := w.turns
 	if t.dir == "" {
 		w.log.Append(*l)
 		return false, nil
 	}
-	if err := os.MkdirAll(t.dir, 0o700); err != nil {
-		w.log.Unwrote(1)
-		return false, nil
-	}
 	say := cmp.Or(t.say, report.Default())
 	held := &heldWriter{to: say.Writer()}
 	tries := 0
-	wait := boundedWait{what: "another request's write to the server's activity log", bound: t.bound.within(doorTurnWait), every: 10 * time.Millisecond}
-	lock, err := pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
-		counted := func() (bool, error) {
-			tries++
-			ok, err := try()
-			if ok {
-				held.hold()
-			}
-			return ok, err
+	deadline := time.Now().Add(t.bound.within(doorTurnWait))
+	var lock *pathlock.Lock
+	for {
+		if err = os.MkdirAll(t.dir, 0o700); err != nil {
+			break
 		}
-		if t.once {
-			if ok, err := counted(); err != nil || ok {
-				return err
+		wait := boundedWait{what: "another request's write to the server's activity log", bound: max(time.Until(deadline), time.Millisecond), every: 10 * time.Millisecond}
+		lock, err = pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
+			counted := func() (bool, error) {
+				tries++
+				ok, err := try()
+				if ok {
+					held.hold()
+				}
+				return ok, err
 			}
-			return errTurnHeld
+			if t.once {
+				if ok, err := counted(); err != nil || ok {
+					return err
+				}
+				return errTurnHeld
+			}
+			return wait.wait(context.Background(), say.To(held), counted)
+		})
+		// Its directory removed under it by the flush: made again, while the bound lasts.
+		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
+			break
 		}
-		return wait.wait(context.Background(), say.To(held), counted)
-	})
+	}
 	waited = tries > 1
 	if err != nil {
 		held.release()
@@ -273,13 +283,18 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 		case errors.Is(err, errTurnHeld):
 			return waited, nil
 		case errors.As(err, &ended):
-			w.log.Unwrote(1)
+			if f, err := os.OpenFile(filepath.Join(t.dir, activity.DoorGaveUp), os.O_CREATE|os.O_WRONLY|syscall.O_CLOEXEC, 0o600); err == nil {
+				f.Close()
+			}
 			return waited, turnRanOut{ended}
 		}
 		w.log.Unwrote(1)
 		return waited, nil
 	}
-	_, _ = w.log.DoorTurn(filepath.Join(t.dir, "state"), t.who, t.caps, l, activity.DoorFlushMax, func() {
+	gaveUp := activity.DoorGaveUpLine(t.who)
+	gaveUp.Env = w.level
+	w.fill(&gaveUp)
+	_, _ = w.log.DoorTurn(filepath.Join(t.dir, "state"), t.who, t.caps, l, gaveUp, activity.DoorFlushMax, func() {
 		lock.Close()
 		held.release()
 	})

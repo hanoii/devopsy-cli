@@ -21,6 +21,14 @@ type Log struct {
 	// Max is a line's cap, its newline included: MaxLine when 0, MaxDoorLine for the door's
 	// lines, which always encode at it.
 	Max int
+	// test is a test's hooks into DoorTurn, nil for none.
+	test *turnHooks
+}
+
+// turnHooks are a test's: DoorTurn's clock, and where it ends a turn as a kill would.
+type turnHooks struct {
+	clock func() time.Time
+	endAt func(step string) bool
 }
 
 // reopenWait is how long an open of the log waits out a rotation (openPast).
