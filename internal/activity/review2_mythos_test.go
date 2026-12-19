@@ -268,3 +268,63 @@ func TestFlushEndsASignOnceItsCauseIsGone(t *testing.T) {
 		}
 	}
 }
+
+// A line the door writes for what it is about to let through is in a file of the log's once its
+// turn says it is written. The turn opens the log before it writes its state, and the log's
+// rotation keeps the file a writer had open readable for one rotation (delaycompress): a door
+// stopped between that open and its write (frozen or starved by its caller) for two rotations
+// writes into a file compressed and removed since, and its turn must not take that for a line
+// written.
+//
+// BUG (review 2, Mythos): it fails. The turn writes through the descriptor it opened whatever
+// became of its file: the write into a file with no name left succeeds, the turn answers
+// written, and the request goes on, a start among them, with its line in no file of the log's,
+// and nothing counted unwritten.
+func TestDoorTurnsLineLandsInAFileOfTheLogs(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := filepath.Join(root, who.Project, "state")
+	// A rotation as logrotate's, with compress and delaycompress: the file rotated before the
+	// last is compressed and removed (here its lines kept under another name), the log becomes
+	// its .1, and a new log is made.
+	rotate := func() {
+		if old, err := os.ReadFile(g.Path + ".1"); err == nil {
+			if err := os.WriteFile(g.Path+".2", old, 0o600); err != nil {
+				t.Error(err)
+			}
+			if err := os.Remove(g.Path + ".1"); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := os.Rename(g.Path, g.Path+".1"); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(g.Path, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	// The door stopped between its state and its write, the log rotated twice meanwhile.
+	stopped := g
+	stopped.test = &turnHooks{noSync: true, endAt: func(step string) bool {
+		if step == "state" {
+			rotate()
+			rotate()
+		}
+		return false
+	}}
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	fate, err := stopped.DoorTurn(state, who, DoorCapsOf(0), &up, DoorGaveUpLine(who), DoorFlushMax, func() {})
+	found := 0
+	for _, p := range []string{g.Path, g.Path + ".1", g.Path + ".2"} {
+		for _, l := range logLinesAt(t, p) {
+			if l.Verb == "up" {
+				found++
+			}
+		}
+	}
+	if err == nil && fate == FateWritten && found == 0 {
+		t.Errorf("a turn stopped before its write for two rotations says its line is written, and no file of the log's holds it (%d counted unwritten)", UnwrittenCount(g.Unwritten))
+	}
+}
