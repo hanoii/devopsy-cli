@@ -839,10 +839,10 @@ under way, and cuts it. The start after a shutdown leaves a project
 user's project down where `--status` shows an operation cut
 ([Shutdown](servers.md#shutdown)).
 
-`activity-lines` is how many lines an hour the activity log takes of
+`activity-lines` is how many lines an hour the activity log takes for
 what the door does for the project user, 200 by default
-([Behind the door](activity.md#behind-the-door)), and as many of the
-lines the project user's devopsy asks the door to write
+([Behind the door](activity.md#behind-the-door)), and as many again
+for the lines the project user's devopsy asks the door to write
 ([A project user's devopsy](activity.md#a-project-users-devopsy)). Reaching that number
 never refuses a request. The door refuses for now a request that
 starts something or gives access when the log does not take the

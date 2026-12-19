@@ -85,7 +85,7 @@ func init() {
 
 // ErrNotClaimable is Claimed's error for an ask the door refuses whole: a kind no project user
 // asks, a phase not its kind's, an end's result that is none, an environment not the caller's.
-var ErrNotClaimable = errors.New("not a line a project user's devopsy asks")
+var ErrNotClaimable = errors.New("not a line a project user's devopsy asks for")
 
 // Claimed is the line the door writes for ask, a project user's of project (its name): built anew
 // from the fields ask's kind may carry (Kind.Asked), each in its form (Forms), anything else

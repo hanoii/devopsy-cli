@@ -65,22 +65,22 @@ func readAsk(r io.Reader, bound *sharedBound) (activity.Line, error) {
 	select {
 	case got = <-done:
 	case <-time.After(within):
-		return activity.Line{}, waitEnded("the line asked did not come within " + boundWords(within))
+		return activity.Line{}, waitEnded("the line asked for did not come within " + boundWords(within))
 	}
 	switch {
 	case got.err != nil:
-		return activity.Line{}, fmt.Errorf("the line asked did not read: %w", got.err)
+		return activity.Line{}, fmt.Errorf("the line asked for did not read: %w", got.err)
 	case len(got.b) > maxAsk:
-		return activity.Line{}, report.Refused(errors.New("the line asked is longer than " + strconv.Itoa(maxAsk) + " bytes"))
+		return activity.Line{}, report.Refused(errors.New("the line asked for is longer than " + strconv.Itoa(maxAsk) + " bytes"))
 	}
 	d := json.NewDecoder(bytes.NewReader(got.b))
 	d.DisallowUnknownFields()
 	var l activity.Line
 	if err := d.Decode(&l); err != nil {
-		return activity.Line{}, report.Refused(fmt.Errorf("the line asked is no line: %w", err))
+		return activity.Line{}, report.Refused(fmt.Errorf("the line asked for does not parse: %w", err))
 	}
 	if _, err := d.Token(); err != io.EOF {
-		return activity.Line{}, report.Refused(errors.New("the line asked has more after it"))
+		return activity.Line{}, report.Refused(errors.New("the line asked for has more after it"))
 	}
 	return l, nil
 }
@@ -96,7 +96,7 @@ func (s *doorSide) activity() int {
 	}
 	l, err := activity.Claimed(s.ask, s.policy.Project)
 	if err != nil {
-		return s.refused(report.Refused(fmt.Errorf("refused: the line asked: %w", err)))
+		return s.refused(report.Refused(fmt.Errorf("refused: %w", err)))
 	}
 	if s.writer == nil {
 		return doorNoLog

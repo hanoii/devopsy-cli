@@ -51,10 +51,12 @@ otherwise a row of its own. An
 operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. A
-project user's operation with no end yet is read from that user's own
-files, as that user, and only for a user whose start the log shows with
-no end; those reads take at most 5 seconds together. A line a project
-user's devopsy asked for has its words start with `claimed:`
+project user's operation with no end yet is read from that project
+user's own files, as that user, only when the log shows a start of
+that project user's with no end; all these reads together take at
+most 5 seconds, and a read that fails or takes longer leaves its
+starts as `no end written`. `claimed:` before a row's words marks a
+line a project user's devopsy asked for
 ([A project user's devopsy](#a-project-users-devopsy)). An
 upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
@@ -542,30 +544,33 @@ quota, longer under a CPU weight. devopsy does not prevent it.
 ### A project user's devopsy
 
 A project user's devopsy asks the door to write each line it would
-write as the deploy user: an operation's start and end, its notes, a
-project command, a read, a forward, a message for the server's admin.
-It asks for no line of a compose command or a shell, which the door
-writes as it runs them.
+write itself if the deploy user ran it: an operation's start and end,
+its notes, a project command, a read, a forward, a message for the
+server's admin. It asks for no line of a compose command or a shell:
+the door writes those as it runs them.
 
-`claim` is `true` on such a line. The line says what that devopsy says
-it did, and a project user's own programs can ask the door for the
-same line, so it is a record, never proof. The door writes each field
-the line's kind has, where its value has the form devopsy writes, and
-drops the rest. It sets `as`, `project`, `user`, `boot` and the time
+Each of these lines is a claim, its `claim` `true`: what the project
+user's devopsy says it did. A project user's own programs can ask the
+door for the same line, so a claim is a record, never proof.
+
+Of a claim, the door writes each field the line's kind has, when the
+field's value has the form devopsy writes, and drops the rest. The
+door sets `t`, `as`, `project`, `user`, `boot`, `claim` and `msg`
 itself. `by`, `run`, `from` and `op` are as the project user's session
-gives them. `pid` is the process that asked, and is dropped when that
-process belongs to another user.
+gives them. `pid` is dropped when it names another user's process.
 
 The door refuses a line whole when it is not one a project user's
-devopsy writes: a kind devopsy writes only as the deploy user, an
+devopsy asks for: a kind devopsy writes only as the deploy user, an
 `env` of another project, or a phase or a result the kind does not
-have. It writes a `door-refused` line, asked `activity`, on the
-project's level, and the refusal's line in `refused.log`.
+have. The door then writes a `door-refused` line on the project's
+level, its `asked` `activity`, and the refusal's line in
+`refused.log`.
 
-These lines are capped as the door's own (above), counted apart from
-them, so a project user's devopsy cannot use up the room for what the
-door does. Each line takes at most 5 seconds; a line the door does not
-write in that time is lost, and the command goes on.
+Claims are capped as the door's own lines are
+([Behind the door](#behind-the-door)) and counted apart from them, so
+a project user's devopsy cannot use up the room for what the door
+does. A command waits at most 5 seconds for each claim: one the door
+does not write in that time is lost, and the command goes on.
 
 ### Counted lines
 
