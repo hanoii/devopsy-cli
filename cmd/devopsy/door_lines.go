@@ -247,7 +247,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 	say := cmp.Or(t.say, report.Default())
 	held := &heldWriter{to: say.Writer()}
 	tries := 0
-	wait := boundedWait{what: "another request's turn at the activity log", bound: t.bound.within(doorTurnWait), every: 10 * time.Millisecond}
+	wait := boundedWait{what: "another request's write to the server's activity log", bound: t.bound.within(doorTurnWait), every: 10 * time.Millisecond}
 	lock, err := pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
 		counted := func() (bool, error) {
 			tries++
