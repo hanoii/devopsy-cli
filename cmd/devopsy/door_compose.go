@@ -325,10 +325,8 @@ func execDecided(path string, argv, env []string) error {
 
 // doorLimits lifts the limits the door's caller hands it through sudo, or refuses to run under
 // one it cannot lift: under a file size limit the door's append to its refusals' log or the
-// activity log would fail without a word (SIGXFSZ ignored or not), and with too few open files
-// the opens of its activity lines alone, so its caller would keep what it did or was refused
-// out of the admin's sight. Each soft limit is raised to its hard one; a hard file size limit,
-// or fewer open files than doorOpenFiles once raised, refuses.
+// activity log would fail without a word (SIGXFSZ ignored or not). Each soft limit is raised to
+// its hard one, the open files' too, whose floor doorFewFiles checks once a refusal is logged.
 func doorLimits() error {
 	if err := raiseLimit(unix.RLIMIT_FSIZE); err != nil {
 		return err
@@ -338,6 +336,14 @@ func doorLimits() error {
 	// A raise the kernel refuses (macOS takes no soft limit past its own maximum) is judged by
 	// the soft limit it leaves.
 	_ = raiseLimit(unix.RLIMIT_NOFILE)
+	return nil
+}
+
+// doorFewFiles refuses a request whose open files, raised to its caller's hard limit
+// (doorLimits), are fewer than doorOpenFiles: its activity lines' opens would fail and nothing
+// else. The door checks it once its refusals' log is set, which a few files are enough for, so
+// the refusal is logged as any other: a caller's limit never makes a refusal go unseen.
+func doorFewFiles() error {
 	if l := limitOf(unix.RLIMIT_NOFILE); l.Cur < doorOpenFiles {
 		return fmt.Errorf("refused: the door runs with at least %d open files, and its caller's limit is %d", doorOpenFiles, l.Cur)
 	}

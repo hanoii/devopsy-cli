@@ -449,6 +449,9 @@ func runDoor(args []string) int {
 	}
 	// From here every refusal is recorded, the space's own included.
 	doorLog = filepath.Join(policy.Space, "refused.log")
+	if err := doorFewFiles(); err != nil {
+		return doorRefused(refusal, err)
+	}
 	if err := refuseUnguarded(report.Default(), policy.Space); err != nil {
 		doorRecord(refusalLine{kind: couldNotTell}, err.Error())
 		return refusal

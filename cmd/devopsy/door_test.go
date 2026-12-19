@@ -2694,8 +2694,9 @@ func TestDoorLiftsTheFileSizeLimit(t *testing.T) {
 }
 
 // The door runs with doorOpenFiles open files at least, its caller's soft limit raised to its
-// hard one, and refuses under fewer: its activity lines' opens would fail and nothing else.
-// In a helper process (openFilesHelper), whose hard limit it lowers for good.
+// hard one, and refuses under fewer, that refusal logged as any (refused.log): its activity
+// lines' opens would fail and nothing else, and a caller's limit must not make a refusal go
+// unseen. In a helper process (openFilesHelper), whose hard limit it lowers for good.
 func TestDoorRaisesItsOpenFiles(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -2704,12 +2705,17 @@ func TestDoorRaisesItsOpenFiles(t *testing.T) {
 	}{
 		{"4096", false},
 		{"100", true},
+		{"10", true},
 	} {
-		cmd := exec.Command("/bin/sh", "-c", `ulimit -Sn 64 && ulimit -Hn "$1" && exec "$2"`, "sh", c.hard, os.Args[0])
-		cmd.Env = append(os.Environ(), "DEVOPSY_TEST_OPEN_FILES=1")
+		log := filepath.Join(t.TempDir(), "refused.log")
+		cmd := exec.Command("/bin/sh", "-c", `ulimit -Sn 10 && ulimit -Hn "$1" && exec "$2"`, "sh", c.hard, os.Args[0])
+		cmd.Env = append(os.Environ(), "DEVOPSY_TEST_OPEN_FILES="+log)
 		out, err := cmd.CombinedOutput()
 		if refused := strings.Contains(string(out), "at least 256 open files"); refused != c.refused || err != nil && !c.refused {
 			t.Errorf("hard limit %s: refused %v, want %v (%v):\n%s", c.hard, refused, c.refused, err, out)
+		}
+		if logged, _ := os.ReadFile(log); c.refused && !strings.Contains(string(logged), "at least 256 open files") {
+			t.Errorf("hard limit %s: the refusal not logged: %q", c.hard, logged)
 		}
 	}
 }
@@ -3332,12 +3338,17 @@ func TestDoorUIDsAnswersByKind(t *testing.T) {
 	}
 }
 
-// openFilesHelper runs doorLimits for TestDoorRaisesItsOpenFiles, under the limits that test
-// set, saying what it refused, else failing where the soft limit stayed under the floor.
+// openFilesHelper runs doorLimits and doorFewFiles for TestDoorRaisesItsOpenFiles, under the
+// limits that test set, refusing as the door does into the refusals' log the test names
+// (DEVOPSY_TEST_OPEN_FILES), else failing where the soft limit stayed under the floor.
 func openFilesHelper() {
-	if err := doorLimits(); err != nil {
-		fmt.Println(err)
-		os.Exit(0)
+	err := doorLimits()
+	if err == nil {
+		doorLog = os.Getenv("DEVOPSY_TEST_OPEN_FILES")
+		err = doorFewFiles()
+	}
+	if err != nil {
+		os.Exit(doorRefused(doorCouldNotTell, err))
 	}
 	var l unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &l); err != nil || l.Cur < doorOpenFiles {
