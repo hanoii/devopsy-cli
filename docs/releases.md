@@ -497,7 +497,9 @@ write those names.
   session). Older than the current release, `--releases remove failed`
   removes it; newer, it may still be a release on its way, so only its
   id does.
-- `SYNCING`: the current release, while a sync into it runs.
+- `SYNCING`: the current release, while a sync copies data into it: from
+  before the sync stops the services until its finish ends, not during the
+  run step after it.
 - `CUT`: the current release, when its run step may not have run: the
   activation that made it current was cut off past its switch, or a sync
   into it was cut off during that step. `--status` says what finishes it
