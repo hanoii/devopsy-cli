@@ -591,7 +591,9 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		case FateCounted:
 			st.count(turn, cut.T)
 		case FateOver:
-			turn.T = cut.T
+			// The request's own line, the first past its cap, names the request as its line
+			// does; its count's line, standing for every one after it, names none.
+			turn.T, turn.User, turn.Pid, turn.Boot, turn.Op = cut.T, cut.User, cut.Pid, cut.Boot, cut.Op
 			write = append(write, turn)
 			st.spend(turn)
 		default:
@@ -607,7 +609,9 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 	_, merr := os.Lstat(mark)
 	marked := merr == nil
 	if marked {
-		gaveUp.T = ""
+		// The mark stands for however many waits ran out, none of them this turn's: its line
+		// names no process or invocation, as a count's line names none.
+		gaveUp.T, gaveUp.Op, gaveUp.Pid, gaveUp.Boot = "", "", 0, ""
 		if _, err := place(gaveUp); err != nil {
 			return failed(FateWritten, err)
 		}
@@ -942,8 +946,8 @@ var errFlushHeld = errors.New("held")
 // longest first, until until (none for the zero time), the oldest always, each lock tried once
 // and a held one skipped, a door stopped in its turn holding it. A state with nothing for the
 // log and no sign of a live user's is left alone, read with no lock. Each turn is its owner's
-// (DoorOwnerOf), under its caps, a mark's line filled by stamp (the flushing process's user, pid
-// and boot) at the project's level; a live user's sign makes its state one the flush turns,
+// (DoorOwnerOf), under its caps, a mark's line filled by stamp (the flushing process's login) at
+// the project's level; a live user's sign makes its state one the flush turns,
 // quiet or not, its directory made where it is not there: the turn is the probe that ends it.
 // A directory of no live user's is removed under its lock, with its sign, once its state owes
 // and counts nothing and holds no mark, in the flush whose turn's write was checked, and at once

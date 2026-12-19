@@ -169,6 +169,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A fact is written before its change (`doorLines.fact`, `factFirst`): a door ended between the two changed nothing; a site whose line waited for its turn asks `stillAsked` again before its change.
 - A compose word that only reads (`door.ReadVerbs`) and a request whose class only reads (`activity.DoorClassReads`) write none.
 - A line's `env` is the environment the site read from what it acts on (`door.EnvOfDir`, a name through the claims), else the project's level, never the caller's word.
+- A turn's not-written line names its request's `user`, `pid`, `boot` and `op`, as the request's own line does, and a count's line or a mark's `lock-gave-up` names no `pid`, `boot` or `op`, as the deploy user's counts' lines name none: either stands for many requests, and a reader joining lines by `op` or `pid` would find its writer doing what others did.
 - A compose word's line names its release only where the directory it ran from is a release's id (`remote.ReleaseIDFormat`), else none: a name of the caller's, of any length, would cut what the door checked (the service) from a line at its cap.
 - A code the door says goes through its loggers' `OnCode` (`doorCodeSaid`): a server's condition (`doorServerCodes`) the server's line, with no `as`, the rest the request's.
 - Every door line is `activity.MaxDoorLine` at most and always encodes, its words and lists cut to fit.

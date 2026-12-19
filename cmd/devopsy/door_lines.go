@@ -106,8 +106,8 @@ func flushDoorTurns(doorDir string, until time.Time, only string) {
 // flushDoorTurnsOf is flushDoorTurns with the owners read already (a drop's, read before it
 // removes the user, its user named as gone).
 func flushDoorTurnsOf(doorDir string, owners map[string]activity.DoorOwner, until time.Time, only string) {
-	user, pid, boot := currentLogin().name, os.Getpid(), bootIDOf(deployUserHost())
-	stamp := func(l *activity.Line) { l.User, l.Pid, l.Boot = user, pid, boot }
+	user := currentLogin().name
+	stamp := func(l *activity.Line) { l.User = user }
 	doorActivityLog().FlushDoorTurns(filepath.Join(doorDir, "activity"), ownersOf(owners), stamp, only, until)
 }
 

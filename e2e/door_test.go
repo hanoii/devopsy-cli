@@ -377,10 +377,15 @@ func TestDoorActivityE2E(t *testing.T) {
 	var compose, over, reads int
 	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
 		l := e.Line
-		if l.As != user {
+		// A count not yet written is a pending row, no line.
+		if l.As != user || e.Pending != "" {
 			continue
 		}
 		switch {
+		// A count's line stands for many requests and names none's op or login.
+		case l.Count > 0 && (l.Project == "" || !strings.HasPrefix(l.Env, capped+"/")):
+			t.Errorf("a door count's line without its project or environment: %+v", l)
+		case l.Count > 0:
 		case l.Project == "" || l.Op == "" || l.User != "devopsy" || !strings.HasPrefix(l.Env, capped+"/"):
 			t.Errorf("a door line without its project, op, login or environment: %+v", l)
 		case l.Kind == activity.KindCompose && l.Verb == "ps":

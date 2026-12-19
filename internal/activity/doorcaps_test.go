@@ -495,8 +495,9 @@ func markIn(t *testing.T, dir string) {
 }
 
 // The flush writes a project's mark as the one lock-gave-up it stands for, the owner's, under
-// its caps, at the project's level, stamped as the flushing process, whether the owner is live
-// (named by owners) or gone (its state's last owner), and removes the mark.
+// its caps, at the project's level, under the flush's login and naming no process, a stamp's
+// pid dropped, whether the owner is live (named by owners) or gone (its state's last owner),
+// and removes the mark.
 func TestFlushWritesAMarkAsItsOwners(t *testing.T) {
 	t.Parallel()
 	for _, live := range []bool{true, false} {
@@ -518,8 +519,8 @@ func TestFlushWritesAMarkAsItsOwners(t *testing.T) {
 		g.FlushDoorTurns(root, owners, stampTest, "", time.Time{})
 		ls := logLinesAt(t, g.Path)[1:]
 		if len(ls) != 1 || ls[0].Kind != KindLockGaveUp || ls[0].Lock != LockActivity || ls[0].As != who.As || ls[0].Project != who.Project ||
-			ls[0].Env != "shop/" || ls[0].User != "deploy" || ls[0].Pid != os.Getpid() {
-			t.Errorf("live %v: the flush wrote %+v, want the mark's lock-gave-up, the project's, stamped", live, ls)
+			ls[0].Env != "shop/" || ls[0].User != "deploy" || ls[0].Pid != 0 {
+			t.Errorf("live %v: the flush wrote %+v, want the mark's lock-gave-up, the project's, under the flush's login and no pid", live, ls)
 		}
 		if hasMark(dir) {
 			t.Errorf("live %v: the mark kept after the flush wrote its line", live)
@@ -2009,4 +2010,53 @@ func hostileTurns(t *testing.T, seed uint64, caps DoorCaps, start time.Time) str
 		}
 	}
 	return ""
+}
+
+// A turn's line past a cap, its not-written, is the request's own and names its writer as its
+// line does; a count's line and a mark's lock-gave-up stand for many requests, none of them the
+// writer's, so they name no process or invocation, as the deploy user's own counts' lines name
+// none: a reader joining lines by op or pid would find the writer doing what others did.
+func TestDoorTurnsNameAWriterOnlyOnARequestsOwnLines(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	writer := Line{User: "deploy", Pid: 4242, Boot: "0f0e0d0c-0b0a-4908-8706-050403020100", Op: "1764597611.3fa2c1"}
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project,
+		User: writer.User, Pid: writer.Pid, Boot: writer.Boot, Op: writer.Op}
+	state := owedCount(t, g, root, who)
+	// The door's turns: the owed count's line, then past a cap of one a not-written line, and one
+	// more counted under it.
+	caps := DoorCaps{Total: 100, Cap: 1, Keys: 10}
+	doorTurns(t, g, state, who, caps, up, up, up)
+	// The flush's: a mark's line and the count past the cap, once its hour is over.
+	st := ReadDoorState(state)
+	st.Hour = "2000-01-01T01:00:00Z"
+	for _, e := range st.Counts {
+		e.Hour = st.Hour
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	markIn(t, filepath.Dir(state))
+	g.FlushDoorTurns(root, liveOwners(who), func(l *Line) { l.User = "deploy" }, "", time.Time{})
+	seen := map[string]bool{}
+	for _, l := range logLinesAt(t, g.Path)[1:] {
+		named := l.Pid != 0 || l.Boot != "" || l.Op != ""
+		switch {
+		case l.Kind == KindLockGaveUp:
+			seen["mark"] = !named
+		case l.Count > 0 && l.Hour == "2000-01-01T00:00:00Z":
+			seen["door's count"] = !named
+		case l.Count > 0:
+			seen["flush's count"] = !named
+		case l.Kind == KindNotWritten:
+			seen["not-written"] = l.User == writer.User && l.Pid == writer.Pid && l.Boot == writer.Boot && l.Op == writer.Op
+		}
+	}
+	for _, k := range []string{"mark", "door's count", "flush's count", "not-written"} {
+		if !seen[k] {
+			t.Errorf("the %s line missing, or naming a writer where it should not or not where it should: %v", k, seen)
+		}
+	}
 }

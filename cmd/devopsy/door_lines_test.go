@@ -248,8 +248,9 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "ARGS: compose ") || len(ls) < 2 || !doorLineIs(ls[len(ls)-1], activity.KindCompose, "shop/prod") {
 		t.Errorf("a turn let go: exit %d, lines %+v:\n%s", code, ls, out)
 	}
-	// The next turn writes the mark's lock-gave-up, before its own line, and removes the mark.
-	if g := ls[0]; !doorLineIs(g, activity.KindLockGaveUp, "shop/") || g.Lock != activity.LockActivity || g.Held != "" {
+	// The next turn writes the mark's lock-gave-up, before its own line, and removes the mark;
+	// the line is the project's, and no request's (below).
+	if g := ls[0]; g.Kind != activity.KindLockGaveUp || g.Env != "shop/" || g.As != "devopsy-shop" || g.Project != testProjectID || g.Lock != activity.LockActivity || g.Held != "" {
 		t.Errorf("the mark's line: %+v", ls)
 	}
 	if _, err := os.Stat(filepath.Join(turns, activity.DoorGaveUp)); !os.IsNotExist(err) {
@@ -258,12 +259,9 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 	if w := strings.Index(out, "waiting for another request's write"); w < 0 || w > strings.Index(out, "ARGS: compose ") {
 		t.Errorf("its wait not said, or said after compose ran:\n%s", out)
 	}
-	// Bug: the mark's lock-gave-up carries the op and pid of the request whose turn wrote it,
-	// which never gave up (doorLines.take fills it as its own line), so a reader joining lines
-	// by op finds a later invocation, a release's say, giving up on a wait that was another's.
-	// The mark keeps no op, and stands for however many waits ran out, so its line claims none,
-	// as a count's line claims none. Seen on a server: three requests ran out on a held turn,
-	// and the next one's `up -d` wrote the gave-up under its own op and pid.
+	// The mark stands for however many waits ran out, none of them the request whose turn
+	// writes its line, so the line names no op or pid, as a count's line names none: a reader
+	// joining lines by op would find that request giving up on a wait that was another's.
 	if g := ls[0]; g.Op != "" || g.Pid != 0 {
 		t.Errorf("the mark's line claims the op %q and pid %d of the request that wrote it", g.Op, g.Pid)
 	}
