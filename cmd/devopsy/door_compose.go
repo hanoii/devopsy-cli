@@ -314,25 +314,49 @@ func execDecided(path string, argv, env []string) error {
 	return syscall.Exec(path, argv, env)
 }
 
-// doorLimits lifts the file size limit the door's caller hands it through sudo, or refuses
-// to run under one it cannot lift: under it the door's append to its refusals' log would fail
-// without a word (SIGXFSZ ignored or not), and its caller keep what it was refused out of the
-// admin's sight.
+// doorLimits lifts the limits the door's caller hands it through sudo, or refuses to run under
+// one it cannot lift: under a file size limit the door's append to its refusals' log or the
+// activity log would fail without a word (SIGXFSZ ignored or not), and with too few open files
+// the opens of its activity lines alone, so its caller would keep what it did or was refused
+// out of the admin's sight. Each soft limit is raised to its hard one; a hard file size limit,
+// or fewer open files than doorOpenFiles once raised, refuses.
 func doorLimits() error {
+	if err := raiseLimit(unix.RLIMIT_FSIZE); err != nil {
+		return err
+	} else if l := limitOf(unix.RLIMIT_FSIZE); l.Max != unix.RLIM_INFINITY {
+		return errors.New("refused: the door runs with no file size limit, and its caller's cannot be lifted")
+	}
+	// A raise the kernel refuses (macOS takes no soft limit past its own maximum) is judged by
+	// the soft limit it leaves.
+	_ = raiseLimit(unix.RLIMIT_NOFILE)
+	if l := limitOf(unix.RLIMIT_NOFILE); l.Cur < doorOpenFiles {
+		return fmt.Errorf("refused: the door runs with at least %d open files, and its caller's limit is %d", doorOpenFiles, l.Cur)
+	}
+	return nil
+}
+
+// doorOpenFiles is the fewest open files the door runs with (doorLimits): a request holds its
+// locks, its rendered file, the logs and what it runs, a few dozen at most.
+const doorOpenFiles = 256
+
+// raiseLimit raises resource's soft limit to its hard one.
+func raiseLimit(resource int) error {
 	var l unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &l); err != nil {
+	if err := unix.Getrlimit(resource, &l); err != nil {
 		return err
 	}
 	if l.Cur != l.Max {
 		l.Cur = l.Max
-		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &l); err != nil {
-			return err
-		}
-	}
-	if l.Max != unix.RLIM_INFINITY {
-		return errors.New("refused: the door runs with no file size limit, and its caller's cannot be lifted")
+		return unix.Setrlimit(resource, &l)
 	}
 	return nil
+}
+
+// limitOf is resource's limit, as it is now (both 0 when it cannot be read).
+func limitOf(resource int) unix.Rlimit {
+	var l unix.Rlimit
+	_ = unix.Getrlimit(resource, &l)
+	return l
 }
 
 // floorAsked names what of verb's, its file and the values handed over only a compose at its
