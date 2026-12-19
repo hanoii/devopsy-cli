@@ -107,7 +107,7 @@ fi
 func startedStep(t *Target, what, step, call, failed string) string {
 	return call + ` && act_down= || { act_sx=$?; act_left_down "$act_sx" || {
   act_result ` + activity.ResultLiveStepFailed + ` ` + step + `; act_sf=1
-  devopsy --say error "starting again what ` + what + ` stopped failed ($act_sx): some of it may still be down" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + ` || true
+  devopsy --say error "some of what ` + what + ` stopped may still be down: starting it again failed ($act_sx)" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + ` || true
   ` + failed + `
 }; }
 `

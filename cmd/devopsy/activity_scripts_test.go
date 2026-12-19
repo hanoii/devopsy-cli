@@ -2864,7 +2864,7 @@ func TestRunStepExiting75ExitsOne(t *testing.T) {
 		name, said string
 		args       []string
 	}{
-		{"a sync", "devopsy: error: the run step failed (75)", []string{"@dev", "--sync", "--yes"}},
+		{"a sync", "devopsy: error: the sync's run step failed (75)", []string{"@dev", "--sync", "--yes"}},
 		{"a release", "devopsy: error: release ", []string{"@prod", "--release"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

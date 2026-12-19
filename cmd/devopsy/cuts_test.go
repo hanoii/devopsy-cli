@@ -159,7 +159,7 @@ func TestLeftDownStartFailsStaysRecorded(t *testing.T) {
 			out, code := s.run(env, args...)
 			s.waitReleaseTars()
 			down := strings.Fields(readString(s.log + ".stopped." + project))
-			if code != c.code || !strings.Contains(out, " stay stopped") || len(down) == 0 {
+			if code != c.code || !strings.Contains(out, " stay down: ") || len(down) == 0 {
 				t.Fatalf("the start past the run step failing (%d), %v down:\n%s", code, down, out)
 			}
 			rec := readString(filepath.Join(base, syncState))

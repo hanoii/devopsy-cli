@@ -335,8 +335,8 @@ func TestReloadCut(t *testing.T) {
 		id + "\trestore\t\t20261027000000\n": {"the restore of snapshot 20261027000000 as " + id + " was cut off past its switch", "run it again:\ndevopsy: | $ devopsy @prod --snapshots restore 20261027000000\n"},
 		id + "\trehearsal\t\t\n":             {"release " + id + " was cut off past its switch", "release it again:\ndevopsy: | $ devopsy @prod --release\n"},
 		// A sync's holder cut in its run step, its parent the mark's third field.
-		id + "\tsync\tvm1:prod\t\n":  {"the sync from vm1:prod was cut off past its copy", "sync it again:\ndevopsy: |    $ devopsy @prod --sync\n"},
-		id + "\treset\tvm1:prod\t\n": {"the reset from vm1:prod was cut off past its copy", "sync it again:\ndevopsy: |    $ devopsy @prod --sync\n"},
+		id + "\tsync\tvm1:prod\t\n":  {"the sync from vm1:prod was cut off past its copy", "to replace the data with the parent's, sync it again:\ndevopsy: |    $ devopsy @prod --sync\n"},
+		id + "\treset\tvm1:prod\t\n": {"the reset from vm1:prod was cut off past its copy", "to replace the data with the parent's, sync it again:\ndevopsy: |    $ devopsy @prod --sync\n"},
 	} {
 		write(t, filepath.Join(base, remote.ActivatingFile), line, 0o644)
 		out, code := s.run(nil, "@prod", "--reload")

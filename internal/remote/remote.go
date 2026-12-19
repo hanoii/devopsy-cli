@@ -237,9 +237,9 @@ func (a *Activating) Cut(ref, releaseRef string, syncPartial bool) (what string,
 		// first, which runs the run step on the data as it is (an import or a restore since may
 		// have replaced the copy), unless a partial copy refuses it; else a sync again.
 		if !syncPartial {
-			fixes = append(fixes, report.Fix("release it again, its run step on the data as it is:", "devopsy @"+releaseRef+" --release"))
+			fixes = append(fixes, report.Fix("to run the run step on the data as it is now, release it again:", "devopsy @"+releaseRef+" --release"))
 		}
-		fixes = append(fixes, report.Fix("sync it again:", "devopsy @"+ref+" --sync"))
+		fixes = append(fixes, report.Fix("to replace the data with the parent's, sync it again:", "devopsy @"+ref+" --sync"))
 		return activity.CutWords(activity.Line{Kind: a.Kind, Parent: a.From, Release: a.ID, At: activity.AtCopied}), fixes
 	}
 	// In the activity's words for the cut it ends (activity.CutWords).

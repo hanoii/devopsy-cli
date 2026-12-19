@@ -376,7 +376,11 @@ func bringBack(cwd string, names []string, o startOpts, say func(starts)) (down 
 		return names, errors.Join(append(errs, derr)...)
 	}
 	if len(errs) == 0 && len(down) > 0 {
-		errs = append(errs, fmt.Errorf("%s did not start", strings.Join(down, ", ")))
+		verb := " are"
+		if len(down) == 1 {
+			verb = " is"
+		}
+		errs = append(errs, fmt.Errorf("%s not running or not healthy after starting", report.JoinAnd(down)+verb))
 	}
 	return down, errors.Join(errs...)
 }
@@ -786,11 +790,11 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	})
 	// What stays down is said as the operation's error once it ended, with the way to start it.
 	if err != nil {
-		verb := " stay stopped"
+		verb := " stay down"
 		if len(down) == 1 {
-			verb = " stays stopped"
+			verb = " stays down"
 		}
-		report.SayErr(report.WarnLevel, fmt.Errorf("%w: %s", err, report.JoinAnd(down)+verb))
+		report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", report.JoinAnd(down)+verb, err))
 	}
 	return down
 }

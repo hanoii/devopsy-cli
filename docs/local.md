@@ -337,9 +337,10 @@ These are devopsy's own. A command devopsy runs exits with its own code,
 whatever it is, and it can be any of these: compose or a project command
 run in devopsy's place (`devopsy up` exits as `docker compose up` does,
 Ctrl-C included), a command on a server, a release's step that failed.
-So a 2 from `devopsy run app ...` may be the app's. A step on a server
-that exits 75 or 78 makes devopsy exit 1 instead, the step's own code in
-its error: 75 would say nothing changed. 255 is ssh's: the
+So a 2 from `devopsy run app ...` may be the app's. The exception is a
+step on a server that exits 75 or 78: devopsy exits 1, with the step's
+code in the error, since a 75 from devopsy says nothing changed and 78
+is a code devopsy uses within itself. 255 is ssh's: the
 connection failed or was lost. 126 and 127 are the shells' codes for a
 command that could not run or was not found, and a 2 can be a server
 shell's own (a failed `cd` or redirection in a step), which passes
