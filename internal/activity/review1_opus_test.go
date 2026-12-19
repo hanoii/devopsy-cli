@@ -89,3 +89,20 @@ func TestReviewOpusUnwrittenKeptWhileAStateFails(t *testing.T) {
 		t.Error("W0016's count gone while shop's state still cannot be written and its starts are refused")
 	}
 }
+
+// Bug (review 1, Opus): compose's kill is a stop by its verb alone (doorGates), so a line not
+// taken lets `kill -s <signal>` through unseen, which does not stop: SIGHUP has a server
+// reload the config the project wrote, SIGCONT resumes what was paused. A kill with -s is no
+// stop the door can tell; a plain kill (SIGKILL) and rm -s stay stops.
+func TestReviewOpusKillWithASignalIsNoStop(t *testing.T) {
+	t.Parallel()
+	kill := Line{Kind: KindCompose, Verb: "kill", Flags: []string{"-s"}}
+	if DoorGateOf(kill) == DoorStops {
+		t.Error("compose kill -s <signal> gated as a stop: let through unseen when its line is not taken")
+	}
+	for _, l := range []Line{{Kind: KindCompose, Verb: "kill"}, {Kind: KindCompose, Verb: "rm", Flags: []string{"-s"}}} {
+		if DoorGateOf(l) != DoorStops {
+			t.Errorf("compose %s %v is no stop", l.Verb, l.Flags)
+		}
+	}
+}
