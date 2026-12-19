@@ -1307,7 +1307,19 @@ rs=0
 		`[ -z "$sync_cut" ] || rm -f "$base/`+ActivatingFile+`"
 `)
 	// A failed run step is said here: the operator would otherwise say only that the sync failed.
-	s += `[ "$rs" = 0 ] || { act_result ` + activity.ResultLiveStepFailed + ` run; devopsy --say error "the ` + kind + `'s run step failed ($rs) after its copy: what the run step started still runs" ` + sayRemedies(LogHint(HintAddress(t))) + ` || true; }
+	// What its finish left down is read again, never started, for its end: the run step may
+	// have started some of it; one not read keeps the finish's names.
+	s += `if [ "$rs" != 0 ]; then
+  act_result ` + activity.ResultLiveStepFailed + ` run; devopsy --say error "the ` + kind + `'s run step failed ($rs) after its copy: what the run step started still runs" ` + sayRemedies(LogHint(HintAddress(t))) + ` || true
+  if [ -z "$sync_left" ]; then
+    :
+  elif (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "still-down"}, false) + `); then
+    act_down=
+  elif [ "$?" = ` + strconv.Itoa(LeftDownExit) + ` ]; then
+    act_down=$(tr '\n' ' ' <"$base/` + LeftDownFile + `" 2>/dev/null)
+    rm -f "$base/` + LeftDownFile + `"
+  fi
+fi
 ` + left
 	// What ran on the data, as after a release's run step.
 	s += "img ran \"$base\" \"$rel\" || true\n"

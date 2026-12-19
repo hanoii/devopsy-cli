@@ -537,14 +537,7 @@ func startRecorded(cwd string, names []string, all bool) error {
 // services down, once its run step went through, starts what its record still names
 // (startRecorded).
 func startLeft(cwd string) int {
-	rec, _ := readSyncRecord(cwd)
-	names := slices.Clone(rec.stops)
-	for _, n := range rec.make {
-		if !slices.Contains(names, n) {
-			names = append(names, n)
-		}
-	}
-	if err := startRecorded(cwd, names, true); errors.Is(err, errLeftDown) {
+	if err := startRecorded(cwd, recordDown(cwd), true); errors.Is(err, errLeftDown) {
 		return remote.LeftDownExit
 	} else if err != nil {
 		return failErr(err)
@@ -558,6 +551,23 @@ var errLeftDown = errors.New("services left down")
 
 // leftDown names down, services an operation stopped that did not start again, to its script
 // in the environment's directory base, as errLeftDown; nil when none.
+// recordDownNow is --sync-services still-down: what of the record's stop and make lines is not up
+// (notUp), written for the script as leftDown writes it, starting nothing; 0 when all are up. A
+// failed run step's end names what is down, which the run step may have started since the
+// finish left it down.
+func recordDownNow(cwd string) int {
+	down, err := notUp(cwd, recordDown(cwd))
+	if err == nil {
+		err = leftDown(filepath.Dir(cwd), down)
+	}
+	if errors.Is(err, errLeftDown) {
+		return remote.LeftDownExit
+	} else if err != nil {
+		return failErr(err)
+	}
+	return 0
+}
+
 func leftDown(base string, down []string) error {
 	if len(down) == 0 {
 		return nil

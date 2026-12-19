@@ -624,7 +624,10 @@ func runSyncExec(args []string) int {
 //     by its script, which lives on (importOnTarget);
 //   - list: name, label (<method>+<stop word>), state and entries of mnt,
 //     one service per line, then the service of an import's mark
-//     (listMark).
+//     (listMark);
+//   - start-left: the record's one step after a run step (startLeft);
+//   - still-down: what of the record's lines is not up, starting nothing
+//     (recordDownNow).
 func runSyncServices(cwd string, args []string) int {
 	switch {
 	case len(args) == 1 && (args[0] == "prepare" || args[0] == "list" || args[0] == "settle" || args[0] == "wipe"):
@@ -635,9 +638,11 @@ func runSyncServices(cwd string, args []string) int {
 	case len(args) == 2 && args[0] == "end-import":
 	case len(args) == 1 && args[0] == "start-left":
 		return startLeft(cwd)
+	case len(args) == 1 && args[0] == "still-down":
+		return recordDownNow(cwd)
 	default:
 		// Each step's words, after it.
-		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil, "start-left": nil}
+		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil, "start-left": nil, "still-down": nil}
 		u := cli.UsageError{Flag: cli.SyncServicesFlag, Needs: "a step"}
 		if len(args) > 0 {
 			u.Word = args[0]
@@ -645,7 +650,7 @@ func runSyncServices(cwd string, args []string) int {
 				u = cli.WordsError(cli.SyncServicesFlag, args, append(args[:1:1], words...)...)
 			}
 		}
-		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe | start-left"
+		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe | start-left | still-down"
 		return usage(nil, u)
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
