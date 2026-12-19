@@ -3108,6 +3108,77 @@ func TestStartLeftReadsWhatIsNotUpAsDown(t *testing.T) {
 	})
 }
 
+// A service the record's step after a run step starts that comes up healthy a moment after
+// another of its start exits again is up, never named down: the operation ends
+// live-services-down naming only what stays down, and the record keeps only that.
+//
+// Fails on efd9d38 (bug: a service still starting is judged down): waitHealthy returns at the
+// first container it reads exited, and bringBack then judges the rest at once (notUp), so app,
+// running with its healthcheck still starting, is named down beside db, kept in the record and
+// in the end's down. Seen by hand on a server: a release that synced ended "db, files did not
+// start again" with files up and healthy seconds later.
+func TestStartLeftWaitsForWhatStillStarts(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, kind string
+		args       []string
+	}{
+		{"a sync", activity.KindSync, []string{"--sync", "--yes"}},
+		{"a release that syncs", activity.KindRelease, []string{"--release-sync", "--yes"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			shared, err := syncBinOnce()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// FAKE_STARTING, on shop-dev: every start leaves db exited again, and app exited at
+			// its first start only; from its second, app runs with its healthcheck starting for
+			// about 3 seconds, then healthy.
+			s.fake("docker", `#!/bin/sh
+real=`+remote.Quote(filepath.Join(shared, "docker"))+`
+p=${COMPOSE_PROJECT_NAME:-}
+if [ "$1" = compose ] && [ "$p" = shop-dev ] && [ -n "${FAKE_STARTING:-}" ]; then
+  case " $* " in
+    *" start "?*)
+      "$real" "$@" || exit $?
+      echo db >>"$DOCKER_LOG.stopped.$p"
+      if [ ! -e "$FAKE_STARTING.app" ]; then
+        : >"$FAKE_STARTING.app"
+        echo app >>"$DOCKER_LOG.stopped.$p"
+      else
+        echo $(($(date +%s) + 3)) >"$FAKE_STARTING.until"
+      fi
+      exit 0 ;;
+    *" ps --all --format json "?*)
+      if [ -e "$FAKE_STARTING.until" ] && [ "$(date +%s)" -lt "$(cat "$FAKE_STARTING.until")" ]; then
+        "$real" "$@" | sed 's/"Service":"app","State":"running","Health":"healthy"/"Service":"app","State":"running","Health":"starting"/'
+        exit 0
+      fi ;;
+  esac
+fi
+exec "$real" "$@"
+`)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			starting := filepath.Join(t.TempDir(), "starting")
+			from := len(activityLines(t, host))
+			out, code := s.run([]string{"FAKE_STARTING=" + starting}, append([]string{"@dev"}, c.args...)...)
+			if !fileExists(starting + ".until") {
+				t.Fatalf("app never started past its first start: the case is not staged (%d)\n%s", code, out)
+			}
+			end := syncEnd(activityLines(t, host)[from:], c.kind, "shop/dev")
+			rec := readString(filepath.Join(s.root, "shop", "dev", syncState))
+			if end == nil || code != 1 || end.Result != activity.ResultLiveServicesDown || !slices.Equal(end.Down, []string{"db"}) || strings.Contains(rec, "stop app ") {
+				t.Errorf("%s whose db exits again as app comes up healthy (%d): its end %+v, the record %q, want live-services-down naming db alone, exit 1, app out of the record\n%s", c.name, code, end, rec, out)
+			}
+		})
+	}
+}
+
 // A start-left that ends any other way than 0 or LeftDownExit (its devopsy killed as it starts
 // them) fails its operation (startedStep): the services it was to start are down, and neither a
 // sync nor a release that syncs ends ok.
