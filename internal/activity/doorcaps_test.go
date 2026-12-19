@@ -1,10 +1,14 @@
 package activity
 
 import (
+	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,14 +28,17 @@ func doorTurns(t *testing.T, g Log, file string, who DoorWho, caps DoorCaps, ls 
 	return fates
 }
 
-// logLinesAt are the lines of the log at path.
+// logLinesAt are the lines of the log at path, as the reader reads them.
 func logLinesAt(t *testing.T, path string) []Line {
 	t.Helper()
 	b, _ := os.ReadFile(path)
 	var ls []Line
 	for _, raw := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		if e := Parse(raw); raw != "" && e.Parsed {
-			ls = append(ls, e.Line)
+		// As the reader reads it: a line cut short, and the line appended after it.
+		for _, e := range parseLogLine(raw) {
+			if raw != "" && e.Parsed {
+				ls = append(ls, e.Line)
+			}
 		}
 	}
 	return ls
@@ -287,6 +294,272 @@ func TestDoorFate(t *testing.T) {
 		l.Verb = "v99"
 		if f, turn := land(l); f != want || turn.Kind != KindNotWritten || turn.Env != "" || turn.Verb != "v99" {
 			t.Errorf("past 64 over keys, line %d: %v %+v", i, f, turn)
+		}
+	}
+}
+
+// flockTurn has one door's turn of l under the lock file beside state, taken as a door takes it
+// (its own open, flock, let go by close), so turns in parallel goroutines wait for each other as
+// doors in parallel processes do.
+func flockTurn(t *testing.T, g Log, state string, who DoorWho, caps DoorCaps, l Line) Fate {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Error(err)
+		return FateWritten
+	}
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(state), "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Error(err)
+		return FateWritten
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Error(err)
+	}
+	fate, err := g.DoorTurn(state, who, caps, &l, DoorGaveUpLine(who), DoorFlushMax, func() { f.Close() })
+	if err != nil {
+		t.Error(err)
+	}
+	return fate
+}
+
+// Many doors of one project at once write a cap key's lines up to its cap and no more, one
+// not-written line standing for the rest: each turn reads what the one before it appended, under
+// the project's lock.
+func TestDoorTurnsAtOnceKeepTheCap(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	caps := DoorCapsOf(0)
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	var wg sync.WaitGroup
+	for range 3 * caps.Cap {
+		wg.Go(func() { flockTurn(t, g, state, who, caps, up) })
+	}
+	wg.Wait()
+	var ups, over int
+	for _, l := range logLinesAt(t, g.Path) {
+		switch l.Kind {
+		case KindCompose:
+			ups++
+		case KindNotWritten:
+			over++
+		}
+	}
+	if ups != caps.Cap || over != 1 {
+		t.Errorf("%d doors at once wrote %d lines of one key and %d not-written, want %d and 1", 3*caps.Cap, ups, over, caps.Cap)
+	}
+}
+
+// A rotation between two turns loses no line of the project's: the next turn reads the rest of
+// the rotated file, by its inode, then the new one from its start.
+func TestDoorTurnReadsAcrossARotation(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	caps := DoorCaps{Total: 100, Cap: 2, Keys: 10}
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	rotate := func() {
+		if err := os.Rename(g.Path, g.Path+".1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(g.Path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doorTurns(t, g, state, who, caps, up)
+	rotate()
+	if f := doorTurns(t, g, state, who, caps, up, up); f[0] != FateWritten || f[1] != FateOver {
+		t.Errorf("across a rotation: %v, want the cap's last written and the next over it", fateNames(f))
+	}
+}
+
+// A turn reads 4 MiB of the log at most since the last: past that the rest is skipped, the next
+// read starting at the log's end as this one found it, the project's last line (right after the
+// last read) still read.
+func TestDoorTurnReadsFourMiBAtMost(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	caps := DoorCaps{Total: 100, Cap: 2, Keys: 10}
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	doorTurns(t, g, state, who, caps, up)
+	// Another project's lines, past 4 MiB.
+	other := Line{T: Time(time.Now()), Kind: KindCompose, Phase: PhaseExec, Env: "blog/prod", Verb: "up", As: "devopsy-blog", Project: "00000000000000bb", Msg: strings.Repeat("x", 900)}
+	b, err := json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(g.Path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := 0; n <= doorReadMax; n += len(b) + 1 {
+		if _, err := f.Write(append(b, '\n')); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Close()
+	fi, err := os.Stat(g.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := doorTurns(t, g, state, who, caps, up); f[0] != FateWritten {
+		t.Errorf("past 4 MiB: %v", fateNames(f))
+	}
+	if st := ReadDoorState(state); st.Read.Offset != fi.Size() {
+		t.Errorf("the next read starts at %d, want the log's end as the turn found it, %d", st.Read.Offset, fi.Size())
+	}
+	if f := doorTurns(t, g, state, who, caps, up); f[0] != FateOver {
+		t.Errorf("the project's line after the skip not read: %v", fateNames(f))
+	}
+}
+
+// A door stopped across the hour, inside its turn and holding the lock, writes its one late line
+// with its turn's time: the next turn counts it in its own hour, and the new hour's caps start
+// whole.
+func TestDoorTurnStoppedAcrossTheHour(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	hour := time.Now().UTC().Truncate(time.Hour)
+	clock := hour.Add(-time.Second)
+	g.test = &turnHooks{clock: func() time.Time { return clock }, endAt: func(step string) bool {
+		if step == "state" && clock.Before(hour) {
+			// Stopped past its state, resumed in the next hour, its clock read already.
+			clock = hour.Add(time.Minute)
+		}
+		return false
+	}}
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	caps := DoorCaps{Total: 100, Cap: 1, Keys: 10}
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	if f := doorTurns(t, g, state, who, caps, up, up, up); strings.Join(fateNames(f), " ") != "written written over" {
+		t.Errorf("a late line, then the new hour: %v, want written written over", fateNames(f))
+	}
+	ls := logLinesAt(t, g.Path)
+	if when, _ := ls[0].When(); !when.Before(hour) {
+		t.Errorf("the late line's time %s, want its turn's, before %s", ls[0].T, hour)
+	}
+}
+
+// A sweep past its time stops, having flushed the state that owed the longest, and leaves the
+// rest to the next one.
+func TestFlushDoorTurnsStopsOldestFirst(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	for i, id := range []string{"newer", "oldest", "older"} {
+		who := DoorWho{As: "devopsy-" + id, Project: id}
+		state := filepath.Join(root, id, "state")
+		exec := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", As: who.As, Project: id}
+		doorTurns(t, g, state, who, DoorCapsOf(0), exec, exec)
+		st := ReadDoorState(state)
+		st.Hour = time.Date(2000, 1, 1, [...]int{5, 1, 3}[i], 0, 0, 0, time.UTC).Format(HourFormat)
+		for _, e := range st.Counts {
+			e.Hour = st.Hour
+		}
+		if err := st.write(state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g.FlushDoorTurns(root, func(string) bool { return true }, "", time.Now().Add(-time.Second))
+	var flushed []string
+	for _, l := range logLinesAt(t, g.Path) {
+		if l.Count > 0 {
+			flushed = append(flushed, l.Project)
+		}
+	}
+	if strings.Join(flushed, " ") != "oldest" {
+		t.Errorf("a sweep past its time flushed %q, want the oldest alone", flushed)
+	}
+}
+
+// Whatever turns of two projects run, in whatever order, each ended after any of its steps (its
+// state written, inside its write, its write unsynced) as a kill would end it: no cap key and no
+// total ever holds more lines in the log than its cap; every turn that went through, whose
+// change would follow, has its line in the log, its not-written line, or its count kept; and a
+// project's lines never spend another's.
+func TestDoorTurnsHoldWhateverTheirOrder(t *testing.T) {
+	t.Parallel()
+	caps := DoorCaps{Total: 12, Cap: 4, Keys: 3}
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
+	for seed := range int64(20) {
+		r := rand.New(rand.NewPCG(uint64(seed), 1))
+		g, _ := doorTestLog(t)
+		root := filepath.Join(filepath.Dir(g.Path), "turns")
+		clock := hour
+		end := ""
+		g.test = &turnHooks{clock: func() time.Time { return clock }, endAt: func(step string) bool { return step == end }}
+		whos := []DoorWho{{As: "devopsy-shop", Project: "aa"}, {As: "devopsy-blog", Project: "bb"}}
+		type done struct {
+			l    Line
+			fate Fate
+		}
+		var went []done
+		for i := range 60 {
+			clock = clock.Add(time.Duration(r.IntN(90)) * time.Second)
+			who := whos[r.IntN(2)]
+			l := Line{As: who.As, Project: who.Project, Pid: i + 1, Env: who.Project + "/e" + strconv.Itoa(r.IntN(3))}
+			switch r.IntN(4) {
+			case 0:
+				l.Kind, l.Phase, l.Verb = KindCompose, PhaseExec, "up"
+			case 1:
+				l.Kind, l.Phase, l.Verb = KindCompose, PhaseExec, "exec"
+			case 2:
+				l.Kind, l.Phase, l.Asked = KindDoorRefused, PhaseNote, "up"
+			default:
+				l.Kind, l.Phase, l.Key = KindSyncKeyAdded, PhaseEnd, "SHA256:k"+strconv.Itoa(i)
+			}
+			end = [...]string{"", "", "", "", "state", "cut", "append"}[r.IntN(7)]
+			fate, err := g.DoorTurn(filepath.Join(root, who.Project, "state"), who, caps, &l, DoorGaveUpLine(who), DoorFlushMax, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if end == "" {
+				went = append(went, done{l, fate})
+			}
+		}
+		end = ""
+		ls := logLinesAt(t, g.Path)
+		type hourKey struct{ project, hour, key string }
+		spent, totals := map[hourKey]int{}, map[hourKey]int{}
+		pids := map[int]bool{}
+		overs := map[string]bool{}
+		for _, l := range ls {
+			if l.Count > 0 {
+				continue
+			}
+			when, _ := l.When()
+			h := when.UTC().Format(HourFormat)
+			pids[l.Pid] = true
+			if l.Kind == KindNotWritten {
+				k, _ := countedKey(l)
+				overs[countKey(k)] = true
+				continue
+			}
+			spent[hourKey{l.Project, h, capKey(l)}]++
+			totals[hourKey{l.Project, h, sortOf(l)}]++
+		}
+		for k, n := range spent {
+			if n > caps.Cap {
+				t.Fatalf("seed %d: %d lines of one cap key in an hour, past %d: %+v", seed, n, caps.Cap, k)
+			}
+		}
+		for k, n := range totals {
+			if max := map[string]int{SortFacts: caps.Total, SortKeys: caps.Keys}[k.key]; n > max {
+				t.Fatalf("seed %d: %d lines of %s in an hour, past %d", seed, n, k.key, max)
+			}
+		}
+		for _, d := range went {
+			switch d.fate {
+			case FateWritten:
+				if !pids[d.l.Pid] {
+					t.Fatalf("seed %d: a line written by a turn that went through is not in the log: %+v", seed, d.l)
+				}
+			case FateOver:
+				if len(overs) == 0 {
+					t.Fatalf("seed %d: a line over its cap with no not-written line: %+v", seed, d.l)
+				}
+			}
 		}
 	}
 }
