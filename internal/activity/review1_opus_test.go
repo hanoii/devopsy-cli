@@ -106,3 +106,57 @@ func TestReviewOpusKillWithASignalIsNoStop(t *testing.T) {
 		}
 	}
 }
+
+// Bug (review 1, Opus): a count a turn wrote stays owed until a later read finds it; a read
+// that finds the log rotated twice since (its file neither the log nor .1) finds none of it,
+// and the count's line is written again: a project idle across two rotations, with no flush
+// in between (no deploy user's command, no --gc), doubles every count it wrote last.
+func TestReviewOpusOwedNotWrittenTwiceAcrossRotations(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	exec := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", As: who.As, Project: who.Project}
+	doorTurns(t, g, state, who, DoorCapsOf(0), exec, exec, exec)
+	// The hour over: the state as a past hour's.
+	st := ReadDoorState(state)
+	st.Hour = "2000-01-01T00:00:00Z"
+	for _, e := range st.Counts {
+		e.Hour = st.Hour
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	// The next turn writes the count.
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	rotate := func() {
+		if _, err := os.Stat(g.Path + ".1"); err == nil {
+			if err := os.Rename(g.Path+".1", g.Path+".2"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Rename(g.Path, g.Path+".1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(g.Path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotate()
+	rotate()
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	counts := 0
+	for _, p := range []string{g.Path + ".2", g.Path + ".1", g.Path} {
+		for _, l := range logLinesAt(t, p) {
+			if l.Count > 0 {
+				counts++
+			}
+		}
+	}
+	if counts != 1 {
+		t.Errorf("the hour's count written %d times across two rotations, want once", counts)
+	}
+}
