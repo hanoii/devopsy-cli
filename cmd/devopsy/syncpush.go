@@ -448,7 +448,7 @@ func pushChecks(ctx context.Context, cwd, projectDir string, reset bool) (*pushI
 			}
 		}
 		if len(missing) > 0 {
-			return nil, report.Refused(&report.Failure{Msg: "a restore into the child did not complete, and the parent does not copy all of " + strings.Join(missing, ", ") + ": a sync completes it only by copying every service of the snapshot: nothing changed",
+			return nil, report.Refused(&report.Failure{Msg: "a restore into the child did not complete, and the parent does not copy all of " + report.Names(missing).String() + ": a sync completes it only by copying every service of the snapshot: nothing changed",
 				Remedies: []report.Remedy{report.Fix("restore it again on the child (its snapshots):", "devopsy @"+childHint()+" --snapshots"),
 					report.Fix("start it over from the parent:", "devopsy @"+childHint()+" --reset")}})
 		}

@@ -92,7 +92,7 @@ func leftDownEnd(t *Target, what string, exit int) string {
   exit ` + strconv.Itoa(exit) + `
 elif [ -n "$act_down" ] && [ -z "$act_r" ]; then
   act_result ` + activity.ResultLiveServicesDown + `
-  devopsy --say error "` + what + `, but $(printf '%s' "$act_down" | sed 's/ *$//; s/ /, /g') did not start again" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + `
+  devopsy --say error "` + what + `, but ` + namesSaid("act_down") + ` did not start again" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + `
   exit ` + strconv.Itoa(exit) + `
 fi
 `
@@ -1817,16 +1817,20 @@ func bgClosed(keep ...int) string {
 // step, an --inherit's one line), the activity's end where the script wrote a start (act_end,
 // activityHelpers), what goes once the end is written (act_post_end: a destroy's directory of
 // records), the server's part's end once followOutput went (fo_exit). Every part has the status
-// the script exits with. A step's exit the script passes on (step_rc, stepFailed) that is one of
-// devopsy's own codes the operator reads (stepOwnCodes) ends it with 1, the step's code said in
-// its words: a run step's 78 would run a rolled-back release's local after steps, its 75 say
-// nothing changed.
+// the script exits with, but the activity's end, which gets the exit its operator sees: 1 for a
+// release's LiveServicesDownExit, which its operator exits 1 for after its local after steps,
+// never a code between devopsy's pieces. A step's exit the script passes on (step_rc,
+// stepFailed) that is one of devopsy's own codes the operator reads (stepOwnCodes) ends it with
+// 1, the step's code said in its words (act_end's step exit): a run step's 78 would run a
+// rolled-back release's local after steps, its 75 say nothing changed.
 var NoExit255 = `on_exit() {
   oe_s=$1
   [ "$oe_s" != 255 ] || oe_s=254
   [ "$oe_s" != "${step_rc:-}" ] || case $oe_s in ` + stepOwnCodes + `) oe_s=1 ;; esac
+  oe_seen=$oe_s
+  [ "$oe_seen" != ` + strconv.Itoa(LiveServicesDownExit) + ` ] || oe_seen=1
   ! command -v act_pre_end >/dev/null 2>&1 || act_pre_end "$oe_s"
-  ! command -v act_end >/dev/null 2>&1 || act_end "$oe_s"
+  ! command -v act_end >/dev/null 2>&1 || act_end "$oe_seen"
   ! command -v act_post_end >/dev/null 2>&1 || act_post_end "$oe_s"
   ! command -v fo_exit >/dev/null 2>&1 || fo_exit "$oe_s"
   exit "$oe_s"

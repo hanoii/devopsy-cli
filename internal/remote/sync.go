@@ -1307,10 +1307,12 @@ rs=0
 		`[ -z "$sync_cut" ] || rm -f "$base/`+ActivatingFile+`"
 `)
 	// A failed run step is said here: the operator would otherwise say only that the sync failed.
-	// What its finish left down is read again, never started, for its end: the run step may
+	// What its finish left down is read again first, never started, for its end and its words,
+	// with the way to start it, as the left-down end says it (leftDownEnd): the run step may
 	// have started some of it; one not read keeps the finish's names.
+	failedSaid := `devopsy --say error "the ` + kind + `'s run step failed ($rs) after its copy" "what the run step started still runs"`
 	s += `if [ "$rs" != 0 ]; then
-  act_result ` + activity.ResultLiveStepFailed + ` run; devopsy --say error "the ` + kind + `'s run step failed ($rs) after its copy: what the run step started still runs" ` + sayRemedies(LogHint(HintAddress(t))) + ` || true
+  act_result ` + activity.ResultLiveStepFailed + ` run
   if [ -z "$sync_left" ]; then
     :
   elif (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "still-down"}, false) + `); then
@@ -1318,6 +1320,11 @@ rs=0
   elif [ "$?" = ` + strconv.Itoa(LeftDownExit) + ` ]; then
     act_down=$(tr '\n' ' ' <"$base/` + LeftDownFile + `" 2>/dev/null)
     rm -f "$base/` + LeftDownFile + `"
+  fi
+  if [ -n "$act_down" ]; then
+    ` + failedSaid + ` "` + namesSaid("act_down") + `, which the sync stopped, did not start again" ` + sayRemedies(report.Fix("to start what is still down:", "devopsy @"+HintAddress(t)+" up -d"), LogHint(HintAddress(t))) + ` || true
+  else
+    ` + failedSaid + ` ` + sayRemedies(LogHint(HintAddress(t))) + ` || true
   fi
 fi
 ` + left

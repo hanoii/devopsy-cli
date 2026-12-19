@@ -166,7 +166,7 @@ func TestSyncDependents(t *testing.T) {
 	syncReleaseBoth(t, "deps", dir)
 	srv(t, "echo two >deps/prod/shared/mnt/data/stamp")
 	out, code := op(t, dir, "devopsy @dev --sync --yes")
-	if code != 0 || strings.Count(out, "stopping data (own), app (depends on data)") != 2 || syncStamp(t, "deps", "dev") != "two" {
+	if code != 0 || strings.Count(out, "stopping data (own) and app (depends on data)") != 2 || syncStamp(t, "deps", "dev") != "two" {
 		t.Fatalf("a sync (%d), stamp %q:\n%s", code, syncStamp(t, "deps", "dev"), out)
 	}
 	for _, env := range []string{"prod", "dev"} {
@@ -178,7 +178,7 @@ func TestSyncDependents(t *testing.T) {
 	}
 	srv(t, "echo three >deps/prod/shared/mnt/data/stamp")
 	out, code = op(t, dir, "devopsy @prod --export data >/tmp/deps-data.tar && devopsy @dev --import data --yes </tmp/deps-data.tar")
-	if code != 0 || strings.Count(out, "stopping data (own), app (depends on data)") != 2 || syncStamp(t, "deps", "dev") != "three" || exists(t, "deps/dev/.devopsy-sync.incomplete") {
+	if code != 0 || strings.Count(out, "stopping data (own) and app (depends on data)") != 2 || syncStamp(t, "deps", "dev") != "three" || exists(t, "deps/dev/.devopsy-sync.incomplete") {
 		t.Fatalf("an export and an import (%d), stamp %q:\n%s", code, syncStamp(t, "deps", "dev"), out)
 	}
 	for _, env := range []string{"prod", "dev"} {

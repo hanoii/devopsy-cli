@@ -76,7 +76,8 @@ type Release struct {
 	// Incomplete: uploaded, never made current, nothing running it now
 	// (PendingFile); InProgress: the same while a release runs.
 	Incomplete, InProgress bool
-	// Syncing: current, while a sync into it runs (SyncRunning).
+	// Syncing: current, while a sync's holder copies into it, from before its prepare to after its
+	// finish, never through its run step (SyncRunning).
 	Syncing bool
 	// Cut: current, made so by an activation cut off past its switch
 	// (ActivatingFile).

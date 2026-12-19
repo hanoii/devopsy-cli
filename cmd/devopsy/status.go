@@ -412,8 +412,10 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 		info("release", line)
 	}
 	if h.cut != nil {
+		// A key of its own, as every warning of the header has: under release's facts it would
+		// sit apart, under no key.
 		what, fixes := h.cut.Cut(at.hint, at.hint, h.partial != "" && !h.mark.IsImport() && !h.mark.IsRestore())
-		warn("release", what, fixes...)
+		warn("cut", what, fixes...)
 	}
 	if at.parent != "" {
 		line := at.parent
@@ -458,11 +460,11 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 		}
 		warn("data", "from a sync that did not complete: "+h.partial+": nothing runs on it until one does", fixes...)
 	case h.left != "" || len(h.leftMake) > 0:
-		if h.left != "" {
-			warn("data", "an earlier operation recorded "+h.left+" as stopped: the next release, sync, import or snapshot here starts what of them is down")
+		if left := report.Names(strings.Fields(h.left)); len(left) > 0 {
+			warn("data", "an earlier operation left "+left.String()+" stopped: the next release, sync, import or snapshot here starts "+left.Pick("it if it is still down", "those still down"))
 		}
-		if len(h.leftMake) > 0 {
-			warn("data", "an earlier operation left "+strings.Join(h.leftMake, " ")+" unmade: the next release, sync, import or snapshot here makes what of them does not run")
+		if unmade := report.Names(h.leftMake); len(unmade) > 0 {
+			warn("data", "an earlier operation did not create "+unmade.String()+": the next release, sync, import or snapshot here creates "+unmade.Pick("it if it does not run", "those that do not run"))
 		}
 	}
 	return es

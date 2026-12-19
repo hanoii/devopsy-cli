@@ -297,6 +297,22 @@ func bracketsIPv6(w string) bool {
 // JoinAnd names names in a sentence: "a", "a and b", "a, b and c".
 func JoinAnd(names []string) string { return joinWords(names, " and ") }
 
+// Names are names said in a sentence, services above all, written one way wherever they are
+// (String, JoinAnd's), with the words that agree with them in number (Pick): a list written
+// another way at one site reads as another kind of list.
+type Names []string
+
+// String is the names in a sentence: "db", "db and app", "db, app and files".
+func (n Names) String() string { return JoinAnd(n) }
+
+// Pick is one when n names one thing, else many (for example "it" or "them", "is" or "are").
+func (n Names) Pick(one, many string) string {
+	if len(n) == 1 {
+		return one
+	}
+	return many
+}
+
 // JoinOr names names in a sentence of a choice: "a", "a or b", "a, b or c".
 func JoinOr(names []string) string { return joinWords(names, " or ") }
 

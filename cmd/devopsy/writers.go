@@ -66,7 +66,8 @@ func endWriters(cwd, base string, services []cli.SyncService) error {
 	// What depends on an imported service stops with it.
 	stopping := imported
 	if len(imported) > 0 && services == nil {
-		report.Warn("the project's labels could not be read: stopping only " + strings.Join(imported, " ") + ", not what depends on them")
+		imports := report.Names(imported)
+		report.Warn("the project's labels could not be read: stopping only " + imports.String() + ", not what depends on " + imports.Pick("it", "them"))
 	} else if len(imported) > 0 {
 		stopping = cli.StoppedNames(cli.WithDependents(services, imported, "imported"))
 	}
@@ -113,7 +114,8 @@ func endWriters(cwd, base string, services []cli.SyncService) error {
 				}
 			}
 			if len(stop) > 0 {
-				report.Info("stopping " + strings.Join(stop, " ") + ": an import may still write; a sync that completes starts them again")
+				stopping := report.Names(stop)
+				report.Say(report.InfoLevel, "stopping "+stopping.String()+": an import may still be writing", []string{"a sync that completes starts " + stopping.Pick("it", "them") + " again"})
 				// What depends on an imported service was running when
 				// stopped here: recorded.
 				for _, s := range stop {
@@ -352,7 +354,7 @@ func endImport(cwd, name string, services []cli.SyncService, record, wasRunning 
 		}
 	}
 	if len(stop) > 0 {
-		report.Info("stopping " + strings.Join(stop, " ") + ": the import may still write, and its data may be partial")
+		report.Info("stopping " + report.Names(stop).String() + ": the import may still write, and its data may be partial")
 		var was map[string]string
 		if record {
 			was = map[string]string{}

@@ -169,10 +169,10 @@ func activitySet(args []string) int {
 }
 
 // activityEnd is --activity-write end --record <file> --result <result> [--step <step>]
-// [--exit <code>] [--prev <id>] [--down <services>] [--at made-again]: the operation's end,
-// written once, by whoever takes its record first.
+// [--exit <code>] [--step-exit <code>] [--prev <id>] [--down <services>] [--at made-again]: the
+// operation's end, written once, by whoever takes its record first.
 func activityEnd(args []string) int {
-	_, opts, code := activityArgs("end", args, 0, "record", "result", "step", "exit", "prev", "down", "at")
+	_, opts, code := activityArgs("end", args, 0, "record", "result", "step", "exit", stepExitOpt, "prev", "down", "at")
 	if code >= 0 {
 		return code
 	}
@@ -182,20 +182,28 @@ func activityEnd(args []string) int {
 	if opts["at"] != "" && opts["at"] != activity.AtMadeAgain {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " end --at", Word: opts["at"], Usage: activityWriteUsage})
 	}
-	exit, err := strconv.Atoi(opts["exit"])
-	if opts["exit"] != "" && err != nil {
-		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " end --exit", Word: opts["exit"], Usage: activityWriteUsage})
+	codes := map[string]*int{}
+	for _, name := range []string{"exit", stepExitOpt} {
+		if opts[name] == "" {
+			continue
+		}
+		c, err := strconv.Atoi(opts[name])
+		if err != nil {
+			return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " end --" + name, Word: opts[name], Usage: activityWriteUsage})
+		}
+		codes[name] = &c
 	}
 	activityLog().End(opts["record"], time.Now(), func(l *activity.Line) {
 		// A place is a cut's, which its sweep writes: a destroy's in its record is for that. The
 		// one an end gives is a destroy's made-again (--at).
 		l.Result, l.Step, l.Prev, l.Down, l.At = opts["result"], opts["step"], opts["prev"], strings.Fields(opts["down"]), opts["at"]
-		if opts["exit"] != "" {
-			l.Exit = &exit
-		}
+		l.Exit, l.StepExit = codes["exit"], codes[stepExitOpt]
 	})
 	return 0
 }
+
+// stepExitOpt is end's option of the step's own exit (remote.StepExitFlag).
+var stepExitOpt = strings.TrimPrefix(remote.StepExitFlag, "--")
 
 // validResult says whether r is an end's result.
 func validResult(r string) bool {

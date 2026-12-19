@@ -55,9 +55,9 @@ upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
 target and each read. A counted line not yet written (Counted lines)
 is a row too, its result `so-far` while its hour runs and `due` once
-the hour is past. Under the view, the last release,
-rollback or restore that did not go live cleanly is named with the
-`--log` that shows why.
+the hour is past. Under the view, the last release, rollback or restore
+that did not go live cleanly is named with the `--log` command that shows
+why, until a later one goes live in its environment: then nothing is named.
 
 `--follow` then shows each line as it is written, a row each, until
 interrupted; it ends on the server with its session. `--json` prints
@@ -87,7 +87,7 @@ Its keys come in this order, each where it has a value:
 | `kind` | what it was, one of the kinds below |
 | `phase` | `start`, `end`, `note` (a line within an operation, or a read), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
 | `result` | on an end, below |
-| `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
+| `step`, `exit`, `step_exit` | on an end that is not `ok`: the step that failed, devopsy's exit code, and the step's own exit code where it differs (for example a run step exits 78 and devopsy exits 1) |
 | `at` | on a `cut` end, and on a destroy's `ok` end as below: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy, before its run step finished, which `--status` says), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's, by its own progress, `before` (before it took anything down: before its gate let it on, its lock waits included, or with no environment before it removed what was left of one), `destroying` (past its gate, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory, or with no environment what was left of one), `moved-aside` (the same, what was left of the directory still moved aside beside where it was) or `removed` (once it went, its uid's claim perhaps left); and on a destroy's `ok` end, `made-again` (the environment made again while it ran, a release since, which keeps its uid) |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; a project's or an instance's level, `<project>/` or `<project>/<instance>/`, for a line of that level; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |

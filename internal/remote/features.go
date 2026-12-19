@@ -163,6 +163,10 @@ var namedFeatures = []struct {
 	// would go unwritten. The sweep of those records is none of it:
 	// the writer finds them itself, from the base it sweeps.
 	{ActivityRemovalsFeature, regexp.MustCompile(`devopsy[ '\\]{1,8}` + ActivityWriteFlag + `[ '\\]{1,8}(start[ '\\]{1,8}(` + activity.KindDestroy + `|` + activity.KindReleasesRemove + `)[ '\\]|records\b|note[ '\\]{1,8}(` + activity.KindLeftoverRemoved + `|` + activity.KindLeftoverEmptied + `)\b)|\bact_note[ '\\]{1,8}` + activity.KindMovedRemoved + `\b|\bact_set[ '\\]{1,8}at\b`)},
+	// A step's own exit on an end, where its operator's exit is another (act_end): an older
+	// writer refuses it as usage, which the scripts silence, so every operation's end would go
+	// unwritten.
+	{ActivityStepExitFeature, regexp.MustCompile(StepExitFlag + `\b`)},
 	// The activity of who reached an environment's values and the server: a --vars edit's line,
 	// which changes what a release sees and so is never left unwritten in silence. Its reads, the
 	// keys' lines and a script's lock wait given up are optional (act_try), never a need.
@@ -172,6 +176,12 @@ var namedFeatures = []struct {
 // ActivityAccessFeature is the named feature of the activity of access: a --vars edit's line
 // (a need), and the optional lines of reads, keys and lock waits given up (act_try).
 const ActivityAccessFeature = "activity-access"
+
+// ActivityStepExitFeature is the named feature of an end's step exit (StepExitFlag).
+const ActivityStepExitFeature = "activity-step-exit"
+
+// StepExitFlag is --activity-write end's step's own exit, where the operator's is another.
+const StepExitFlag = "--step-exit"
 
 // ActivitySyncsFeature is the named feature of the activity of syncs, their marks and the
 // sweep's --self.

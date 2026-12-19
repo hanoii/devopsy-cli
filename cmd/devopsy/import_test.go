@@ -139,7 +139,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 	// and worker (depending on it) stay down, recorded.
 	_, out, code := s.runIO(append(s.env, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	docker, _ := s.logs()
-	if m := s.mark(); code == 0 || !m.IsImport() || m.From != "db" || !strings.Contains(out, "the import of db did not complete: its data may be partial, and app, db, worker stay down") {
+	if m := s.mark(); code == 0 || !m.IsImport() || m.From != "db" || !strings.Contains(out, "the import of db did not complete: its data may be partial, and app, db and worker stay down") {
 		t.Fatalf("a failing import (%d), mark %+v:\n%s", code, m, out)
 	}
 	// Each stop line names the import's own record, its stopper.
@@ -215,7 +215,7 @@ func TestImportBeforeFirstWrite(t *testing.T) {
 	if _, out, code := s.runIO(s.env, []byte("not a tar"), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "stdin is not a complete tar") {
 		t.Errorf("a bad tar (%d):\n%s", code, out)
 	}
-	if _, out, code := s.runIO(append(s.env, "FAIL_STOP=shop-prod"), tarOf(t, map[string]string{"db/x": "x"}), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(out, "devopsy: starting db, app") {
+	if _, out, code := s.runIO(append(s.env, "FAIL_STOP=shop-prod"), tarOf(t, map[string]string{"db/x": "x"}), "@prod", "--import", "db", "--yes"); code == 0 || !strings.Contains(out, "devopsy: stopping db (own) and app (depends on db)") || !strings.Contains(out, "devopsy: starting db and app") {
 		t.Errorf("a stop that fails (%d):\n%s", code, out)
 	}
 	if s.mark() != nil || fileExists(filepath.Join(s.base, syncState)) || len(s.stopped()) > 0 {
@@ -402,7 +402,7 @@ func TestImportBeforeWriteStartFails(t *testing.T) {
 	if code == 0 || s.mark() != nil || fileExists(s.imported) {
 		t.Fatalf("(%d), mark %+v, imported %v:\n%s\n%s", code, s.mark(), fileExists(s.imported), errs, docker)
 	}
-	if !strings.Contains(errs, "docker compose stop: exit status 1: nothing imported") || !strings.Contains(errs, "app stay down: the next release or import starts them") {
+	if !strings.Contains(errs, "docker compose stop: exit status 1: nothing imported") || !strings.Contains(errs, "devopsy: error: app stays down\ndevopsy: | the next release or import here starts it\n") || !strings.Contains(errs, "$ devopsy @prod up -d\n") {
 		t.Errorf("what it says:\n%s", errs)
 	}
 	down := s.stopped()
@@ -1183,7 +1183,7 @@ func TestSyncFirstReleaseCreatesSet(t *testing.T) {
 	write(t, s.log+".shop-dev", "FAKE_APP=-+import\nFAKE_DB=mnt+own\nFAKE_WORKER=none\nFAKE_ABSENT='app db worker'\n", 0o644)
 	out, code := s.run(nil, "@dev", "--release")
 	docker, _ := s.logs()
-	if code != 0 || !strings.Contains(out, "devopsy: creating app db worker") || strings.Index(out, "devopsy: creating app db worker") > strings.Index(out, "finish child go") || !strings.Contains(docker, " up -d --wait app db worker\n") {
+	if code != 0 || !strings.Contains(out, "devopsy: creating app, db and worker") || strings.Index(out, "devopsy: creating app, db and worker") > strings.Index(out, "finish child go") || !strings.Contains(docker, " up -d --wait app db worker\n") {
 		t.Errorf("first release (%d):\n%s\n%s", code, out, docker)
 	}
 
@@ -1194,7 +1194,7 @@ func TestSyncFirstReleaseCreatesSet(t *testing.T) {
 	write(t, s.log+".shop-fresh", "FAKE_APP=-+import\nFAKE_DB=mnt+own\nFAKE_WORKER=none\nFAKE_WORKER_PROFILE=tools\nFAKE_ABSENT='app db worker'\n", 0o644)
 	out, code = s.run(nil, "@fresh", "--release")
 	docker, _ = s.logs()
-	if code != 0 || !strings.Contains(out, "devopsy: creating app db\n") || !strings.Contains(docker, " up -d --wait app db\n") {
+	if code != 0 || !strings.Contains(out, "devopsy: creating app and db\n") || !strings.Contains(docker, " up -d --wait app db\n") {
 		t.Errorf("first release, worker in an inactive profile (%d):\n%s\n%s", code, out, docker)
 	}
 
@@ -1203,7 +1203,7 @@ func TestSyncFirstReleaseCreatesSet(t *testing.T) {
 	write(t, filepath.Join(s.dot, "config.yaml"), "project: shop\ndefaults:\n  mode: image\n  release: deploy\nenvironments:\n  prod: {}\n  dev: {parent: prod}\n  on: {parent: prod}\n  streamed: {parent: prod}\n", 0o644)
 	write(t, s.log+".shop-on", "FAKE_APP=-+import\nFAKE_DB=mnt+own\nFAKE_WORKER=none\nFAKE_WORKER_PROFILE=tools\nFAKE_ABSENT='app db worker'\n", 0o644)
 	out, code = s.run([]string{"COMPOSE_PROFILES=web,tools"}, "@on", "--release")
-	if code != 0 || !strings.Contains(out, "devopsy: creating app db worker\n") {
+	if code != 0 || !strings.Contains(out, "devopsy: creating app, db and worker\n") {
 		t.Errorf("first release, worker in an active profile (%d):\n%s", code, out)
 	}
 	s.labels("FAKE_APP=-+import\nFAKE_DB=mnt\nFAKE_WORKER=stream")
@@ -1211,7 +1211,7 @@ func TestSyncFirstReleaseCreatesSet(t *testing.T) {
 	write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
 	write(t, s.log+".shop-streamed", "FAKE_APP=-+import\nFAKE_DB=mnt\nFAKE_WORKER=stream\nFAKE_WORKER_PROFILE=tools\nFAKE_ABSENT='app db worker'\n", 0o644)
 	out, code = s.run(nil, "@streamed", "--release")
-	if code != 0 || !strings.Contains(out, "devopsy: creating app db\n") || !strings.Contains(out, "stopping worker again") {
+	if code != 0 || !strings.Contains(out, "devopsy: creating app and db\n") || !strings.Contains(out, "stopping worker again") {
 		t.Errorf("first release, a stream worker in an inactive profile (%d):\n%s", code, out)
 	}
 }
@@ -1365,7 +1365,7 @@ func TestSyncReset(t *testing.T) {
 	if out, code := s.run([]string{"FAIL_UP=shop-dev"}, "@dev", "--reset", "--yes"); code == 0 || readMark(dev) != nil || !strings.Contains(readString(filepath.Join(dev, syncState)), "make db\n") {
 		t.Fatalf("a reset whose up fails (%d), record %q:\n%s", code, readString(filepath.Join(dev, syncState)), out)
 	}
-	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation left ") || !strings.Contains(out, " unmade: ") || !strings.Contains(out, "db") {
+	if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation did not create ") || !strings.Contains(out, "db") {
 		t.Errorf("--status after a reset that could not make its services:\n%s", out)
 	}
 	s.logs()

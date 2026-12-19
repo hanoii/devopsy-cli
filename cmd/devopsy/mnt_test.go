@@ -102,7 +102,7 @@ func TestMntOwnersRelease(t *testing.T) {
 	}
 	write(t, s.log+".shop-prod", "FAKE_APP_OWNER="+me+" FAKE_APP_MOUNT2=/cache FAKE_DB_OWNER=10001:10001\n", 0o644)
 	out, code = s.run(nil, "@prod", "--release")
-	if docker, _ := s.logs(); code != 0 || !strings.Contains(out, "devopsy: stopping db (its data changes owner), app (depends on db)\n") || !strings.Contains(docker, " stop db app\n") {
+	if docker, _ := s.logs(); code != 0 || !strings.Contains(out, "devopsy: stopping db (its data changes owner) and app (depends on db)\n") || !strings.Contains(docker, " stop db app\n") {
 		t.Errorf("a release whose db entry changes owner, its app depending on it (%d):\n%s\n%s", code, out, docker)
 	}
 	write(t, s.log+".shop-prod", "FAKE_APP_OWNER="+me+" FAKE_APP_MOUNT2=/cache FAKE_DB_OWNER="+me+"\n", 0o644)
@@ -370,7 +370,7 @@ func TestMntOwnersVolume(t *testing.T) {
 	// dependents, before the chown; one that is its owner's stops nothing
 	// (above).
 	out, code = s.run(append(slices.Clone(nocopy), "FAKE_VOLUME_ROOTS=dbdata 1:1"), "@solo", "--release")
-	if docker, _ := s.logs(); code != 0 || !strings.Contains(out, "devopsy: stopping db (its data changes owner), app (depends on db)\n") || strings.Index(docker, " stop db app\n") > strings.Index(docker, own) ||
+	if docker, _ := s.logs(); code != 0 || !strings.Contains(out, "devopsy: stopping db (its data changes owner) and app (depends on db)\n") || strings.Index(docker, " stop db app\n") > strings.Index(docker, own) ||
 		!strings.Contains(docker, "-roots --label devopsy.env=shop-solo --label devopsy.task=owners --network none -v shop-solo_dbdata:/vol/dbdata:ro devopsy.internal/util:5 sh -c ") {
 		t.Errorf("an owned volume whose root changes owner (%d):\n%s\n%s", code, out, docker)
 	}

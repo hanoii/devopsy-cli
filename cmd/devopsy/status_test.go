@@ -360,6 +360,32 @@ func TestStatusHeaderFixes(t *testing.T) {
 	}
 }
 
+// A cut activation's warning is laid out as every warning of the header is, under a key of its
+// own: under the release's facts it sat apart after a blank line, under no key.
+func TestStatusCutUnderItsOwnKey(t *testing.T) {
+	t.Parallel()
+	tgt := &remote.Target{Address: "vm1:dev", Host: "vm1", Name: "dev", Path: "shop/dev", Parent: "prod"}
+	var r statusReport
+	r.addHeader(parseStatus("release\t20261107000000\t{}\nkept\t1\ncut\t20261107000000\tsync\tvm1:prod\t\n"), tgt)
+	var out bytes.Buffer
+	r.print(&out, style{}, "@vm1:dev (vm1:shop/dev)", textReport)
+	want := `@vm1:dev (vm1:shop/dev)
+release  20261107000000  (none earlier kept for --rollback)
+
+cut      warning: the sync from vm1:prod was cut off past its copy, before its run step finished
+         | to fix it, do one of these:
+         | 1. to run the run step on the data as it is now, release it again:
+         |    $ devopsy @vm1:dev --release
+         | 2. to replace the data with the parent's, sync it again:
+         |    $ devopsy @vm1:dev --sync
+
+parent   prod  never synced
+`
+	if out.String() != want {
+		t.Errorf("--status of a cut sync:\n%s\nwant:\n%s", out.String(), want)
+	}
+}
+
 // The layout's colors: the heading cyan, a warning's lines yellow whole
 // (padded first, so the columns hold), a highlight's bold whole, a
 // command bold, a running

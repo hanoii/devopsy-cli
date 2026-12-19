@@ -1173,7 +1173,7 @@ func StoppedNames(set []Stopped) []string {
 }
 
 // StoppingLine says what devopsy stops and why, for the services of set
-// in names (those running): "stopping database (own), app (depends on
+// in names (those running): "stopping database (own) and app (depends on
 // database)".
 func StoppingLine(set []Stopped, names []string) string {
 	var parts []string
@@ -1182,7 +1182,7 @@ func StoppingLine(set []Stopped, names []string) string {
 			parts = append(parts, s.Name+" ("+s.Why+")")
 		}
 	}
-	return "stopping " + strings.Join(parts, ", ")
+	return "stopping " + report.Names(parts).String()
 }
 
 // Dependent is a service left running that depends on one being

@@ -41,7 +41,7 @@ func dataService(services []cli.SyncService, name string) (cli.SyncService, erro
 		}
 		msg := "no service " + name + " in the project"
 		if len(names) > 0 {
-			msg += " (with data a copy carries: " + strings.Join(names, ", ") + ")"
+			msg += " (with data a copy carries: " + report.Names(names).String() + ")"
 		}
 		return s, report.Refused(errors.New(msg))
 	case !s.HasData:
@@ -126,7 +126,7 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 	// reaching compose while the daemon carries it out): restored either
 	// way.
 	restore = func() error {
-		report.Info("starting " + strings.Join(stopped, ", "))
+		report.Info("starting " + report.Names(stopped).String())
 		if err := (starts{start: stopped}).startWaiting(cwd); err != nil {
 			return err
 		}

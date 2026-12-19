@@ -99,7 +99,8 @@ func opsSummary(t *testing.T, ls []activity.Line, from int) []string {
 // to the release before (its restart ran) or with it down too; a rollback's refusal before
 // anything changed; a reload; a --no-code restore, its snapshot named; a restore as a new
 // release; a rollback that went live, naming the release it picked. --activity offers the
-// last failed release's log, of an environment or of its server.
+// last failed release's log, of an environment or of its server, while it is its environment's
+// latest activation, and none once a later one went through.
 func TestActivityOfScripts(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -126,9 +127,22 @@ func TestActivityOfScripts(t *testing.T) {
 	step([]string{"FAKE_FAIL_ONCE=" + once}, "upload note r=R2 | release start r=R2 | switch note r=R2 | release end rolled-back step=run exit=3 prev=R1 r=R2", "@prod", "--release")
 	step([]string{"FAKE_FAIL_DEPLOY=1"}, "upload note r=R3 | release start r=R3 | switch note r=R3 | release end rolled-back-down step=run exit=3 prev=R1 r=R3", "@prod", "--release")
 	step(nil, "reload start r=R1 | reload end ok r=R1", "@prod", "--reload")
+	// --activity: an operation a row, its notes under it, and why the last release that failed
+	// did, by its log, while it is its environment's latest activation.
+	out, code := s.run(nil, "@prod", "--activity")
+	rows := regexp.MustCompile(`(?m)^\S+ \S+ +shop/prod +release +rolled-back-down +`).FindAllString(out, -1)
+	if code != 0 || len(rows) != 1 || !regexp.MustCompile(`(?m)^\S+ \S+ +upload +note `).MatchString(out) || !strings.Contains(out, "$ devopsy @prod --log "+at(ids, 2)+"\n") {
+		t.Errorf("--activity (%d):\n%s", code, out)
+	}
+	// Of the server named alone, the same log at the environment's address on that server, as
+	// typed, from its project's checkout: devopsy knows both, so no placeholder stands in.
+	out, code = s.run(nil, "@devopsy@one:", "--activity")
+	if code != 0 || !strings.Contains(out, "in shop's checkout:\ndevopsy: | $ devopsy @devopsy@one:prod --log "+at(ids, 2)+"\n") {
+		t.Errorf("--activity of the server (%d):\n%s", code, out)
+	}
 	// A take is an operation of its own, its release and its snapshot set once known.
 	before := len(activityLines(t, host))
-	out, _ := s.run(nil, "@prod", "--snapshot")
+	out, _ = s.run(nil, "@prod", "--snapshot")
 	m := snapshotID.FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("no snapshot taken:\n%s", out)
@@ -143,18 +157,12 @@ func TestActivityOfScripts(t *testing.T) {
 	// A sync: its holder on the child and its push on the parent, in one op.
 	step(nil, "upload note r=R5 | release start r=R5 | switch note r=R5 | release end ok r=R5", "@dev", "--release-no-sync")
 	step(nil, "sync start | push start | push end ok | sync end ok", "@dev", "--sync", "--yes")
-	// --activity: an operation a row, its notes under it, and why the last release that failed
-	// did, by its log.
-	out, code := s.run(nil, "@prod", "--activity")
-	rows := regexp.MustCompile(`(?m)^\S+ \S+ +shop/prod +release +rolled-back-down +`).FindAllString(out, -1)
-	if code != 0 || len(rows) != 1 || !regexp.MustCompile(`(?m)^\S+ \S+ +upload +note `).MatchString(out) || !strings.Contains(out, "$ devopsy @prod --log "+at(ids, 2)+"\n") {
-		t.Errorf("--activity (%d):\n%s", code, out)
-	}
-	// Of the server named alone, the same log at the environment's address on that server, as
-	// typed, from its project's checkout: devopsy knows both, so no placeholder stands in.
-	out, code = s.run(nil, "@devopsy@one:", "--activity")
-	if code != 0 || !strings.Contains(out, "in shop's checkout:\ndevopsy: | $ devopsy @devopsy@one:prod --log "+at(ids, 2)+"\n") {
-		t.Errorf("--activity of the server (%d):\n%s", code, out)
+	// Once a later activation went through, the environment is settled: no release is offered
+	// for why it failed, on the environment or on the server.
+	for _, at := range []string{"@prod", "@devopsy@one:"} {
+		if out, code := s.run(nil, at, "--activity"); code != 0 || strings.Contains(out, " --log ") {
+			t.Errorf("%s --activity, an earlier failure settled by a later rollback (%d):\n%s", at, code, out)
+		}
 	}
 }
 
@@ -216,6 +224,8 @@ func TestActivityOfSyncs(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(prod, remote.SyncStateFile), "stop db "+activity.RecordID(activity.KindRelease, 4242)+"\n", 0o644)
+	// db down, as the cut release left it: a settle starts only what is down.
+	write(t, s.log+".stopped.shop-prod", "db\n", 0o644)
 	before := len(activityLines(t, host))
 	out, code := s.run(nil, "@dev", "--sync", "--yes")
 	var order []string
@@ -903,7 +913,7 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 		t.Fatalf("the parent's services all run: the case is not staged")
 	}
 	if push := syncEnd(ls, activity.KindPush, "shop/prod"); code != 1 || push == nil || push.Result != activity.ResultFailed || push.Step != phaseStart || len(push.Down) == 0 ||
-		len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 || !strings.HasSuffix(push.Msg, strings.Join(push.Down, ", ")+" did not start again") {
+		len(notesOf(ls, activity.KindLeftDown, "shop/prod")) != 1 || !strings.HasSuffix(push.Msg, report.Names(push.Down).String()+" did not start again") {
 		t.Errorf("a push whose copy failed, the parent's services not started again (%d): its end %+v, %d left-down notes\n%s", code, push, len(notesOf(ls, activity.KindLeftDown, "shop/prod")), out)
 	}
 	if out, code := s.run(nil, "@prod", "--release"); code != 0 {
@@ -927,7 +937,8 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 	// under it, and goes on to its run step: one that brings them up ends ok with the
 	// finish's left-down note; one past which they stay down ends live-services-down, exit 1,
 	// noted again with what stays down; one whose run step fails ends live-step-failed and
-	// starts nothing after it, what stays down kept in the record for the next sync.
+	// starts nothing after it, what stays down kept in the record for the next sync, its error
+	// naming it with the way to start it.
 	for _, c := range []struct {
 		name, deploy, result string
 		code, notes          int
@@ -948,7 +959,7 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 		notes := notesOf(ls, activity.KindLeftDown, "shop/dev")
 		if holder == nil || code != c.code || holder.Result != c.result || len(notes) != c.notes || (len(left) > 0) != c.down ||
 			!strings.Contains(out, "devopsy: warning: "+report.JoinAnd(notes[0].Down)+" did not start again\n"+
-				"devopsy: | the run step runs anyway, then devopsy starts what is still down\n"+
+				"devopsy: | the run step runs anyway, and once it goes through, devopsy starts what is still down\n"+
 				"devopsy: | docker compose start: exit status 1\n") || strings.Contains(out, "devopsy: error: docker compose start") {
 			t.Errorf("%s (%d): its end %+v, %d left-down notes, %v down\n%s", c.name, code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), left, out)
 			continue
@@ -961,6 +972,11 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 		}
 		if slices.Sort(left); c.result == activity.ResultLiveServicesDown && !slices.Equal(holder.Down, left) {
 			t.Errorf("%s: its end names %v down, %v are", c.name, holder.Down, left)
+		}
+		// A failed run step's error names what is still down with the way to start it, as the
+		// left-down end does.
+		if c.result == activity.ResultLiveStepFailed && (!strings.Contains(out, "devopsy: | "+report.Names(holder.Down).String()+", which the sync stopped, did not start again\n") || !strings.Contains(out, "$ devopsy @dev up -d\n")) {
+			t.Errorf("%s: the run step's error does not name %v down with up -d:\n%s", c.name, holder.Down, out)
 		}
 	}
 	// A start that brings back part of them (db comes up, app does not): the finish's note and
@@ -1841,6 +1857,8 @@ func TestActivityOfTakesCutOff(t *testing.T) {
 	write(t, filepath.Join(snaps, "20261130090001.tmp", images.ListFile), "", 0o600)
 	record(activity.KindSnapshot, "1764597611.000002", "20261130090002")
 	write(t, filepath.Join(base, remote.SyncStateFile), "snapshot 20261130090002 db\n", 0o644)
+	// db down, as the cut take left it: a settle starts only what is down.
+	write(t, s.log+".stopped.shop-prod", "db\n", 0o644)
 	record(activity.KindReleaseSnapshot, "1764597611.000003", "20261130090003")
 	write(t, filepath.Join(snaps, "20261130090003", remote.SnapshotManifest), "format\t1\nkind\trelease\nrelease\t"+strings.TrimPrefix(s.current("prod"), "releases/")+"\n", 0o600)
 	record(activity.KindSnapshot, "1764597611.000004", "")
@@ -1852,6 +1870,7 @@ func TestActivityOfTakesCutOff(t *testing.T) {
 	// A release cut off before its switch, beside a cut take's lines.
 	record(activity.KindSnapshot, "1764597611.000006", "20261130090006")
 	write(t, filepath.Join(base, remote.SyncStateFile), "snapshot 20261130090006 db\n", 0o644)
+	write(t, s.log+".stopped.shop-prod", "db\n", 0o644)
 	record(activity.KindRelease, "1764597611.000005", "")
 	before = len(activityLines(t, host))
 	if out, code := s.run(nil, "@prod", "--release"); code != 0 || cuts(before) != "5 cut before, started-again 20261130090006" {
@@ -2934,10 +2953,10 @@ esac
 
 // A run step exiting 78, devopsy's own code for a release live with services left down, ends its
 // script with 1 (stepFailed, NoExit255): the release rolled back, its operator runs no local
-// after step.
+// after step, and its end says the operator's exit, 1, its words the step's own, 78.
 func TestRunStepExiting78RunsNoLocalAfterSteps(t *testing.T) {
 	t.Parallel()
-	s, _ := activitySetup(t)
+	s, host := activitySetup(t)
 	s.releaseProd(nil)
 	ran := filepath.Join(t.TempDir(), "after-ran")
 	config := filepath.Join(s.dot, "config.yaml")
@@ -2946,12 +2965,17 @@ func TestRunStepExiting78RunsNoLocalAfterSteps(t *testing.T) {
 	deploy := filepath.Join(s.dot, "commands", "deploy")
 	write(t, deploy, strings.Replace(readString(deploy), "#!/bin/sh\n", "#!/bin/sh\n[ -z \"${FAKE_DEPLOY_78:-}\" ] || exit 78\n", 1), 0o755)
 	was := s.current("prod")
+	from := len(activityLines(t, host))
 	out, code := s.run([]string{"FAKE_DEPLOY_78=1"}, "@prod", "--release")
 	if s.current("prod") != was {
 		t.Fatalf("the release whose run step exits 78 stayed live (%d):\n%s", code, out)
 	}
 	if fileExists(ran) {
 		t.Errorf("a release rolled back, its run step exiting 78, ran its local after steps (%d):\n%s", code, out)
+	}
+	end := syncEnd(activityLines(t, host)[from:], activity.KindRelease, "shop/prod")
+	if end == nil || code != 1 || end.Result != activity.ResultRolledBack || end.Exit == nil || *end.Exit != 1 || end.StepExit == nil || *end.StepExit != 78 || !strings.Contains(end.Msg, "(its run step, exit 78)") {
+		t.Errorf("a release rolled back, its run step exiting 78 (%d): its end %+v, want exit 1, step exit 78 in its words", code, end)
 	}
 }
 
@@ -3075,7 +3099,7 @@ func TestStartLeftReadsWhatIsNotUpAsDown(t *testing.T) {
 		out, code := s.run([]string{"FAKE_START_EXITS=shop-prod"}, "@prod", "--release")
 		s.waitReleaseTars()
 		down := heldDown(s, "shop-prod")
-		if len(down) == 0 || !strings.Contains(out, "is exited after starting") {
+		if len(down) == 0 || !strings.Contains(out, "exited after starting") {
 			t.Fatalf("no service exited again past the run step, the case is not staged (%d), %v down:\n%s", code, down, out)
 		}
 		end := syncEnd(activityLines(t, host)[from:], activity.KindRelease, "shop/prod")
@@ -3095,7 +3119,7 @@ func TestStartLeftReadsWhatIsNotUpAsDown(t *testing.T) {
 		from := len(activityLines(t, host))
 		out, code := s.run([]string{"FAKE_DB_UNHEALTHY=shop-dev"}, "@dev", "--sync", "--yes")
 		ls := activityLines(t, host)[from:]
-		if len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 || !strings.Contains(out, "db is unhealthy after starting") {
+		if len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 || !strings.Contains(out, "db is unhealthy") {
 			t.Fatalf("the finish did not count db left down, the case is not staged (%d):\n%s", code, out)
 		}
 		end := syncEnd(ls, activity.KindSync, "shop/dev")
@@ -3106,6 +3130,78 @@ func TestStartLeftReadsWhatIsNotUpAsDown(t *testing.T) {
 			t.Errorf("db is unhealthy still, and not in the record %q", rec)
 		}
 	})
+}
+
+// A service the record's step after a run step starts that comes up healthy a moment after
+// another of its start exits again is up, never named down: the operation ends
+// live-services-down naming only what stays down, and the record keeps only that.
+//
+// Fails on efd9d38 (bug: a service still starting is judged down): waitHealthy returns at the
+// first container it reads exited, and bringBack then judges the rest at once (notUp), so app,
+// running with its healthcheck still starting, is named down beside db, kept in the record and
+// in the end's down. Seen by hand on a server: a release that synced ended "db, files did not
+// start again" with files up and healthy seconds later.
+func TestStartLeftWaitsForWhatStillStarts(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, kind string
+		args       []string
+	}{
+		{"a sync", activity.KindSync, []string{"--sync", "--yes"}},
+		{"a release that syncs", activity.KindRelease, []string{"--release-sync", "--yes"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, host := activitySetup(t)
+			shared, err := syncBinOnce()
+			if err != nil {
+				t.Fatal(err)
+			}
+			// FAKE_STARTING, on shop-dev: every start leaves db exited again, and app exited at
+			// its first start only; from its second, app runs with its healthcheck starting for
+			// about 3 seconds, then healthy.
+			s.fake("docker", `#!/bin/sh
+real=`+remote.Quote(filepath.Join(shared, "docker"))+`
+p=${COMPOSE_PROJECT_NAME:-}
+if [ "$1" = compose ] && [ "$p" = shop-dev ] && [ -n "${FAKE_STARTING:-}" ]; then
+  case " $* " in
+    *" start "?*)
+      "$real" "$@" || exit $?
+      echo db >>"$DOCKER_LOG.stopped.$p"
+      if [ ! -e "$FAKE_STARTING.app" ]; then
+        : >"$FAKE_STARTING.app"
+        echo app >>"$DOCKER_LOG.stopped.$p"
+      else
+        echo $(($(date +%s) + 3)) >"$FAKE_STARTING.until"
+      fi
+      exit 0 ;;
+    *" ps --all --format json "?*)
+      if [ -e "$FAKE_STARTING.until" ] && [ "$(date +%s)" -lt "$(cat "$FAKE_STARTING.until")" ]; then
+        "$real" "$@" | sed 's/"Service":"app","State":"running","Health":"healthy"/"Service":"app","State":"running","Health":"starting"/'
+        exit 0
+      fi ;;
+  esac
+fi
+exec "$real" "$@"
+`)
+			s.releaseProd(nil)
+			if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+				t.Fatalf("dev (%d):\n%s", code, out)
+			}
+			starting := filepath.Join(t.TempDir(), "starting")
+			from := len(activityLines(t, host))
+			out, code := s.run([]string{"FAKE_STARTING=" + starting}, append([]string{"@dev"}, c.args...)...)
+			if !fileExists(starting + ".until") {
+				t.Fatalf("app never started past its first start: the case is not staged (%d)\n%s", code, out)
+			}
+			end := syncEnd(activityLines(t, host)[from:], c.kind, "shop/dev")
+			rec := readString(filepath.Join(s.root, "shop", "dev", syncState))
+			// The end's exit is the operator's, 1, never a release script's LiveServicesDownExit.
+			if end == nil || code != 1 || end.Result != activity.ResultLiveServicesDown || !slices.Equal(end.Down, []string{"db"}) || strings.Contains(rec, "stop app ") || end.Exit == nil || *end.Exit != 1 {
+				t.Errorf("%s whose db exits again as app comes up healthy (%d): its end %+v, the record %q, want live-services-down naming db alone, exit 1, app out of the record\n%s", c.name, code, end, rec, out)
+			}
+		})
+	}
 }
 
 // A start-left that ends any other way than 0 or LeftDownExit (its devopsy killed as it starts
