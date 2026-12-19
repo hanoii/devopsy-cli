@@ -535,7 +535,9 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		f.Close()
 		return fate, nil
 	}
-	err = f.Sync()
+	if g.test == nil || !g.test.noSync {
+		err = f.Sync()
+	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
