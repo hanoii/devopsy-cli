@@ -181,6 +181,7 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A fact's turn that runs out refuses its request (`turnRanOut`, a wait that ran out), its refusal writing `refused.log`'s line alone; a note's is left out.
 - A wait for a project's turn that runs out counts in no file of the server's (`Unwritten`, `W0016`), and leaves the project's mark (`activity.DoorGaveUp`, an empty file made with no lock), which its next turn, a door's or the flush's, writes as one `lock-gave-up` on its `activity` lock, a fact capped as any, before its own line, and removes once that write went through: a project user holding its own lock would otherwise raise `W0016` at will.
 - A take that finds its directory removed by the flush makes it again and takes the lock again, within its bound (`doorLines.take`): a failure there would let the request through with no line.
+- Every door line spends a place, a refusal's first of a key and a word that finds nothing to do included: no door tells a request that changes nothing from one that does.
 - A turn whose state or log fails writes nothing more, counts its lines unwritten and lets the request go on: a cap is no gate on a request.
 - The server's lines from the door take their turn under `activity/.server/` tried once (`doorTurns.once`), never waited for: every tenant's door takes it.
 - An hour's counts become owed at the next turn, appended before its line (50 at most from a door, 1000 owed at most), and leave the state only once a read finds them in the log.
