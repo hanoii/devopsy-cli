@@ -332,6 +332,21 @@ func (w *doorLines) fact(l activity.Line) (waited bool, err error) {
 	return w.take(&l)
 }
 
+// claim writes l, a line a project user's devopsy asked, built anew (activity.Claimed, its pid
+// checked): filled as every door line is, but for what it claims, kept (its op, by, run, from
+// and pid), and marked a claim, which takes its turn under the claims' caps. Its error is the
+// turn's (take).
+func (w *doorLines) claim(l activity.Line) error {
+	if w == nil {
+		return nil
+	}
+	by, run, from, pid := l.By, l.Run, l.From, l.Pid
+	w.fill(&l)
+	l.By, l.Run, l.From, l.Pid, l.Claim = by, run, from, pid, true
+	_, err := w.take(&l)
+	return err
+}
+
 // note writes l, a line about what was already refused, given up or said.
 func (w *doorLines) note(l activity.Line) {
 	if w == nil {

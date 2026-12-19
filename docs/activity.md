@@ -87,6 +87,7 @@ Its keys come in this order, each where it has a value:
 | `t` | the server's clock, UTC, to the millisecond |
 | `as` | on a line the door wrote, the login of the project user that asked ([Behind the door](#behind-the-door)) |
 | `project` | on a project user's lines, its project's id where the server keeps one |
+| `claim` | `true` on a line a project user's devopsy asked the door to write ([A project user's devopsy](#a-project-users-devopsy)) |
 | `op` | the invocation's id, the same in every session one devopsy opens, and the sync's id: a sync's lines on both servers carry it |
 | `kind` | what it was, one of the kinds below |
 | `phase` | `start`, `end`, `note` (a line within an operation, or a read), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
@@ -422,8 +423,8 @@ target writes its own line, and none for the `devopsy` calls in it.
 
 Nothing is written for `--dry-run`, compose's `--help`, a plain
 `docker compose`, a word typed in a directory that is no release,
-`--shell-host --root` or what a project user runs outside the door
-([Behind the door](#behind-the-door)), and nothing at all on a server
+`--shell-host --root` or what a project user runs outside devopsy and
+the door ([Behind the door](#behind-the-door)), and nothing at all on a server
 `--server-setup` never set up; a line never holds a variable's value.
 A command typed in a shell a project command or the `shell` capability
 opened is that command's own, and writes none. A `--release` or a
@@ -532,6 +533,34 @@ middle of that write, and every other line then waits, the deploy user's
 own included, until the door runs again. How long is up to the project
 user's own scheduling limits: about a second at a time under a CPU
 quota, longer under a CPU weight. devopsy does not prevent it.
+
+### A project user's devopsy
+
+A project user's devopsy asks the door to write each line it would
+write as the deploy user: an operation's start and end, its notes, a
+project command, a read, a forward, a message for the server's admin.
+It asks for no line of a compose command or a shell, which the door
+writes as it runs them.
+
+`claim` is `true` on such a line. The line says what that devopsy says
+it did, and a project user's own programs can ask the door for the
+same line, so it is a record, never proof. The door writes each field
+the line's kind has, where its value has the form devopsy writes, and
+drops the rest. It sets `as`, `project`, `user`, `boot` and the time
+itself. `by`, `run`, `from` and `op` are as the project user's session
+gives them. `pid` is the process that asked, and is dropped when that
+process belongs to another user.
+
+The door refuses a line whole when it is not one a project user's
+devopsy writes: a kind devopsy writes only as the deploy user, an
+`env` of another project, or a phase or a result the kind does not
+have. It writes a `door-refused` line, asked `activity`, on the
+project's level, and the refusal's line in `refused.log`.
+
+These lines are capped as the door's own (above), counted apart from
+them, so a project user's devopsy cannot use up the room for what the
+door does. Each line takes at most 5 seconds; a line the door does not
+write in that time is lost, and the command goes on.
 
 ### Counted lines
 

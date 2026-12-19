@@ -2550,6 +2550,12 @@ func doorHome(dir string) string {
 }
 
 func doorComposeHelper(dir string) {
+	// The side of an ask for a line, readied, then held (TestDoorServesAnAskToItsEnd).
+	if os.Getenv("DEVOPSY_TEST_DOOR_SERVE") != "" {
+		serveActivityAsk()
+		fmt.Println("ready")
+		select {}
+	}
 	doorLog = os.Getenv("DEVOPSY_TEST_DOOR_LOG")
 	// Its requests are the ones handed over, as answer marks them.
 	side := &doorSide{handedOver: true,
@@ -2587,6 +2593,13 @@ func doorComposeHelper(dir string) {
 	}
 	if req := os.Getenv("DEVOPSY_TEST_DOOR_REQUEST"); req != "" {
 		os.Exit(side.request(filepath.Join(dir, "none.json"), strings.Fields(req)))
+	}
+	// An ask for a line, the line asked as given (TestDoorWritesWhatAProjectUserAsks), by the
+	// test's own user, as runDoor answers it.
+	if ask, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_ASK"); ok {
+		side.handedOver, side.byKind, side.policy.UID = false, true, strconv.Itoa(os.Getuid())
+		side.ask, side.askErr = readAsk(strings.NewReader(ask), newSharedBound(activityAskBound))
+		os.Exit(side.activity())
 	}
 	if flags, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_DOWN"); ok {
 		os.Exit(side.downProject("shop-prod", strings.Fields(flags)))

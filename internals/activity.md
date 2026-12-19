@@ -31,7 +31,8 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A server with no setup record, the one sign of a server `--server-setup` set up, has no log (`activityLog`) and counts nothing; on any other, a line not taken is counted, at once with no directory, else after the file is tried again for 100 ms while a rotation may be under way (`openPast`, a reader's open too: the log gone, or a new one not yet the writer's, logrotate's create making it root's before giving it to its owner).
 - An open of the log that is refused is judged a rotation's moment by what was at its path before the open and after it (`openLog`, `rotationGap`, a new log being one empty after it, or one empty, not there or another file before it), never by a look after it alone: a new log given to its owner and written between the open and that look holds lines as a log never the caller's does, which ends `--follow` and counts a writer's line as not taken.
 - The log's path is a constant (`activity.Path`), under `remote.HostRootEnv` in a development build only (`deployUserHost`): a release build reads no variable for where it writes.
-- A project user's own devopsy writes nothing (`activityLog`), and its `--activity` is refused; the door writes its lines (The door's lines).
+- A project user's own devopsy writes no line itself: it asks the door for each (`activityLog`'s `Log.Ask`, Claims), and its `--activity` is refused.
+- Every site that writes asks `Log.On`, never `Path` alone: a project user's log has no path.
 
 ## The setup's item
 
@@ -212,6 +213,14 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A kind is either asked, its fields listed, or never (`activity.NeverAsked`: the server's own, the keys', the door's own, a compose word, a shell, which the door writes as facts), and every kind is one of the two (`TestEveryKindIsAskedOrNever`).
 - A claim is refused whole, never cut, where it would be another's or another kind's line: a kind never asked, a phase not its kind's (a start's kind takes its end too), an end whose result is none of `Results`, an `env` not of the caller's project or not of the directory form (a level's only for `levelKinds`); an ask with no `env` is its project's level.
 - A claim's `parent` and `child` keep only `[<instance>/]<environment>`, the server cut off: the other side's log has its own line.
+- A project user's devopsy asks for a line with `--door activity`, the line encoded at `MaxLine` on its stdin, quietly and with no answer read but its exit (`askActivity`, `doorAsked`), and every failure dropped: a line asked never fails or delays its command past `activityAskWait` (5 seconds), after which sudo is ended.
+- The door's side of an ask shares one bound of 3 seconds (`activityAskBound`) across its read of the line and its waits, ignores INT, TERM, HUP and PIPE (`serveActivityAsk`), and ends itself at 4 seconds (`activityAskEnd`): its caller's end never cuts the turn that writes the line.
+- The door reads at most `MaxLine` bytes of an ask, one JSON object of a line's keys and nothing after it (`readAsk`), and answers by kind (`answersByKind`): 0 where the line was written, counted or capped, `doorNoLog` with nothing said where the server writes no log, a refusal's exit otherwise; the asker takes sudo's own failure (1) and `doorNoLog` alike for no log (`activity.ErrNoLog`).
+- A claim's `pid` is kept where `/proc/<pid>` is the caller's or no process is there, else dropped (`callerPid`); its `op`, `by`, `run` and `from` are kept as claimed, and its `user`, `as`, `project`, `boot` and time are the door's (`doorLines.claim`).
+- Claims take their turn under the project's lock as facts do, counted and capped in a sort of their own (`SortClaims`), so a project user's devopsy never spends the room of what the door does.
+- A project user's start asks once its record is made (`startOn`): where there is no door or no log the record goes and the writer exits `remote.ActivityOffExit`; any other failure keeps the record, for its end to ask.
+- A project user's compose word and shell ask nothing (`execWrites`): the door writes their facts.
+- A code said for the admin is asked as a claim (`codeSaid`), the shutdown gate's `W0017` included, said through `SayCode` (`sayGateLeft`).
 
 ## The counter
 

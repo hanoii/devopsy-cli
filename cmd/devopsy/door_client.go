@@ -152,6 +152,19 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	return out, err
 }
 
+// doorAsked asks the door args with stdin as its stdin, at most max bytes of its answer and
+// nothing after within, and says nothing at all, neither the door's words nor sudo's: an ask
+// whose failure its caller drops (askActivity). In the caller's process group, as doorAnswered.
+func doorAsked(stdin io.Reader, max int, within time.Duration, args ...string) ([]byte, error) {
+	c, err := doorCommand(args...)
+	if err != nil {
+		return nil, err
+	}
+	c.SysProcAttr = &syscall.SysProcAttr{}
+	c.Stdin, c.Env = stdin, withOp(os.Environ())
+	return doorAnswer(c, max, runAlone(within))
+}
+
 // withOp is env, sudo's for the door, with this invocation's id (invocationOp: its session's,
 // else its own), which sudo's rule keeps for the door (doorKept) to join its lines to the
 // operation that asked: set where sudo's environment is built, never in this process's own,

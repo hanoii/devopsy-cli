@@ -55,7 +55,7 @@ func execLine(plan *cli.Plan) {
 	}
 	d := plan.Did
 	g, l, ok := placedLine(plan.Dir, d.Kind)
-	if !ok {
+	if !ok || !execWrites(g, d.Kind) {
 		return
 	}
 	switch d.Kind {
@@ -90,6 +90,13 @@ func execLine(plan *cli.Plan) {
 	g.AppendCounted(l)
 }
 
+// execWrites says whether g takes a line of what devopsy execs of kind: all but a project
+// user's compose word and shell (g asks the door, Log.Ask), which reach Docker through the door,
+// whose facts are their lines.
+func execWrites(g activity.Log, kind string) bool {
+	return g.Ask == nil || kind != activity.KindCompose && kind != activity.KindShell
+}
+
 // goRead writes a read devopsy makes in Go (--env-trace, --debug env) as execLine writes its
 // own: what printed, and whether values were shown unmasked; nothing nested, outside a
 // release or with no log.
@@ -114,7 +121,7 @@ func placedLine(projectDir, kind string) (activity.Log, activity.Line, bool) {
 		return activity.Log{}, activity.Line{}, false
 	}
 	g := activityLog()
-	if g.Path == "" {
+	if !g.On() {
 		return g, activity.Line{}, false
 	}
 	env, release := releasePlace(projectDir)

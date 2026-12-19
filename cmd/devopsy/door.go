@@ -156,6 +156,10 @@ const (
 	doorWaitRanOut   = 5
 )
 
+// doorNoLog is the door's exit, saying nothing, to an ask for a line (doorActivityRequest) where
+// the server writes no log: the asker's operation then goes on with none (askActivity).
+const doorNoLog = 6
+
 // doorKind is what a refusal of the door is, decided where its error is made, by the marks every
 // check uses (doorKindOf), and told to a judge's caller by its exit (doorExit).
 type doorKind int
@@ -224,7 +228,7 @@ func isJudge(args []string) bool { return len(args) > 0 && args[0] == "judge" }
 // (doorExit): a judge, and the uids every load of a release asks for, whose caller may be a
 // check run before anything changes, which exits busy for a wait (lockGaveUp).
 func answersByKind(args []string) bool {
-	return isJudge(args) || len(args) > 0 && args[0] == "uids"
+	return isJudge(args) || len(args) > 0 && (args[0] == "uids" || args[0] == doorActivityRequest)
 }
 
 // doorUntold is the exit of a request args the door refuses before it reads the request (its own
@@ -382,7 +386,7 @@ func doorAskedWord(args []string) string {
 }
 
 // doorRequests are the words a request of the door's starts with (doorSide.answer).
-var doorRequests = []string{"entries", "mnt", "entry", "clone", "mark", "compose", "judge", "down", "request", "sync-key", "firewall", "uids", "free", "uid-claims"}
+var doorRequests = []string{"entries", "mnt", "entry", "clone", "mark", "compose", "judge", "down", "request", "sync-key", "firewall", "uids", "free", "uid-claims", doorActivityRequest}
 
 // inDoor is set by runDoor first thing: this devopsy serves a door's request, and writes no line
 // of the activity log (activityLog).
@@ -396,6 +400,9 @@ func runDoor(args []string) int {
 	inDoor = true
 	// A code the door says for the admin is a line of the activity log.
 	report.Default().OnCode = doorCodeSaid
+	if isActivityAsk(args) {
+		serveActivityAsk()
+	}
 	// Every refusal before the request is read kept the door from telling.
 	refusal := doorUntold(args)
 	// Before anything of the environment or a config is read: which user's config this is, is
@@ -418,6 +425,9 @@ func runDoor(args []string) int {
 		return doorRefused(refusal, err)
 	}
 	doorOp = asked.Op
+	if isActivityAsk(args) && doorActivityLog().Path == "" {
+		return doorNoLog
+	}
 	// The caller's directory is its own, and none of the deploy user's business.
 	_ = os.Chdir(home)
 	// A rendered file holds the project's environment, so it goes first, whatever comes
@@ -432,6 +442,11 @@ func runDoor(args []string) int {
 		rendered, renderErr = takeFile(doorWho, args[1], nil)
 	case len(args) >= 3 && args[0] == "judge":
 		rendered, renderErr = takeFile(doorWho, args[2], bound)
+	}
+	var ask activity.Line
+	var askErr error
+	if isActivityAsk(args) {
+		ask, askErr = readAsk(os.Stdin, bound)
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
 	if err == nil {
@@ -476,7 +491,7 @@ func runDoor(args []string) int {
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
-	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound, ask: ask, askErr: askErr}
 	lines := activity.DoorLines
 	if settings.ActivityLines != nil {
 		lines = *settings.ActivityLines
@@ -553,10 +568,14 @@ func (s *doorSide) startFailed(err error) int {
 
 // judgeBound is the one bound a request's waits share, from its start, for a judge (args its
 // words): an ask, its caller waiting doorAskWait at most, so every wait of its side, one after
-// another, shares waitBound; nil for any other request, each wait its own bound.
+// another, shares waitBound; for an ask for a line, activityAskBound (its read of the line
+// included); nil for any other request, each wait its own bound.
 func judgeBound(args []string) *sharedBound {
-	if isJudge(args) {
+	switch {
+	case isJudge(args):
 		return newSharedBound(waitBound)
+	case isActivityAsk(args):
+		return newSharedBound(activityAskBound)
 	}
 	return nil
 }
@@ -630,6 +649,10 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 	case "uid-claims":
 		if len(args) == 1 {
 			return s.uidClaims(os.Stdout)
+		}
+	case doorActivityRequest:
+		if len(args) == 1 {
+			return s.activity()
 		}
 	}
 	return s.refused(errors.New("refused: not a request: " + strings.Join(args[:min(1, len(args))], " ")))

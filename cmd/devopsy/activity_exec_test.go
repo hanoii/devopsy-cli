@@ -340,7 +340,7 @@ func TestNoLineInsideTheDoor(t *testing.T) {
 	}
 	inDoor = true
 	t.Cleanup(func() { inDoor = false })
-	if g := activityLog(); g != (activity.Log{}) {
+	if g := activityLog(); g.On() {
 		t.Errorf("inside the door: %+v", g)
 	}
 }
@@ -395,5 +395,24 @@ func TestExecLineVerbWithNoComposeCache(t *testing.T) {
 	}
 	if got := strings.Join(execSummary(t, activityLines(t, host)[before:], "shop/prod", release), "\n"); got != "compose exec app" {
 		t.Errorf("three -- exec app true: %q, want one line, the rest counted", got)
+	}
+}
+
+// A project user's compose word and shell ask the door for no line: they reach Docker through
+// the door, which writes their facts; what else it execs is asked, and the deploy user's are
+// written whatever their kind.
+func TestExecWritesNoClaimOfTheDoorsFacts(t *testing.T) {
+	t.Parallel()
+	asks := activity.Log{Ask: func([]byte) error { return nil }}
+	writes := activity.Log{Path: "/nowhere"}
+	for _, k := range []string{activity.KindCompose, activity.KindShell} {
+		if execWrites(asks, k) || !execWrites(writes, k) {
+			t.Errorf("%s: a project user's asked %v, the deploy user's written %v", k, execWrites(asks, k), execWrites(writes, k))
+		}
+	}
+	for _, k := range []string{activity.KindCommand, activity.KindCapability, activity.KindRead} {
+		if !execWrites(asks, k) {
+			t.Errorf("%s: a project user's asks none", k)
+		}
 	}
 }

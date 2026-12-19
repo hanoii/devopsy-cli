@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -95,6 +96,10 @@ type doorSide struct {
 	// nil where the server writes no log.
 	lines  func(id string) *doorLines
 	writer *doorLines
+	// ask is an ask for a line as read from the caller (readAsk), askErr what kept it from
+	// reading as one.
+	ask    activity.Line
+	askErr error
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the

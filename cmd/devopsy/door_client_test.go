@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -29,8 +30,9 @@ import (
 )
 
 // Every ask of the door is bounded, its wait for the answer ended at its within (doorAnswered,
-// doorAnswer): only doorAnswered and the hand-over (doorHandOver), which becomes the command it
-// runs and waits as long as the operator's command, start the door (doorCommand). An ask
+// doorAnswer): only doorAnswered, doorAsked (an ask for a line, askActivity) and the hand-over
+// (doorHandOver), which becomes the command it runs and waits as long as the operator's
+// command, start the door (doorCommand). An ask
 // started anywhere else would wait as long as the door, which waits on locks a project user's
 // own requests hold.
 func TestDoorAsksAreBounded(t *testing.T) {
@@ -52,8 +54,8 @@ func TestDoorAsksAreBounded(t *testing.T) {
 					if c, ok := n.(*ast.CallExpr); ok {
 						if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "doorCommand" {
 							starts++
-							if fn.Name.Name != "doorAnswered" && fn.Name.Name != "doorHandOver" {
-								t.Errorf("%s: %s starts the door itself, not through doorAnswered", fset.Position(c.Pos()), fn.Name.Name)
+							if fn.Name.Name != "doorAnswered" && fn.Name.Name != "doorAsked" && fn.Name.Name != "doorHandOver" {
+								t.Errorf("%s: %s starts the door itself, not through doorAnswered or doorAsked", fset.Position(c.Pos()), fn.Name.Name)
 							}
 						}
 					}
@@ -62,8 +64,8 @@ func TestDoorAsksAreBounded(t *testing.T) {
 			}
 		}
 	}
-	if starts != 2 {
-		t.Errorf("the door started in %d places, want doorAnswered and doorHandOver", starts)
+	if starts != 3 {
+		t.Errorf("the door started in %d places, want doorAnswered, doorAsked and doorHandOver", starts)
 	}
 }
 
@@ -1361,5 +1363,34 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	}
 	if want := "devopsy: warning: refused: bob is not a project user here\n"; said.String() != want {
 		t.Errorf("the ask went on and said:\n%s\nwant:\n%s", said.String(), want)
+	}
+}
+
+// A project user's line is asked of the door on its stdin (askActivity, doorAsked), its answer
+// read by exit alone: written (0), no door or no log to write it (sudo's own failure, 1, and
+// the door's doorNoLog) activity.ErrNoLog, anything else the ask's error.
+//
+// Not parallel: it sets PATH.
+func TestProjectUserAsksTheDoorForALine(t *testing.T) {
+	bin := t.TempDir()
+	got, exit := filepath.Join(bin, "got"), filepath.Join(bin, "exit")
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat >\""+got+"\"\necho 'sudo: said something' >&2\nexit \"$(cat \""+exit+"\")\"\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	line := []byte(`{"kind":"switch","phase":"note","env":"shop/prod"}` + "\n")
+	for _, c := range []struct {
+		exit int
+		want func(error) bool
+	}{
+		{0, func(err error) bool { return err == nil }},
+		{doorNotHere, func(err error) bool { return errors.Is(err, activity.ErrNoLog) }},
+		{doorNoLog, func(err error) bool { return errors.Is(err, activity.ErrNoLog) }},
+		{doorAskRefused, func(err error) bool { return err != nil && !errors.Is(err, activity.ErrNoLog) }},
+		{doorWaitRanOut, func(err error) bool { return err != nil && !errors.Is(err, activity.ErrNoLog) }},
+	} {
+		write(t, exit, strconv.Itoa(c.exit), 0o644)
+		err := askActivity(line)
+		if !c.want(err) || readString(got) != string(line) {
+			t.Errorf("the door exits %d: %v, it read %q", c.exit, err, readString(got))
+		}
 	}
 }

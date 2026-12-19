@@ -112,8 +112,9 @@ func activityPid(s string) int {
 // [--release <id>] [--snapshot <id>] [--parent <address>] [--changed <names>]: the start's
 // fields into the record its script opened and
 // locked under <file>.new, which it then renames to <file>, and only then the start's line, so
-// no start goes without a record to end it. Nothing where this server writes no log (a project
-// user, a server never set up): remote.ActivityOffExit, its script removing what it opened.
+// no start goes without a record to end it. Nothing where this server writes no log (a server
+// never set up, a project user's with no door or none there): remote.ActivityOffExit, its script
+// removing what it opened.
 func activityStart(args []string) int {
 	words, opts, code := activityArgs("start", args, 1, "record", "pid", "env", "release", "snapshot", "parent", "changed")
 	if code >= 0 {
@@ -122,8 +123,13 @@ func activityStart(args []string) int {
 	if _, ok := activity.KindOf(words[0]); !ok || opts["record"] == "" || activityPid(opts["pid"]) == 0 {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " start", Word: words[0], Usage: activityWriteUsage})
 	}
-	g := activityLog()
-	if g.Path == "" {
+	return startOn(activityLog(), words[0], opts)
+}
+
+// startOn is activityStart's start of kind on g, opts its options read.
+func startOn(g activity.Log, kind string, opts map[string]string) int {
+	words := []string{kind}
+	if !g.On() {
 		return remote.ActivityOffExit
 	}
 	l := activityLine(words[0], activity.PhaseStart)
@@ -136,6 +142,15 @@ func activityStart(args []string) int {
 	if activity.WriteRecord(record+activity.NewSuffix, activity.RecordOf(l)) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
 		// No record: no start either, and nothing ends it.
 		return remote.ActivityOffExit
+	}
+	// A project user's start is asked once its record is made: where there is no door or no log,
+	// the record goes and nothing is written; any other failure keeps it, for its end to ask.
+	if g.Ask != nil {
+		if errors.Is(g.Asked(l), activity.ErrNoLog) {
+			_ = os.Remove(record)
+			return remote.ActivityOffExit
+		}
+		return 0
 	}
 	g.Append(l)
 	return 0
@@ -454,7 +469,7 @@ func activityRecords(args []string) int {
 	if dir == "" {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " records --env", Word: opts["env"], Usage: activityWriteUsage})
 	}
-	if activityLog().Path == "" {
+	if !activityLog().On() {
 		return 0
 	}
 	// A directory of its own, never a link another user left: the records go nowhere else.
@@ -900,7 +915,7 @@ func openOp(dir, env string, server bool, kind string, set func(*activity.Line))
 	openOps = append(openOps, op)
 	openOpsMu.Unlock()
 	g := activityLog()
-	if g.Path == "" || dir == "" || env == "" && !server {
+	if !g.On() || dir == "" || env == "" && !server {
 		return op
 	}
 	record := filepath.Join(dir, activity.RecordName(kind, os.Getpid()))
@@ -950,11 +965,15 @@ func serverRecords() string {
 // there is none, or it is no directory of its own.
 func sweepServer(start bool) string {
 	g := activityLog()
-	if g.Path == "" {
+	if !g.On() {
 		return ""
 	}
-	defer g.Flush()
-	defer flushDoorTurns(remote.DoorDir(), time.Now().Add(doorFlushSweep), "")
+	// The counter's and the door's turns are the deploy user's to flush, a project user's lines
+	// asked one by one.
+	if g.Path != "" {
+		defer g.Flush()
+		defer flushDoorTurns(remote.DoorDir(), time.Now().Add(doorFlushSweep), "")
+	}
 	dir := serverRecords()
 	if dir == "" {
 		return ""
@@ -1176,7 +1195,7 @@ func resultOf(err error, changed bool, phase string, code int) (result, step str
 func goNote(base, kind string, set func(*activity.Line)) {
 	g := activityLog()
 	env := envPathOf(base)
-	if g.Path == "" || env == "" {
+	if !g.On() || env == "" {
 		return
 	}
 	l := activityLine(kind, activity.PhaseNote)

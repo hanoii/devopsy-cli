@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -816,5 +817,38 @@ func TestActivityWriteRecords(t *testing.T) {
 	}
 	if _, code := activityWrite(t, env, "end", "--record", record, "--result", activity.ResultOK, "--at", activity.AtRemoved); code != 2 {
 		t.Errorf("end at %s (%d)", activity.AtRemoved, code)
+	}
+}
+
+// A project user's start is asked of the door once its record is made (startOn, through
+// Log.Ask): where there is no door or no log (activity.ErrNoLog) the record goes and the
+// writer exits ActivityOffExit, its script then ending nothing; any other failure keeps the
+// record for its end to ask, and an answer writes nothing more here.
+func TestProjectUsersStartAsksTheDoor(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		answer error
+		code   int
+		kept   bool
+	}{
+		{nil, 0, true},
+		{activity.ErrNoLog, remote.ActivityOffExit, false},
+		{errors.New("the door's turn ran out"), 0, true},
+	} {
+		record := filepath.Join(t.TempDir(), activity.RecordName(activity.KindRelease, 4242))
+		write(t, record+activity.NewSuffix, "", 0o600)
+		var asked []activity.Line
+		g := activity.Log{Ask: func(b []byte) error {
+			var l activity.Line
+			if err := json.Unmarshal(b, &l); err != nil {
+				t.Error(err)
+			}
+			asked = append(asked, l)
+			return c.answer
+		}}
+		code := startOn(g, activity.KindRelease, map[string]string{"record": record, "pid": "4242", "env": "shop/prod"})
+		if code != c.code || fileExists(record) != c.kept || len(asked) != 1 || asked[0].Phase != activity.PhaseStart || asked[0].Env != "shop/prod" || asked[0].Pid != 4242 {
+			t.Errorf("answered %v: exit %d, record kept %v, asked %+v", c.answer, code, fileExists(record), asked)
+		}
 	}
 }

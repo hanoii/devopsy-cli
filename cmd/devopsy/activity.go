@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -25,14 +27,41 @@ import (
 // activityLog is the server's activity log as this devopsy writes it: the host's (activity.Path)
 // in a release build, under remote.HostRootEnv in a development one only (deployUserHost), the
 // lines it did not take counted beside the deploy user's server.yaml, and its counted lines there
-// too (activityCounts). None for a project user, whose lines the door writes, none inside a
-// door's request (inDoor), and none on a server --server-setup never set up (no record, the one
-// sign of one), which has no log to miss.
+// too (activityCounts). A project user's asks the door for each line (askActivity), which writes
+// it as a claim; none inside a door's request (inDoor), and none on a server --server-setup
+// never set up (no record, the one sign of one), which has no log to miss.
 func activityLog() activity.Log {
-	if asProjectUser() || inDoor {
+	switch {
+	case inDoor:
 		return activity.Log{}
+	case asProjectUser():
+		return activity.Log{Ask: askActivity}
 	}
 	return serverActivityLog()
+}
+
+// activityAskWait bounds a project user's ask for a line (askActivity): the door's side ends
+// itself a second before (activityAskEnd), and sudo is ended past it.
+const activityAskWait = 5 * time.Second
+
+// activityAnswerMax is what a project user's devopsy reads at most of the door's answer to an
+// ask for a line, which prints none.
+const activityAnswerMax = 64
+
+// askActivity asks the door to write line, a project user's (--door activity, the line on its
+// stdin), quietly and bounded (doorAsked, activityAskWait): activity.ErrNoLog where there is no
+// door to ask (sudo's own failure, or none to run) or the server writes no log (doorNoLog),
+// else the ask's error, which every caller but an operation's start drops.
+func askActivity(line []byte) error {
+	_, err := doorAsked(bytes.NewReader(line), activityAnswerMax, activityAskWait, doorActivityRequest)
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case !errors.As(err, &ee), ee.ExitCode() == doorNotHere, ee.ExitCode() == doorNoLog:
+		return activity.ErrNoLog
+	}
+	return err
 }
 
 // serverActivityLog is the server's log as its deploy user writes it, the door's lines included
@@ -104,7 +133,7 @@ func noteGaveUp(lock, held, env string) {
 		return
 	}
 	g := activityLog()
-	if g.Path == "" {
+	if !g.On() {
 		return
 	}
 	if env == "" {
@@ -172,7 +201,7 @@ func codeSaid(c report.Code) {
 		return
 	}
 	g := activityLog()
-	if g.Path == "" {
+	if !g.On() {
 		return
 	}
 	l := activityLine(activity.KindAdminCode, activity.PhaseNote)

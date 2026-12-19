@@ -166,17 +166,22 @@ func runShutdownGate(args []string) int {
 	w := boundedWait{what: "this server's start after its shutdown", bound: gateWait, every: time.Second}
 	err := w.wait(context.Background(), report.Default(), func() (bool, error) { return !gateHolds(gate, me), nil })
 	if err != nil {
-		// What held it is W0017's (no start after the shutdown ended), the admin's to fix: the
-		// deploy user's own way out, a project user's to pass on.
-		log := report.Default()
-		if asProjectUserStep() {
-			log.Say(report.ErrorLevel, report.ShutdownLeft.Msg(), []string{log.Words(err), report.ShutdownLeft.ForAdmin()})
-		} else {
-			log.SayCode(report.ErrorLevel, report.ShutdownLeft, []string{log.Words(err)}, shutdownSetupFix())
-		}
+		sayGateLeft(report.Default(), asProjectUserStep(), err)
 		return remote.LockGaveUpExit
 	}
 	return 0
+}
+
+// sayGateLeft says, through log, that the gate's wait gave up, err: what held it is W0017's (no
+// start after the shutdown ended), the admin's to fix, the deploy user's own way out, a project
+// user's (projectUser) to pass on, said as a code either way (Logger.SayCode), so its line
+// (OnCode) is written or asked as every code's.
+func sayGateLeft(log *report.Logger, projectUser bool, err error) {
+	if projectUser {
+		log.SayCode(report.ErrorLevel, report.ShutdownLeft, []string{log.Words(err), report.ShutdownLeft.ForAdmin()})
+		return
+	}
+	log.SayCode(report.ErrorLevel, report.ShutdownLeft, []string{log.Words(err)}, shutdownSetupFix())
 }
 
 // ownBases are the deploy user's environments' directories by compose name, with an error for
