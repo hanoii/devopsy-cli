@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -960,5 +961,51 @@ func TestFollowThroughANewLogNotYetTheReaders(t *testing.T) {
 	}
 	if seen() != "1.old 2.new" {
 		t.Errorf("followed %q, want %q", seen(), "1.old 2.new")
+	}
+}
+
+// A line cut short in its write (a writer killed between two pages), the next line appended to
+// it, costs only itself: the next line is read as it was written, from its start, and what
+// stands before it is shown as the cut line it is, for every cut of every line, whatever its
+// fields hold; a line that parses, and a line of the reader's own print, are read whole.
+func TestReaderReadsALineCutShort(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(3, 4))
+	now := time.Now()
+	for range 20 {
+		a, err := Encode(randomDoorLine(r), now, MaxDoorLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := randomDoorLine(r)
+		b, err := Encode(next, now, MaxDoorLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, _ := Encode(Line{Kind: KindBoot, Phase: PhaseEnd, Result: ResultOK}, now, MaxLine)
+		for cut := 1; cut < len(a)-1; cut++ {
+			in := bytes.Join([][]byte{a[:cut], b, after}, nil)
+			es, _, err := readLines(bytes.NewReader(in), time.Time{}, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(es) != 3 || es[0].Parsed || es[0].Raw != string(a[:cut]) || !es[1].Parsed || es[1].Line.Kind != next.Kind ||
+				es[1].Line.Env != next.Env || es[1].Line.As != next.As || !es[2].Parsed {
+				t.Fatalf("a line cut at %d of %d: %d entries, the first parsed %v", cut, len(a), len(es), len(es) > 0 && es[0].Parsed)
+			}
+		}
+		es, _, _ := readLines(bytes.NewReader(append(a, b...)), time.Time{}, false)
+		if len(es) != 2 || !es[0].Parsed || !es[1].Parsed {
+			t.Fatalf("two whole lines: %d entries", len(es))
+		}
+	}
+	for _, raw := range []string{
+		OpenLine(OpenRunning, Line{Kind: KindRelease, Phase: PhaseStart, Held: lineStart}),
+		PendingLine(Pending{State: PendingDue, Line: Line{Kind: KindAdminCode, Phase: PhaseNote, Count: 2}}),
+		`cut` + OpenLine(OpenCut, Line{Kind: KindRelease, Phase: PhaseStart}),
+	} {
+		if es := parseLogLine(raw); len(es) != 1 {
+			t.Errorf("%s: read as %d entries", raw, len(es))
+		}
 	}
 }

@@ -258,11 +258,12 @@ func readLines(in io.Reader, since time.Time, last bool) ([]Entry, int64, error)
 		if strings.TrimSpace(raw) == "" {
 			return
 		}
-		e := Parse(raw)
-		if t, ok := e.Line.When(); e.Parsed && ok && t.Before(since) {
-			return
+		for _, e := range parseLogLine(raw) {
+			if t, ok := e.Line.When(); e.Parsed && ok && t.Before(since) {
+				continue
+			}
+			entries = append(entries, e)
 		}
-		entries = append(entries, e)
 	}
 	for {
 		raw, read, whole, err := lr.next()
@@ -356,6 +357,31 @@ func Parse(raw string) Entry {
 	}
 	e.Parsed = json.Unmarshal([]byte(raw), &e.Line) == nil
 	return e
+}
+
+// lineStart is how every line of the log starts: t is a line's first key, always set, a line
+// holds no object within it, and no value holds these bytes, a quote in one being escaped.
+const lineStart = `{"t":"`
+
+// parseLogLine is raw, one line of the log as read, as its entries: one, unless it does not
+// parse and a line that does starts within it (lineStart, its last), which is then read on its
+// own, what stands before it shown as the cut line it is. A writer ended inside its one write
+// (a KILL between two pages) leaves a line cut short with no newline, which the next line
+// appended, anyone's, is joined to: read whole, that next line would parse for no reader.
+func parseLogLine(raw string) []Entry {
+	e := Parse(raw)
+	if e.Parsed {
+		return []Entry{e}
+	}
+	i := strings.LastIndex(raw, lineStart)
+	if i <= 0 {
+		return []Entry{e}
+	}
+	next := Parse(raw[i:])
+	if !next.Parsed || next.Open != "" || next.Pending != "" {
+		return []Entry{e}
+	}
+	return []Entry{{Raw: raw[:i]}, next}
 }
 
 // ReadOn reads the live log at path past pos (where a read ended, Read.Live): its whole lines,
