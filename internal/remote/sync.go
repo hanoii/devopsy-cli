@@ -1151,13 +1151,14 @@ rm -f "$base/` + SyncHoldingFile + `"
 // cutMark is syncBlock's activating mark of a holder of kind cut whose run step follows ("" for
 // none): written once its finish accepted the copy, before the taken record goes, so a kill
 // before it leaves the sync's files, which the next settle marks, and a kill after it this mark
-// (the data the parent's, its run step perhaps not run); never over a mark naming current, a cut
-// release's kept with its own fix.
+// (its run step perhaps not run); over an earlier holder's on current, which says nothing this
+// one's would not, but never over an activation's, a restart's or a restore's naming current,
+// each kept with its own fix.
 func cutMark(cut string) string {
 	if cut == "" {
 		return ""
 	}
-	return `      if [ "$status" = 0 ] && { ! read_activating || [ "$ra_id" != "$id" ]; }; then
+	return `      if [ "$status" = 0 ] && { ! read_activating || [ "$ra_id" != "$id" ] || case $ra_kind in ` + strings.Join(ActivatingSyncKinds, "|") + `) true ;; *) false ;; esac; }; then
         printf '%s\t` + cut + `\t%s\t\n' "$id" "$` + SyncFromTargetEnv + `" >"$base/` + ActivatingFile + `" && sync_cut=1 || true
       fi
 `
@@ -1285,7 +1286,8 @@ rs=0
 `
 	// What the finish left down, once the run step went through (a run step need not up every
 	// service), or with none: the record's one step (startLeft), the end naming what still
-	// stays down. Never after a failed run step, whose own end says what it left.
+	// stays down. Never after a failed run step, whose own end says what it left. What it
+	// leaves down is the record's, which the next settle starts, mark or none.
 	left := `if [ "$rs" = 0 ] && [ -n "$sync_left" ]; then
   ` + startedStep(t, "the "+kind, "start-left", `(cd "$base/current" && `+devopsyCall(projectName, []string{"--sync-services", "start-left"}, false)+`)`, "rs=1") + `fi
 `
@@ -1298,14 +1300,16 @@ rs=0
 	// the copy: --log shows the copy's lines in their place.
 	s += followOutput(`"$base/releases/$id"`, ServerLogFile)
 	s += devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || rs=$?\n"
-	s += "[ \"$rs\" = 0 ] || act_result " + activity.ResultLiveStepFailed + " run\n" + left
-	// What ran on the data, as after a release's run step; and an
-	// activation cut off past its switch has had its run step now,
-	// the one it skipped (clearCut), as has this holder (its own mark). A run step that
-	// failed with the script alive is said and ended: its own mark goes, as an
+	s += "[ \"$rs\" = 0 ] || act_result " + activity.ResultLiveStepFailed + " run\n"
+	// An activation cut off past its switch has had its run step now, the one it skipped
+	// (clearCut), as has this holder (its own mark), once it went through, before the record's
+	// step: a kill there leaves the record, never a mark of a run step that ran. A run step
+	// that failed with the script alive is said and ended: its own mark goes, as an
 	// activation's failure path removes its own, since the mark means cut wherever it is
 	// read.
-	s += "img ran \"$base\" \"$rel\" || true\nif [ \"$rs\" = 0 ]; then\n" + clearCut(`"$id"`) + "elif [ -n \"$sync_cut\" ]; then\n  rm -f \"$base/" + ActivatingFile + "\"\nfi\n"
+	s += "if [ \"$rs\" = 0 ]; then\n" + clearCut(`"$id"`) + "elif [ -n \"$sync_cut\" ]; then\n  rm -f \"$base/" + ActivatingFile + "\"\nfi\n" + left
+	// What ran on the data, as after a release's run step.
+	s += "img ran \"$base\" \"$rel\" || true\n"
 	return s + end
 }
 
