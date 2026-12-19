@@ -205,6 +205,14 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - Every flock in Go goes through `pathlock` (`Take`, `TryFlock`, `Release`), never a close alone: a fork in flight holds a copy of every descriptor until its exec.
 - `--activity` reads the states' pending counts with no lock (`activity.DoorPendingLines`), each its owner's, leaving out a count whose line its own read holds: a count is owed and written both while a door ended between its write and its state's second.
 
+## Claims
+
+- A claim is a line a project user's devopsy asks the door to write, history for honest use and never evidence, `claim` set on it: a project user runs any program as itself.
+- The door builds a claim anew from the line asked (`activity.Claimed`), never passing it through: only the fields its kind may carry (`Kind.Asked`, `claimFields` and the kind's own), each in its form (`Forms`), the rest dropped and the line still written; `t`, `user`, `as`, `project`, `claim` and `msg` the door's own, never the ask's.
+- A kind is either asked, its fields listed, or never (`activity.NeverAsked`: the server's own, the keys', the door's own, a compose word, a shell, which the door writes as facts), and every kind is one of the two (`TestEveryKindIsAskedOrNever`).
+- A claim is refused whole, never cut, where it would be another's or another kind's line: a kind never asked, a phase not its kind's (a start's kind takes its end too), an end whose result is none of `Results`, an `env` not of the caller's project or not of the directory form (a level's only for `levelKinds`); an ask with no `env` is its project's level.
+- A claim's `parent` and `child` keep only `[<instance>/]<environment>`, the server cut off: the other side's log has its own line.
+
 ## The counter
 
 - A counted kind's key is its registry's (`activity.Kind.CountKey`): the first line of a key in a clock hour (UTC) is written at once, the next ones counted in `activity-counts` beside `server.yaml` (`Log.Counts`), written as one line with `count`, `hour` and `last` once the hour is past, by the next counted line or the sweep's `Flush`.

@@ -312,6 +312,9 @@ type Kind struct {
 	// nothing of the place it ran in: a destroy's, whose environment may be gone, and the
 	// server's, which run in none.
 	RecordCut bool
+	// Asked are the fields, by their JSON keys, an asked line of the kind may carry (Claimed),
+	// nil for a kind a project user's devopsy never asks (NeverAsked).
+	Asked []string
 }
 
 // The locks a wait gives up on (Line.Lock): an environment's release, snapshot and sync locks,
