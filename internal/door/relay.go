@@ -1,6 +1,7 @@
 package door
 
 import (
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"slices"
 	"strconv"
 	"strings"
@@ -152,5 +153,5 @@ func decideRelay(args []string, p Policy, d Daemon, known Known) (*Action, error
 	// The door's own label, before the image as every option.
 	at := slices.Index(line, known.Image)
 	line = slices.Insert(line, at, "--label", DoorLabel+"="+p.User)
-	return &Action{Docker: line}, nil
+	return &Action{Docker: line, Class: activity.DoorRelay, Names: []string{env}}, nil
 }

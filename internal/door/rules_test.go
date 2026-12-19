@@ -3,6 +3,7 @@ package door
 import (
 	"encoding/json"
 	"errors"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -1188,5 +1189,28 @@ func TestCheckFileKeepsAnImageModeBuildsRegistryName(t *testing.T) {
 		if got, _ := file["services"].(map[string]any)["tool"].(map[string]any)["image"].(string); got != want {
 			t.Errorf("image mode, %s: tool runs %q, want %q", verb, got, want)
 		}
+	}
+}
+
+// A request's directory is an environment's by its path's first part, or first two, whose
+// compose name is the file's (EnvOfDir), and a line names it in the log's directory form
+// (EnvPath), its project's level for an owner of no environment.
+func TestEnvOfDir(t *testing.T) {
+	t.Parallel()
+	tree := "/home/devopsy-shop/shop"
+	for _, c := range []struct{ real, name, want string }{
+		{tree + "/prod/releases/1/code", "shop-prod", "shop/prod"},
+		{tree + "/eu/prod/releases/1", "shop-eu-prod", "shop/eu/prod"},
+		{tree + "/prod", "shop-eu-prod", ""},
+		{tree + "/eu/prod", "shop-prod", ""},
+		{"/home/devopsy-shop/shopx/prod", "shop-prod", ""},
+	} {
+		o, ok := EnvOfDir("shop", tree, c.real, c.name)
+		if got := map[bool]string{true: EnvPath(o)}[ok]; got != c.want {
+			t.Errorf("%s as %s: %q, want %q", c.real, c.name, got, c.want)
+		}
+	}
+	if got := EnvPath(uids.Owner{Project: "shop"}); got != "shop/" {
+		t.Errorf("a project's owner: %q", got)
 	}
 }
