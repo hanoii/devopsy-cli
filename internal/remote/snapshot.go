@@ -379,14 +379,10 @@ trap '' INT TERM HUP
 ` + sayTook("restore_t", `"snapshot `+inDQ(r.Snapshot)+`'s data restored"`) + `exec 6>&- 5>&-
 rs=0
 (cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || ` + stepFailed("rs") + `
-if [ "$rs" = 0 ]; then
+` + ranStep(t, "rs", `"${cur#releases/}"`, "the run step failed ($rs) and Docker does not answer: the restore stays marked, left as one cut off past its run step", "") + `if [ "$rs" = 0 ]; then
   ` + startedStep(t, "the restore", "restored", step("restored", `"$snap"`), "rs=1") + `  # Once restored started the set on the images it holds: a data service
   # the run step left as it was still ran the replaced data (ActivateScript).
   [ "$rs" != 0 ] || img ran "$base" "$base/$cur" || true
-  # An activation cut off past its switch has had its run step now, the
-  # one it skipped (clearCut).
-  if [ "$rs" = 0 ]; then
-` + clearCut(`"${cur#releases/}"`) + `  fi
 else
   act_result failed run
 ` + firstDown(projectName) + `  rd_snapshot=` + Quote(r.Snapshot) + `

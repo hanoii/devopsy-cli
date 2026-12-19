@@ -183,6 +183,35 @@ func (a *Activating) Activation() bool {
 	return ok
 }
 
+// dockerGone is the shell that, when Docker does not answer (the machine shutting down, whose
+// stop ended a step, or the daemon gone), says words as an error with the way to see how to
+// finish once it answers, leaves the operation's record unended (act_leave) and exits $v: a
+// restart, a start or a report could only fail too, and the mark kept is what --status names
+// and the next release finishes. timeout: a daemon stopping can hang a call, under the lock.
+func dockerGone(t *Target, v, words string) string {
+	return `if ! { if command -v timeout >/dev/null 2>&1; then timeout 5 docker version; else docker version; fi; } >/dev/null 2>&1; then
+  devopsy --say error "` + words + `" ` + sayRemedies(report.Hint("once Docker answers again, to see how to finish it:", "devopsy @"+HintAddress(t)+" --status")) + `
+  act_leave
+  exit "$` + v + `"
+fi
+`
+}
+
+// ranStep is the shell right after a run step again of a release cut off past its switch (a
+// sync's holder, a --no-code restore), its code in $v, before anything it starts after it: gone
+// through, its mark goes (clearCut, id the release's); failed while Docker does not answer, it
+// is left as cut (dockerGone, words); failed otherwise, own, the shell that removes the
+// script's own mark, runs ("" for none).
+func ranStep(t *Target, v, id, words, own string) string {
+	s := `if [ "$` + v + `" = 0 ]; then
+` + indent(clearCut(id), "  ") + `else
+` + indent(dockerGone(t, v, words), "  ")
+	if own != "" {
+		s += indent(own, "  ")
+	}
+	return s + "fi\n"
+}
+
 // clearCut is the shell that removes ActivatingFile when it names the
 // release id (a shell word) as cut, for a script that just ran that
 // release's run step again (a sync's holder, a --no-code restore): the

@@ -1297,16 +1297,18 @@ rs=0
 	// the copy: --log shows the copy's lines in their place.
 	s += followOutput(`"$base/releases/$id"`, ServerLogFile)
 	s += devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || " + stepFailed("rs") + "\n"
+	// An activation cut off past its switch has had its run step now, the one it skipped, as
+	// has this holder (its own mark), once it went through, before the record's step: a kill
+	// there leaves the record, never a mark of a run step that ran. A run step that failed
+	// while Docker does not answer leaves it all as cut, as an activation's failure path does;
+	// one that failed otherwise is said and ended, its own mark removed, as that path removes
+	// its own, since the mark means cut wherever it is read.
+	s += ranStep(t, "rs", `"$id"`, "the "+kind+"'s run step failed ($rs) and Docker does not answer: the "+kind+" is left as one cut off past its copy",
+		`[ -z "$sync_cut" ] || rm -f "$base/`+ActivatingFile+`"
+`)
 	// A failed run step is said here: the operator would otherwise say only that the sync failed.
 	s += `[ "$rs" = 0 ] || { act_result ` + activity.ResultLiveStepFailed + ` run; devopsy --say error "the ` + kind + `'s run step failed ($rs) after its copy: what the run step started still runs" ` + sayRemedies(LogHint(HintAddress(t))) + ` || true; }
-`
-	// An activation cut off past its switch has had its run step now, the one it skipped
-	// (clearCut), as has this holder (its own mark), once it went through, before the record's
-	// step: a kill there leaves the record, never a mark of a run step that ran. A run step
-	// that failed with the script alive is said and ended: its own mark goes, as an
-	// activation's failure path removes its own, since the mark means cut wherever it is
-	// read.
-	s += "if [ \"$rs\" = 0 ]; then\n" + clearCut(`"$id"`) + "elif [ -n \"$sync_cut\" ]; then\n  rm -f \"$base/" + ActivatingFile + "\"\nfi\n" + left
+` + left
 	// What ran on the data, as after a release's run step.
 	s += "img ran \"$base\" \"$rel\" || true\n"
 	return s + end

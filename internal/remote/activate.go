@@ -1135,17 +1135,11 @@ func (a *activation) syncStartLeft() string {
 // failure is the way back from a failed run stretch.
 func (a *activation) failure() string {
 	s := ""
-	// A failure while Docker does not answer (the machine shutting down,
-	// whose stop ended the run step, or the daemon gone): the restart and
-	// the report could only fail too, current back on images nothing
-	// restored. Left as an activation cut off past its switch instead,
-	// its mark kept, which --status names and the next release finishes.
-	// timeout: a daemon stopping can hang a call, under the lock.
-	s += `if [ "$status" != 0 ] && ! { if command -v timeout >/dev/null 2>&1; then timeout 5 docker version; else docker version; fi; } >/dev/null 2>&1; then
-  devopsy --say error "$failed failed ($status) and Docker does not answer: nothing restarted, the release is left as one cut off past its switch" ` + sayRemedies(report.Hint("once Docker answers again, to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + `
-  act_leave
-  exit "$status"
-fi
+	// A failure while Docker does not answer: the restart could only fail too, current back on
+	// images nothing restored. Left as an activation cut off past its switch instead, its mark
+	// kept.
+	s += `if [ "$status" != 0 ]; then
+` + indent(dockerGone(a.t, "status", "$failed failed ($status) and Docker does not answer: nothing restarted, the release is left as one cut off past its switch"), "  ") + `fi
 `
 	// What the failed run step started, taken down before current goes back.
 	restoreDown := byKind(a.kind,
