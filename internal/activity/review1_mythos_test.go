@@ -241,3 +241,41 @@ func TestReview1ACountsLineReadsBackAsOwed(t *testing.T) {
 		}
 	}
 }
+
+// A turn leaves in its project's directory only its lock, its state and a mark: what a door
+// ended inside its state's write left there (the temporary file its rename never took) goes
+// with the next turn, which holds the lock and so knows no other writer has one.
+//
+// BUG (review 1): DoorState.write makes a temporary file of a random name beside the state
+// and renames it, and nothing ever removes one a door ended between the two left (a kill, an
+// out of memory in its caller's control group, both a project user's to bring about): each is
+// a copy of the state, a few hundred KiB at the worst, beside the deploy user's server.yaml,
+// with no bound on how many, where the plan holds that nothing a caller does adds a byte
+// beyond the state and the mark.
+func TestReview1ATurnSweepsAnEndedTurnsTemporaryState(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	doorTurns(t, g, state, who, DoorCapsOf(0), up)
+	// A door ended between its state's temporary file and its rename, as write makes it.
+	left, err := os.CreateTemp(filepath.Dir(state), "."+filepath.Base(state)+".*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := left.WriteString(`{"hour":"2000-01-01T00:00:00Z"}`); err != nil {
+		t.Fatal(err)
+	}
+	left.Close()
+	doorTurns(t, g, state, who, DoorCapsOf(0), up)
+	g.FlushDoorTurns(filepath.Dir(filepath.Dir(state)), func(string) bool { return true }, "", time.Time{})
+	des, err := os.ReadDir(filepath.Dir(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, de := range des {
+		if n := de.Name(); n != "lock" && n != "state" && n != DoorGaveUp {
+			t.Errorf("left in the project's directory after a turn and a flush: %s", n)
+		}
+	}
+}
