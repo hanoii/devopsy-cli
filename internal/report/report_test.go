@@ -227,7 +227,8 @@ func TestPainted(t *testing.T) {
 	}
 }
 
-// Names in a sentence: none, one, two with the word, more with commas before it.
+// Names in a sentence: none, one, two with the word, more with commas before it; Names says
+// them so, and picks the word that agrees with one name or several.
 func TestJoinNamesInASentence(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -244,6 +245,16 @@ func TestJoinNamesInASentence(t *testing.T) {
 		}
 		if got := JoinOr(c.names); got != c.or {
 			t.Errorf("JoinOr(%q) = %q, want %q", c.names, got, c.or)
+		}
+		if got := Names(c.names).String(); got != c.and {
+			t.Errorf("Names(%q) = %q, want %q", c.names, got, c.and)
+		}
+		want := "them"
+		if len(c.names) == 1 {
+			want = "it"
+		}
+		if got := Names(c.names).Pick("it", "them"); got != want {
+			t.Errorf("Names(%q).Pick = %q, want %q", c.names, got, want)
 		}
 	}
 }

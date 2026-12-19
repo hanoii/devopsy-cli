@@ -948,7 +948,7 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 		notes := notesOf(ls, activity.KindLeftDown, "shop/dev")
 		if holder == nil || code != c.code || holder.Result != c.result || len(notes) != c.notes || (len(left) > 0) != c.down ||
 			!strings.Contains(out, "devopsy: warning: "+report.JoinAnd(notes[0].Down)+" did not start again\n"+
-				"devopsy: | the run step runs anyway, then devopsy starts what is still down\n"+
+				"devopsy: | the run step runs anyway, and once it goes through, devopsy starts what is still down\n"+
 				"devopsy: | docker compose start: exit status 1\n") || strings.Contains(out, "devopsy: error: docker compose start") {
 			t.Errorf("%s (%d): its end %+v, %d left-down notes, %v down\n%s", c.name, code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), left, out)
 			continue
@@ -3075,7 +3075,7 @@ func TestStartLeftReadsWhatIsNotUpAsDown(t *testing.T) {
 		out, code := s.run([]string{"FAKE_START_EXITS=shop-prod"}, "@prod", "--release")
 		s.waitReleaseTars()
 		down := heldDown(s, "shop-prod")
-		if len(down) == 0 || !strings.Contains(out, "is exited after starting") {
+		if len(down) == 0 || !strings.Contains(out, "exited after starting") {
 			t.Fatalf("no service exited again past the run step, the case is not staged (%d), %v down:\n%s", code, down, out)
 		}
 		end := syncEnd(activityLines(t, host)[from:], activity.KindRelease, "shop/prod")
@@ -3095,7 +3095,7 @@ func TestStartLeftReadsWhatIsNotUpAsDown(t *testing.T) {
 		from := len(activityLines(t, host))
 		out, code := s.run([]string{"FAKE_DB_UNHEALTHY=shop-dev"}, "@dev", "--sync", "--yes")
 		ls := activityLines(t, host)[from:]
-		if len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 || !strings.Contains(out, "db is unhealthy after starting") {
+		if len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 || !strings.Contains(out, "db is unhealthy") {
 			t.Fatalf("the finish did not count db left down, the case is not staged (%d):\n%s", code, out)
 		}
 		end := syncEnd(ls, activity.KindSync, "shop/dev")
