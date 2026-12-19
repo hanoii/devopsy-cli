@@ -3,6 +3,7 @@ package activity
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -326,5 +327,78 @@ func TestDoorTurnsLineLandsInAFileOfTheLogs(t *testing.T) {
 	}
 	if err == nil && fate == FateWritten && found == 0 {
 		t.Errorf("a turn stopped before its write for two rotations says its line is written, and no file of the log's holds it (%d counted unwritten)", UnwrittenCount(g.Unwritten))
+	}
+}
+
+// An hour's count is written once, whatever its key holds, and a project's turns write nothing
+// past its caps. A count's line carries its key's fields with its count, hour and last, which
+// the first line of its key did not carry, in place of that line's user, pid and boot: at the
+// door's cap it can be the longer of the two by a few bytes. Its key must then still be read
+// from it as written, or the count is taken for never written and written again.
+//
+// BUG (review 2, Mythos): it fails. A key is read from its first line as cut to the door's cap
+// (encoded), and its count's line is cut on its own when it is written (Encode in writeOnly):
+// with a service's name of the length that just fits the first line (the door takes a name of
+// any length from the project user's file), the count's line is over the cap, so Encode drops
+// its service. The next turn reads a count's line of another key, pays nothing, finds the file
+// followed to its end with no line of the count's (settle) and owes it again: every turn of
+// the project's appends the count's line once more, for good, outside every cap, since an owed
+// count spends none. With many such keys a project user grows the log by fifty lines a
+// request, until the disk is full and the door refuses every tenant's starts.
+func TestOwedCountOfAKeyAtTheDoorsCapIsWrittenOnce(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := filepath.Join(root, who.Project, "state")
+	// An exec's line as the door fills it for a caller that hands it no op, on a service named
+	// by n bytes.
+	exec := func(n int) Line {
+		return Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", Service: strings.Repeat("a", n), As: who.As, Project: who.Project,
+			User: "devopsy", Pid: 123456, Boot: "0f0e0d0c-0b0a-4908-8706-050403020100"}
+	}
+	// The longest name the door's cap keeps in the line.
+	n := MaxDoorLine
+	for ; n > 0; n-- {
+		cut, err := g.encoded(exec(n), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cut.Service != "" {
+			break
+		}
+	}
+	l := exec(n)
+	// Its first line of the hour, written with the name whole, then more of its key, counted.
+	if fates := strings.Join(fateNames(doorTurns(t, g, state, who, DoorCapsOf(0), l, l, l)), " "); fates != "written counted counted" {
+		t.Fatalf("the execs' fates: %s", fates)
+	}
+	if ls := logLinesAt(t, g.Path); len(ls) != 1 || ls[0].Service != l.Service {
+		t.Fatalf("the first line of the key: %d lines, its service's name %d bytes of %d", len(ls), len(ls[0].Service), n)
+	}
+	// The hour over, as after a thousand more of them: one request every few seconds.
+	st := ReadDoorState(state)
+	st.Hour = "2000-01-01T00:00:00Z"
+	for _, e := range st.Counts {
+		e.Hour, e.Count = st.Hour, 1000
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	// The project's next requests, each a turn: the same exec, written once and then counted.
+	const turns = 6
+	for range turns {
+		doorTurns(t, g, state, who, DoorCapsOf(0), l)
+	}
+	counts := countLines(t, g.Path)
+	if len(counts) != 1 {
+		kept := 0
+		for _, c := range counts {
+			if c.Service == l.Service {
+				kept++
+			}
+		}
+		t.Errorf("the hour's count written %d times in %d turns, want once; %d of its lines name its service, and the state still owes %d",
+			len(counts), turns, kept, len(ReadDoorState(state).Owed))
 	}
 }
