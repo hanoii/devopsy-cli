@@ -471,7 +471,10 @@ project user can fill the log. By default that is 200 lines, at most
 30 of them of one kind on one environment, and 30 more for its syncs'
 keys: `activity-lines` in its entry
 ([Project users](project-users.md#shared-networks-roles-and-vets))
-sets the 200, and each 30 is 3 in 20 of it. A line of a counted kind
+sets the 200, and each 30 is 3 in 20 of it. Every line the door
+writes counts, a refusal's and one for a command that finds nothing
+to do included, so about 200 requests that change nothing in an hour
+fill the cap, and what follows is a `not-written` line. A line of a counted kind
 ([Counted lines](#counted-lines)) counts toward a cap once in an hour,
 when its first is written; the same again is counted, not written.
 Past a cap, one `not-written` line is written for the kind that went
@@ -490,6 +493,12 @@ left out. The project's next turn then writes a `lock-gave-up` on its
 `activity` lock, one for however many waits ran out, which
 `--activity` shows as not yet written until then; `refused.log` has
 each refusal.
+
+The log is one file every project user's door writes to, a line at a
+time. A door its project user keeps off the processor in the middle
+of a write holds the other writers' lines, the deploy user's
+included, for as long as it is kept off: about a second under a
+processor quota, longer under a weight.
 
 ### Counted lines
 
