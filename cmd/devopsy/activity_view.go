@@ -276,7 +276,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 	if code >= 0 {
 		return nil, nil, pos, code
 	}
-	open := openRecords()
+	open := append(openRecords(), claimedRecords(r.Entries)...)
 	more, pos, err := activity.ReadOn(deployUserHost().path(activity.Path), r.Live)
 	if err != nil {
 		more, pos = nil, r.Live
@@ -332,7 +332,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 // destroyRecordsRoot beside server.yaml, each as the reader prints it
 // (activity.OpenLine): running while its record's lock is held, cut once it is free (its
 // operation killed, the next lock-taker's sweep to end it), a taken one included (its end being
-// written); a new one is none. A project user's tree holds none: its scripts write no activity.
+// written); a new one is none. A project user's are its own to read (claimedRecords).
 func openRecords() []activity.Entry {
 	settings, err := remote.ReleaseSettings()
 	if err != nil {
@@ -642,7 +642,8 @@ func (op *activityOp) cells(loc *time.Location) []string {
 
 // lineCells are e's cells as a row of its own: its time in loc, the environment, its kind, its
 // result (else its phase, or an open record's state), took, who and its words, a count's times
-// in loc after them (activity.CountTimes); a line that does not parse, its text alone.
+// in loc after them (activity.CountTimes), a claim's marked (claimedWords); a line that does
+// not parse, its text alone.
 func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells := make([]string, 7)
 	if !e.Parsed {
@@ -670,11 +671,18 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	if e.Pending == activity.PendingSoFar {
 		cells[6] += ", so far"
 	}
+	// A project user's devopsy's line says it is a claim, never a fact of the door's.
+	if l.Claim {
+		cells[6] = claimedWords + cells[6]
+	}
 	for i := range cells {
 		cells[i] = report.Copyable(cells[i])
 	}
 	return cells
 }
+
+// claimedWords start a claim's words in the view: what a project user's devopsy says it did.
+const claimedWords = "claimed: "
 
 // doorFact says whether l is a line the door wrote for a project user: its as, and no claim.
 func doorFact(l activity.Line) bool { return l.As != "" && !l.Claim }

@@ -50,7 +50,12 @@ follows only an operation still open where it was written, and is
 otherwise a row of its own. An
 operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
-it yet; one whose end was never written says `no end written`. An
+it yet; one whose end was never written says `no end written`. A
+project user's operation with no end yet is read from that user's own
+files, as that user, and only for a user whose start the log shows with
+no end; those reads take at most 5 seconds together. A line a project
+user's devopsy asked for has its words start with `claimed:`
+([A project user's devopsy](#a-project-users-devopsy)). An
 upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
 target and each read. A counted line not yet written (Counted lines)

@@ -292,7 +292,7 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 
 // An environment's address lists its lines alone; a line that does not parse shows as it is,
 // quoted; every cell goes through report.Copyable. A project user's line is its user's, what it
-// claims after it, never in its place.
+// claims after it, never in its place, and a claim's words say it is one.
 func TestActivityViewLines(t *testing.T) {
 	t.Parallel()
 	es := activityEntries(`{"t":"2026-12-01T14:02:11.412Z","op":"1.aaaaaa","kind":"server-setup","phase":"end","result":"ok","user":"devopsy","msg":"the server's setup applied, nothing to change"}
@@ -300,6 +300,7 @@ func TestActivityViewLines(t *testing.T) {
 not json` + "\x1b" + `
 {"t":"2026-12-01T14:04:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop","by":"admin"}
 {"t":"2026-12-01T14:05:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop"}
+{"t":"2026-12-01T14:06:00.000Z","as":"devopsy-shop","claim":true,"kind":"switch","phase":"note","env":"shop/dev","release":"20261201140023","user":"devopsy","msg":"current is now 20261201140023"}
 `)
 	if got := envLines(es, "shop/prod"); len(got) != 1 || got[0].Line.Kind != "release" {
 		t.Errorf("an environment's lines: %+v", got)
@@ -307,6 +308,10 @@ not json` + "\x1b" + `
 	g := activityGrid(es, time.UTC, false).String()
 	if who := []string{lineCells(es[3], time.UTC)[5], lineCells(es[4], time.UTC)[5]}; who[0] != "devopsy-shop (claims admin)" || who[1] != "devopsy-shop" {
 		t.Errorf("a project user's lines are of %q", who)
+	}
+	// A claim's words say it is one; a door's fact's do not.
+	if what := []string{lineCells(es[4], time.UTC)[6], lineCells(es[5], time.UTC)[6]}; strings.HasPrefix(what[0], claimedWords) || what[1] != claimedWords+"current is now 20261201140023" {
+		t.Errorf("a fact's and a claim's words: %q", what)
 	}
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)

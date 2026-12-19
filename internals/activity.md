@@ -221,6 +221,8 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A project user's start asks once its record is made (`startOn`): where there is no door or no log the record goes and the writer exits `remote.ActivityOffExit`; any other failure keeps the record, for its end to ask.
 - A project user's compose word and shell ask nothing (`execWrites`): the door writes their facts.
 - A code said for the admin is asked as a claim (`codeSaid`), the shutdown gate's `W0017` included, said through `SayCode` (`sayGateLeft`).
+- The admin's `--activity` lists a project user's open operations only for users whose claimed starts it shows with no end (`openClaims`), read as that user (`--door-read records`, `ownOpenRecords`: its environments' records and its destroys', `maxUserRecords` at most), every user's read within one bound of 5 seconds (`doorRecordsWait`), each start taken as a claim's (`userRecords`: `Claimed`, its time kept where it is one, `as` and `project` the user's, `callerPid`): that user writes what the read answers.
+- A claim's row in the view says it is one (`claimedWords` before its words), its who the project user with what it claimed after it (`whoOf`), and `--json` prints `claim` as written.
 
 ## The counter
 
