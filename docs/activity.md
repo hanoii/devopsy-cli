@@ -116,6 +116,10 @@ Its keys come in this order, each where it has a value:
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
 | `for`, `project` | on a project user's lines, its project by name, and that project's id where the server keeps one |
+| `as` | on a line the door wrote, the login of the project user that asked ([Behind the door](#behind-the-door)) |
+| `flags` | on a compose line the door wrote, compose's flags after its command, by name, never their values |
+| `image`, `digest` | on an `image-fetch`, the image as the compose file names it and the digest fetched |
+| `capped` | on a `not-written` line, the kind of the lines not written |
 | `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
@@ -376,11 +380,11 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `rebooted` | a note, once the server answers on a new boot after `--reboot` | `the server came back, on a new boot` |
 | `still-up` | a note, when the server is still up when `--reboot` stops waiting for it to go down | `the server was still up when --reboot stopped waiting for it to go down` |
 | `admin-code` | a note of its own, a message for the server's admin said ([Codes](codes.md)) where no operation is open; one an operation says goes in its end's `code` | `said for the admin: <code>: <its description>` |
-| `door-request` | `exec`, a request of a project user's other than compose that the door let through and that changes something, before it runs, its `what` the request's class, counted ([Behind the door](#behind-the-door)) | `the door served a container removed`, or the class it served, or `the door ran a util container: <form>` |
+| `door-request` | `exec`, a request of a project user's other than compose that the door let through and that changes something, before it runs, its `what` the request's class, counted ([Behind the door](#behind-the-door)) | `a container removed`, or its class's words, or `a util container ran: <form>` |
 | `image-fetch` | a note, as the door starts to fetch an image from its registry for a project user, its `image` and `digest` | `fetching <image> from its registry (<digest>)` |
 | `sync-key-added` | one line, as the door authorizes a sync's key for a project user's login, before the key is in place, its `env` the child's, its `op` the sync's | `a sync's key <fingerprint> authorized for <env>` |
 | `door-refused` | a note, a request the door refused a project user, counted | `the door refused <asked>`, with `, by a vet's verdict`, and its kind: `(to fix)`, `(for now)`, `(a wait ran out)` or `(the door could not tell)` |
-| `not-written` | a note, as a project user's lines of one kind first go past a cap in an hour, its `capped` their kind, counted | `lines past their cap not written: <kind> <verb> on <env>` |
+| `not-written` | a note, as a project user's lines of one kind first go past a cap in an hour, its `capped` their kind, counted | `lines past their cap not written: <kind> <verb> on <env>`, or `<kind> (<class's words>) on <env>` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `kernel settings`, `daemon.json's logs`, `Docker's restart`).
@@ -415,7 +419,8 @@ target writes its own line, and none for the `devopsy` calls in it.
 
 Nothing is written for `--dry-run`, compose's `--help`, a plain
 `docker compose`, a word typed in a directory that is no release,
-`--shell-host --root`, for a project user, or on a server
+`--shell-host --root` or what a project user runs outside the door
+([Behind the door](#behind-the-door)), and nothing at all on a server
 `--server-setup` never set up; a line never holds a variable's value.
 A command typed in a shell a project command or the `shell` capability
 opened is that command's own, and writes none. A `--release` or a
@@ -426,6 +431,60 @@ shell carries that shell's `op`, so its lines are found by it.
 A `--destroy` typed in a release, with no target, writes
 `destroy-in-place` before it removes anything; one run as
 `devopsy @prod --destroy` is the `destroy` operation alone.
+
+### Behind the door
+
+A project user has no Docker of its own: what it asks of Docker goes
+through the door ([Project users](project-users.md)). The door writes
+these lines, each from what it checked itself, and each for something
+it lets through before it acts:
+
+- for a compose command that changes something (`up`, `run`, `exec`,
+  `down`, `pull` and the like), a `compose` line with its `flags` and
+  the services it names; one that only reads (`ps`, `logs`, `images`,
+  `port`, `top`) writes none;
+- for any other request that changes something, a `door-request` line
+  that says what the door did (a container removed, a volume made, a
+  util container run and the like), the request's class in its `what`;
+- for each image it fetches from a registry, an `image-fetch`;
+- for each sync's key it adds to the project user's login, a
+  `sync-key-added`;
+- for each request it refuses, a `door-refused` line, beside the
+  refusal's line in `refused.log`
+  ([What a compose file may hold](project-users.md#what-a-compose-file-may-hold));
+- for each message it says for the server's admin, an `admin-code`,
+  with no `as` when the message is about the server, not the project.
+
+Each line carries the project user in `as` and the id of its project
+in `project`. Its `user` is the deploy user, since the door runs as
+the deploy user. Its `op` is the invocation's id only once
+`--project-users setup` has run with this version. Its `env` is the
+environment the door read from the request, or the project's level
+where the door read none. It never holds what the project user's
+session says of who runs it (`by`, `run`, `from`).
+
+A project user's lines are capped by the clock hour, so that no
+project user can fill the log. By default that is 200 lines, at most
+30 of them of one kind on one environment, and 30 more for its syncs'
+keys: `activity-lines` in its entry
+([Project users](project-users.md#shared-networks-roles-and-vets))
+sets the 200, and each 30 is 3 in 20 of it. A line of a counted kind
+([Counted lines](#counted-lines)) counts toward a cap once in an hour,
+when its first is written; the same again is counted, not written.
+Past a cap, one `not-written` line is written for the kind that went
+past it (`capped`), and each line left out in the rest of the hour
+adds to its count.
+
+An hour's counts are written once the hour is past, by the project's
+next request, by the next command that sweeps the log, by `--gc` or by
+`--project-users remove --destroy`. Until then `--activity` shows them
+as it shows any count not yet written ([Reading it](#reading-it)).
+
+A project's requests write to the log one at a time, each in its
+turn. A request that waits more than 10 seconds for its turn is
+refused for now, with nothing changed; that refusal's own line is
+left out, and counted as a line not written
+([`W0016`](codes.md#w0016)).
 
 ### Counted lines
 

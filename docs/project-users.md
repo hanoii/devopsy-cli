@@ -822,6 +822,7 @@ project: shop
 joinable: [traefik]
 roles: [app]
 shutdown-priority: 100
+activity-lines: 400
 ```
 
 `joinable` lists the shared networks the project may join, Traefik's
@@ -837,6 +838,10 @@ shutdown does not wait for a project user's release or other change
 under way, and cuts it. The start after a shutdown leaves a project
 user's project down where `--status` shows an operation cut
 ([Shutdown](servers.md#shutdown)).
+
+`activity-lines` is how many lines an hour the activity log takes of
+what the door does for the project user, 200 by default
+([Behind the door](activity.md#behind-the-door)).
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in
