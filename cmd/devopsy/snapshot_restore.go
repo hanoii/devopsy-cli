@@ -1189,7 +1189,7 @@ func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 	// need not up every service) is started, said, as a release
 	// snapshot's set is (startRecorded), every stop line; what else the record holds stays.
 	rec, _ := readSyncRecord(cwd)
-	err := startRecorded(cwd, rec.stops)
+	err := startRecorded(cwd, rec.stops, false)
 	if err == nil || errors.Is(err, errLeftDown) {
 		report.Info("the restore of snapshot " + id + " is complete")
 	}

@@ -494,7 +494,7 @@ func releaseRecord(cwd, how, next string) error {
 	}
 	if how == "done" {
 		data, _ := os.ReadFile(filepath.Join(next, releaseStoppedFile))
-		return startRecorded(cwd, strings.Fields(string(data)))
+		return startRecorded(cwd, strings.Fields(string(data)), false)
 	}
 	for _, name := range rec.snaps {
 		if !slices.Contains(rec.stops, name) {
@@ -512,13 +512,16 @@ func releaseRecord(cwd, how, next string) error {
 // (startLeftDown), drops from the record what runs, keeps the rest for whatever takes the lock
 // next (nothing else would start it), and names that to its script (leftDown). One step for
 // all three, so a release with a snapshot's and a sync's stops starts them once, in one note.
-func startRecorded(cwd string, names []string) error {
+func startRecorded(cwd string, names []string, all bool) error {
 	rec, ok := readSyncRecord(cwd)
 	if !ok {
 		return nil
 	}
 	names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !slices.Contains(rec.stops, n) && !slices.Contains(rec.make, n) })
-	down := startLeftDown(cwd, names)
+	// A stop line is started as it is, a make line made (makeOpts); one that is both is started.
+	stops := intersect(names, rec.stops)
+	makes := slices.DeleteFunc(intersect(names, rec.make), func(n string) bool { return slices.Contains(stops, n) })
+	down := startLeftDown(cwd, stops, makes, all)
 	gone := func(n string) bool { return slices.Contains(names, n) && !slices.Contains(down, n) }
 	rec.stops, rec.make, rec.own = slices.DeleteFunc(rec.stops, gone), slices.DeleteFunc(rec.make, gone), slices.DeleteFunc(rec.own, gone)
 	if len(rec.own) == 0 {
@@ -541,7 +544,7 @@ func startLeft(cwd string) int {
 			names = append(names, n)
 		}
 	}
-	if err := startRecorded(cwd, names); errors.Is(err, errLeftDown) {
+	if err := startRecorded(cwd, names, true); errors.Is(err, errLeftDown) {
 		return remote.LeftDownExit
 	} else if err != nil {
 		return failErr(err)

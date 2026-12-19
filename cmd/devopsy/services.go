@@ -212,17 +212,28 @@ type startOpts struct {
 	// written are services a copy wrote: with recreate, one running is made anew too when its
 	// image changed, never left running on under the data the copy landed.
 	written []string
-	// deps makes anew with their dependencies (a record's make lines, as an up would make
-	// them), where a remake takes none.
-	deps bool
+	// make is for a record's make lines, services never made or made and never started: each of
+	// names not running is made anew with its dependencies, as an up makes it, on the image the
+	// current release gives it, a container left created or dead included (makeOpts). Stop lines
+	// never take it: they are started as they are, none of their dependencies with them.
+	make bool
+	// all judges every one of names as up or down (bringBack), waiting on one that runs but is
+	// not healthy yet: start-left's, whose names are what devopsy's own start left not up.
+	// Without it, only what it brings back is judged: a service something else started (a run
+	// step) is no longer one devopsy stopped, whatever its health.
+	all bool
 }
+
+// makeOpts is the one way a make line is made, wherever it is (a settle, a finish go, the
+// record's step after a run step).
+var makeOpts = startOpts{make: true}
 
 // starts are what devopsy brings back of what it stopped (planStarts): names, in their order,
 // of which again are made anew (remake) and start started (started, startWaiting), and again
 // the written services recreate makes anew though they run.
 type starts struct {
 	names, again, start []string
-	deps                bool
+	make                bool
 }
 
 // planStarts is what of names, services devopsy stopped, comes back and how (startOpts): one
@@ -235,7 +246,7 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 		return s, nil
 	}
 	var states map[string]string
-	if o.exited || written {
+	if o.exited || o.make || written {
 		var err error
 		if states, err = serviceStates(cwd); err != nil {
 			return s, err
@@ -243,8 +254,12 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 	}
 	var gone []string
 	for _, n := range names {
-		if o.exited {
-			switch state, there := states[n]; {
+		if state, there := states[n]; o.make {
+			if there && state == "running" {
+				continue
+			}
+		} else if o.exited {
+			switch {
 			case !there && o.absent:
 				gone = append(gone, n)
 			case state != "exited" && state != "created":
@@ -257,6 +272,11 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 	if len(s.names) == 0 && !written {
 		return s, nil
 	}
+	// A make line is made by an up, which makes it on the current release's image itself.
+	if o.make {
+		s.make, s.again = true, slices.Clone(s.names)
+		return s, nil
+	}
 	var changed []string
 	if o.recreate {
 		var err error
@@ -265,7 +285,6 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 			return starts{}, err
 		}
 	}
-	s.deps = o.deps
 	s.again = intersect(s.names, changed)
 	for _, n := range gone {
 		if !slices.Contains(s.again, n) {
@@ -288,14 +307,14 @@ func planStarts(cwd string, names []string, o startOpts) (starts, error) {
 }
 
 // remake makes s.again anew, each on the image its release gives it now, in one up -d
-// --no-deps --wait, which waits until they run: none of their dependencies with them, unless
-// s.deps (up -d --wait).
+// --no-deps --wait, which waits until they run: none of their dependencies with them, but for
+// make lines (s.make: up -d --wait).
 func (s starts) remake(cwd string) error {
 	if len(s.again) == 0 {
 		return nil
 	}
 	up := []string{"up", "-d", "--no-deps", "--wait"}
-	if s.deps {
+	if s.make {
 		up = []string{"up", "-d", "--wait"}
 	}
 	if err := compose(cwd, errOut, append(up, s.again...)...); err != nil {
@@ -327,10 +346,10 @@ func (s starts) startWaiting(cwd string) error {
 // make lines, what an operation stopped itself), by the one reading of down every caller shares
 // (a finish, a settle, a restore's, the record's step after a run step): planStarts picks what
 // comes back and how, say tells it before anything is done (nil says nothing), what it starts or
-// makes is waited for (waitHealthy) with what of names runs but is not healthy yet, and down is
-// then what of names is not up (notUp), whatever the calls said: a service compose started
-// that exits again, or runs unhealthy, is down. err is what failed on the way, or, with nothing
-// failing, that down is not empty.
+// makes is waited for (waitHealthy), and down is then what of it is not up (notUp), whatever the
+// calls said: a service compose started that exits again, or runs unhealthy, is down. With
+// o.all every one of names is judged so, one that runs but is not healthy yet waited for too.
+// err is what failed on the way, or, with nothing failing, that down is not empty.
 func bringBack(cwd string, names []string, o startOpts, say func(starts)) (down []string, err error) {
 	if len(names) == 0 && !(o.recreate && len(o.written) > 0) {
 		return nil, nil
@@ -342,6 +361,9 @@ func bringBack(cwd string, names []string, o startOpts, say func(starts)) (down 
 			return down, err
 		}
 		return names, err
+	}
+	if !o.all && len(s.names) == 0 && len(s.again) == 0 {
+		return nil, nil
 	}
 	if say != nil {
 		say(s)
@@ -357,7 +379,7 @@ func bringBack(cwd string, names []string, o startOpts, say func(starts)) (down 
 		// What it started, and what runs without being healthy yet (a run step's up a moment
 		// ago): never what it left as it is (paused, dead), which no wait would see run.
 		wait := slices.Clone(s.start)
-		if entries, err := composeEntries(cwd, names...); err == nil {
+		if entries, err := composeEntries(cwd, names...); err == nil && o.all {
 			for _, n := range names {
 				running := slices.ContainsFunc(entries, func(e psEntry) bool { return e.Service == n && e.State == "running" })
 				if running && !up(entries, n) && !slices.Contains(wait, n) && !slices.Contains(s.again, n) {
@@ -371,9 +393,13 @@ func bringBack(cwd string, names []string, o startOpts, say func(starts)) (down 
 			}
 		}
 	}
-	down, derr := notUp(cwd, names)
+	judged := s.names
+	if o.all {
+		judged = names
+	}
+	down, derr := notUp(cwd, judged)
 	if derr != nil {
-		return names, errors.Join(append(errs, derr)...)
+		return judged, errors.Join(append(errs, derr)...)
 	}
 	if len(errs) == 0 && len(down) > 0 {
 		verb := " are"
@@ -495,16 +521,7 @@ func makeServices(cwd string, services []cli.SyncService, names []string, left b
 	}
 	made := intersect(names, have)
 	if left {
-		var back []string
-		down, err = bringBack(cwd, made, startOpts{exited: true, absent: true, deps: true}, func(s starts) {
-			if back = s.names; len(back) > 0 {
-				report.Info("making what an earlier operation left down: " + strings.Join(back, " "))
-			}
-		})
-		if up := slices.DeleteFunc(back, func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {
-			goNote(filepath.Dir(cwd), activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(up) })
-		}
-		return down, err
+		return makeLeft(cwd, made, false)
 	}
 	if len(made) == 0 {
 		return nil, nil
@@ -766,10 +783,11 @@ func startStops(cwd string, names []string) (down []string, err error) {
 // and a start that fails only warns: the release is live. It returns what is
 // still down (bringBack: a service that exits again, or runs unhealthy, is down),
 // which the caller keeps in the record for the next lock-taker.
-func startLeftDown(cwd string, names []string) (down []string) {
-	if len(names) == 0 {
+func startLeftDown(cwd string, stops, makes []string, all bool) (down []string) {
+	if len(stops) == 0 && len(makes) == 0 {
 		return nil
 	}
+	names := append(slices.Clone(stops), makes...)
 	_, services, err := cli.SyncServices(cwd, os.Environ())
 	if err != nil {
 		report.SayAll(report.WarnLevel, "", fmt.Errorf("reading the release's services: %w", err))
@@ -783,18 +801,44 @@ func startLeftDown(cwd string, names []string) (down []string) {
 	// devopsy stopping them says they ran. One whose container another image than the release
 	// now gives it made (another activation's) is made again (planStarts): compose start would
 	// run the old image on that data (review).
-	down, err = bringBack(cwd, intersect(names, have), startOpts{exited: true, absent: true, recreate: true}, func(s starts) {
+	down, err = bringBack(cwd, intersect(stops, have), startOpts{exited: true, absent: true, recreate: true, all: all}, func(s starts) {
 		if len(s.names) > 0 {
 			report.Warn("the run step left " + strings.Join(s.names, ", ") + " stopped, which devopsy stopped before it: starting them")
 		}
 	})
 	// What stays down is said as the operation's error once it ended, with the way to start it.
 	if err != nil {
-		verb := " stay down"
-		if len(down) == 1 {
-			verb = " stays down"
-		}
-		report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", report.JoinAnd(down)+verb, err))
+		report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", report.JoinAnd(down)+stays(down, "down"), err))
 	}
-	return down
+	unmade, err := makeLeft(cwd, intersect(makes, have), all)
+	if err != nil {
+		report.SayErr(report.WarnLevel, fmt.Errorf("%s: %w", report.JoinAnd(unmade)+stays(unmade, "unmade"), err))
+	}
+	return append(down, unmade...)
+}
+
+// stays is " stays <how>" for one of names, " stay <how>" for several.
+func stays(names []string, how string) string {
+	if len(names) == 1 {
+		return " stays " + how
+	}
+	return " stay " + how
+}
+
+// makeLeft makes names, a record's make lines, the one way (makeOpts), with all judging every
+// one of them (startOpts.all): said, and noted as started again for what came up. down is what
+// of them is still not up.
+func makeLeft(cwd string, names []string, all bool) (down []string, err error) {
+	o := makeOpts
+	o.all = all
+	var back []string
+	down, err = bringBack(cwd, names, o, func(s starts) {
+		if back = s.names; len(back) > 0 {
+			report.Info("making what an earlier operation left unmade: " + strings.Join(back, " "))
+		}
+	})
+	if up := slices.DeleteFunc(slices.Clone(back), func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {
+		goNote(filepath.Dir(cwd), activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(up) })
+	}
+	return down, err
 }
