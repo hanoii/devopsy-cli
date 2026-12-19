@@ -524,6 +524,9 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 	}
 	locked = false
 	unlock()
+	if errors.Is(err, errTurnCut) {
+		return fate, nil
+	}
 	if err != nil {
 		g.unwritten(len(write))
 		return fate, err
@@ -546,6 +549,9 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 	return fate, nil
 }
 
+// errTurnCut is a test's turn ended inside its write (Log.ended's "cut").
+var errTurnCut = errors.New("cut")
+
 // now is g's clock: the system's, or a test's.
 func (g Log) now() time.Time {
 	if g.test != nil && g.test.clock != nil {
@@ -554,8 +560,9 @@ func (g Log) now() time.Time {
 	return time.Now()
 }
 
-// ended says whether a test ends the turn after step ("state": its state written; "append": its
-// lines appended, unsynced), as a door killed there would.
+// ended says whether a test ends the turn after step ("state": its state written; "cut": inside
+// its write, half its bytes appended; "append": its lines appended, unsynced), as a door killed
+// there would.
 func (g Log) ended(step string) bool { return g.test != nil && g.test.endAt != nil && g.test.endAt(step) }
 
 // encoded is l as Encode writes it at g's cap, read back: a key is read from the line as written,
@@ -587,6 +594,12 @@ func (g Log) writeOnly(ls []Line, now time.Time) (*os.File, error) {
 	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		return nil, err
+	}
+	if g.ended("cut") {
+		// A test's door killed inside its write: the bytes up to the cut, and no more.
+		_, _ = f.Write(b[:len(b)/2])
+		f.Close()
+		return nil, errTurnCut
 	}
 	if _, err := f.Write(b); err != nil {
 		f.Close()
@@ -650,7 +663,7 @@ const DoorServerTurns = ".server"
 
 // FlushDoorTurns writes what each project's state under dir owes the log (DoorTurn with no line
 // of its own and no cap on what it owes), the states that owed the longest first, until until
-// (none for the zero time): a state with nothing for the log is left alone, read with no lock,
+// (none for the zero time), the oldest always: a state with nothing for the log is left alone, read with no lock,
 // and a lock held is skipped, tried once and never waited for, a door stopped in its turn
 // holding it. A directory live does not name (a project user since destroyed, or one a door
 // past its sudo made again) is removed under its lock once its state owes and counts nothing;
@@ -684,8 +697,10 @@ func (g Log) FlushDoorTurns(dir string, live func(name string) bool, only string
 		turns = append(turns, turn{name, st, st.oldest()})
 	}
 	slices.SortFunc(turns, func(a, b turn) int { return cmp.Compare(a.oldest, b.oldest) })
-	for _, t := range turns {
-		if !until.IsZero() && time.Now().After(until) {
+	for i, t := range turns {
+		// Past until, the sweep stops, having flushed the oldest at least: one that came late
+		// still makes progress.
+		if i > 0 && !until.IsZero() && time.Now().After(until) {
 			return
 		}
 		d := filepath.Join(dir, t.name)
