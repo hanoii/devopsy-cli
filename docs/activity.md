@@ -60,14 +60,14 @@ that did not go live cleanly is named with the `--log` command that shows
 why, until a later one goes live in its environment: then nothing is named.
 
 `--follow` then shows each line as it is written, a row each, until
-interrupted; it ends on the server with its session. `--json` prints
-the lines as they are, one JSON object a line, for agents and log
-shippers, an operation still open as `{"open":<its start>,"state":"running"}`
-(or `"cut"`) after them, then each count not yet written as
-`{"pending":<its line>,"state":"so-far"}` (or `"due"`), and a line that
-does not parse (a line cut short) as `{"unparsed":<its bytes>}`, so that
-every line it prints parses; at a terminal, a control character in them
-shows escaped, as in everything devopsy prints. An environment of a
+interrupted; it ends on the server with its session. `--json` prints the lines as they are, one JSON object a line, for
+agents and log shippers, an operation still open as `{"open":<its
+start>,"state":"running"}` (or `"cut"`) after them, then each count not
+yet written as `{"pending":<its line>,"state":"so-far"}` (or `"due"`). A
+line that does not parse (for example one cut short) is printed where
+the log has it, as `{"unparsed":"<its bytes>"}`, so every line `--json`
+prints parses. At a terminal, a control character in any of them shows
+escaped, as in everything devopsy prints. An environment of a
 project with instances needs its instance in the address.
 
 Without a server, `--activity` reads the log of the Linux server it runs
@@ -466,39 +466,41 @@ environment the door read from the request, or the project's level
 where the door read none. It never holds what the project user's
 session says of who runs it (`by`, `run`, `from`).
 
-A project user's lines are capped by the clock hour, so that no
-project user can fill the log. By default that is 200 lines, at most
-30 of them of one kind on one environment, and 30 more for its syncs'
-keys: `activity-lines` in its entry
-([Project users](project-users.md#shared-networks-roles-and-vets))
-sets the 200, and each 30 is 3 in 20 of it. Every line the door
-writes counts, a refusal's and one for a command that finds nothing
-to do included, so about 200 requests that change nothing in an hour
-fill the cap, and what follows is a `not-written` line. A line of a counted kind
-([Counted lines](#counted-lines)) counts toward a cap once in an hour,
-when its first is written; the same again is counted, not written.
-Past a cap, one `not-written` line is written for the kind that went
-past it (`capped`), and each line left out in the rest of the hour
-adds to its count.
+A project user's lines are capped by the clock hour, so that no project
+user can fill the log. By default that is 200 lines, at most 30 of them
+of one kind on one environment, and 30 more for its syncs' keys:
+`activity-lines` in its entry ([Project
+users](project-users.md#shared-networks-roles-and-vets)) sets the 200,
+and each 30 is 3 in 20 of it. Every line the door writes counts, a
+refusal's and the line of a command that finds nothing to do included,
+so about 200 requests that change nothing can fill the 200 in an hour. A
+line of a counted kind ([Counted lines](#counted-lines)) counts toward a
+cap once in an hour, when its first is written; the same again is
+counted, not written. Past a cap, one `not-written` line is written for
+the kind that went past it (`capped`), and each line left out in the
+rest of the hour adds to its count.
 
 An hour's counts are written once the hour is past, by the project's
 next request, by the next command that sweeps the log, by `--gc` or by
 `--project-users remove --destroy`. Until then `--activity` shows them
 as it shows any count not yet written ([Reading it](#reading-it)).
 
-A project's requests write to the log one at a time, each in its
-turn. A request that waits more than 10 seconds for its turn is
-refused for now, with nothing changed, and that refusal's own line is
-left out. The project's next turn then writes a `lock-gave-up` on its
-`activity` lock, one for however many waits ran out, which
-`--activity` shows as not yet written until then; `refused.log` has
-each refusal.
+A project's requests take turns to write to the log. A request that
+waits more than 10 seconds for its turn is refused as a wait that ran
+out, with nothing changed, and writes no `door-refused` line. The
+project's next request, or the deploy user's next command that writes
+its counts (above), then writes one `lock-gave-up` line naming the
+project's `activity` lock, however many waits ran out; until then
+`--activity` shows it as a count not yet written ([Reading
+it](#reading-it)). `refused.log` has each refusal, and none counts as a
+line the log did not take (`W0016`).
 
-The log is one file every project user's door writes to, a line at a
-time. A door its project user keeps off the processor in the middle
-of a write holds the other writers' lines, the deploy user's
-included, for as long as it is kept off: about a second under a
-processor quota, longer under a weight.
+The log is one file that every project user's door writes to, each line
+in one write. A project user can keep its door off the processor in the
+middle of that write, and every other line then waits, the deploy user's
+own included, until the door runs again. How long is up to the project
+user's own scheduling limits: about a second at a time under a CPU
+quota, longer under a CPU weight. devopsy does not prevent it.
 
 ### Counted lines
 
