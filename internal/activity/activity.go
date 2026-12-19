@@ -327,10 +327,11 @@ const (
 	LockUIDs         = "uids"
 	LockStart        = "start"
 	LockProjectUsers = "project-users"
+	LockActivity     = "activity"
 )
 
 // Locks are the locks' names, the only ones a line keeps.
-var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers}
+var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers, LockActivity}
 
 // MaxHeld caps a lock-gave-up's Held.
 const MaxHeld = 200

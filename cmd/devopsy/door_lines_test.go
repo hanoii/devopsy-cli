@@ -173,9 +173,10 @@ func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
 
 // A request's line waits its turn under its project's lock, announced and bounded: held past the
 // bound, a fact's request is refused with nothing changed, the wait ran out, and no line, its
-// refusal in refused.log alone; a refusal's own line is left out and counted unwritten. Let go,
-// the same request is served and its line written, and a request that waited says its wait only
-// once the lock is let go. In a helper process (doorComposeHelper), since the door execs compose.
+// refusal in refused.log alone; a refusal's own line is left out, counted in no file of the
+// server's, and the wait leaves the project's mark. Let go, the same request is served, the
+// mark's lock-gave-up written before its line and the mark removed, and a request that waited
+// says its wait only once the lock is let go. In a helper process (doorComposeHelper), since the door execs compose.
 func TestDoorWaitsItsTurn(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -230,8 +231,11 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 	if code != 1 || len(ls) != 0 {
 		t.Errorf("a refusal's turn held: exit %d, lines %+v:\n%s", code, ls, out)
 	}
-	if b, _ := os.ReadFile(log + ".unwritten"); strings.TrimSpace(string(b)) == "" {
-		t.Error("a refusal's line left out was not counted unwritten")
+	if _, err := os.Stat(log + ".unwritten"); !os.IsNotExist(err) {
+		t.Errorf("a line left out for the project's own lock counted in the server's unwritten: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(turns, activity.DoorGaveUp)); err != nil {
+		t.Errorf("a wait that ran out left no mark: %v", err)
 	}
 	// Let go once a request waits: served, its line written, its wait said after it.
 	code, out, ls = run(func(line string) {
@@ -239,10 +243,62 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 			hold.Close()
 		}
 	}, "DEVOPSY_TEST_DOOR_VERB=up -d web", "DEVOPSY_TEST_DOOR_ASKED=up", "DEVOPSY_TEST_DOOR_TURN_BOUND=1m")
-	if code != 0 || !strings.Contains(out, "ARGS: compose ") || len(ls) == 0 || !doorLineIs(ls[len(ls)-1], activity.KindCompose, "shop/prod") {
+	if code != 0 || !strings.Contains(out, "ARGS: compose ") || len(ls) < 2 || !doorLineIs(ls[len(ls)-1], activity.KindCompose, "shop/prod") {
 		t.Errorf("a turn let go: exit %d, lines %+v:\n%s", code, ls, out)
+	}
+	// The next turn writes the mark's lock-gave-up, before its own line, and removes the mark.
+	if g := ls[0]; !doorLineIs(g, activity.KindLockGaveUp, "shop/") || g.Lock != activity.LockActivity || g.Held != "" {
+		t.Errorf("the mark's line: %+v", ls)
+	}
+	if _, err := os.Stat(filepath.Join(turns, activity.DoorGaveUp)); !os.IsNotExist(err) {
+		t.Errorf("the mark kept once its line was written: %v", err)
 	}
 	if w := strings.Index(out, "waiting for another request's write"); w < 0 || w > strings.Index(out, "ARGS: compose ") {
 		t.Errorf("its wait not said, or said after compose ran:\n%s", out)
 	}
 }
+
+// A turn whose directory the flush removed while it waited on its lock makes the directory
+// again and takes the lock there, within its bound, and writes its line: a lock on a file that
+// is gone is no failure, which would let its request through with no line.
+func TestDoorTurnMakesItsDirectoryAgain(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "activity.log")
+	write(t, log, "", 0o600)
+	turns := filepath.Join(dir, "turns", testProjectID)
+	if err := os.MkdirAll(turns, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := pathlock.Take(filepath.Join(turns, "lock"), "test", syscall.LOCK_EX, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := &lockedBuffer{}
+	w := newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
+		doorTurns{dir: turns, caps: activity.DoorCapsOf(0), bound: newSharedBound(time.Minute), say: report.New(said, false, 0)})
+	done := make(chan error, 1)
+	go func() {
+		l := w.line(activity.KindCompose)
+		l.Verb = "up"
+		_, err := w.fact(l)
+		done <- err
+	}()
+	for start := time.Now(); !strings.Contains(said.String(), "waiting for"); time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatal("the turn never waited")
+		}
+	}
+	// The flush's removal, under the lock, then the lock let go.
+	if err := os.RemoveAll(filepath.Dir(turns)); err != nil {
+		t.Fatal(err)
+	}
+	hold.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("a turn whose directory went: %v", err)
+	}
+	if ls := activityLinesAt(t, log); len(ls) != 1 || ls[0].Verb != "up" {
+		t.Errorf("its line: %+v", ls)
+	}
+}
+

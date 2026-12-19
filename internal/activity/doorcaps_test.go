@@ -15,7 +15,7 @@ func doorTurns(t *testing.T, g Log, file string, who DoorWho, caps DoorCaps, ls 
 	t.Helper()
 	var fates []Fate
 	for _, l := range ls {
-		f, err := g.DoorTurn(file, who, caps, &l, DoorFlushMax, func() {})
+		f, err := g.DoorTurn(file, who, caps, &l, DoorGaveUpLine(who), DoorFlushMax, func() {})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +125,7 @@ func TestDoorTurnOwesAnHoursCounts(t *testing.T) {
 	if st.Quiet(time.Now()) {
 		t.Error("a state with an hour's counts over is quiet")
 	}
-	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, 0, func() {}); err != nil {
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	var counted []Line
@@ -140,7 +140,7 @@ func TestDoorTurnOwesAnHoursCounts(t *testing.T) {
 	if st := ReadDoorState(state); len(st.Owed) != 1 {
 		t.Errorf("owed before a read found its line: %+v", st.Owed)
 	}
-	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, 0, func() {}); err != nil {
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
 		t.Fatal(err)
 	}
 	if st := ReadDoorState(state); len(st.Owed) != 0 || !st.Quiet(time.Now()) {
