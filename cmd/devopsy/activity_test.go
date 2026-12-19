@@ -25,8 +25,14 @@ import (
 // activityLines are the lines of the activity log under host, parsed.
 func activityLines(t *testing.T, host string) []activity.Line {
 	t.Helper()
+	return activityLinesAt(t, filepath.Join(host, activity.Path))
+}
+
+// activityLinesAt are the lines of the log at path, parsed.
+func activityLinesAt(t *testing.T, path string) []activity.Line {
+	t.Helper()
 	var ls []activity.Line
-	for _, raw := range strings.Split(strings.TrimSpace(readString(filepath.Join(host, activity.Path))), "\n") {
+	for _, raw := range strings.Split(strings.TrimSpace(readString(path)), "\n") {
 		if raw == "" {
 			continue
 		}
@@ -251,6 +257,26 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 	if code != 0 || strings.TrimSpace(out) != strings.TrimSpace(readString(filepath.Join(host, activity.Path))) {
 		t.Errorf("--json (%d):\n%s", code, out)
 	}
+	// A line cut short, and the line appended after it: every line --json prints parses, the
+	// piece as an object of the reader's own holding its bytes, the line after it whole.
+	logged := strings.Split(strings.TrimSpace(readString(filepath.Join(host, activity.Path))), "\n")
+	whole := logged[len(logged)-1]
+	cut := whole[:len(whole)/2]
+	f, err := os.OpenFile(filepath.Join(host, activity.Path), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(cut + whole + "\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, code = s.run(nil, "@devopsy@one:", "--activity", "--json")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var got map[string]any
+	if code != 0 || len(lines) < 3 || json.Unmarshal([]byte(lines[len(lines)-2]), &got) != nil || got["unparsed"] != cut || lines[len(lines)-1] != whole {
+		t.Errorf("--json after a line cut short (%d), want the piece as {\"unparsed\":...} and the line after it whole:\n%s", code, out)
+	}
 	out, code = s.run(nil, "@devopsy@one:", "--activity", "--since", "2h")
 	if code != 0 || !strings.Contains(out, "(server)") || !strings.Contains(out, "server-setup") || !strings.Contains(out, "the server's setup applied: ") {
 		t.Errorf("(%d):\n%s", code, out)
@@ -265,17 +291,23 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 }
 
 // An environment's address lists its lines alone; a line that does not parse shows as it is,
-// quoted; every cell goes through report.Copyable.
+// quoted; every cell goes through report.Copyable. A project user's line is its user's, what it
+// claims after it, never in its place.
 func TestActivityViewLines(t *testing.T) {
 	t.Parallel()
 	es := activityEntries(`{"t":"2026-12-01T14:02:11.412Z","op":"1.aaaaaa","kind":"server-setup","phase":"end","result":"ok","user":"devopsy","msg":"the server's setup applied, nothing to change"}
 {"t":"2026-12-01T14:03:00.000Z","op":"2.bbbbbb","kind":"release","phase":"end","result":"failed","env":"shop/prod","by":"ci\u001b[31m","msg":"x"}
 not json` + "\x1b" + `
+{"t":"2026-12-01T14:04:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop","by":"admin"}
+{"t":"2026-12-01T14:05:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop"}
 `)
 	if got := envLines(es, "shop/prod"); len(got) != 1 || got[0].Line.Kind != "release" {
 		t.Errorf("an environment's lines: %+v", got)
 	}
 	g := activityGrid(es, time.UTC, false).String()
+	if who := []string{lineCells(es[3], time.UTC)[5], lineCells(es[4], time.UTC)[5]}; who[0] != "devopsy-shop (claims admin)" || who[1] != "devopsy-shop" {
+		t.Errorf("a project user's lines are of %q", who)
+	}
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)
 	}
@@ -685,7 +717,8 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 // registry) owns the notes of its op and environment after it, the nearest of several, never one
 // before it nor one an operation with a start owns (an inherit inside a release); an end whose
 // start was not read, or of a kind not known, owns nothing. A lock given up hangs only under an
-// operation open around it, else is a row of its own.
+// operation open around it, else is a row of its own. A project user's line (as) pairs with no
+// one else's, and the door's is a row of its own.
 func TestActivityViewPairs(t *testing.T) {
 	t.Parallel()
 	line := func(op, kind, phase, env string, pid int, more string) string {
@@ -741,6 +774,11 @@ func TestActivityViewPairs(t *testing.T) {
 		line("13.m", "snapshot-pruned", "note", "shop/qa", 131, `,"snapshot":"s2","release":"r0"`),
 		// A count not yet written.
 		`{"pending":` + line("", "compose", "exec", "shop/prod", 0, `,"verb":"exec","count":3`) + `,"state":"so-far"}`,
+		// A project user's lines under the deploy user's op: none pairs with the deploy user's, and
+		// a door's note is a row of its own, never under the operation of its op.
+		line("14.n", "release", "start", "shop/qa", 140, ``),
+		line("14.n", "lock-gave-up", "note", "shop/qa", 140, `,"lock":"images","as":"devopsy-shop"`),
+		line("14.n", "release", "end", "shop/qa", 140, `,"result":"ok","as":"devopsy-shop"`),
 	}, "\n"))
 	var got []string
 	for _, op := range activityOps(es) {
@@ -777,6 +815,9 @@ func TestActivityViewPairs(t *testing.T) {
 		"(server) gc ok  +snapshot-pruned",
 		"shop/qa snapshot-pruned note",
 		"shop/prod compose so-far",
+		"shop/qa release " + noEnd,
+		"shop/qa lock-gave-up note",
+		"shop/qa release ok",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

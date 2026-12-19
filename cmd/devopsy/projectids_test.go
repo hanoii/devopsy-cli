@@ -131,8 +131,33 @@ func TestLiveUsersListWaitsForAnother(t *testing.T) {
 	}
 }
 
-// A door request's start (doorUsers.atStart) rewrites the live users' list and gives its user's
-// id: a door: users: user with no entry file and no id gets one there, its first need, and
+// A request's start on a full disk goes on to what it asks where the live users' list and its
+// user's id are as the last request left them (doorUsers.rewrite leaves a list that holds its
+// lines unwritten): the door then lets a stop through though its line cannot be written
+// (TestDoorRefusesAStartItCannotWrite), where a start that rewrote the list would refuse every
+// request by W0015, a stop, a down, a kill and the uids a release's devopsy asks first among
+// them. Here the door's directory takes no file by its mode, as a full disk would.
+func TestDoorStartOnAFullDiskLetsAStopThrough(t *testing.T) {
+	t.Parallel()
+	u := testDoorUsers(t, map[string]remote.DoorUser{"devopsy-shop": {Project: "shop"}})
+	write(t, door.ProjectIDFileOf(u.dir, "shop"), "00000000000000aa\n", 0o600)
+	if err := u.rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(u.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(u.dir, 0o700) })
+	for _, request := range []string{"compose", "uids"} {
+		var said bytes.Buffer
+		if code := vetSide(t, &said).begin(u, []string{request}); code != 0 {
+			t.Errorf("a %s request's start on a full disk: exit %d, want it to go on to what it asks, said:\n%s", request, code, said.String())
+		}
+	}
+}
+
+// A door request's start (doorSide.begin: doorUsers.idAtStart, then rewrite) rewrites the live
+// users' list and gives its user's id: a door: users: user with no entry file and no id gets one there, its first need, and
 // keeps it after; a user with an entry file and no id (one added before ids) gets none, its
 // add again giving it one.
 func TestDoorStartRewritesLiveUsers(t *testing.T) {
@@ -141,15 +166,22 @@ func TestDoorStartRewritesLiveUsers(t *testing.T) {
 	write(t, door.EntryFileOf(u.dir, "blog"), "project: blog\n", 0o600)
 	list := door.LiveUsersOf(u.dir)
 	write(t, list, "devopsy-gone gone 00000000000000ff\n", 0o600)
-	id, err := u.atStart("shop")
+	atStart := func(project string) (string, error) {
+		id, err := u.idAtStart(project)
+		if err == nil {
+			err = u.rewrite()
+		}
+		return id, err
+	}
+	id, err := atStart("shop")
 	if err != nil || !door.ValidProjectID(id) || readString(list) != "devopsy-shop shop "+id+"\n" {
 		t.Fatalf("a config user's first request: id %q (%v), the list %q", id, err, readString(list))
 	}
-	if again, err := u.atStart("shop"); err != nil || again != id {
+	if again, err := atStart("shop"); err != nil || again != id {
 		t.Errorf("its next request: %q (%v), want %q", again, err, id)
 	}
 	write(t, list, "", 0o600)
-	if got, err := u.atStart("blog"); err != nil || got != "" || fileExists(door.ProjectIDFileOf(u.dir, "blog")) || readString(list) != "devopsy-shop shop "+id+"\n" {
+	if got, err := atStart("blog"); err != nil || got != "" || fileExists(door.ProjectIDFileOf(u.dir, "blog")) || readString(list) != "devopsy-shop shop "+id+"\n" {
 		t.Errorf("an entry with no id: %q (%v), the list %q", got, err, readString(list))
 	}
 }

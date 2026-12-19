@@ -24,6 +24,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -95,6 +96,12 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 		return m, img, nil
 	}
 	unlock()
+	// Its line past the skip, the images' lock let go, before the fetch.
+	l := s.writer.line(activity.KindImageFetch)
+	l.Image, l.Digest = ref, m
+	if err := s.factFirst(l); err != nil {
+		return "", images.Image{}, err
+	}
 	if s.onFetch != nil {
 		s.onFetch()
 	}

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
@@ -122,6 +123,17 @@ type Action struct {
 	// DropClaimHolds takes this project's claim holds (the project's pruning): its bookmarks
 	// hold what its releases run.
 	DropClaimHolds bool
+	// Class is what the request comes to, from a closed list (activity's DoorClasses, a util
+	// container's form, activity.DoorFormClass), set by the branch of Decide that decided it,
+	// never read from the caller's words: the door's activity line names it, and one that only
+	// reads (activity.DoorClassReads) writes none.
+	Class string
+	// Names are the compose names it acts on, and Dirs the directories of the project's tree,
+	// by their real paths, as Decide read them; Unplaced that it acts on something of no one
+	// name or directory it can tell (a clone, a volume of no name of the project's): the
+	// door's line names an environment only where all of it is one environment's.
+	Names, Dirs []string
+	Unplaced    bool
 }
 
 // EntryToMake is an entry of a mnt, a directory or a file.
@@ -258,7 +270,7 @@ func Decide(argv []string, p Policy, d Daemon, h Host, known Known) (*Action, er
 	cmd, args := argv[0], argv[1:]
 	switch cmd {
 	case "version":
-		return &Action{Docker: argv}, nil
+		return &Action{Docker: argv, Class: activity.DoorRead}, nil
 	case "ps":
 		return decidePS(args, p, d)
 	case "inspect":
@@ -278,7 +290,7 @@ func Decide(argv []string, p Policy, d Daemon, h Host, known Known) (*Action, er
 		// Its source is an image this project names too: its own, or claimed. An own one
 		// by the id that made it so, a claimed one by the digest its claim got (Claims):
 		// a name another writes may move before Docker tags.
-		a := &Action{Docker: argv}
+		a := &Action{Docker: argv, Class: activity.DoorHoldTagged}
 		if _, claim := images.ClaimHoldOf(args[1]); !claim {
 			a.Unclaim = args[1]
 		}
@@ -307,7 +319,7 @@ func Decide(argv []string, p Policy, d Daemon, h Host, known Known) (*Action, er
 		if err := p.Claimable(args[1]); err != nil {
 			return nil, err
 		}
-		return &Action{Claims: []string{args[1]}}, nil
+		return &Action{Claims: []string{args[1]}, Class: activity.DoorRead}, nil
 	case "exec":
 		// A sync's own daemon serving one connection over the pipe, and nothing else: the
 		// daemon has no network, and the push relays to it from a socket of its own.
@@ -318,7 +330,9 @@ func Decide(argv []string, p Policy, d Daemon, h Host, known Known) (*Action, er
 		if !ok {
 			return nil, noDocker(argv)
 		}
-		return &Action{Docker: slices.Concat([]string{"exec", "-i", id}, DaemonServe)}, nil
+		a := &Action{Docker: slices.Concat([]string{"exec", "-i", id}, DaemonServe), Class: activity.DoorServed}
+		a.nameContainer(d, id)
+		return a, nil
 	case "build":
 		return decideUtilBuild(args, known)
 	case "run":
@@ -338,14 +352,14 @@ func decidePS(args []string, p Policy, d Daemon) (*Action, error) {
 	// devopsy's look at what runs, for imports: ids tell nothing, and inspect
 	// gives only what another project exports.
 	if slices.Equal(args, []string{"-q", "--no-trunc"}) {
-		return &Action{Docker: append([]string{"ps"}, args...)}, nil
+		return &Action{Docker: append([]string{"ps"}, args...), Class: activity.DoorRead}, nil
 	}
 	filters, rest := flagValues(args, "--filter", "-f")
 	formats, rest := flagValues(rest, "--format")
 	// Who holds a role, and nothing else about it.
 	if len(rest) == 0 && len(filters) == 1 && strings.HasPrefix(filters[0], "label=devopsy.role=") &&
 		slices.Equal(formats, []string{`{{.Label "com.docker.compose.project"}}`}) {
-		return &Action{Docker: append([]string{"ps"}, args...)}, nil
+		return &Action{Docker: append([]string{"ps"}, args...), Class: activity.DoorRead}, nil
 	}
 	// Anything else is cut to this project's by id, the only key of the door's: filters
 	// of one key widen each other, so a caller's id filters go.
@@ -379,7 +393,7 @@ func decidePS(args []string, p Policy, d Daemon) (*Action, error) {
 		// No container has this id: the caller's format, and no rows.
 		docker = append(docker, "--filter", "id=0000000000000000")
 	}
-	return &Action{Docker: docker}, nil
+	return &Action{Docker: docker, Class: activity.DoorRead}, nil
 }
 
 // exportedLabel says what of another project's labels anyone may read.
@@ -415,7 +429,7 @@ func decideInspect(args []string, p Policy, d Daemon) (*Action, error) {
 			}
 			out.WriteString(id + " " + string(b) + "\n")
 		}
-		return &Action{Output: out.String()}, nil
+		return &Action{Output: out.String(), Class: activity.DoorRead}, nil
 	}
 	ids, t, ok := p.ownContainerIDs(d, targets)
 	if !ok {
@@ -427,7 +441,7 @@ func decideInspect(args []string, p Policy, d Daemon) (*Action, error) {
 	for _, f := range formats {
 		docker = append(docker, "--format", f)
 	}
-	return &Action{Docker: append(docker, ids...)}, nil
+	return &Action{Docker: append(docker, ids...), Class: activity.DoorRead}, nil
 }
 
 func decideNetwork(args []string, p Policy) (*Action, error) {
@@ -443,7 +457,7 @@ func decideNetwork(args []string, p Policy) (*Action, error) {
 			return nil, refuse("not this project's network: %s", t)
 		}
 	}
-	return &Action{Docker: append([]string{"network"}, args...)}, nil
+	return &Action{Docker: append([]string{"network"}, args...), Class: activity.DoorRead}, nil
 }
 
 func decideImage(args []string, p Policy, d Daemon, known Known) (*Action, error) {
@@ -457,7 +471,7 @@ func decideImage(args []string, p Policy, d Daemon, known Known) (*Action, error
 		// An image of its own by its id goes to Docker by the id the door read, as a tag's
 		// source does: the name is anyone's on the server to move before Docker reads it.
 		formats, targets := flagValues(args[1:], "--format", "-f")
-		a := &Action{Docker: []string{"image", "inspect"}}
+		a := &Action{Docker: []string{"image", "inspect"}, Class: activity.DoorRead}
 		for _, f := range formats {
 			a.Docker = append(a.Docker, "--format", f)
 		}
@@ -496,13 +510,13 @@ func decideImage(args []string, p Policy, d Daemon, known Known) (*Action, error
 			}
 		}
 		if len(own) == 2 {
-			return &Action{}, nil
+			return &Action{Class: activity.DoorImageRemoved}, nil
 		}
-		return &Action{Docker: own}, nil
+		return &Action{Docker: own, Class: activity.DoorImageRemoved}, nil
 	case "prune":
 		// devopsy's tidying up, server-wide, so the admin's: for this user, only its own claim
 		// holds, which its releases' bookmarks replace.
-		return &Action{DropClaimHolds: true}, nil
+		return &Action{DropClaimHolds: true, Class: activity.DoorClaimsDropped}, nil
 	}
 	return nil, refuse("docker image %s: the admin's", strings.Join(args, " "))
 }
@@ -526,7 +540,7 @@ func decideVolume(args []string, p Policy) (*Action, error) {
 			ok = args[i] == "--label" && !reservedVolumeLabel(k)
 		}
 		if ok {
-			return &Action{Docker: append([]string{"volume"}, args...)}, nil
+			return &Action{Docker: append([]string{"volume"}, args...), Class: activity.DoorVolumeMade, Names: []string{project}}, nil
 		}
 		return nil, refuse("docker volume create: not this project's")
 	}
@@ -540,7 +554,7 @@ func decideVolume(args []string, p Policy) (*Action, error) {
 			return nil, refuse("docker volume inspect %s", t)
 		}
 	}
-	return &Action{Docker: append([]string{"volume"}, args...)}, nil
+	return &Action{Docker: append([]string{"volume"}, args...), Class: activity.DoorRead}, nil
 }
 
 func decideRM(args []string, p Policy, d Daemon) (*Action, error) {
@@ -561,7 +575,11 @@ func decideRM(args []string, p Policy, d Daemon) (*Action, error) {
 			removes = append(removes, id)
 		}
 	}
-	return &Action{Docker: append(docker, removes...), Removes: removes}, nil
+	a := &Action{Docker: append(docker, removes...), Removes: removes, Class: activity.DoorRemoved}
+	for _, id := range removes {
+		a.nameContainer(d, id)
+	}
+	return a, nil
 }
 
 // decideUtilBuild builds only devopsy's util image, from the door's own
@@ -576,7 +594,7 @@ func decideUtilBuild(args []string, known Known) (*Action, error) {
 	if !slices.Contains(args, known.Image) || len(args) == 0 || args[len(args)-1] != "-" {
 		return nil, refuse("docker build %s: a build is a release's", strings.Join(args, " "))
 	}
-	return &Action{Docker: append([]string{"build"}, args...), Stdin: known.Dockerfile}, nil
+	return &Action{Docker: append([]string{"build"}, args...), Stdin: known.Dockerfile, Class: activity.DoorUtilBuilt}, nil
 }
 
 // OwnsImage says whether ref is this project's image: devopsy's util image (known), a
@@ -645,7 +663,7 @@ func isID(ref string) bool { return strings.HasPrefix(ref, "sha256:") }
 // another's image is on the server. A removal reads it as gone, as it reads an image Docker
 // deleted with its last tag (a bookmark of the project's, a claimed image's last name).
 func noImage(id string) *Action {
-	return &Action{Said: "Error response from daemon: No such image: " + id + "\n", Exit: 1}
+	return &Action{Said: "Error response from daemon: No such image: " + id + "\n", Exit: 1, Class: activity.DoorRead}
 }
 
 // OwnsImageOf says whether the image of id and tags, as one inspect read them, is this
@@ -845,13 +863,39 @@ scan:
 		}
 	}
 	cmd := args[image+1:]
-	if len(cmd) == 5 && cmd[0] == "sh" && cmd[1] == "-c" && cmd[2] == known.Restore {
-		return decideRestore(cmd, mounts, out, p, h, known)
+	var a *Action
+	var err error
+	switch {
+	case len(cmd) == 5 && cmd[0] == "sh" && cmd[1] == "-c" && cmd[2] == known.Restore:
+		a, err = decideRestore(cmd, mounts, out, p, h, known)
+	case len(cmd) >= 3 && cmd[0] == "rm" && cmd[1] == "-rf":
+		a, err = decideRemoval(cmd[2:], mounts, p, h, known)
+	default:
+		a, err = decideForm(cmd, mounts, out, network, conf, p, h, known)
 	}
-	if len(cmd) >= 3 && cmd[0] == "rm" && cmd[1] == "-rf" {
-		return decideRemoval(cmd[2:], mounts, p, h, known)
+	if a != nil {
+		// The environment the container is labelled with, as devopsy's own containers carry it.
+		for i := 0; i+1 < len(out); i++ {
+			if k, v, _ := strings.Cut(out[i+1], "="); out[i] == "--label" && k == envLabel {
+				a.Names = append(a.Names, v)
+			}
+		}
 	}
-	return decideForm(cmd, mounts, out, network, conf, p, h, known)
+	return a, err
+}
+
+// nameContainer adds the compose name of the container id to what a acts on, read by its own
+// inspect, unplaced where it reads none.
+func (a *Action) nameContainer(d Daemon, id string) {
+	_, labels, err := d.Inspect(id)
+	switch {
+	case err == nil && labels[projectLabel] != "":
+		a.Names = append(a.Names, labels[projectLabel])
+	case err == nil && labels[envLabel] != "":
+		a.Names = append(a.Names, labels[envLabel])
+	default:
+		a.Unplaced = true
+	}
 }
 
 var removePath = regexp.MustCompile(`^/s/` + word + `(/` + word + `)*$`)
@@ -866,7 +910,7 @@ func decideRemoval(paths []string, mounts []mount, p Policy, h Host, known Known
 	if err != nil || !p.InTree(base) {
 		return nil, refuse("docker run: a removal outside its tree: %s", mounts[0].source)
 	}
-	a := &Action{}
+	a := &Action{Class: activity.DoorFormClass("removal"), Dirs: []string{base}}
 	var clones []string
 	for _, path := range paths {
 		if !removePath.MatchString(path) {
@@ -957,5 +1001,5 @@ func decideRestore(cmd []string, mounts []mount, out []string, p Policy, h Host,
 		}
 	}
 	docker := slices.Concat([]string{"run", "-i"}, keep, UtilNoPull, []string{"--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", known.Image, "zstd", "-dcq"})
-	return &Action{Stream: &Stream{From: from, To: to, Docker: docker}}, nil
+	return &Action{Stream: &Stream{From: from, To: to, Docker: docker}, Class: activity.DoorStream, Dirs: []string{filepath.Dir(from)}}, nil
 }

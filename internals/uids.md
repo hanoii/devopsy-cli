@@ -4,6 +4,7 @@ Code: `internal/uids/` (owners, ranges, the hash, claims, start locks), `interna
 
 - Containers of different owners never share a uid: a process escaped from one reaches another's environment, root and signals through `/proc` with the same uid and gid alone.
 - An owner is named by its parts joined with `:` (`env:<project>[:<instance>]:<environment>`, `project:<project>[:<instance>]`, `Owner.String`), never by its compose name: compose names are flat, so two owners would share one name.
+- An owner's name is the claims' key alone; a message names an environment by its address (`door.EnvPath`, for example `shop/prod`): a project user knows it by no other name.
 - Every part is checked as the config takes it, the environment lowercase (`Owner.check`), before it names a file.
 - Each domain has a range of its own (`ranges`), inside the block systemd's table of uids leaves unused, so a tenant's own names never hash into a bare project's range.
 - An owner's hashed slot is FNV-1a-64 of its name into its range (`Owner.Plain`), pinned by `TestPlainIsPinned`: a change moves every uid an image baked or a server claimed.

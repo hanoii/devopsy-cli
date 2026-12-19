@@ -205,12 +205,18 @@ func (v *activityViewer) streamed(raw string) {
 	v.line(e)
 }
 
-// printRaw prints e's bytes, quoted at a terminal.
+// printRaw prints e's bytes, quoted at a terminal, a line that does not parse as an object of
+// the reader's own holding them (activity.UnparsedLine): every line --json prints parses, so a
+// consumer that parses each one never stops at a line cut short.
 func (v *activityViewer) printRaw(e activity.Entry) {
+	raw := e.Raw
+	if !e.Parsed {
+		raw = activity.UnparsedLine(raw)
+	}
 	if term.IsTerminal(int(os.Stdout.Fd())) {
-		fmt.Println(report.Copyable(e.Raw))
+		fmt.Println(report.Copyable(raw))
 	} else {
-		fmt.Println(e.Raw)
+		fmt.Println(raw)
 	}
 }
 
@@ -259,7 +265,7 @@ func runActivityRead(args []string) int {
 
 // activitySnapshot is what --activity shows of this server's log since age (readActivity), its
 // operations still open after its lines (openRecords), then its counts not yet written
-// (activity.PendingLines), read so that no operation shows "no end
+// (activity.PendingLines, and the project users' activity.DoorPendingLines), read so that no operation shows "no end
 // written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
 // of which only the ends of starts read and not ended, or of records listed, are shown. A record is in place before its
 // start is written, and its taken name until its end is (Log.End), so a start read has its
@@ -306,7 +312,16 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 		}
 	}
 	// Then the counts not yet written, the running hour's among them, read with no lock.
-	for _, p := range activity.PendingLines(activityLog().Counts) {
+	pending := activity.PendingLines(activityLog().Counts)
+	if d := remote.DoorDir(); d != "" {
+		// The project users' too, from their states (activity.DoorPendingLines).
+		var owners map[string]activity.DoorOwner
+		if config, err := remote.ServerDoor(); err == nil {
+			owners, _ = doorOwners(config, d)
+		}
+		pending = append(pending, activity.DoorPendingLines(filepath.Join(d, "activity"), ownersOf(owners), append(r.Entries, more...))...)
+	}
+	for _, p := range pending {
 		shown = append(shown, activity.Parse(activity.PendingLine(p)))
 	}
 	return shown, rest, pos, -1
@@ -349,7 +364,7 @@ func openRecords() []activity.Entry {
 // project user, whose reads are not open yet, and on a server with no log.
 func readActivity(age string) (activity.Read, int) {
 	if asProjectUser() {
-		report.Error("the activity log is not open to project users yet: its lines are the server's admin's to read")
+		report.Error("the activity log is not open to project users: it is for the server's admin to read")
 		return activity.Read{}, 1
 	}
 	d, _ := remote.ParseAge(age)
@@ -456,13 +471,14 @@ type activityOp struct {
 	startAt, endAt int
 }
 
-// opKey pairs an operation's lines.
+// opKey pairs an operation's lines, a project user's (as) never with another's or the deploy
+// user's, whatever op they carry.
 type opKey struct {
-	op, kind, env string
-	pid           int
+	op, kind, env, as string
+	pid               int
 }
 
-func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.Pid} }
+func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.As, l.Pid} }
 
 // activityOps are es as --activity's rows, in the order of their first line: a start with
 // its end, or its open record's state (none for a record whose end the log holds, written
@@ -565,10 +581,11 @@ func openOnly(l activity.Line) bool {
 
 // rowAlone says whether e is always a row of its own, never under an operation of its op: a
 // line of what devopsy ran (PhaseExec), which a host shell's or a project command's op shares
-// with whatever else it ran; a counted line (its kind's count key in the registry), which stands
+// with whatever else it ran; a line the door wrote (doorFact), whose op is its caller's word; a
+// counted line (its kind's count key in the registry), which stands
 // for every call of its key in its hour; and a count not yet written.
 func rowAlone(e activity.Entry) bool {
-	if e.Pending != "" || e.Line.Phase == activity.PhaseExec {
+	if e.Pending != "" || e.Line.Phase == activity.PhaseExec || doorFact(e.Line) {
 		return true
 	}
 	k, ok := activity.KindOf(e.Line.Kind)
@@ -647,7 +664,7 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	if l.Took != nil {
 		cells[4] = report.Took(time.Duration(*l.Took) * time.Millisecond)
 	}
-	cells[5] = cmp.Or(l.By, l.User)
+	cells[5] = whoOf(l)
 	// A count's times in loc too, its words saying the count alone.
 	cells[6] = l.Msg + activity.CountTimes(l, loc)
 	if e.Pending == activity.PendingSoFar {
@@ -657,6 +674,22 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 		cells[i] = report.Copyable(cells[i])
 	}
 	return cells
+}
+
+// doorFact says whether l is a line the door wrote for a project user: its as, and no claim.
+func doorFact(l activity.Line) bool { return l.As != "" && !l.Claim }
+
+// whoOf is who a line is of: a project user's (as) by its name, what it claimed of who runs it
+// after it, marked as claimed, never in its place; else what the session claimed (by), else
+// the login.
+func whoOf(l activity.Line) string {
+	switch {
+	case l.As != "" && l.By != "":
+		return l.As + " (claims " + l.By + ")"
+	case l.As != "":
+		return l.As
+	}
+	return cmp.Or(l.By, l.User)
 }
 
 // activityHints offers why the last release in es that did not go live cleanly failed, only

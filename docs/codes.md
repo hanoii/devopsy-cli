@@ -14,7 +14,9 @@ devopsy: | report W0001 to the server's admin
 
 The server's [activity log](activity.md) keeps only the code of each
 coded message the deploy user's devopsy says: on the line of the
-operation that said it, else in an `admin-code` note.
+operation that said it, else in an `admin-code` note. The door's codes
+are `admin-code` notes too, counted by the hour
+([Behind the door](activity.md#behind-the-door)).
 
 | Code | Says | What the admin does |
 |------|------|---------------------|
@@ -160,9 +162,27 @@ the error in `<space>/refused.log`.
 ## W0016
 
 devopsy appends a line to the server's activity log
-(`/var/lib/devopsy/activity.log`) for each operation, and never fails an
-operation for a line the log does not take. It counts those lines in
-`activity-unwritten` beside the deploy user's `server.yaml` instead, and
-removes the count once a line goes through: `--server-info` warns while
-the count is there. The log stops taking lines when its file is gone from
-its directory, its owner or mode changed, or the disk is full.
+(`/var/lib/devopsy/activity.log`) for each operation. A line the log
+does not take fails no operation, except a project user's request that
+starts something or gives access: the door refuses that request for
+now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
+devopsy counts the lines the log does not take in `activity-unwritten`
+beside the deploy user's `server.yaml`, and removes the count once a
+line goes through: `--server-info` warns while the count is there. It
+also warns for each project user whose last line the log did not take,
+naming the user, until the door writes a line for that user again, or
+until the deploy user's next command that writes the door's counts (a
+sweep of the log, `--gc`) finds that the log and that user's state take
+writes again.
+
+The log stops taking lines when its file is gone from its directory,
+the file's owner or mode changed, or the disk is full. The door also
+refuses a project user's request that starts something or gives access
+when it cannot write the project's state under `door/activity` beside
+the deploy user's `server.yaml`, so the disk that holds `server.yaml`
+needs room too. `--server-info` warns while `door/activity` takes no
+file, or, where `door/activity` was never made, while the door's own
+directory takes none. The warning's fix names a disk to free only when
+that disk is full; otherwise it says to find and undo what keeps the
+log or `door/activity` from taking writes (for example an immutable
+attribute, an owner or a mode).

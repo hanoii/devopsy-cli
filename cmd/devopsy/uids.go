@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -64,7 +63,7 @@ func ownerEnv(o uids.Owner) string {
 	if o.Env == "" {
 		return ""
 	}
-	return path.Join(o.Project, o.Instance, o.Env)
+	return door.EnvPath(o)
 }
 
 // claimsStoreWithin is claimsStore for a door ask's side: its waits, one after another (a free's
@@ -94,7 +93,7 @@ func claimsStoreUnder(root string, b *sharedBound) uids.Store {
 func askDoorUIDs(base string) (uint32, uint32, string, error) {
 	out, err := doorAnswered(true, 64, doorAskWait, "uids", base)
 	if k, ok := exitKind(err); ok {
-		return 0, 0, "", doorSaid("the door gave no uids", k)
+		return 0, 0, "", doorSaid("the door gave none", k)
 	}
 	if err != nil {
 		return 0, 0, "", fmt.Errorf("the door gave no uids: %w", err)
@@ -141,7 +140,7 @@ func (s *doorSide) uids(base string) int {
 	}
 	e, p, err := claimsStoreWithin(s.uidRoot, waitBound).LookupPair(envOwner)
 	if err != nil {
-		return s.refused(fmt.Errorf("refused: the uids of %s: %w", envOwner, err))
+		return s.refused(fmt.Errorf("refused: the uids of %s: %w", door.EnvPath(envOwner), err))
 	}
 	if s.projectID != "" {
 		fmt.Println(e, p, s.projectID)
@@ -254,27 +253,11 @@ func envUID(claims []uids.Claim, name string) (uint32, bool) {
 // alone, and never a name the directory is not: a --destroy takes an environment's
 // containers down by its name, so a container on its uid under another would outlive its free.
 func dirOwners(project, tree, real, name string, claims []uids.Claim) []uids.Owner {
-	rel, ok := strings.CutPrefix(real, strings.TrimRight(tree, "/")+"/")
-	if !ok {
+	o, ok := door.EnvOfDir(project, tree, real, name)
+	if !ok || !slices.ContainsFunc(claims, func(c uids.Claim) bool { return c.Owner == o }) {
 		return nil
 	}
-	parts := strings.Split(rel, "/")
-	var candidates []uids.Owner
-	if o, err := uids.EnvOwner(project, "", parts[0]); err == nil {
-		candidates = append(candidates, o)
-	}
-	if len(parts) > 1 {
-		if o, err := uids.EnvOwner(project, parts[0], parts[1]); err == nil {
-			candidates = append(candidates, o)
-		}
-	}
-	var owners []uids.Owner
-	for _, o := range candidates {
-		if o.ComposeName() == name && slices.ContainsFunc(claims, func(c uids.Claim) bool { return c.Owner == o }) {
-			owners = append(owners, o)
-		}
-	}
-	return owners
+	return []uids.Owner{o}
 }
 
 // uidsOfOwners are what a container of those environments may run as: each one's uid and its

@@ -2,6 +2,7 @@ package activity
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -17,6 +18,20 @@ type Log struct {
 	// Counts is the counter's file (AppendCounted), beside Unwritten, "" for none: every counted
 	// line is then written in full.
 	Counts string
+	// Max is a line's cap, its newline included: MaxLine when 0, MaxDoorLine for the door's
+	// lines, which always encode at it.
+	Max int
+	// test is a test's hooks into DoorTurn, nil for none.
+	test *turnHooks
+}
+
+// turnHooks are a test's: DoorTurn's clock, where it ends a turn as a kill would, and whether it
+// skips its sync, which only a crash of the machine would tell (macOS's is a full flush, which a
+// test of many turns would spend its time in).
+type turnHooks struct {
+	clock  func() time.Time
+	endAt  func(step string) bool
+	noSync bool
 }
 
 // reopenWait is how long an open of the log waits out a rotation (openPast).
@@ -44,7 +59,7 @@ func (g Log) appendOwed(ls []Line, owed int) bool {
 	n := 0
 	now := time.Now()
 	for i, l := range ls {
-		line, err := Encode(l, now, MaxLine)
+		line, err := Encode(l, now, cmp.Or(g.Max, MaxLine))
 		switch {
 		case err != nil && i >= owed:
 			g.unwritten(1)
@@ -127,6 +142,10 @@ func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
 }
+
+// Unwrote counts n lines the log did not take, Unwritten's (W0016): a line its writer could not
+// even try (the door's turn, its lock's file or its state failing).
+func (g Log) Unwrote(n int) { g.unwritten(n) }
 
 // unwritten counts n lines the log did not take.
 func (g Log) unwritten(n int) {

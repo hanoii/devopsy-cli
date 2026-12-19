@@ -101,6 +101,14 @@ const (
 type Line struct {
 	// T is the server's clock, UTC, in milliseconds (TimeFormat).
 	T string `json:"t"`
+	// As is the project user a line behind the door is about (sudo's SUDO_USER), Project that
+	// user's project's id where the server has one (on a line of the deploy user's about a project
+	// user too, For naming it), and Claim marks a line a project user's devopsy asked the door to
+	// write, history and never evidence: none of the three is ever a caller's word. They come
+	// first after T, so that a line cut short says whose it was in its first bytes.
+	As      string `json:"as,omitempty"`
+	Project string `json:"project,omitempty"`
+	Claim   bool   `json:"claim,omitempty"`
 	// Op is the invocation's id (OpPattern).
 	Op    string `json:"op,omitempty"`
 	Kind  string `json:"kind"`
@@ -174,7 +182,7 @@ type Line struct {
 	// Key, Comment and Restricted are an SSH key's, as the server wrote it: its SHA256
 	// fingerprint, its comment (at most MaxComment bytes), and whether its options hold restrict,
 	// no other option (a command= or a from= is a value). For is the project a project user is
-	// of, by name, and Project that project's id where the server has one.
+	// of, by name (Project its id, below).
 	Key        string `json:"key,omitempty"`
 	Comment    string `json:"comment,omitempty"`
 	Restricted bool   `json:"restricted,omitempty"`
@@ -182,7 +190,6 @@ type Line struct {
 	// one by), on its removal's line, which has no Key.
 	KeysLine string `json:"line,omitempty"`
 	For      string `json:"for,omitempty"`
-	Project  string `json:"project,omitempty"`
 	// Lock, Held and Asked are a lock wait's that gave up: the lock, by its fixed name (Locks);
 	// the wait's own words for what held it, at most MaxHeld bytes; what asked for it, an
 	// operation's kind, devopsy's own flag or a compose verb, never an argument.
@@ -201,8 +208,16 @@ type Line struct {
 	Count int    `json:"count,omitempty"`
 	Hour  string `json:"hour,omitempty"`
 	Last  string `json:"last,omitempty"`
-	// User is the login that ran it, a fact; By, From and Run are what the session claims:
-	// the operator (remote.Whoami), the client's address and port, a CI run's URL.
+	// Flags are a compose word's flags behind the door, by the names door.Verbs has them under,
+	// never a value; Image and Digest an image the door fetched for a project, the reference
+	// asked as door.Policy.Claimable took it and the digest of the manifest its registry served;
+	// Capped the kind a not-written line stands for (DoorLines' caps).
+	Flags  []string `json:"flags,omitempty"`
+	Image  string   `json:"image,omitempty"`
+	Digest string   `json:"digest,omitempty"`
+	Capped string   `json:"capped,omitempty"`
+	// User is the login that ran it, a fact, never a caller's word. By, From and Run are what the session claims: the operator
+	// (remote.Whoami), the client's address and port, a CI run's URL.
 	User string `json:"user,omitempty"`
 	By   string `json:"by,omitempty"`
 	From string `json:"from,omitempty"`
@@ -312,10 +327,11 @@ const (
 	LockUIDs         = "uids"
 	LockStart        = "start"
 	LockProjectUsers = "project-users"
+	LockActivity     = "activity"
 )
 
 // Locks are the locks' names, the only ones a line keeps.
-var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers}
+var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers, LockActivity}
 
 // MaxHeld caps a lock-gave-up's Held.
 const MaxHeld = 200
@@ -576,6 +592,10 @@ var Kinds = []Kind{
 	}},
 	{Name: KindLockGaveUp, Phase: PhaseNote, OpenOnly: true, Words: func(l Line) string {
 		w := "gave up waiting for the " + l.Lock + " lock"
+		// A project's activity lock is its turn: the door's lock of no one's operation.
+		if l.Lock == LockActivity {
+			w = "gave up waiting for the project's turn to write to the activity log"
+		}
 		if l.Asked != "" {
 			w = l.Asked + " " + w
 		}
@@ -638,7 +658,7 @@ var Kinds = []Kind{
 		if !slices.Contains(CountedVerbs, l.Verb) {
 			return Line{}, false
 		}
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Verb: l.Verb, Service: l.Service, Redirected: l.Redirected, TTY: l.TTY, By: l.By}, true
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Verb: l.Verb, Service: l.Service, Redirected: l.Redirected, TTY: l.TTY, By: l.By, As: l.As, Project: l.Project}, true
 	}},
 	{Name: KindCommand, Phase: PhaseExec, Words: func(l Line) string { return "project command " + l.Command + " ran" }},
 	{Name: KindCapability, Phase: PhaseExec, Words: func(l Line) string { return "capability " + l.Command + " ran" }},
@@ -689,9 +709,11 @@ var Kinds = []Kind{
 		}
 		return "said for the admin: " + l.Code
 	}, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Code: l.Code}, true
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Code: l.Code, As: l.As, Project: l.Project, Claim: l.Claim}, true
 	}},
 }
+
+func init() { Kinds = append(Kinds, doorKinds...) }
 
 // setupWords are an apply's words, what its subject: what it changed, or how it ended.
 func setupWords(what string) func(Line) string {
@@ -1544,8 +1566,11 @@ func KindOf(name string) (Kind, bool) {
 
 // Encode is l as one line of the log, its Msg from its kind's words and its time now when it
 // has none, at most max bytes with its newline: a longer one has its Msg cut first, said in it,
-// then its lists counted, what was left as it was (Same) before what changed (Changed). A kind not in the registry is an error: a line of devopsy's
-// own is always one.
+// then its lists counted, what was left as it was (Same) before what changed (Changed), then
+// the rest it can do without dropped (shrink), down to t, kind, phase, result, op, env, user,
+// as, project and claim, which a door's line (MaxDoorLine, its Env within MaxDoorEnv) always
+// fits in: a caller choosing a field's length never unwrites its line. A kind not in the
+// registry is an error: a line of devopsy's own is always one.
 func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	k, ok := KindOf(l.Kind)
 	if !ok {
@@ -1560,17 +1585,8 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 		return nil, err
 	}
 	for len(b)+1 > max {
-		switch {
-		case l.Msg != cutWords && len(l.Msg) > 0:
-			l.Msg = cutWords
-		case len(l.Same) > 0:
-			l.SameMore += len(l.Same)
-			l.Same = nil
-		case len(l.Changed) > 0:
-			l.More += len(l.Changed)
-			l.Changed = nil
-		default:
-			return nil, fmt.Errorf("activity: a %s line of %d bytes, over %d", l.Kind, len(b)+1, max)
+		if !shrink(&l) {
+			return nil, errTooLong(l, len(b)+1, max)
 		}
 		if b, err = json.Marshal(l); err != nil {
 			return nil, err
@@ -1620,5 +1636,9 @@ func CountTimes(l Line, loc *time.Location) string {
 // cutWords is a line's Msg once cut to fit.
 const cutWords = "(its words cut: the line was too long)"
 
-// MaxLine is a line's cap, its newline included.
+// MaxLine is a line's cap, its newline included: the smallest page's size, no more
+// (TestLinesFitAPage). A write is cut only between two pages of the file, so the write after a
+// cut starts on a page and either fits in it whole or holds a newline: no two pieces of cut
+// lines are ever joined with no newline between them, which the reader's fix (parseLogLine) and
+// its 64 KiB a line (lineReader) rely on.
 const MaxLine = 4096

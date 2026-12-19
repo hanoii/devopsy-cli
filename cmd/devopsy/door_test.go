@@ -26,6 +26,7 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -2565,6 +2566,18 @@ func doorComposeHelper(dir string) {
 		side.vets = []remote.DoorVet{{Label: "vetted.*", Command: vet}}
 	}
 	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
+	// The request's writer, on a log the test made (TestDoorWritesAFactBeforeItsChange), asked
+	// the word a test gives, its turns beside the log, their wait bounded as a test asks.
+	if log := os.Getenv("DEVOPSY_TEST_DOOR_ACTIVITY"); log != "" {
+		turns := doorTurns{dir: filepath.Join(filepath.Dir(log), "turns", testProjectID), caps: activity.DoorCapsOf(0)}
+		if b, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_TURN_BOUND")); err == nil {
+			turns.bound = newSharedBound(b)
+		}
+		g := activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}
+		side.writer = newDoorLines(g, "devopsy-shop", "shop", testProjectID, testOp, os.Getenv("DEVOPSY_TEST_DOOR_ASKED"), turns)
+		doorWriter = side.writer
+		report.Default().OnCode = doorCodeSaid
+	}
 	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {
@@ -2677,6 +2690,33 @@ func TestDoorLiftsTheFileSizeLimit(t *testing.T) {
 	var now unix.Rlimit
 	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &now); err != nil || now.Cur != unix.RLIM_INFINITY {
 		t.Errorf("the door's file size limit: %+v (%v)", now, err)
+	}
+}
+
+// The door runs with doorOpenFiles open files at least, its caller's soft limit raised to its
+// hard one, and refuses under fewer, that refusal logged as any (refused.log): its activity
+// lines' opens would fail and nothing else, and a caller's limit must not make a refusal go
+// unseen. In a helper process (openFilesHelper), whose hard limit it lowers for good.
+func TestDoorRaisesItsOpenFiles(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		hard    string
+		refused bool
+	}{
+		{"4096", false},
+		{"100", true},
+		{"10", true},
+	} {
+		log := filepath.Join(t.TempDir(), "refused.log")
+		cmd := exec.Command("/bin/sh", "-c", `ulimit -Sn 10 && ulimit -Hn "$1" && exec "$2"`, "sh", c.hard, os.Args[0])
+		cmd.Env = append(os.Environ(), "DEVOPSY_TEST_OPEN_FILES="+log)
+		out, err := cmd.CombinedOutput()
+		if refused := strings.Contains(string(out), "at least 256 open files"); refused != c.refused || err != nil && !c.refused {
+			t.Errorf("hard limit %s: refused %v, want %v (%v):\n%s", c.hard, refused, c.refused, err, out)
+		}
+		if logged, _ := os.ReadFile(log); c.refused && !strings.Contains(string(logged), "at least 256 open files") {
+			t.Errorf("hard limit %s: the refusal not logged: %q", c.hard, logged)
+		}
 	}
 }
 
@@ -3296,4 +3336,24 @@ func TestDoorUIDsAnswersByKind(t *testing.T) {
 			t.Errorf("%s: exits %v for a wait, a refusal and the rest, want %v", c.args[0], got, []int{c.wait, c.refused, c.odd})
 		}
 	}
+}
+
+// openFilesHelper runs doorLimits and doorFewFiles for TestDoorRaisesItsOpenFiles, under the
+// limits that test set, refusing as the door does into the refusals' log the test names
+// (DEVOPSY_TEST_OPEN_FILES), else failing where the soft limit stayed under the floor.
+func openFilesHelper() {
+	err := doorLimits()
+	if err == nil {
+		doorLog = os.Getenv("DEVOPSY_TEST_OPEN_FILES")
+		err = doorFewFiles()
+	}
+	if err != nil {
+		os.Exit(doorRefused(doorCouldNotTell, err))
+	}
+	var l unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &l); err != nil || l.Cur < doorOpenFiles {
+		fmt.Printf("the open files' limit: %+v (%v)\n", l, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
 }

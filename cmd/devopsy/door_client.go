@@ -132,7 +132,7 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	if say {
 		// As the door says them: its lines proven with the session's token, which sudo's rule
 		// keeps for it (doorKept).
-		c.Env, c.Stderr = proofEnv(os.Environ()), errOut
+		c.Env, c.Stderr = withOp(proofEnv(os.Environ())), errOut
 		return doorAnswer(c, max, runAlone(within))
 	}
 	// Held: with a token of this client's own, so only the lines the door proved are said on
@@ -140,7 +140,7 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	var r *report.ProofReader
 	var said *report.Held
 	c.Env, r, said = report.Holding(os.Environ(), true)
-	c.Stderr = r
+	c.Env, c.Stderr = withOp(c.Env), r
 	out, err := doorAnswer(c, max, runAlone(within))
 	r.Flush()
 	if doorRefusedIt(err) {
@@ -150,6 +150,18 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	// said (report.Logger.Settle), a warning of the door's included, its failure the caller's.
 	_ = report.Default().Settle(said, nil, nil)
 	return out, err
+}
+
+// withOp is env, sudo's for the door, with this invocation's id (invocationOp: its session's,
+// else its own), which sudo's rule keeps for the door (doorKept) to join its lines to the
+// operation that asked: set where sudo's environment is built, never in this process's own,
+// which a project command it runs would inherit.
+func withOp(env []string) []string {
+	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, remote.OpEnv+"=") })
+	if op := invocationOp(); op != "" {
+		out = append(out, remote.OpEnv+"="+op)
+	}
+	return out
 }
 
 // heldRefusal is a quiet ask's refusal err, what the door said held, as one error
@@ -344,7 +356,7 @@ func doorHandOver(args []string) int {
 	}
 	// The door's lines go to the session as it says them, proven with the session's token,
 	// which sudo's rule keeps for it (doorKept).
-	err = syscall.Exec(c.Path, append([]string{"sudo"}, c.Args[1:]...), proofEnv(os.Environ()))
+	err = syscall.Exec(c.Path, append([]string{"sudo"}, c.Args[1:]...), withOp(proofEnv(os.Environ())))
 	report.Fail(fmt.Errorf("running sudo: %w", err))
 	return 1
 }

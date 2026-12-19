@@ -213,6 +213,10 @@ door:
       # the only one its labels may say. Default: none, its projects
       # stopping with those at 0 and never waited for.
       shutdown-priority: 100
+      # How many lines an hour the activity log takes of what the door
+      # does for it. Lines of one kind on one environment take 3 in 20 of
+      # them at most, and its syncs' keys as many more. Default: 200.
+      activity-lines: 400
 
 # Settings for releases landing on this machine: on a server, its own
 # file. Never from a project.

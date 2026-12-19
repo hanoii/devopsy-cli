@@ -21,13 +21,17 @@ import (
 // --ignore-pull-failures says each and ends with 0, as compose does. A claim the door refuses
 // for what its registry served ends the pull as any refusal does, logged. What it says goes to stderr, as compose's
 // progress does.
-func (s *doorSide) pull(config string, file map[string]any, profiles, dir string, argv []string) int {
+func (s *doorSide) pull(config string, file map[string]any, profiles, dir, real string, argv []string) int {
 	active, err := s.activeServices(file, profiles, dir)
 	if err != nil {
 		return s.refused(err)
 	}
 	plan, err := door.PlanPull(file, active, argv, s.policy)
 	if err != nil {
+		return s.refused(err)
+	}
+	// Its line, past its checks and before its first fetch.
+	if err := s.composeFact(file, real, argv); err != nil {
 		return s.refused(err)
 	}
 	for _, image := range plan.Images {

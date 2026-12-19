@@ -539,7 +539,7 @@ func TestResultOf(t *testing.T) {
 	unmarked := fmt.Errorf("%w: nothing copied", waitEnded("the release lock"))
 	// A project's load whose ask for the uids ran out, as setUIDs returns it (exitOf), in a
 	// load after the check phase's (an import's uid map, the ps a stop starts with).
-	load := fmt.Errorf("docker compose ps: %w: nothing imported", &cli.ExitError{Code: 1, Err: fmt.Errorf("the uids of shop/prod: %w", doorSaid("the door gave no uids", waitRanOut))})
+	load := fmt.Errorf("docker compose ps: %w: nothing imported", &cli.ExitError{Code: 1, Err: fmt.Errorf("the uids of shop/prod: %w", doorSaid("the door gave none", waitRanOut))})
 	other := errors.New("docker failed")
 	for _, c := range []struct {
 		err          error

@@ -62,6 +62,9 @@ func (l *Logger) To(w io.Writer) *Logger {
 	return &c
 }
 
+// Writer is what l writes to, for a copy of l writing through it (To).
+func (l *Logger) Writer() io.Writer { return l.w }
+
 // Color says whether l paints.
 func (l *Logger) Color() bool { return l.color }
 

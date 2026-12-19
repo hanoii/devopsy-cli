@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -1082,5 +1083,66 @@ func TestOwnRefTakesItsClaimHolds(t *testing.T) {
 		if hold := images.ClaimHold("busybox", project, "sha256:0123456789abcdef"); p.OwnRef(hold) {
 			t.Errorf("%s's claim hold %s is shop's", project, hold)
 		}
+	}
+}
+
+// Every request Decide lets through names what it comes to, from its closed list (Class): set
+// by the branch that decided it, a util container's by its form, never by the caller's words,
+// those that only read classed so (activity.DoorClassReads), so a request whose class is
+// forgotten is written rather than taken for a read. What it acts on is read where Decide read
+// it: a container's compose name by its labels, a mount's by its path, a directory of the tree
+// by its real path, and a clone as of no one name.
+func TestDecideClassesEachRequest(t *testing.T) {
+	t.Parallel()
+	entry := "/space/mnt/shop-prod/data"
+	read := activity.DoorRead
+	for _, c := range []struct {
+		argv     []string
+		class    string
+		names    []string
+		unplaced bool
+	}{
+		{[]string{"version"}, read, nil, false},
+		{[]string{"ps", "-q", "--no-trunc"}, read, nil, false},
+		{[]string{"inspect", "mine"}, read, nil, false},
+		{[]string{"network", "inspect", "traefik"}, read, nil, false},
+		{[]string{"volume", "inspect", "shop-prod_data"}, read, nil, false},
+		{[]string{"image", "inspect", "busybox:1.37"}, read, nil, false},
+		{[]string{"image", "rm", "busybox:devopsy-shop-prod-1"}, activity.DoorImageRemoved, nil, false},
+		{[]string{"image", "prune", "-f"}, activity.DoorClaimsDropped, nil, false},
+		{[]string{"tag", "sha256:abc", "busybox:devopsy-shop-prod-20260101"}, read, nil, false},
+		{[]string{"tag", "postgres:16", "busybox:devopsy-shop-prod-20260101"}, activity.DoorHoldTagged, nil, false},
+		{[]string{"pull", "-q", "nginx:1.27"}, activity.DoorRead, nil, false},
+		{[]string{"volume", "create", "--label", "com.docker.compose.project=shop-prod", "--label", "com.docker.compose.volume=db", "shop-prod_db"}, activity.DoorVolumeMade, []string{"shop-prod"}, false},
+		{[]string{"rm", "-f", "mine"}, activity.DoorRemoved, []string{"shop-prod"}, false},
+		{[]string{"exec", "-i", "task", "rsync", "--server", "--daemon", "--config=/tmp/rsyncd.conf", "."}, activity.DoorServed, []string{"shop-dev"}, false},
+		{[]string{"build", "-q", "-t", "util:1", "-"}, activity.DoorUtilBuilt, nil, false},
+		{[]string{"run", "--rm", "--name", "devopsy-owners-shop-prod-1", "--label", "devopsy.env=shop-prod", "--network", "none",
+			"--mount", "type=bind,source=" + entry + ",target=/mnt/data", "util:1", "sh", "-c", "own script", "sh", "data", "10001:10001"}, activity.DoorFormClass("owners"), []string{"shop-prod", "shop-prod"}, false},
+		{[]string{"run", "--mount", "type=bind,source=" + entry + ",target=/x/data,readonly", "-v", "shop-prod_db:/x/db:ro", "util:1", "sh", "-c", "export script", "sh", "data", "db"}, activity.DoorFormClass("export"), []string{"shop-prod", "shop-prod"}, false},
+		{[]string{"run", "-v", "/space/mnt/shop-prod:/m:ro", "-v", "shop-prod_db:/v/db:ro", "util:1", "du", "-sk", "/m/data", "/v/db"}, activity.DoorFormClass("du"), []string{"shop-prod", "shop-prod"}, false},
+		{[]string{"run", "-v", "/space/mnt/shop-prod:/mnt", "util:1", "find", "/mnt", "-mindepth", "1", "-delete"}, activity.DoorFormClass("empty"), []string{"shop-prod"}, false},
+		{[]string{"run", "-v", "/space/mnt/shop-prod:/src:ro", "-v", "/space/mnt/shop-dev:/dst", "util:1", "rsync", "-a", "/src/data/", "/dst/data/"}, activity.DoorFormClass("rsync"), []string{"shop-prod", "shop-dev"}, false},
+		{[]string{"run", "-v", "/space/clones/shop/abc/mnt:/src:ro", "-v", "/space/mnt/shop-dev:/dst", "util:1", "rsync", "-a", "/src/data/", "/dst/data/"}, activity.DoorFormClass("rsync"), []string{"shop-dev"}, true},
+		{receive("/space/mnt/shop-prod/data:/mnt/data", "devopsy::data/", "/mnt/data/"), activity.DoorFormClass("receive"), []string{"shop-prod"}, false},
+	} {
+		a, err := decide(t, c.argv...)
+		if err != nil {
+			t.Errorf("%q: %v", c.argv, err)
+			continue
+		}
+		if a.Class != c.class || !slices.Equal(a.Names, c.names) || a.Unplaced != c.unplaced {
+			t.Errorf("%q: class %q on %q (unplaced %v), want %q on %q (%v)", c.argv, a.Class, a.Names, a.Unplaced, c.class, c.names, c.unplaced)
+		}
+	}
+	// Every form of the table has its class, and only the forms that read are classed so.
+	for _, f := range forms(testKnown) {
+		if reads := slices.Contains(activity.DoorReadForms, f.name); activity.DoorClassReads(activity.DoorFormClass(f.name)) != reads {
+			t.Errorf("form %s: reads %v", f.name, reads)
+		}
+	}
+	// An Action no branch classed is written all the same.
+	if activity.DoorClassReads((&Action{}).Class) {
+		t.Error("a request with no class is taken for a read")
 	}
 }

@@ -126,20 +126,17 @@ func (u doorUsers) idOf(project string, renew bool) (id string, made bool, err e
 	return id, true, u.rewrite()
 }
 
-// atStart is a door request's start for project's user, past its stillAsked: a user under
-// door: users: with no entry file and no id gets its id now, its first need, then the live
-// users' list is rewritten. It is the user's id, "" while it has none (an entry made before
-// ids, given one by add).
-func (u doorUsers) atStart(project string) (string, error) {
-	id, ok, err := readProjectID(door.ProjectIDFileOf(u.dir, project))
-	if err != nil {
-		return "", err
-	}
-	if !ok && !fileExists(door.EntryFileOf(u.dir, project)) {
-		id, _, err := u.idOf(project, false)
+// idAtStart is a door request's start for project's user, past its stillAsked: a user under
+// door: users: with no entry file and no id gets its id now, its first need. It is the user's
+// id, "" while it has none (an entry made before ids, given one by add). The live users' list
+// is rewritten after it (rewrite), once the request's writer has the id.
+func (u doorUsers) idAtStart(project string) (string, error) {
+	file := door.ProjectIDFileOf(u.dir, project)
+	id, ok, err := readProjectID(file)
+	if err != nil || ok || fileExists(door.EntryFileOf(u.dir, project)) {
 		return id, err
 	}
-	return id, u.rewrite()
+	return writeProjectID(file, false)
 }
 
 // drop removes project's user's id, and then each of also (its entry), then rewrites the live
@@ -147,6 +144,20 @@ func (u doorUsers) atStart(project string) (string, error) {
 // again for a project no longer live: a destroy's last step, whose start locks' free has waited
 // out its starts.
 func (u doorUsers) drop(project string, also ...string) error {
+	// The user's counts, written once its id is gone, as its own and as a user gone, its owner
+	// read before (the list without it no longer names it): its turns' directory and its sign go
+	// in that flush once it owes nothing (a door in a turn keeps them, for a later flush).
+	if id, ok, err := readProjectID(door.ProjectIDFileOf(u.dir, project)); err == nil && ok {
+		if d, err := remote.ServerDoor(); err == nil {
+			if owners, err := doorOwners(d, u.dir); err == nil {
+				if o, ok := owners[id]; ok {
+					o.Gone = true
+					owners[id] = o
+				}
+				defer flushDoorTurnsOf(u.dir, owners, time.Time{}, id)
+			}
+		}
+	}
 	for _, f := range append([]string{door.ProjectIDFileOf(u.dir, project)}, also...) {
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -162,8 +173,9 @@ func (u doorUsers) drop(project string, also ...string) error {
 // "<user> <project> <id>" line for each project user there is (an entry, a plain --project-users
 // remove's included, or a door: users: line) with an id, from the users and ids read under the
 // lock, replaced by rename, never written in place: a vet reading part of it would miss the
-// users past that part. It makes no id, and an id that does not read fails it, never drops its
-// user.
+// users past that part. A list that already holds those lines is left as it is: every request's
+// start rewrites it, and a write on a full disk would refuse every request, a stop included. It
+// makes no id, and an id that does not read fails it, never drops its user.
 func (u doorUsers) rewrite() error {
 	file := door.LiveUsersOf(u.dir)
 	if err := u.writeUnderLock(file); err != nil {
@@ -197,6 +209,9 @@ func (u doorUsers) writeUnderLock(file string) error {
 				fmt.Fprintf(&lines, "%s %s %s\n", who, project, id)
 			}
 		}
+	}
+	if b, err := os.ReadFile(file); err == nil && string(b) == lines.String() {
+		return nil
 	}
 	// The lock held, the temporary file is no other's.
 	tmp := file + ".tmp"

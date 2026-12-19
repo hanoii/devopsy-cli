@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -90,6 +91,10 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	// containers, which compose then holds.
 	c.name, _ = file["name"].(string)
 	owners := dirOwners(s.policy.Project, s.policy.Tree, real, c.name, s.claims)
+	// The environment every line of the request names, read from the path and name checked.
+	if o, ok := door.EnvOfDir(s.policy.Project, s.policy.Tree, real, c.name); ok {
+		s.writer.setEnv(o)
+	}
 	starts := door.StartsContainers(argv[0])
 	if starts {
 		if owners, c.locks, err = s.startLocks(real, c.name); err != nil {
@@ -127,7 +132,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	}
 	if argv[0] == "pull" {
 		c.answered = true
-		return c, s.pull(config, file, profiles, dir, argv)
+		return c, s.pull(config, file, profiles, dir, real, argv)
 	}
 	s.policy.Label(file)
 	// The image check pins what it checked into the file (startImage), so the file compose
@@ -290,6 +295,10 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			}
 		}
 	}
+	// Its line, last before the exec, as main's is past its start locks.
+	if err := s.composeFact(file, real, argv); err != nil {
+		return s.refused(err)
+	}
 	err = execDecided(s.real, append(cmd, argv...), env)
 	// The locks' descriptors stay open up to the exec (main's KeepAlive says why).
 	runtime.KeepAlive(locks)
@@ -314,25 +323,55 @@ func execDecided(path string, argv, env []string) error {
 	return syscall.Exec(path, argv, env)
 }
 
-// doorLimits lifts the file size limit the door's caller hands it through sudo, or refuses
-// to run under one it cannot lift: under it the door's append to its refusals' log would fail
-// without a word (SIGXFSZ ignored or not), and its caller keep what it was refused out of the
-// admin's sight.
+// doorLimits lifts the limits the door's caller hands it through sudo, or refuses to run under
+// one it cannot lift: under a file size limit the door's append to its refusals' log or the
+// activity log would fail without a word (SIGXFSZ ignored or not). Each soft limit is raised to
+// its hard one, the open files' too, whose floor doorFewFiles checks once a refusal is logged.
 func doorLimits() error {
+	if err := raiseLimit(unix.RLIMIT_FSIZE); err != nil {
+		return err
+	} else if l := limitOf(unix.RLIMIT_FSIZE); l.Max != unix.RLIM_INFINITY {
+		return errors.New("refused: the door runs with no file size limit, and its caller's cannot be lifted")
+	}
+	// A raise the kernel refuses (macOS takes no soft limit past its own maximum) is judged by
+	// the soft limit it leaves.
+	_ = raiseLimit(unix.RLIMIT_NOFILE)
+	return nil
+}
+
+// doorFewFiles refuses a request whose open files, raised to its caller's hard limit
+// (doorLimits), are fewer than doorOpenFiles: its activity lines' opens would fail and nothing
+// else. The door checks it once its refusals' log is set, which a few files are enough for, so
+// the refusal is logged as any other: a caller's limit never makes a refusal go unseen.
+func doorFewFiles() error {
+	if l := limitOf(unix.RLIMIT_NOFILE); l.Cur < doorOpenFiles {
+		return fmt.Errorf("refused: the door runs with at least %d open files, and its caller's limit is %d", doorOpenFiles, l.Cur)
+	}
+	return nil
+}
+
+// doorOpenFiles is the fewest open files the door runs with (doorLimits): a request holds its
+// locks, its rendered file, the logs and what it runs, a few dozen at most.
+const doorOpenFiles = 256
+
+// raiseLimit raises resource's soft limit to its hard one.
+func raiseLimit(resource int) error {
 	var l unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &l); err != nil {
+	if err := unix.Getrlimit(resource, &l); err != nil {
 		return err
 	}
 	if l.Cur != l.Max {
 		l.Cur = l.Max
-		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &l); err != nil {
-			return err
-		}
-	}
-	if l.Max != unix.RLIM_INFINITY {
-		return errors.New("refused: the door runs with no file size limit, and its caller's cannot be lifted")
+		return unix.Setrlimit(resource, &l)
 	}
 	return nil
+}
+
+// limitOf is resource's limit, as it is now (both 0 when it cannot be read).
+func limitOf(resource int) unix.Rlimit {
+	var l unix.Rlimit
+	_ = unix.Getrlimit(resource, &l)
+	return l
 }
 
 // floorAsked names what of verb's, its file and the values handed over only a compose at its
@@ -390,6 +429,13 @@ func (s *doorSide) checkedDown(name string, flags []string) (argv, env []string,
 		}
 		if err := s.stillAsked(); err != nil {
 			return fmt.Errorf("refused: %w", err)
+		}
+		// Its line, on the environment whose claim holds the name, before the down.
+		l := s.writer.line(activity.KindCompose)
+		l.Env = s.writer.envOf(envOfName(s.claims, name))
+		l.Verb, l.Flags = "down", flagsOf(down)
+		if err := s.factFirst(l); err != nil {
+			return err
 		}
 		argv = append([]string{"docker", "compose", "-p", name}, down...)
 		return nil
@@ -544,13 +590,17 @@ func (r imageLabelsRefused) Unwrap() []error {
 // a vet (door: vets:) or let it through (door: labels:).
 func (s *doorSide) refusedLabels(err error, why ...error) int {
 	l := s.logger()
-	code := doorRefusedOn(l, s.exitOf(err), err)
-	for _, e := range why {
+	unchecked := slices.ContainsFunc(why, func(e error) bool {
 		var u *door.UncheckedLabel
-		if errors.As(e, &u) {
-			l.SayForAdmin(report.ErrorLevel, report.LabelUnchecked)
-			break
-		}
+		return errors.As(e, &u)
+	})
+	said := ""
+	if unchecked {
+		said = report.LabelUnchecked.ID
+	}
+	code := doorRefusedSaying(l, s.exitOf(err), err, said)
+	if unchecked {
+		l.SayForAdmin(report.ErrorLevel, report.LabelUnchecked)
 	}
 	return code
 }

@@ -3,6 +3,7 @@ package activity
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 )
 
 // countedLog is a log with its counter's file in a test's directory, and a reader of its lines.
@@ -379,5 +382,68 @@ func TestCountsOwedWhileTheLogTakesNone(t *testing.T) {
 	g.flush(h.Add(2*time.Hour + time.Minute))
 	if ls := lines(); len(ls) != 4 || ls[3].Count != 1 || ls[3].Hour != "2026-12-01T15:00:00Z" {
 		t.Errorf("the next hour's count: %+v", ls[3:])
+	}
+}
+
+// forking starts commands in the background until the test ends, as the deploy user's devopsy
+// does beside a sweep: a fork in flight holds a copy of every descriptor until its exec.
+func forking(t *testing.T) {
+	t.Helper()
+	stop := make(chan struct{})
+	var forks sync.WaitGroup
+	for range 8 {
+		forks.Add(1)
+		go func() {
+			defer forks.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = exec.Command("true").Run()
+				}
+			}
+		}()
+	}
+	t.Cleanup(func() {
+		close(stop)
+		forks.Wait()
+	})
+}
+
+// lockFree says whether file's lock is free right now, letting it go again at once.
+func lockFree(t *testing.T, file string) bool {
+	t.Helper()
+	f, err := os.OpenFile(file, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	ok, err := pathlock.TryFlock(f, syscall.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	}
+	return ok
+}
+
+// The counts file's lock is free the moment a write of it ends, whatever the process forks
+// meanwhile: it is let go before its file is closed (pathlock.Release), so a counted line
+// right after one never finds it held and writes its line whole.
+func TestCountsLockLetGoBesideForks(t *testing.T) {
+	t.Parallel()
+	g, _ := countedLog(t)
+	forking(t)
+	held := 0
+	for range 200 {
+		g.AppendCounted(execOn("web", "", false))
+		if !lockFree(t, g.Counts) {
+			held++
+		}
+	}
+	if held > 0 {
+		t.Errorf("the counts' lock still held right after %d of 200 writes", held)
 	}
 }

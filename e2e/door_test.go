@@ -318,7 +318,8 @@ func doorUserOn(t *testing.T, alias, project string) string {
 }
 
 // A project user added and removed on a real server writes the server's own lines, by its
-// project: the add's start and end, ok, and the removal's, ok, on no environment.
+// project: the add's start and end, ok, and the removal's, ok, on no environment. A project
+// user's requests write the door's own lines, capped by the hour.
 func TestDoorActivityE2E(t *testing.T) {
 	const project = "dooract"
 	name := doorServer(t)
@@ -348,6 +349,57 @@ func TestDoorActivityE2E(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the lines:\n%q\nwant:\n%q", got, want)
+	}
+
+	// A project user's release and compose words through the door write the door's lines, its
+	// user's and project's, with the invocation's id, a read none; past its cap (3 lines of one
+	// kind on one environment, at activity-lines 20) a not-written line stands for the rest.
+	const capped = "dooractcap"
+	recordDeployUser(t, name, "devopsy")
+	dir := doorProject(t, capped, "services:\n  web:\n"+doorService+"    command: [sleep, infinity]\n", nil)
+	user := "devopsy-" + capped
+	entry := "/home/devopsy/.config/devopsy/door/users/" + user + ".yaml"
+	if out, code := execIn(t, []string{"-w", "/", name}, `echo 'activity-lines: 20' >>`+entry); code != 0 {
+		t.Fatalf("the entry (%d): %s", code, out)
+	}
+	t.Cleanup(func() { op(t, dir, "devopsy @prod down") })
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("--release (%d):\n%s", code, out)
+	}
+	for i := range 4 {
+		if out, code := op(t, dir, "devopsy @prod up -d"); code != 0 {
+			t.Fatalf("up %d (%d):\n%s", i, code, out)
+		}
+	}
+	if out, code := op(t, dir, "devopsy @prod ps"); code != 0 {
+		t.Fatalf("ps (%d):\n%s", code, out)
+	}
+	var compose, over, reads int
+	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
+		l := e.Line
+		// A count not yet written is a pending row, no line.
+		if l.As != user || e.Pending != "" {
+			continue
+		}
+		switch {
+		// A count's line stands for many requests and names none's op or login.
+		case l.Count > 0 && (l.Project == "" || !strings.HasPrefix(l.Env, capped+"/")):
+			t.Errorf("a door count's line without its project or environment: %+v", l)
+		case l.Count > 0:
+		case l.Project == "" || l.Op == "" || l.User != "devopsy" || !strings.HasPrefix(l.Env, capped+"/"):
+			t.Errorf("a door line without its project, op, login or environment: %+v", l)
+		case l.Kind == activity.KindCompose && l.Verb == "ps":
+			reads++
+		case l.Kind == activity.KindCompose:
+			compose++
+		case l.Kind == activity.KindNotWritten && l.Capped == activity.KindCompose:
+			over++
+		}
+	}
+	// The control: the cap's lines are written, the rest only counted behind a line of their
+	// verb (the release's pull and up among them).
+	if compose != 3 || over < 1 || reads != 0 {
+		t.Errorf("compose lines written %d (want 3), not-written lines %d (want 1 or more), reads written %d (want 0)", compose, over, reads)
 	}
 }
 

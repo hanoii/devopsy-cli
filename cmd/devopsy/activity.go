@@ -32,6 +32,12 @@ func activityLog() activity.Log {
 	if asProjectUser() || inDoor {
 		return activity.Log{}
 	}
+	return serverActivityLog()
+}
+
+// serverActivityLog is the server's log as its deploy user writes it, the door's lines included
+// (doorActivityLog): none on a server never set up.
+func serverActivityLog() activity.Log {
 	if _, err := os.Stat(setup.RecordPath(remote.UserConfigFile())); err != nil {
 		return activity.Log{}
 	}
@@ -88,9 +94,15 @@ func setService(l *activity.Line, name string) {
 // noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
 // lock-gave-up note: lock by its name, held the wait's words, its environment env where the
 // wait's site knows it, else the release this devopsy runs in (waitEnv), what asked (goAsked).
-// None where this server writes no log, a project user's or inside a door's request among them
-// (activityLog).
+// None where this server writes no log, a project user's among them (activityLog); inside a
+// door's request, its writer's from begin on (doorWriter).
 func noteGaveUp(lock, held, env string) {
+	// The door's, through its request's writer, on the request's environment unless the wait's
+	// site named one.
+	if inDoor {
+		doorGaveUp(doorWriter, lock, held, env)
+		return
+	}
 	g := activityLog()
 	if g.Path == "" {
 		return
@@ -294,6 +306,10 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 		a.Flag = setup.FlagUnsupported
 	}
 	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
+	if d, err := remote.ServerDoor(); err == nil {
+		a.DoorTurns, a.DoorUnwritten, a.DoorRefused = doorTurnsRead(d, remote.DoorDir())
+		a.DoorNoRoom = doorNoRoom(a.DoorTurns, dir, activity.HasRoom)
+	}
 	user := cmp.Or(me.name, strconv.Itoa(me.uid))
 	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)
 	rotation := rotationRead{fileFact(h, setup.ItemRotation, setup.LogrotateFile, text), text}

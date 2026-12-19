@@ -278,20 +278,39 @@ func writeCounter(file string, n uint64) error {
 	return os.Rename(tmp, file)
 }
 
-// liveProjects are the projects of the live users' list in file (door.LiveUsersOf): a
-// "<user> <project> <id>" line each.
-func liveProjects(file string) (map[string]bool, error) {
+// liveProjects are the projects of the live users' list in file (door.LiveUsersOf).
+func liveProjects(file string) (map[string]bool, error) { return liveField(file, 1) }
+
+// liveIDs are the ids of the live users' list in file.
+func liveIDs(file string) (map[string]bool, error) { return liveField(file, 2) }
+
+// liveField is field i of each line of the live users' list in file: a "<user> <project> <id>"
+// line each.
+func liveField(file string, i int) (map[string]bool, error) {
+	lines, err := liveLines(file)
+	if err != nil {
+		return nil, err
+	}
+	live := map[string]bool{}
+	for _, l := range lines {
+		live[l[i]] = true
+	}
+	return live, nil
+}
+
+// liveLines are the live users' list's lines in file, each its three fields: user, project, id.
+func liveLines(file string) ([][3]string, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	live := map[string]bool{}
+	var lines [][3]string
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		if fields := strings.Fields(sc.Text()); len(fields) == 3 {
-			live[fields[1]] = true
+			lines = append(lines, [3]string(fields))
 		}
 	}
-	return live, sc.Err()
+	return lines, sc.Err()
 }

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -82,7 +83,7 @@ func (p *loadedProject) setUIDs(cwd string, project *remote.Project) error {
 		}
 		envUID, projectUID, id, err := claim(root, envOwner)
 		if err != nil {
-			return exitOf(fmt.Errorf("the uids of %s: %w", envOwner.String(), err))
+			return exitOf(fmt.Errorf("the uids of %s: %w", door.EnvPath(envOwner), err))
 		}
 		p.uidRoot, p.uidOwner = root, envOwner
 		from := "its claim under " + filepath.Join(root, UIDsDir)
