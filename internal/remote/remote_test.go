@@ -500,7 +500,7 @@ func TestNextReleaseID(t *testing.T) {
 func TestSyncFilesPrefixed(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "prod", Host: "h", Path: "app/prod", Project: &Project{Name: "app"}}
-	scripts := HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod"}, true, activity.KindSync) + PushScript(tg, "app-prod", nil) +
+	scripts := HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod"}, activity.KindSync) + PushScript(tg, "app-prod", nil) +
 		ExportScript(tg, "app-prod", "db") + ImportScript(tg, "app-prod", "db", "end", "") + StatusScript(tg) +
 		ClaimWriteScript("$base", "1.2") + SyncClaimScript("$base", "1.2", "db", "app-dev", "wipe")
 	for _, m := range regexp.MustCompile(`\$base/(\.[A-Za-z0-9_.-]*sync[A-Za-z0-9_.-]*)`).FindAllStringSubmatch(scripts, -1) {
@@ -565,9 +565,9 @@ func allScripts() map[string]string {
 		"upgrade":         UpgradeScript([]string{"v1.2.3"}),
 		"activate+sync":   ActivateScript(tg, "20261005120000", "app", Phases{Prepare: [][]string{{"secrets"}}, Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--release-sync"}),
 		"sync only":       ActivateScript(tg, "20261005120000", "app", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "vm1:prod", ID: "1.2"}),
-		"holder":          HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--reset"}, true, activity.KindSync),
-		"holder plain":    HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, true, activity.KindSync),
-		"holder keyed":    HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2", Key: "AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g", ParentProjectUser: true, Reset: true}, true, activity.KindReset),
+		"holder":          HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2", Again: "--reset"}, activity.KindSync),
+		"holder plain":    HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, activity.KindSync),
+		"holder keyed":    HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2", Key: "AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g", ParentProjectUser: true, Reset: true}, activity.KindReset),
 		"push":            PushScript(tg, "app-prod", map[string]string{SyncToEnv: "devopsy@h2", SyncToDirEnv: "/srv/it's/current/.devopsy"}),
 		"push keyed":      PushScript(tg, "app-prod", map[string]string{SyncToEnv: "devopsy@h2", SyncToDirEnv: "/srv/it's/current/.devopsy", SyncKeyedEnv: "1", SyncResetEnv: "1"}),
 		"current":         CurrentExistsScript(tg, nil),
@@ -858,7 +858,7 @@ func TestImagesAgain(t *testing.T) {
 	// A reset's wipe lands on every data service, whatever the parent's
 	// windows (none, every copy custom): its check runs all the same, or
 	// what it derives fails only once the data is wiped.
-	reset := HolderScript(&Target{Name: "dev", Host: "h", Path: "app/dev", Project: &Project{Name: "app"}}, "app-dev", &SyncOptions{ID: "1.2", Reset: true}, true, activity.KindReset)
+	reset := HolderScript(&Target{Name: "dev", Host: "h", Path: "app/dev", Project: &Project{Name: "app"}}, "app-dev", &SyncOptions{ID: "1.2", Reset: true}, activity.KindReset)
 	if !strings.Contains(reset, `if [ -n "${`+images.SyncImagesEnv+`:-}" ] || :; then`) {
 		t.Errorf("a --reset's img sync-check goes by the parent's windows:\n%s", reset)
 	}
@@ -1271,7 +1271,7 @@ func TestFeaturesCoverScripts(t *testing.T) {
 	// A sync across servers needs its receive over the session on both sides: the
 	// parent's push and the child's key.
 	push := PushScript(&Target{Path: "app/prod"}, "app-prod", map[string]string{SyncKeyedEnv: "1"})
-	holder := HolderScript(&Target{Path: "app/dev", Project: &Project{Name: "app"}}, "app-dev", &SyncOptions{From: "vm1:prod", Key: "AAAA"}, true, activity.KindSync)
+	holder := HolderScript(&Target{Path: "app/dev", Project: &Project{Name: "app"}}, "app-dev", &SyncOptions{From: "vm1:prod", Key: "AAAA"}, activity.KindSync)
 	for name, s := range map[string]string{"push": push, "holder": holder} {
 		if got := Needs(s); !slices.Contains(got, SyncSessionFeature) {
 			t.Errorf("the %s's needs: %v", name, got)
@@ -1825,7 +1825,7 @@ exit 0
 	if err := os.Symlink("releases/1/code", filepath.Join(root, tg.Path, "current")); err != nil {
 		t.Fatal(err)
 	}
-	gone := exec.Command("sh", "-c", HolderScript(tg, "app-dev", opts, true, activity.KindSync))
+	gone := exec.Command("sh", "-c", HolderScript(tg, "app-dev", opts, activity.KindSync))
 	gone.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	var goneOut bytes.Buffer
 	gone.Stdout, gone.Stderr = &goneOut, &goneOut
@@ -1944,7 +1944,7 @@ exit 0
 		if err := os.Symlink("releases/1/code", filepath.Join(root, tg.Path, "current")); err != nil {
 			t.Fatal(err)
 		}
-		hangup(root, HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, true, activity.KindSync), "FAIL_PREPARE="+fail)
+		hangup(root, HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, activity.KindSync), "FAIL_PREPARE="+fail)
 		if got := calls(root); !strings.Contains(got, "--sync-services finish") || strings.Contains(got, "deploy") {
 			t.Errorf("--sync, session gone, prepare exits %s: calls:\n%s", fail, got)
 		}
@@ -1991,7 +1991,7 @@ exit 0
 	}
 	env := []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 
-	holder := exec.Command("sh", "-c", HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, true, activity.KindSync))
+	holder := exec.Command("sh", "-c", HolderScript(tg, "app-dev", &SyncOptions{From: "vm1:prod", ID: "1.2"}, activity.KindSync))
 	holder.Env = append(env, "FAKE_WAIT=1")
 	// The operator's pipe, open for as long as the holder runs, the
 	// answer in it.
@@ -3558,7 +3558,7 @@ func TestScriptsLockAndLinks(t *testing.T) {
 	}
 	// Hints in scripts name the alias as typed.
 	aliased := &Target{Name: "prod", Alias: "vm1-traefik", Source: "~/traefik", Address: "vm1:prod", Path: "traefik/prod"}
-	if s := HolderScript(aliased, "x", &SyncOptions{}, false, activity.KindSync); !strings.Contains(s, "devopsy @vm1-traefik --release") {
+	if s := HolderScript(aliased, "x", &SyncOptions{}, activity.KindSync); !strings.Contains(s, "devopsy @vm1-traefik --release") {
 		t.Errorf("hint without the alias:\n%s", s)
 	}
 	// A release is pending until its switch, and cut uploads go.
@@ -4257,7 +4257,7 @@ func TestSyncImagesOrder(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "dev", Host: "h", Path: "app/dev", Mode: ModeImage}
 	o := &SyncOptions{From: "vm1:prod", ID: "1.2", Images: "image\tdb\tmariadb:11.8\tP1\tmariadb@P1\n"}
-	holder := HolderScript(tg, "app-dev", o, true, activity.KindSync)
+	holder := HolderScript(tg, "app-dev", o, activity.KindSync)
 	order := func(s string, words ...string) {
 		t.Helper()
 		at := 0
@@ -4635,7 +4635,7 @@ func TestSyncScriptsFitOneArgument(t *testing.T) {
 	tg := &Target{Name: "dev", Address: "vm1:dev", Path: "shop/dev", Mode: ModeBuild}
 	o := &SyncOptions{From: "vm1:prod", ID: "1.2", Images: b.String()}
 	const limit = 128 * 1024
-	if n := len(WithNeeds(HolderScript(tg, "shop-dev", o, true, activity.KindSync))); n >= limit {
+	if n := len(WithNeeds(HolderScript(tg, "shop-dev", o, activity.KindSync))); n >= limit {
 		t.Errorf("the holder's script is %d bytes, over the %d one argument takes", n, limit)
 	}
 	if n := len(WithNeeds(ActivateScript(tg, "20261023000000", "shop-dev", Phases{Run: []string{"deploy"}}, o))); n >= limit {

@@ -42,8 +42,7 @@ func TestStartsJudgedBeforeStops(t *testing.T) {
 		after        []string // what the script runs once the judge passes
 	}{
 		"reload":    {ReloadScript(tg, "app-prod"), "nothing reloaded", []string{"--mnt-owners", "--release-steps"}},
-		"holder":    {HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod", ID: "1.2"}, true, activity.KindSync), "nothing changed", []string{"--sync-services"}},
-		"holder up": {HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod", ID: "1.2"}, false, activity.KindSync), "nothing changed", []string{"--sync-services"}},
+		"holder":    {HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod", ID: "1.2"}, activity.KindSync), "nothing changed", []string{"--sync-services"}},
 		"--no-code": {RestoreDataScript(tg, "app-prod", &RestoreOptions{Snapshot: "20261025000000"}), "nothing restored", []string{"restore-data"}},
 	} {
 		t.Run(name, func(t *testing.T) {

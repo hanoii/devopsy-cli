@@ -1023,13 +1023,20 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		accepted = true
 	}
 	// Its services not all started again: their names for the holder's activity
-	// (remote.LeftDownFile), whatever the word; remote.LeftDownExit only once synced, a copy its
-	// finish accepted, its start's failure then a warning, else its own code.
-	if errors.Is(leftDown(p.base, leftStops), errLeftDown) && accepted && startErr != nil {
+	// (remote.LeftDownFile), whatever the word.
+	left := errors.Is(leftDown(p.base, leftStops), errLeftDown)
+	return finishExit(code, accepted, left, startErr)
+}
+
+// finishExit is a finish's exit, code what failed before its start's error startErr was said:
+// remote.LeftDownExit only once synced (accepted), services left down and nothing else failed,
+// its start's failure then a warning; else the start's failure an error, code kept where it is
+// one (the hook's, the record's).
+func finishExit(code int, accepted, left bool, startErr error) int {
+	if left && accepted && startErr != nil && code == 0 {
 		report.SayErr(report.WarnLevel, startErr)
 		return remote.LeftDownExit
 	}
-	// Not accepted, it is an error, the hook's code kept where it failed.
 	if startErr != nil {
 		if c := failErr(startErr); code == 0 {
 			code = c

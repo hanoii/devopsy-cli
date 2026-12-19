@@ -1215,14 +1215,14 @@ var trimSyncLog = fmt.Sprintf(`{ [ ! -f "$base/.devopsy-sync.log" ] || [ "$(wc -
 
 // HolderScript is the child's side of --sync: under the child's release
 // lock, in its current release, it prepares, prints the marker, waits for
-// go or abort, finishes and, with run, runs the run step of the release
+// go or abort, finishes and runs the run step of the release
 // (its own config's release:, --release-steps release run: what is
 // deployed decides, never the checkout). o says where from (From, the
 // parent's address). Its activity is the sync's or the reset's, its
 // parent o.From, written into the script (SyncFromTargetEnv is exported
 // only once it is disarmed), started before its lock: a lock given up is
 // busy. kind is the job's (activity.KindSync or KindReset), what asked its waits too.
-func HolderScript(t *Target, projectName string, o *SyncOptions, run bool, kind string) string {
+func HolderScript(t *Target, projectName string, o *SyncOptions, kind string) string {
 	refuse := `{ act_checked $?; ` + saidOutcome("nothing changed") + `; exit "$act_cx"; }`
 	s := "set -eu\n" + NoExit255 + basePrelude(t, kind) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: nothing to sync into"
@@ -1246,7 +1246,7 @@ act_start --parent ` + Quote(o.From) + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
 act_ph=check
-` + o.sameServerExport() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", refuse, append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+` + o.sameServerExport() + recoverFetch + startChecks(projectName, true, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", refuse, append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.
@@ -1272,7 +1272,7 @@ act_ph=run
 # A left-down file is a finish's of this holder alone: one an earlier holder, killed before it
 # read its own, left goes first (the release lock is held exclusively).
 rm -f "$base/` + LeftDownFile + `"
-` + syncBlock(projectName, "the run step does not run", false, map[bool]string{true: kind}[run]) + `# The sync's result, as syncBlock decided it. Services a finish it did not accept left down
+` + syncBlock(projectName, "the run step does not run", false, kind) + `# The sync's result, as syncBlock decided it. Services a finish it did not accept left down
 # (LeftDownFile, read only when that finish exited non-zero) are noted, and it ends failed in
 # its finish, never cancelled or refused; the run step does not run. One that accepted the copy
 # noted them already and goes on (sync_left).
@@ -1293,9 +1293,6 @@ rs=0
 `
 	end := leftDownEnd(t, "the "+kind+" went through", 1) + `exit "$rs"
 `
-	if !run {
-		return s + left + end
-	}
 	// The run step goes on whatever happens to the session, after
 	// the copy: --log shows the copy's lines in their place.
 	s += followOutput(`"$base/releases/$id"`, ServerLogFile)

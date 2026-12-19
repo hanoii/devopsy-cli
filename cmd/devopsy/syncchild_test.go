@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -154,6 +155,32 @@ func TestReceiveCountsChangeFromItsFirstByte(t *testing.T) {
 		}
 		if (calls == 1) != c.changed || calls > 1 {
 			t.Errorf("a session saying %q: changing called %d times", c.in, calls)
+		}
+	}
+}
+
+// A finish exits remote.LeftDownExit only once its copy was accepted, services left down and
+// nothing else failed: a failure before its start's (the record's end not written, the hook's)
+// keeps its own code, which the holder reads as a failed finish rather than going on to its run
+// step.
+func TestFinishExitKeepsAnEarlierFailure(t *testing.T) {
+	t.Parallel()
+	start := errors.New("docker compose start: exit status 1")
+	for _, c := range []struct {
+		name           string
+		code           int
+		accepted, left bool
+		start          error
+		want           int
+	}{
+		{"accepted, left down", 0, true, true, start, remote.LeftDownExit},
+		{"accepted, left down, the record not ended", 1, true, true, start, 1},
+		{"not accepted, left down", 0, false, true, start, 1},
+		{"accepted, nothing left down", 0, true, false, nil, 0},
+		{"the record not ended alone", 1, true, false, nil, 1},
+	} {
+		if got := finishExit(c.code, c.accepted, c.left, c.start); got != c.want {
+			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}
 }

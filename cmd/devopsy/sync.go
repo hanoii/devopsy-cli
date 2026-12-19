@@ -767,7 +767,7 @@ func runSync(t *remote.Target, projectName string, reset bool, args []string) in
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, ID: job.id, Images: job.images, Reset: reset, Again: flag})
 	// --accept-image lets the child's images through the check against the
 	// parent's data (img sync-check), as it does a release's.
-	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, len(remote.StepArgs(t.Release.Run)) > 0, job.asked), false, rlog)
+	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, job.asked), false, rlog)
 
 	// The log goes with the release syncd into, after its own.
 	rlog.save(t, "sync", code, "", remote.SyncingInto, true)

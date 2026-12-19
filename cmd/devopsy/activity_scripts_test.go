@@ -861,6 +861,23 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 			t.Errorf("%s: its end names %v down, %v are", c.name, holder.Down, left)
 		}
 	}
+	// A start that brings back part of them (db comes up, app does not): the finish's note and
+	// the end name only what is down.
+	if out, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 || len(fakeDown(s, "shop-dev")) != 0 {
+		t.Fatalf("dev synced before a part start (%d):\n%s", code, out)
+	}
+	write(t, s.log+".shop-dev", `case "$*" in *" start "*db*) [ -z "${FAKE_PART_START:-}" ] || { grep -vx db "$DOCKER_LOG.stopped.shop-dev" >"$DOCKER_LOG.stopped.shop-dev.new"; mv "$DOCKER_LOG.stopped.shop-dev.new" "$DOCKER_LOG.stopped.shop-dev"; } ;; esac
+`, 0o644)
+	before = len(activityLines(t, host))
+	out, code = s.run([]string{"FAIL_START=shop-dev", "FAKE_PART_START=1"}, "@dev", "--sync", "--yes")
+	ls = activityLines(t, host)[before:]
+	if left := fakeDown(s, "shop-dev"); !slices.Equal(left, []string{"app"}) {
+		t.Fatalf("a part start left %v down, want app alone: the case is not staged (%d)\n%s", left, code, out)
+	}
+	notes := notesOf(ls, activity.KindLeftDown, "shop/dev")
+	if holder := syncEnd(ls, activity.KindSync, "shop/dev"); holder == nil || code != 1 || holder.Result != activity.ResultLiveServicesDown || !slices.Equal(holder.Down, []string{"app"}) || len(notes) == 0 || !slices.Equal(notes[0].Down, []string{"app"}) {
+		t.Errorf("a finish whose start brought back db alone (%d): its end %+v, its notes %+v, want app alone\n%s", code, holder, notes, out)
+	}
 }
 
 // A push interrupted once it stopped the parent's services (its session gone, the watcher's
