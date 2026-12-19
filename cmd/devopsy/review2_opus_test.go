@@ -141,3 +141,63 @@ func TestReview2OpusNoCodeRestoreClearsACutOnceItsRunStepWentThrough(t *testing.
 		t.Errorf("a --no-code restore whose run step went through left the mark %q, which says it may not have run:\n%s\n--- --status:\n%s", readString(mark), out, status)
 	}
 }
+
+// Bug (review round 2, Opus): a sync's run step that fails after a finish that left services
+// down ends naming what that finish left down (act_down, the start-left step skipped after a
+// failed run step), never read again: a run step that started them before it failed leaves the
+// end's down naming services that run.
+func TestReview2OpusFailedRunStepEndNamesWhatStillIsDown(t *testing.T) {
+	t.Parallel()
+	s, host := startFaultsChild(t)
+	from := len(activityLines(t, host))
+	// The run step ups everything (a plain up -d), then exits 3.
+	out, code := s.run([]string{"FAIL_START=shop-dev", "FAKE_DEPLOY_UP=1", "FAKE_FAIL_DEPLOY=1"}, "@dev", "--sync", "--yes")
+	ls := activityLines(t, host)[from:]
+	end := syncEnd(ls, activity.KindSync, "shop/dev")
+	if end == nil || code == 0 || end.Result != activity.ResultLiveStepFailed || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+		t.Fatalf("no run step failed after a finish that left services down, the case is not staged (%d), its end %+v:\n%s", code, end, out)
+	}
+	if named, down := slices.Sorted(slices.Values(end.Down)), heldDown(s, "shop-dev"); !slices.Equal(named, down) {
+		t.Errorf("the sync's end names %v down, and %v are down:\n%s", named, down, out)
+	}
+}
+
+// Bug (review round 2, Opus): a release that syncs whose finish left services down and whose run
+// step then fails is rolled back, and the restart never starts what the sync stopped: the
+// record's step (start-left) runs only when the run step went through, where a release
+// snapshot's stops are started after the restart too (restartPrevious' release-record done,
+// rolled-back-down when they stay down). So a restart whose run step does not up them leaves
+// them down under an end of rolled-back, "live again", the operator told nothing of them; one
+// whose run step ups them leaves the end naming them down. Pre-existing in another shape: on
+// main the sync failed at its finish, rolled back the same way.
+func TestReview2OpusRollbackStartsWhatTheSyncLeftDown(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		env  []string
+	}{
+		{"the restart's run step ups nothing", nil},
+		{"the restart's run step ups everything", []string{"FAKE_DEPLOY_UP=1"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s, host := startFaultsChild(t)
+			from := len(activityLines(t, host))
+			// The release's run step fails before its up, the restart's goes through.
+			env := append([]string{"FAIL_START=shop-dev", "FAKE_FAIL_ONCE=" + filepath.Join(t.TempDir(), "failed-once")}, c.env...)
+			out, code := s.run(env, "@dev", "--release-sync", "--yes")
+			ls := activityLines(t, host)[from:]
+			end := syncEnd(ls, activity.KindRelease, "shop/dev")
+			if end == nil || code == 0 || end.Step != "run" || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+				t.Fatalf("no release's run step failed after its sync's finish left services down, the case is not staged (%d), its end %+v:\n%s", code, end, out)
+			}
+			down := heldDown(s, "shop-dev")
+			if len(down) > 0 && end.Result != activity.ResultRolledBackDown {
+				t.Errorf("%v stay down after the restart, which never started them, under an end %s:\n%s", down, end.Result, out)
+			}
+			if named := slices.Sorted(slices.Values(end.Down)); !slices.Equal(named, down) {
+				t.Errorf("the release's end names %v down, and %v are down:\n%s", named, down, out)
+			}
+		})
+	}
+}
