@@ -481,9 +481,14 @@ the kind that went past it (`capped`), and each line left out in the
 rest of the hour adds to its count.
 
 An hour's counts are written once the hour is past, by the project's
-next request, by the next command that sweeps the log, by `--gc` or by
-`--project-users remove --destroy`, each count once. Until then `--activity` shows them
-as it shows any count not yet written ([Reading it](#reading-it)).
+next request, the next command that sweeps the log, `--gc` or
+`--project-users remove --destroy`. When a request is cut off while it
+writes a count, the next of these writes the count, so no count is
+lost. A count's line appears twice, the same line both times, only when
+a request was cut off right after it wrote the line and the log rotated
+twice before the project's next request. Until an hour's counts are
+written, `--activity` shows them as it shows any count not yet written
+([Reading it](#reading-it)).
 
 A project's requests take turns to write to the log. A request that
 waits more than 10 seconds for its turn is refused as a wait that ran
@@ -498,17 +503,28 @@ line the log did not take (`W0016`).
 When the door cannot write a line for a request (the disk is full, a
 write fails, or the project's state beside the deploy user's
 `server.yaml` cannot be written), it counts the line as one the log
-did not take (`W0016`). If the request starts something or gives
-access (compose's `up`, `start`, `run`, `exec`, `kill -s` and the like, an image
-fetched, a sync's key added, data served or written), the door refuses
-it for now, changes nothing and tells the project user to report
-`W0016` to the server's admin. If the request stops or removes
-something (compose's `stop`, `kill` without `-s`, `down` and `rm`, a
-container or an image removed), the door lets it through. Reaching a
-cap never refuses a request. `--server-info` warns with `W0016`, naming
-the project user, until the door writes a line for a request of that
-user's again. It also warns while the directory that holds the
-projects' state takes no file.
+did not take (`W0016`, [Codes](codes.md#w0016)).
+
+If the request starts something or gives access, the door refuses it
+for now, changes nothing and tells the project user to report `W0016`
+to the server's admin. These requests start something or give access:
+
+- compose's `up`, `start`, `run`, `exec`, `kill -s` and the like;
+- a `stop` or a `down` given a time with `-t` or `--timeout`;
+- a `stop`, a `down` or an `rm -s` when a service in the compose file
+  has a `pre_stop` hook, which runs a command in the containers first;
+- an image fetched, a sync's key added, data served or written.
+
+If the request stops or removes something (any other `stop`, `down` or
+`rm`, `kill` without `-s`, a container or an image removed), the door
+lets it through. Reaching a cap never refuses a request.
+
+`--server-info` warns with `W0016`, naming the project user, until the
+door writes a line for that user again, or until the deploy user's next
+command that writes counts (above) finds that the log and the project's
+state take writes again. It also warns while the directory that holds
+the projects' state takes no file, or, before any request has made that
+directory, while the door's own directory takes none.
 
 The log is one file that every project user's door writes to, each line
 in one write. A project user can keep its door off the processor in the

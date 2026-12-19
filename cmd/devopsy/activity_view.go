@@ -315,7 +315,11 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 	pending := activity.PendingLines(activityLog().Counts)
 	if d := remote.DoorDir(); d != "" {
 		// The project users' too, from their states (activity.DoorPendingLines).
-		pending = append(pending, activity.DoorPendingLines(filepath.Join(d, "activity"))...)
+		var owners map[string]activity.DoorOwner
+		if config, err := remote.ServerDoor(); err == nil {
+			owners, _ = doorOwners(config, d)
+		}
+		pending = append(pending, activity.DoorPendingLines(filepath.Join(d, "activity"), ownersOf(owners), append(r.Entries, more...))...)
 	}
 	for _, p := range pending {
 		shown = append(shown, activity.Parse(activity.PendingLine(p)))

@@ -83,6 +83,14 @@ var doorGates = map[string]DoorGate{
 	// A kill with a signal of the caller's choice stops nothing the door can tell (a SIGHUP
 	// reloads, a SIGCONT resumes); a plain one is a SIGKILL.
 	"compose kill -s": DoorStarts,
+	// A stop with a time of the caller's typing ends its containers when the caller says, below
+	// zero never: no value is read, a long time being as good as none.
+	"compose stop -t": DoorStarts, "compose stop --timeout": DoorStarts,
+	"compose down -t": DoorStarts, "compose down --timeout": DoorStarts,
+	// A stop under a file whose services hold a pre_stop hook runs the hook's command in the
+	// running containers first, as an exec does (DoorPreStop, the site's fact).
+	"compose stop " + DoorPreStop: DoorStarts, "compose down " + DoorPreStop: DoorStarts,
+	"compose rm -s " + DoorPreStop: DoorStarts, "compose rm -fs " + DoorPreStop: DoorStarts, "compose rm -fsv " + DoorPreStop: DoorStarts,
 
 	"request " + DoorRemoved: DoorStops, "request " + DoorImageRemoved: DoorStops, "request " + DoorClaimsDropped: DoorStops,
 	"request " + DoorVolumeMade: DoorStarts, "request " + DoorHoldTagged: DoorStarts, "request " + DoorUtilBuilt: DoorStarts,
@@ -97,17 +105,33 @@ var doorGates = map[string]DoorGate{
 	KindImageFetch: DoorStarts, KindSyncKeyAdded: DoorStarts,
 }
 
-// doorAction is the action l is the line of, as doorGates names it: a compose verb with the
-// flag that changes what it does, where doorGates names that flag (kill's -s).
-func doorAction(l Line) string {
+// DoorPreStop is the fact a compose request's site hands with its line where the checked file
+// it is handed holds a service with a pre_stop hook (DoorGateOf's facts): the line gains no field.
+const DoorPreStop = "pre_stop"
+
+// doorAction is the action l is the line of, as doorGates names it, the most precise first: a
+// compose verb with the flag that changes what it does and a fact its site handed (a pre_stop
+// hook), then with the fact alone, then with the flag alone (kill's -s, stop's -t), then alone.
+func doorAction(l Line, facts ...string) string {
 	switch l.Kind {
 	case KindCompose:
+		verb := "compose " + l.Verb
+		var tries []string
+		for _, fact := range facts {
+			for _, f := range l.Flags {
+				tries = append(tries, verb+" "+f+" "+fact)
+			}
+			tries = append(tries, verb+" "+fact)
+		}
 		for _, f := range l.Flags {
-			if _, ok := doorGates["compose "+l.Verb+" "+f]; ok {
-				return "compose " + l.Verb + " " + f
+			tries = append(tries, verb+" "+f)
+		}
+		for _, a := range tries {
+			if _, ok := doorGates[a]; ok {
+				return a
 			}
 		}
-		return "compose " + l.Verb
+		return verb
 	case KindDoorRequest:
 		return "request " + l.What
 	}
@@ -122,8 +146,8 @@ func DoorClassed(l Line) bool {
 
 // DoorGateOf is what the action l is the line of does (doorGates): one no entry names starts
 // something, so that an action added with no entry is refused rather than let through unseen.
-func DoorGateOf(l Line) DoorGate {
-	if g, ok := doorGates[doorAction(l)]; ok {
+func DoorGateOf(l Line, facts ...string) DoorGate {
+	if g, ok := doorGates[doorAction(l, facts...)]; ok {
 		return g
 	}
 	return DoorStarts

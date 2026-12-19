@@ -842,9 +842,11 @@ user's project down where `--status` shows an operation cut
 `activity-lines` is how many lines an hour the activity log takes of
 what the door does for the project user, 200 by default
 ([Behind the door](activity.md#behind-the-door)). Reaching that number
-never refuses a request. A request that starts something or gives
-access is refused for now when the log does not take its line, as that
-section says.
+never refuses a request. The door refuses for now a request that
+starts something or gives access when the log does not take the
+request's line, as that section says. A `stop` or a `down` given a time
+(`-t`, `--timeout`) is such a request, and so is a `stop`, a `down` or
+an `rm -s` when a service in the compose file has a `pre_stop` hook.
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in

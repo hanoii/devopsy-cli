@@ -467,7 +467,8 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		if a.DoorTurns != "" {
 			lines := []string{report.ActivityUnwritten.Msg()}
 			if users := report.Names(a.DoorUnwritten); len(users) > 0 {
-				lines = append(lines, "for "+users.String()+", the door refuses every request that starts something until a line for "+users.Pick("it", "each")+" is taken again: the last was not")
+				lines = append(lines, "for "+users.String()+", the door refuses each request that starts something while it cannot write the request's line: the log did not take "+users.Pick("its", "each one's")+" last line",
+					"the warning stays until the door writes a line for "+users.Pick("it", "each")+" again, or the deploy user's next command that writes counts finds that the log and "+users.Pick("its", "each one's")+" state file take writes again")
 			}
 			if a.DoorRefused != "" {
 				lines = append(lines, "the door's directory takes no file: "+report.OneLine(errors.New(a.DoorRefused)))

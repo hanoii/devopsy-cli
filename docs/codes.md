@@ -169,12 +169,17 @@ now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
 devopsy counts the lines the log does not take in `activity-unwritten`
 beside the deploy user's `server.yaml`, and removes the count once a
 line goes through: `--server-info` warns while the count is there. It
-also warns, naming each project user whose last line was not taken,
-until the door writes a line for a request of that user's again.
+also warns for each project user whose last line the log did not take,
+naming the user, until the door writes a line for that user again, or
+until the deploy user's next command that writes the door's counts (a
+sweep of the log, `--gc`) finds that the log and that user's state take
+writes again.
 
 The log stops taking lines when its file is gone from its directory,
-the file's owner or mode changed, or the disk is full. A project
-user's request is also refused when the door cannot write the
-project's state under `door/activity` beside the deploy user's
-`server.yaml`: the disk that holds `server.yaml` then needs room too,
-and `--server-info` warns while `door/activity` takes no file.
+the file's owner or mode changed, or the disk is full. The door also
+refuses a project user's request that starts something or gives access
+when it cannot write the project's state under `door/activity` beside
+the deploy user's `server.yaml`, so the disk that holds `server.yaml`
+needs room too. `--server-info` warns while `door/activity` takes no
+file, or, where `door/activity` was never made, while the door's own
+directory takes none.

@@ -104,29 +104,38 @@ func flushDoorTurns(doorDir string, until time.Time, only string) {
 }
 
 // flushDoorTurnsOf is flushDoorTurns with the owners read already (a drop's, read before it
-// removes the user).
+// removes the user, its user named as gone).
 func flushDoorTurnsOf(doorDir string, owners map[string]activity.DoorOwner, until time.Time, only string) {
-	ownerOf := func(name string) (activity.DoorOwner, bool) {
+	user, pid, boot := currentLogin().name, os.Getpid(), bootIDOf(deployUserHost())
+	stamp := func(l *activity.Line) { l.User, l.Pid, l.Boot = user, pid, boot }
+	doorActivityLog().FlushDoorTurns(filepath.Join(doorDir, "activity"), ownersOf(owners), stamp, only, until)
+}
+
+// ownersOf is owners as activity.DoorOwners.
+func ownersOf(owners map[string]activity.DoorOwner) activity.DoorOwners {
+	return func(name string) (activity.DoorOwner, bool) {
 		o, ok := owners[name]
 		return o, ok
 	}
-	user, pid, boot := currentLogin().name, os.Getpid(), bootIDOf(deployUserHost())
-	stamp := func(l *activity.Line) { l.User, l.Pid, l.Boot = user, pid, boot }
-	doorActivityLog().FlushDoorTurns(filepath.Join(doorDir, "activity"), ownerOf, stamp, only, until)
 }
 
 // doorTurnsRead is what the door's turns' directory under doorDir says for W0016, as the deploy
 // user reads it: the directory, the project users whose sign is there (activity.DoorSigns), by
-// login where the live users' list or d, the door's config, names them, and what keeps it from
-// taking a file (activity.DoorTakesFiles); nothing where the server has no door or the
-// directory is not there.
+// login as activity.DoorOwnerOf names their owner (the live users' list, d, the door's config,
+// or the state's last owner), and what keeps the nearest directory there is, the turns' or the
+// door's own, from taking a file (activity.DoorTakesFiles); nothing where the server has no door.
 func doorTurnsRead(d *remote.Door, doorDir string) (dir string, users []string, refused string) {
 	if doorDir == "" {
 		return "", nil, ""
 	}
-	dir = filepath.Join(doorDir, "activity")
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+	if fi, err := os.Stat(doorDir); err != nil || !fi.IsDir() {
 		return "", nil, ""
+	}
+	dir = filepath.Join(doorDir, "activity")
+	probed := dir
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		// Never made: the disk that kept it from being made refuses the door's own directory too.
+		probed = doorDir
 	}
 	owners, _ := doorOwners(d, doorDir)
 	for _, name := range activity.DoorSigns(dir) {
@@ -134,18 +143,18 @@ func doorTurnsRead(d *remote.Door, doorDir string) (dir string, users []string, 
 		if name == activity.DoorServerTurns {
 			continue
 		}
-		if o, ok := owners[name]; ok {
+		if o, _, known := activity.DoorOwnerOf(dir, name, ownersOf(owners)); known {
 			name = o.Who.As
 		}
 		users = append(users, name)
 	}
-	if err := activity.DoorTakesFiles(dir); err != nil {
+	if err := activity.DoorTakesFiles(probed); err != nil {
 		refused = err.Error()
 	}
 	if len(users) == 0 && refused == "" {
 		return "", nil, ""
 	}
-	return dir, users, refused
+	return probed, users, refused
 }
 
 // doorOwners are the live project users' turns' directories' owners, by the directory's name
@@ -501,11 +510,11 @@ func doorGaveUp(w *doorLines, lock, held, env string) {
 // factFirst writes l through the request's writer before its site's change (doorLines.fact): a
 // wait for its turn that ran out is the request's refusal, and one that waited asks stillAsked
 // again, so it stays the last check before the change.
-func (s *doorSide) factFirst(l activity.Line) error {
+func (s *doorSide) factFirst(l activity.Line, facts ...string) error {
 	waited, err := s.writer.fact(l)
 	// A line not taken refuses what starts something or gives access, and lets through what
 	// stops or removes (activity.DoorGateOf): a full disk must not keep a project from stopping.
-	if errors.As(err, new(lineUnwritten)) && activity.DoorGateOf(l) == activity.DoorStops {
+	if errors.As(err, new(lineUnwritten)) && activity.DoorGateOf(l, facts...) == activity.DoorStops {
 		err = nil
 	}
 	if err != nil {
@@ -605,7 +614,24 @@ func (s *doorSide) composeFact(file map[string]any, real string, argv []string) 
 		l.Release = filepath.Base(rel)
 	}
 	l.TTY = term.IsTerminal(int(os.Stdin.Fd()))
-	return s.factFirst(l)
+	var facts []string
+	if holdsPreStop(services) {
+		facts = append(facts, activity.DoorPreStop)
+	}
+	return s.factFirst(l, facts...)
+}
+
+// holdsPreStop says whether one of services, a checked file's, holds a pre_stop hook: a stop
+// under it runs the hook's command in its running containers first.
+func holdsPreStop(services map[string]any) bool {
+	for _, svc := range services {
+		if m, ok := svc.(map[string]any); ok {
+			if hooks, ok := m["pre_stop"].([]any); ok && len(hooks) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // syncKeyFact writes a sync's key added (KindSyncKeyAdded) under the keys' lock, past the add's

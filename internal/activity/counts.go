@@ -32,9 +32,6 @@ type countEntry struct {
 	Count int    `json:"count,omitempty"`
 	Last  string `json:"last,omitempty"`
 	Owed  bool   `json:"owed,omitempty"`
-	// Ino is the log's file a door's turn wrote the count's line to (its inode), 0 while none
-	// did: an owed count written is never written again (DoorState.settle).
-	Ino uint64 `json:"ino,omitempty"`
 }
 
 // countLine is the line e's count is written as: the key's fields with its count, hour and last.

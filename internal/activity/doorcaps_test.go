@@ -1,7 +1,9 @@
 package activity
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -130,9 +132,8 @@ func fateNames(fs []Fate) []string {
 }
 
 // A new hour owes the counts of the last, which the next turn appends before its own line and
-// leaves owed until a read finds them in the log: a turn ended between its state and its append
-// leaves them owed, never lost. A flush's turn has no line of its own, and a state with nothing
-// owed is quiet.
+// takes off its state itself once its write is checked, and a later read finds no count owed to
+// write again. A flush's turn has no line of its own, and a state with nothing owed is quiet.
 func TestDoorTurnOwesAnHoursCounts(t *testing.T) {
 	t.Parallel()
 	g, state := doorTestLog(t)
@@ -163,14 +164,11 @@ func TestDoorTurnOwesAnHoursCounts(t *testing.T) {
 	if len(counted) != 1 || counted[0].Count != 2 || counted[0].Hour != "2000-01-01T00:00:00Z" {
 		t.Fatalf("the count's line: %+v", counted)
 	}
-	if st := ReadDoorState(state); len(st.Owed) != 1 {
-		t.Errorf("owed before a read found its line: %+v", st.Owed)
+	if st := ReadDoorState(state); len(st.Owed) != 0 || !st.Quiet(time.Now()) {
+		t.Errorf("owed once its own turn wrote its line: %+v", st.Owed)
 	}
 	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
 		t.Fatal(err)
-	}
-	if st := ReadDoorState(state); len(st.Owed) != 0 || !st.Quiet(time.Now()) {
-		t.Errorf("owed once its line was read: %+v", st.Owed)
 	}
 	if n := len(logLinesAt(t, g.Path)); n != 2 {
 		t.Errorf("the count's line written again: %d lines", n)
@@ -205,7 +203,7 @@ func TestFlushDoorTurns(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "quiet"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(DoorPendingLines(root)); n != 3 {
+	if n := len(DoorPendingLines(root, nil, nil)); n != 3 {
 		t.Errorf("pending before the flush: %d, want 3", n)
 	}
 	held, err := os.OpenFile(filepath.Join(root, "held", "lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -236,7 +234,7 @@ func TestFlushDoorTurns(t *testing.T) {
 		}
 	}
 	// live's count written, not yet read back: left out of the pending as written.
-	ps := DoorPendingLines(root)
+	ps := DoorPendingLines(root, nil, nil)
 	if len(ps) != 1 || ps[0].Line.Project != "held" || ps[0].State != PendingDue {
 		t.Errorf("pending after the flush: %+v", ps)
 	}
@@ -483,11 +481,12 @@ func TestFlushDoorTurnsStopsOldestFirst(t *testing.T) {
 	}
 }
 
-// Whatever turns of two projects run, in whatever order, each ended after any of its steps (its
-// state written, inside its write, its write unsynced) as a kill would end it: no cap key and no
-// total ever holds more lines in the log than its cap; every turn that went through, whose
-// change would follow, has its line in the log, its not-written line, or its count kept; and a
-// project's lines never spend another's.
+// Whatever turns of two projects run, in whatever order, across hours, each ended after any of
+// its steps (its state written, the log opened, inside its write, its write checked, its write
+// unsynced) as a kill would end it: no cap key and no total ever holds more lines in the log than
+// its cap; every turn that went through, whose change would follow, has its line in the log, its
+// not-written line, or its count kept; a project's lines never spend another's; and once a last
+// flush went, every count a turn made is in the log, each line once, a read reaching each.
 func TestDoorTurnsHoldWhateverTheirOrder(t *testing.T) {
 	t.Parallel()
 	caps := DoorCaps{Total: 12, Cap: 4, Keys: 3}
@@ -505,8 +504,9 @@ func TestDoorTurnsHoldWhateverTheirOrder(t *testing.T) {
 			fate Fate
 		}
 		var went []done
+		counted := 0
 		for i := range 80 {
-			clock = clock.Add(time.Duration(r.IntN(90)) * time.Second)
+			clock = clock.Add(time.Duration(r.IntN(240)) * time.Second)
 			who := whos[r.IntN(2)]
 			l := Line{As: who.As, Project: who.Project, Pid: i + 1, Env: who.Project + "/e" + strconv.Itoa(r.IntN(3))}
 			switch r.IntN(4) {
@@ -519,7 +519,7 @@ func TestDoorTurnsHoldWhateverTheirOrder(t *testing.T) {
 			default:
 				l.Kind, l.Phase, l.Key = KindSyncKeyAdded, PhaseEnd, "SHA256:k"+strconv.Itoa(i)
 			}
-			end = [...]string{"", "", "", "", "state", "cut", "append"}[r.IntN(7)]
+			end = [...]string{"", "", "", "", "state", "open", "cut", "written", "append"}[r.IntN(9)]
 			fate, err := g.DoorTurn(filepath.Join(root, who.Project, "state"), who, caps, &l, DoorGaveUpLine(who), DoorFlushMax, func() {})
 			if err != nil {
 				t.Fatal(err)
@@ -527,8 +527,35 @@ func TestDoorTurnsHoldWhateverTheirOrder(t *testing.T) {
 			if end == "" {
 				went = append(went, done{l, fate})
 			}
+			if fate == FateCounted {
+				counted++
+			}
 		}
 		end = ""
+		// The hour over for every count, and two flushes' turns of each project.
+		clock = clock.Add(2 * time.Hour)
+		for range 2 {
+			for _, who := range whos {
+				if _, err := g.DoorTurn(filepath.Join(root, who.Project, "state"), who, caps, nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		paid, names := 0, map[string]bool{}
+		for _, l := range logLinesAt(t, g.Path) {
+			if l.Count == 0 {
+				continue
+			}
+			name := l.Project + " " + owedName(l)
+			if names[name] {
+				t.Fatalf("seed %d: a count written twice with a read reaching the first: %s", seed, name)
+			}
+			names[name] = true
+			paid += int(l.Count)
+		}
+		if paid != counted {
+			t.Fatalf("seed %d: %d counted by the turns, %d in the log's counts' lines", seed, counted, paid)
+		}
 		ls := logLinesAt(t, g.Path)
 		type hourKey struct{ project, hour, key string }
 		spent, totals := map[hourKey]int{}, map[hourKey]int{}
@@ -685,9 +712,9 @@ func TestAMarksTurnKeepsTheTotal(t *testing.T) {
 }
 
 // A turn that fails counts its own line unwritten, a counted one too, and leaves its project's
-// sign, which no line of another's removes (another project's turn, the deploy user's), nor a
-// turn of its own that only counts, and which a turn of its own whose state and log both went
-// through removes.
+// sign, which no line of another's removes (another project's turn, the deploy user's), and
+// which a turn of its own whose state went through removes once the log is shown to take a
+// write: a counted line's, with no line to write, by the log opening on a disk with room.
 func TestDoorSignOutlivesOthersLines(t *testing.T) {
 	t.Parallel()
 	if os.Getuid() == 0 {
@@ -729,16 +756,10 @@ func TestDoorSignOutlivesOthersLines(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// Its own turn that only counts: its log untried, the sign kept.
+	// Its own turn that only counts, with the log opening on a disk with room.
 	doorTurns(t, g, shopState, shop, DoorCapsOf(0), exec)
-	if !signed() {
-		t.Error("the sign gone with a turn that wrote no line")
-	}
-	own := exec
-	own.Service = "db"
-	doorTurns(t, g, shopState, shop, DoorCapsOf(0), own)
 	if signed() {
-		t.Error("the sign kept after a turn whose state and log went through")
+		t.Error("the sign kept after a counted line's turn whose state went through and whose log takes writes")
 	}
 }
 
@@ -780,7 +801,7 @@ func TestOwedCountWrittenOnceAcrossRotations(t *testing.T) {
 	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
 		t.Fatal(err)
 	}
-	if ps := DoorPendingLines(root); len(ps) != 0 {
+	if ps := DoorPendingLines(root, nil, nil); len(ps) != 0 {
 		t.Errorf("a count written shown as not yet written: %+v", ps)
 	}
 	rotate := func() {
@@ -910,5 +931,612 @@ func TestACountsLineReadsBackAsOwed(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// owedCount leaves who's state under root owing one count of a past hour (two execs past the
+// first), as its next turn finds it, and gives the state's file.
+func owedCount(t *testing.T, g Log, root string, who DoorWho) string {
+	t.Helper()
+	state := filepath.Join(root, who.Project, "state")
+	exec := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", As: who.As, Project: who.Project}
+	doorTurns(t, g, state, who, DoorCapsOf(0), exec, exec, exec)
+	st := ReadDoorState(state)
+	st.Hour = "2000-01-01T00:00:00Z"
+	for _, e := range st.Counts {
+		e.Hour = st.Hour
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+// countLines are the counts' lines among the logs at paths, as the reader reads them.
+func countLines(t *testing.T, paths ...string) []Line {
+	t.Helper()
+	var counts []Line
+	for _, p := range paths {
+		for _, l := range logLinesAt(t, p) {
+			if l.Count > 0 {
+				counts = append(counts, l)
+			}
+		}
+	}
+	return counts
+}
+
+// endedAt is g with its turns ended after step, as a door killed there.
+func endedAt(g Log, step string) Log {
+	g.test = &turnHooks{endAt: func(s string) bool { return s == step }, noSync: true}
+	return g
+}
+
+// rotateLog rotates the log at path as logrotate does with no compression: path.1 to path.2,
+// path to path.1, and a new, empty log.
+func rotateLog(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path + ".1"); err == nil {
+		if err := os.Rename(path+".1", path+".2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// flushTurn is a flush's turn of who's state at state, with no line of its own.
+func flushTurn(t *testing.T, g Log, state string, who DoorWho) error {
+	t.Helper()
+	_, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {})
+	return err
+}
+
+// A door ended after each step of a turn that writes an owed count leaves the count in its
+// state, or its line in the log, or both, never neither, and the next turn writes it once: ended
+// before its write, the count is still owed and written then; inside it, its line is cut short
+// and written whole then; after it, the line is in the log, still owed, and the next read pays
+// it.
+func TestOwedCountOutlivesADoorEndedAtAnyStep(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"state", "open", "cut", "written", "append"} {
+		g, _ := doorTestLog(t)
+		root := filepath.Join(filepath.Dir(g.Path), "turns")
+		who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+		state := owedCount(t, g, root, who)
+		if _, err := endedAt(g, step).DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
+			t.Fatal(err)
+		}
+		written, owed := len(countLines(t, g.Path)), len(ReadDoorState(state).Owed)
+		if written+owed == 0 {
+			t.Errorf("ended at %s: the count neither in the log nor owed", step)
+		}
+		// The project's next request.
+		up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+		doorTurns(t, g, state, who, DoorCapsOf(0), up)
+		counts := countLines(t, g.Path)
+		if len(counts) != 1 || counts[0].Count != 2 {
+			t.Errorf("ended at %s: %d count lines once the next turn went, want the one of 2", step, len(counts))
+		}
+		if n := len(ReadDoorState(state).Owed); n != 0 {
+			t.Errorf("ended at %s: %d counts still owed once the next turn went", step, n)
+		}
+	}
+}
+
+// A count's own turn takes it off its state once its write is checked: a later read that cannot
+// reach its line (two rotations, 4 MiB of others' lines, the log's file's inode number given to
+// a later log) finds nothing owed and writes nothing again.
+func TestOwedCountTakenOffByItsOwnTurn(t *testing.T) {
+	t.Parallel()
+	for _, past := range []string{"two rotations", "4 MiB", "an inode given again"} {
+		g, _ := doorTestLog(t)
+		root := filepath.Join(filepath.Dir(g.Path), "turns")
+		who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+		state := owedCount(t, g, root, who)
+		if err := flushTurn(t, g, state, who); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(ReadDoorState(state).Owed); n != 0 {
+			t.Fatalf("%s: %d counts owed once their own turn wrote them", past, n)
+		}
+		other := Log{Path: g.Path, Max: MaxDoorLine}
+		others := func(n int) {
+			for range n {
+				if !other.Append(Line{Kind: KindCompose, Phase: PhaseExec, Env: "blog/prod", Verb: "up", As: "devopsy-blog", Project: "00000000000000bb"}) {
+					t.Fatal("another project's line")
+				}
+			}
+		}
+		switch past {
+		case "two rotations":
+			rotateLog(t, g.Path)
+			rotateLog(t, g.Path)
+		case "4 MiB":
+			// Another project's lines past 4 MiB, written as they land.
+			l := Line{T: Time(time.Now()), Kind: KindCompose, Phase: PhaseExec, Env: "blog/prod", Verb: "up", As: "devopsy-blog", Project: "00000000000000bb", Msg: strings.Repeat("x", 900)}
+			b, err := json.Marshal(l)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b = append(b, '\n')
+			f, err := os.OpenFile(g.Path, os.O_WRONLY|os.O_APPEND, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Write(bytes.Repeat(b, doorReadMax/len(b)+2)); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
+		default:
+			// The log made anew, longer than where the last read ended, its state's read named
+			// by the new file's inode number as a reuse leaves it.
+			if err := os.Rename(g.Path, g.Path+".2"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(g.Path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			others(20)
+			f, err := os.Open(g.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := ReadDoorState(state)
+			st.Read.Ino = inoOf(f)
+			f.Close()
+			if err := st.write(state); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := flushTurn(t, g, state, who); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(countLines(t, g.Path+".2", g.Path+".1", g.Path)); n != 1 {
+			t.Errorf("%s: the count written %d times, want once", past, n)
+		}
+	}
+}
+
+// What 108 accepts, kept so that a change of it is seen: a door ended after its write and before
+// its state's second, then two rotations with no turn of its project's, has its count written a
+// second time by the next turn, by the same key, hour, count and last, and no more.
+func TestOwedCountWrittenTwiceOnlyPastAnEndedTurnAndTwoRotations(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := owedCount(t, g, root, who)
+	if err := flushTurn(t, endedAt(g, "written"), state, who); err != nil {
+		t.Fatal(err)
+	}
+	rotateLog(t, g.Path)
+	rotateLog(t, g.Path)
+	for range 2 {
+		if err := flushTurn(t, g, state, who); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counts := countLines(t, g.Path+".2", g.Path+".1", g.Path)
+	if len(counts) != 2 || counts[0].Count != counts[1].Count || counts[0].Last != counts[1].Last || owedName(counts[0]) != owedName(counts[1]) {
+		t.Errorf("the count past an ended turn and two rotations: %+v, want the same line twice", counts)
+	}
+}
+
+// A state that refuses its second write keeps its counts owed with their lines written: the next
+// read finds the lines and pays them, and nothing is written again.
+func TestOwedCountPaidByTheNextReadWhenTheSecondWriteFails(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root writes into any directory")
+	}
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := owedCount(t, g, root, who)
+	dir := filepath.Dir(state)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	refused := g
+	refused.test = &turnHooks{noSync: true, endAt: func(step string) bool {
+		if step == "written" {
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Error(err)
+			}
+		}
+		return false
+	}}
+	if err := flushTurn(t, refused, state, who); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ReadDoorState(state).Owed); n != 1 {
+		t.Fatalf("%d counts owed after a second write refused, want the one", n)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := flushTurn(t, g, state, who); err != nil {
+		t.Fatal(err)
+	}
+	if n, owed := len(countLines(t, g.Path)), len(ReadDoorState(state).Owed); n != 1 || owed != 0 {
+		t.Errorf("after the next read: %d count lines and %d owed, want one and none", n, owed)
+	}
+}
+
+// A flush turns a state that owes, its owner's whether live (the users' list names it) or gone
+// (its state's last owner), and writes its counts once: a gone user's directory is removed in
+// that flush, with nothing owed.
+func TestFlushWritesWhatAnEndedTurnLeftOwed(t *testing.T) {
+	t.Parallel()
+	for _, live := range []bool{true, false} {
+		g, _ := doorTestLog(t)
+		root := filepath.Join(filepath.Dir(g.Path), "turns")
+		who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+		state := owedCount(t, g, root, who)
+		if err := flushTurn(t, endedAt(g, "state"), state, who); err != nil {
+			t.Fatal(err)
+		}
+		owners := liveOwners()
+		if live {
+			owners = liveOwners(who)
+		}
+		g.FlushDoorTurns(root, owners, stampTest, "", time.Time{})
+		if n := len(countLines(t, g.Path)); n != 1 {
+			t.Errorf("live %v: %d count lines after the flush, want one", live, n)
+		}
+		_, err := os.Stat(filepath.Dir(state))
+		switch {
+		case live && err != nil:
+			t.Errorf("a live user's directory: %v", err)
+		case live && len(ReadDoorState(state).Owed) != 0:
+			t.Error("a live user's count still owed after the flush wrote it")
+		case !live && !os.IsNotExist(err):
+			t.Errorf("a gone user's directory kept after the flush wrote what it owed: %v", err)
+		}
+	}
+}
+
+// A turn's write that lands in no file the log's path names is no line written: its own line
+// counted unwritten and alone, its counts still owed and its mark still there. Rotated once under
+// it, its lines are in the rotated file, where the next read pays its counts; rotated twice (the
+// first compressed and removed) or its path gone, they are nowhere and the next turn writes them.
+func TestDoorTurnsLineLandsInAFileOfTheLogs(t *testing.T) {
+	t.Parallel()
+	for _, under := range []string{"one rotation", "two rotations", "path gone"} {
+		g, _ := doorTestLog(t)
+		root := filepath.Join(filepath.Dir(g.Path), "turns")
+		who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+		state := owedCount(t, g, root, who)
+		markIn(t, filepath.Dir(state))
+		stopped := g
+		stopped.test = &turnHooks{noSync: true, endAt: func(step string) bool {
+			if step != "open" {
+				return false
+			}
+			switch under {
+			case "one rotation":
+				rotateLog(t, g.Path)
+			case "two rotations":
+				// As logrotate's compress and delaycompress: the file rotated before the last
+				// compressed and removed (its lines kept under another name).
+				rotateLog(t, g.Path)
+				old, err := os.ReadFile(g.Path + ".1")
+				if err != nil {
+					t.Error(err)
+				}
+				if err := os.WriteFile(g.Path+".3", old, 0o600); err != nil {
+					t.Error(err)
+				}
+				if err := os.Remove(g.Path + ".1"); err != nil {
+					t.Error(err)
+				}
+				rotateLog(t, g.Path)
+			default:
+				if err := os.Remove(g.Path); err != nil {
+					t.Error(err)
+				}
+			}
+			return false
+		}}
+		up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+		if _, err := stopped.DoorTurn(state, who, DoorCapsOf(0), &up, DoorGaveUpLine(who), DoorFlushMax, func() {}); !errors.Is(err, errNotInTheLog) {
+			t.Errorf("%s: the turn's error: %v, want its lines in no file of the log's", under, err)
+		}
+		if n := UnwrittenCount(g.Unwritten); n != 1 {
+			t.Errorf("%s: %d counted unwritten, want the turn's own line alone", under, n)
+		}
+		if n := len(ReadDoorState(state).Owed); n != 1 {
+			t.Errorf("%s: %d counts owed after a write not taken, want the one", under, n)
+		}
+		if !hasMark(filepath.Dir(state)) {
+			t.Errorf("%s: the mark removed by a write not taken", under)
+		}
+		if under == "path gone" {
+			if err := os.WriteFile(g.Path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := flushTurn(t, g, state, who); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(countLines(t, g.Path+".3", g.Path+".2", g.Path+".1", g.Path)); n != 1 {
+			t.Errorf("%s: the count written %d times in the log's files, want once", under, n)
+		}
+	}
+}
+
+// shortFile takes half of every write, with no error, as a file on a disk that filled does.
+type shortFile struct{ *os.File }
+
+func (f shortFile) Write(b []byte) (int, error) { return f.File.Write(b[:len(b)/2]) }
+
+// A write that took fewer bytes than it was given confirms nothing.
+func TestDoorTurnsShortWriteIsNoLine(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	f, err := os.OpenFile(g.Path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := g.wrote(shortFile{f}, []byte("{\"t\":\"x\"}\n")); !errors.Is(err, errNotInTheLog) {
+		t.Errorf("a short write: %v, want its lines not taken", err)
+	}
+	if err := g.wrote(f, []byte("{\"t\":\"x\"}\n")); err != nil {
+		t.Errorf("a whole write to the log's own file: %v", err)
+	}
+}
+
+// A line whose count's line would not hold its key (a service's name just short enough for the
+// first line at the door's cap) is no counted line: written each time, and no count made that no
+// read could pay.
+func TestALineWhoseCountWouldNotHoldItsKeyIsWrittenEachTime(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := filepath.Join(root, who.Project, "state")
+	exec := func(n int) Line {
+		return Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", Service: strings.Repeat("a", n), As: who.As, Project: who.Project,
+			User: "devopsy", Pid: 123456, Boot: "0f0e0d0c-0b0a-4908-8706-050403020100"}
+	}
+	// The longest name the door's cap keeps in the line.
+	n := MaxDoorLine
+	for ; n > 0; n-- {
+		cut, err := g.encoded(exec(n), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cut.Service != "" {
+			break
+		}
+	}
+	l := exec(n)
+	if fates := strings.Join(fateNames(doorTurns(t, g, state, who, DoorCapsOf(0), l, l, l)), " "); fates != "written written written" {
+		t.Errorf("the execs' fates: %s, want each written", fates)
+	}
+	ls := logLinesAt(t, g.Path)
+	if len(ls) != 3 {
+		t.Errorf("%d lines in the log, want the three", len(ls))
+	}
+	for _, w := range ls {
+		if w.Service != l.Service {
+			t.Errorf("a line's service %d bytes of %d", len(w.Service), n)
+		}
+	}
+	if st := ReadDoorState(state); len(st.Counts)+len(st.Owed) != 0 {
+		t.Errorf("a count made of a key its count's line would not hold: %+v %+v", st.Counts, st.Owed)
+	}
+}
+
+// A count's line fits: every over key, of every kind, its env at MaxDoorEnv and its whose at
+// their longest, is a key the door counts, and by a property over a line's fields, a key the door
+// makes is one whose count's line, its count at its longest, a read pays.
+func TestDoorKeysCountsLinesFit(t *testing.T) {
+	t.Parallel()
+	env := strings.Repeat("e", MaxDoorEnv)
+	for _, k := range Kinds {
+		l := Line{Kind: k.Name, Phase: k.Phase, Verb: "export", What: "registry-login", As: strings.Repeat("u", 32), Project: "0123456789abcdef"}
+		for _, claim := range []bool{false, true} {
+			l.Claim = claim
+			if _, ok := doorKey(overKey(l, env)); !ok {
+				t.Errorf("the over key of %s (claim %v) does not fit its count's line", k.Name, claim)
+			}
+		}
+	}
+	r := rand.New(rand.NewPCG(1, 2))
+	words := func() string { return strings.Repeat("x", r.IntN(1200)) }
+	for range 300 {
+		l := Line{Kind: KindCompose, Phase: PhaseExec, Verb: "exec", Env: words(), Release: words(), Service: words(), By: words(), As: words(), Project: words()}
+		key, ok := doorKey(l)
+		if !ok {
+			continue
+		}
+		st := &DoorState{Owed: map[string]*countEntry{}}
+		e := &countEntry{Line: key, Hour: doorKeyHour, Count: 1 << 40, Last: doorKeyLast}
+		name := countKey(key) + " " + doorKeyHour
+		st.Owed[name] = e
+		back, ok := encodedBack(e.countLine(), MaxDoorLine)
+		if paid, pays := st.paidBy(back); !ok || !pays || paid != name {
+			t.Fatalf("a key the door made whose count's line no read pays: %+v", key)
+		}
+	}
+}
+
+// An owed count no read would pay (a state from before its key had to fit) is dropped, counted
+// unwritten and never appended.
+func TestOwedCountNoReadWouldPayIsDropped(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := filepath.Join(root, who.Project, "state")
+	key := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", Service: strings.Repeat("a", 2000), As: who.As, Project: who.Project}
+	st := &DoorState{Who: who, Hour: time.Now().UTC().Format(HourFormat), Owed: map[string]*countEntry{}}
+	st.Owed[countKey(key)+" 2000-01-01T00:00:00Z"] = &countEntry{Line: key, Hour: "2000-01-01T00:00:00Z", Count: 5, Last: doorKeyLast}
+	if err := os.MkdirAll(filepath.Dir(state), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := flushTurn(t, g, state, who); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(countLines(t, g.Path)); n != 0 {
+		t.Errorf("%d count lines appended that no read pays", n)
+	}
+	if n := len(ReadDoorState(state).Owed); n != 0 {
+		t.Errorf("%d counts still owed", n)
+	}
+	if n := UnwrittenCount(g.Unwritten); n != 1 {
+		t.Errorf("%d counted unwritten, want the one dropped", n)
+	}
+}
+
+// A project's sign says W0016 only while something keeps its lines from the log: the flush ends
+// a live user's once its state and the log take writes, quiet or not, its directory never made
+// or there, and keeps it while the log does not open or its state takes no write; a sign that no
+// live user and no directory holds is removed.
+func TestFlushEndsASignOnceItsCauseIsGone(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root writes into any directory")
+	}
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	fresh := DoorWho{As: "devopsy-new", Project: "00000000000000dd"}
+	state := filepath.Join(root, who.Project, "state")
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	doorTurns(t, g, state, who, DoorCapsOf(0), up)
+	sign := func(w DoorWho) {
+		if err := os.WriteFile(filepath.Join(root, w.Project+DoorSignSuffix), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signed := func(name string) bool { return slices.Contains(DoorSigns(root), name) }
+	// A live user's sign, its state quiet; a live user's whose directory was never made; a gone
+	// user's with no directory.
+	sign(who)
+	sign(fresh)
+	gone := filepath.Join(root, "00000000000000cc"+DoorSignSuffix)
+	if err := os.WriteFile(gone, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owners := liveOwners(who, fresh)
+	// The log refusing: the live users' signs kept, the gone one's removed.
+	if err := os.Chmod(g.Path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	g.FlushDoorTurns(root, owners, stampTest, "", time.Time{})
+	if !signed(who.Project) || !signed(fresh.Project) {
+		t.Errorf("a live user's sign ended while the log does not open: %q", DoorSigns(root))
+	}
+	if signed("00000000000000cc") {
+		t.Error("the sign of a user gone, with no directory, outlives the flush")
+	}
+	if err := os.Chmod(g.Path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Its state taking no write: kept.
+	dir := filepath.Dir(state)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	g.FlushDoorTurns(root, owners, stampTest, "", time.Time{})
+	if !signed(who.Project) {
+		t.Error("a sign ended while its state takes no write")
+	}
+	if signed(fresh.Project) {
+		t.Error("the sign of a live user whose directory was never made outlives the flush, the log taking writes")
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	g.FlushDoorTurns(root, owners, stampTest, "", time.Time{})
+	if signed(who.Project) {
+		t.Error("the sign of a live user who does not ask again outlives its cause and the flush")
+	}
+	if n := len(logLinesAt(t, g.Path)); n != 1 {
+		t.Errorf("the flush's probes wrote lines: %d in the log, want the one", n)
+	}
+}
+
+// Whose a directory is, is said once (DoorOwnerOf) for the flush, the pending rows and W0016's
+// names: what owners names, else its state's last owner, else nobody's, whose mark is no row.
+func TestDoorOwnerOfADirectory(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	live := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	was := DoorWho{As: "devopsy-blog", Project: "00000000000000bb"}
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "blog/prod", Verb: "up", As: was.As, Project: was.Project}
+	doorTurns(t, g, filepath.Join(root, was.Project, "state"), was, DoorCapsOf(0), up)
+	markIn(t, filepath.Join(root, live.Project))
+	markIn(t, filepath.Join(root, "00000000000000cc"))
+	owners := liveOwners(live)
+	for name, want := range map[string]string{live.Project: live.As, was.Project: was.As, "00000000000000cc": ""} {
+		o, _, known := DoorOwnerOf(root, name, owners)
+		if o.Who.As != want || known != (want != "") {
+			t.Errorf("%s's owner: %+v (known %v), want %q", name, o.Who, known, want)
+		}
+	}
+	ps := DoorPendingLines(root, owners, nil)
+	if len(ps) != 1 || ps[0].Line.As != live.As || ps[0].Line.Project != live.Project {
+		t.Errorf("the pending rows of a mark with no state: %+v, want its owner's alone", ps)
+	}
+}
+
+// --activity leaves out a pending count whose line its read holds: owed and written both, its
+// door ended between its write and the state's second.
+func TestPendingLeavesOutACountItsReadHolds(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := owedCount(t, g, root, who)
+	if err := flushTurn(t, endedAt(g, "written"), state, who); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(DoorPendingLines(root, liveOwners(who), nil)); n != 1 {
+		t.Fatalf("%d pending with no read, want the count owed", n)
+	}
+	read, _, err := ReadOn(g.Path, Position{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := DoorPendingLines(root, liveOwners(who), read); len(ps) != 0 {
+		t.Errorf("a count whose line the read holds shown as pending: %+v", ps)
+	}
+}
+
+// A drop's flush has its user as gone: its last counts written as its own, and its directory and
+// its sign removed in that flush.
+func TestFlushOfAUserGoneRemovesItsDirectoryAndSign(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := owedCount(t, g, root, who)
+	if err := os.WriteFile(filepath.Join(root, who.Project+DoorSignSuffix), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	owners := func(name string) (DoorOwner, bool) {
+		return DoorOwner{Who: who, Caps: DoorCapsOf(0), Level: "shop/", Gone: true}, name == who.Project
+	}
+	g.FlushDoorTurns(root, owners, stampTest, who.Project, time.Time{})
+	if counts := countLines(t, g.Path); len(counts) != 1 || counts[0].As != who.As {
+		t.Errorf("the gone user's count: %+v, want its one line as its own", counts)
+	}
+	if _, err := os.Stat(filepath.Dir(state)); !os.IsNotExist(err) {
+		t.Errorf("the gone user's directory kept: %v", err)
+	}
+	if signs := DoorSigns(root); len(signs) != 0 {
+		t.Errorf("the gone user's sign kept: %q", signs)
 	}
 }

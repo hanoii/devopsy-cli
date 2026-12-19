@@ -144,16 +144,44 @@ func TestLinesSayWhoseFirst(t *testing.T) {
 	}
 }
 
-// A compose kill with a signal of the caller's choice (-s) is a start, refused when its line is
-// not taken: it stops nothing the door can tell. A plain kill (SIGKILL) and an rm -s stay stops.
-func TestDoorGateOfAKillWithASignal(t *testing.T) {
+// A stop that runs a command or whose end is its caller's to set is a start, refused when its
+// line is not taken: a kill with a signal of the caller's choice (-s), a stop or a down with a
+// time typed, and a stop, a down or an rm that stops under a file with a pre_stop hook. A plain
+// kill, an rm that does not stop, and a stop or a down with no time under a file with no hook
+// (a down by name, which hands no file, among them) stay stops, a kill or an rm with no -s
+// under a hook too.
+func TestDoorGateOfAStop(t *testing.T) {
 	t.Parallel()
-	if DoorGateOf(Line{Kind: KindCompose, Verb: "kill", Flags: []string{"-s"}}) != DoorStarts {
-		t.Error("compose kill -s gated as a stop")
-	}
-	for _, l := range []Line{{Kind: KindCompose, Verb: "kill"}, {Kind: KindCompose, Verb: "rm", Flags: []string{"-s"}}} {
-		if DoorGateOf(l) != DoorStops {
-			t.Errorf("compose %s %v is no stop", l.Verb, l.Flags)
+	compose := func(verb string, flags ...string) Line { return Line{Kind: KindCompose, Verb: verb, Flags: flags} }
+	for _, c := range []struct {
+		l    Line
+		hook bool
+		gate DoorGate
+	}{
+		{compose("kill", "-s"), false, DoorStarts},
+		{compose("stop", "-t"), false, DoorStarts},
+		{compose("stop", "--timeout"), false, DoorStarts},
+		{compose("down", "-v", "-t"), false, DoorStarts},
+		{compose("down", "--timeout"), false, DoorStarts},
+		{compose("stop"), true, DoorStarts},
+		{compose("down", "-v"), true, DoorStarts},
+		{compose("rm", "-s"), true, DoorStarts},
+		{compose("rm", "-f", "-s"), true, DoorStarts},
+		{compose("rm", "-fs"), true, DoorStarts},
+		{compose("rm", "-fsv"), true, DoorStarts},
+		{compose("kill"), false, DoorStops},
+		{compose("kill"), true, DoorStops},
+		{compose("rm", "-f"), true, DoorStops},
+		{compose("rm", "-s"), false, DoorStops},
+		{compose("stop"), false, DoorStops},
+		{compose("down", "-v", "--remove-orphans"), false, DoorStops},
+	} {
+		var facts []string
+		if c.hook {
+			facts = append(facts, DoorPreStop)
+		}
+		if g := DoorGateOf(c.l, facts...); g != c.gate {
+			t.Errorf("compose %s %v (a pre_stop hook %v) gated %v, want %v", c.l.Verb, c.l.Flags, c.hook, g, c.gate)
 		}
 	}
 }

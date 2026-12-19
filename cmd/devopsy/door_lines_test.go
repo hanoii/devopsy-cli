@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -306,7 +307,10 @@ func TestDoorTurnMakesItsDirectoryAgain(t *testing.T) {
 // A fact whose line the log does not take (here an append that fails) refuses what starts
 // something or gives access, for now, as a wait that ran out, with nothing changed and the code
 // for the admin; and lets through what stops or removes, its line counted unwritten: a full
-// disk never keeps a project from stopping, nor lets it act unseen. In a helper process
+// disk never keeps a project from stopping, nor lets it act unseen. A stop that runs a command
+// is a start: one with a time typed, and a stop, a down or an rm -s under a file whose service
+// holds a pre_stop hook, which runs in the running containers first, as an exec does; a kill
+// and an rm with no -s under that file run no hook and still go through. In a helper process
 // (doorComposeHelper), since the door execs compose.
 func TestDoorRefusesAStartItCannotWrite(t *testing.T) {
 	t.Parallel()
@@ -316,6 +320,11 @@ func TestDoorRefusesAStartItCannotWrite(t *testing.T) {
 	fakeManifest(t, dir, plainManifest("private"), "registry.example.com/blog/private:1")
 	log := filepath.Join(dir, "activity.log")
 	refused := filepath.Join(dir, "refused.log")
+	service := func(more string) string {
+		return `{"name":"shop-prod","services":{"web":{"image":"registry.example.com/blog/private:1","user":"10001:10001","security_opt":["no-new-privileges"]` + more + `}}}`
+	}
+	plain, hooked := service(""), service(`,"pre_stop":[{"command":["sh","-c","echo anything"]}]`)
+	file := ""
 	run := func(taken bool, verb string) (int, string) {
 		_ = os.Chmod(log, 0o600)
 		write(t, log, "", 0o600)
@@ -327,18 +336,40 @@ func TestDoorRefusesAStartItCannotWrite(t *testing.T) {
 		c := exec.Command(os.Args[0], "-test.run", "^$")
 		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+refused,
 			"DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_ASKED="+strings.Fields(verb)[0], "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if file != "" {
+			c.Env = append(c.Env, "DEVOPSY_TEST_DOOR_FILE="+file)
+		}
 		out, _ := c.CombinedOutput()
 		return c.ProcessState.ExitCode(), string(out)
 	}
 	unwritten := func() int64 { return activity.UnwrittenCount(log + ".unwritten") }
-	// The first start fetches its image: refused at that fetch's line, the image not fetched.
-	for _, verb := range []string{"up -d web", "start", "exec web true"} {
+	refusedForNow := func(verb string) {
+		t.Helper()
 		code, out := run(false, verb)
 		if code == 0 || strings.Contains(out, "ARGS: compose ") ||
 			!strings.Contains(out, "devopsy: error: refused for now: the server could not log this request: try again\n") ||
 			!strings.Contains(out, report.ActivityUnwritten.ID) {
-			t.Errorf("%s with its line not taken (%d):\n%s", verb, code, out)
+			t.Errorf("%s with its line not taken (%d), want it refused for now:\n%s", verb, code, out)
 		}
+	}
+	through := func(taken bool, verb string) {
+		t.Helper()
+		before := unwritten()
+		// Through to compose (the fake's own exit aside), its line written or counted unwritten.
+		code, out := run(taken, verb)
+		if !strings.Contains(out, "ARGS: compose ") {
+			t.Errorf("%s with its line taken %v (%d), want it through:\n%s", verb, taken, code, out)
+		}
+		if !taken && unwritten() <= before {
+			t.Errorf("%s with its line not taken, not counted unwritten (%d, was %d)", verb, unwritten(), before)
+		}
+		if ls := activityLinesAt(t, log); taken && (len(ls) != 1 || ls[0].Kind != activity.KindCompose || ls[0].Verb != strings.Fields(verb)[0]) {
+			t.Errorf("%s with its line taken, its line: %+v", verb, ls)
+		}
+	}
+	// The first start fetches its image: refused at that fetch's line, the image not fetched.
+	for _, verb := range []string{"up -d web", "start", "exec web true"} {
+		refusedForNow(verb)
 	}
 	if _, out := run(true, "up -d web"); !strings.Contains(out, "ARGS: compose ") {
 		t.Fatalf("up with its lines taken:\n%s", out)
@@ -346,12 +377,24 @@ func TestDoorRefusesAStartItCannotWrite(t *testing.T) {
 	if ls := activityLinesAt(t, log); len(ls) == 0 || ls[0].Kind != activity.KindImageFetch {
 		t.Errorf("the image fetched only once its line was taken: %+v", ls)
 	}
-	for _, verb := range []string{"stop", "down", "rm -f"} {
-		before := unwritten()
-		// Through to compose (the fake's own exit aside), its line counted unwritten.
-		if code, out := run(false, verb); !strings.Contains(out, "ARGS: compose ") || unwritten() <= before {
-			t.Errorf("%s with its line not taken (%d), want it through and its line counted unwritten (%d, was %d):\n%s", verb, code, unwritten(), before, out)
+	for _, f := range []string{"", plain} {
+		file = f
+		for _, verb := range []string{"stop", "down", "rm -f", "rm -fs", "kill"} {
+			through(false, verb)
 		}
+		// A time typed, whatever it is: refused with its line not taken, through with it.
+		for _, verb := range []string{"stop -t 5", "down --timeout 5", "stop -t -1"} {
+			refusedForNow(verb)
+			through(true, verb)
+		}
+	}
+	file = hooked
+	for _, verb := range []string{"stop", "down", "rm -fs"} {
+		refusedForNow(verb)
+		through(true, verb)
+	}
+	for _, verb := range []string{"kill", "rm -f"} {
+		through(false, verb)
 	}
 }
 
@@ -499,6 +542,35 @@ func TestDoorTurnsReadSaysW0016(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	if _, _, refused := doorTurnsRead(nil, doorDir); refused == "" {
 		t.Error("a directory that takes no file not said")
+	}
+}
+
+// Where the door's turns' directory was never made and a disk keeps it from being made, the door
+// refuses a start (its line unwritten) and --server-info says W0016 by the nearest directory
+// there is, the door's own. Here that directory takes no file by its mode, as a full disk would.
+func TestDoorTurnsReadSaysW0016BeforeAnyTurn(t *testing.T) {
+	t.Parallel()
+	if os.Getuid() == 0 {
+		t.Skip("root writes past a directory's mode")
+	}
+	doorDir := filepath.Join(t.TempDir(), "door")
+	if err := os.MkdirAll(doorDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(doorDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(doorDir, 0o700) })
+	log := filepath.Join(t.TempDir(), "activity.log")
+	write(t, log, "", 0o600)
+	w := newDoorLines(activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
+		doorTurns{dir: filepath.Join(doorDir, "activity", testProjectID), caps: activity.DoorCapsOf(0)})
+	_, err := w.fact(activity.Line{Kind: activity.KindCompose, Phase: activity.PhaseExec, Env: "shop/prod", Verb: "up"})
+	if !errors.As(err, new(lineUnwritten)) {
+		t.Fatalf("the door's fact with no turns' directory to make: %v, want a line unwritten", err)
+	}
+	if got, _, refused := doorTurnsRead(nil, doorDir); got != doorDir || refused == "" {
+		t.Errorf("--server-info with no turns' directory: %q %q, want the door's own directory and why it takes no file", got, refused)
 	}
 }
 
