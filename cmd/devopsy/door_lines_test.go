@@ -235,14 +235,14 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 	}
 	// Let go once a request waits: served, its line written, its wait said after it.
 	code, out, ls = run(func(line string) {
-		if strings.Contains(line, "waiting for another request's turn") {
+		if strings.Contains(line, "waiting for another request's write") {
 			hold.Close()
 		}
 	}, "DEVOPSY_TEST_DOOR_VERB=up -d web", "DEVOPSY_TEST_DOOR_ASKED=up", "DEVOPSY_TEST_DOOR_TURN_BOUND=1m")
 	if code != 0 || !strings.Contains(out, "ARGS: compose ") || len(ls) == 0 || !doorLineIs(ls[len(ls)-1], activity.KindCompose, "shop/prod") {
 		t.Errorf("a turn let go: exit %d, lines %+v:\n%s", code, ls, out)
 	}
-	if w := strings.Index(out, "waiting for another request's turn"); w < 0 || w > strings.Index(out, "ARGS: compose ") {
+	if w := strings.Index(out, "waiting for another request's write"); w < 0 || w > strings.Index(out, "ARGS: compose ") {
 		t.Errorf("its wait not said, or said after compose ran:\n%s", out)
 	}
 }

@@ -79,12 +79,12 @@ func DoorClassReads(class string) bool {
 // doorRequestWords are a door-request's words: what the request came to, by its class.
 func doorRequestWords(l Line) string {
 	if w, ok := doorClassWords[l.What]; ok {
-		return "the door served " + w
+		return w
 	}
 	if form, ok := strings.CutPrefix(l.What, "form:"); ok && form != "" {
-		return "the door ran a util container: " + strings.ReplaceAll(form, "-", " ")
+		return "a util container ran: " + strings.ReplaceAll(form, "-", " ")
 	}
-	return "the door served a request"
+	return "a request let through"
 }
 
 // DoorRefusedVet is a door-refused line's What where a vet's verdict refused the request.
@@ -150,9 +150,9 @@ func notWrittenWords(l Line) string {
 		w += " " + l.Verb
 	case l.What != "":
 		if c, ok := doorClassWords[l.What]; ok {
-			w += ", " + c
+			w += " (" + c + ")"
 		} else if form, ok := strings.CutPrefix(l.What, "form:"); ok {
-			w += ", " + strings.ReplaceAll(form, "-", " ")
+			w += " (a util container: " + strings.ReplaceAll(form, "-", " ") + ")"
 		}
 	}
 	if l.Env != "" {

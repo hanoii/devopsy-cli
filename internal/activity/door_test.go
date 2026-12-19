@@ -86,16 +86,16 @@ func TestDoorKindsWords(t *testing.T) {
 		l    Line
 		want string
 	}{
-		{Line{Kind: KindDoorRequest, What: DoorRemoved}, "the door served a container removed"},
-		{Line{Kind: KindDoorRequest, What: DoorFormClass("volume owner")}, "the door ran a util container: volume owner"},
-		{Line{Kind: KindDoorRequest, What: "unknown"}, "the door served a request"},
+		{Line{Kind: KindDoorRequest, What: DoorRemoved}, "a container removed"},
+		{Line{Kind: KindDoorRequest, What: DoorFormClass("volume owner")}, "a util container ran: volume owner"},
+		{Line{Kind: KindDoorRequest, What: "unknown"}, "a request let through"},
 		{Line{Kind: KindImageFetch, Image: "registry.example.com/shop/web:1", Digest: "sha256:0123456789abcdef0123"}, "fetching registry.example.com/shop/web:1 from its registry (sha256:0123456789ab)"},
 		{Line{Kind: KindSyncKeyAdded, Key: "SHA256:abc", Env: "shop/dev"}, "a sync's key SHA256:abc authorized for shop/dev"},
 		{Line{Kind: KindDoorRefused, Asked: "up", Exit: &two}, "the door refused up (to fix)"},
 		{Line{Kind: KindDoorRefused, Asked: "up", What: DoorRefusedVet, Exit: &four}, "the door refused up, by a vet's verdict (for now)"},
 		{Line{Kind: KindDoorRefused}, "the door refused a request"},
 		{Line{Kind: KindNotWritten, Capped: KindCompose, Verb: "up", Env: "shop/prod"}, "lines past their cap not written: compose up on shop/prod"},
-		{Line{Kind: KindNotWritten, Capped: KindDoorRequest, What: DoorRemoved}, "lines past their cap not written: door-request, a container removed"},
+		{Line{Kind: KindNotWritten, Capped: KindDoorRequest, What: DoorRemoved}, "lines past their cap not written: door-request (a container removed)"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {

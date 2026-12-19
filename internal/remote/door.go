@@ -61,9 +61,8 @@ type DoorUser struct {
 	// ShutdownPriority is the shutdown priority it was given (shutdown.PriorityLabel), none
 	// when nil: the only one its labels may say, and the one a server's shutdown takes for it.
 	ShutdownPriority *int `yaml:"shutdown-priority"`
-	// ActivityLines is the lines of the door's facts, and of its claims, the activity log takes
-	// of it in an hour, its caps per kind following in proportion (cmd/devopsy's doorCaps);
-	// the default when nil.
+	// ActivityLines is the lines of the door's facts the activity log takes of it in an hour,
+	// its caps following in proportion (activity.DoorCapsOf); the default when nil.
 	ActivityLines *int `yaml:"activity-lines"`
 	// Space, Vets, Labels, Others and Users are the server's, filled in by DoorSettingsOf.
 	Space  string    `yaml:"-"`
@@ -162,7 +161,7 @@ func decodeDoorUser(name string, n yaml.Node) (DoorUser, error) {
 		}
 	}
 	if l, ok := fields["activity-lines"]; ok && l.ShortTag() != "!!int" || u.ActivityLines != nil && *u.ActivityLines < 1 {
-		return DoorUser{}, fmt.Errorf("%s: activity-lines: a whole number of lines, 1 or more", name)
+		return DoorUser{}, fmt.Errorf("%s: activity-lines: a whole number, 1 or more", name)
 	}
 	// Every name of the user's comes from its project (door.UserOf): one named otherwise
 	// would have keys, a builder and logins nothing finds by its name.
