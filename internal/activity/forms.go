@@ -19,14 +19,15 @@ import (
 // --activity-write, and the door's claims, Claimed), and the closed lists some fields are one of
 // (Steps, Places, Marks). A field off its form is dropped, the line still written.
 
-// Steps are every step an end may name, where an operation failed: a script's phases (act_ph,
-// act_result's step, a sync's sync_step and act_fs) and a Go operation's (cmd/devopsy's phase*
-// constants), each held to this list by a test over the scripts and the Go operations.
+// Steps are every step an end may name, where an operation failed: a script's phases (act_ph, a
+// snapshot take's steps, act_result's step, a sync's sync_step and act_fs) and a Go operation's
+// (cmd/devopsy's phase* constants), held to this list by a test over the scripts and the Go
+// operations.
 var Steps = []string{
 	// A script's.
 	"after", "before", "check", "data", "done", "finish", "images", "imported", "live",
 	"log", "owners", "prepare", "prune", "receive", "remove", "run", "snapshot",
-	"snapshots", "start", "stop", "switch", "sync", "tar", "uid", "copy",
+	"snapshots", "start", "stop", "switch", "sync", "tar", "uid", "copy", "leftovers", "mirror", "stopped",
 	// A Go operation's.
 	"clone", "streams", "export", "spool", "write", "land",
 }
@@ -52,9 +53,9 @@ var (
 	opForm = regexp.MustCompile(`^[0-9]{1,20}\.[0-9a-f]{6}$`)
 	// projectForm is a project user's id (door.ValidProjectID).
 	projectForm = regexp.MustCompile(`^[0-9a-f]{16}$`)
-	// wordForm is a name a list holds (services, variables, ids, a level's leftovers): no space
-	// and nothing a shell or a reader would take for more, at most wordMax bytes.
-	wordForm = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:@/+-]*$`)
+	// wordForm is a name a list holds (services, variables, ids, a level's leftovers such as
+	// .env): no space and nothing a shell or a reader would take for more, at most wordMax bytes.
+	wordForm = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.:@/+-]*$`)
 	// commandForm is a project command's name, or a capability's name and action
 	// (cmd/devopsy's commandName).
 	commandForm = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}( [A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$`)

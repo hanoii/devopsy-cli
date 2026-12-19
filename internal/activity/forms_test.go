@@ -11,9 +11,10 @@ import (
 )
 
 // stepSites are where a script or a Go operation names an end's step: a script's phase
-// (act_ph), a step act_result or not_live names, a sync's (sync_step), a post-switch failure's
+// (act_ph), a snapshot take's step, its phase its word (remote.SnapshotScript's step and
+// stepOf), a step act_result or not_live names, a sync's (sync_step), a post-switch failure's
 // (act_fs), a Go operation's phase constant.
-var stepSites = regexp.MustCompile(`\bact_ph=([a-z]+)|\bact_result failed ([a-z]+)|\bsync_step=([a-z]+)|\bact_fs=([a-z]+)|\bnot_live [^ \n]+ "[^"\n]*" ([a-z]+)|\bphase[A-Z][A-Za-z]* *= *"([a-z]+)"`)
+var stepSites = regexp.MustCompile(`\bact_ph=([a-z]+)|\bstep(?:Of)?\("([a-z]+)"|\bact_result failed ([a-z]+)|\bsync_step=([a-z]+)|\bact_fs=([a-z]+)|\bnot_live [^ \n]+ "[^"\n]*" ([a-z]+)|\bphase[A-Z][A-Za-z]* *= *"([a-z]+)"`)
 
 // Steps is the closed list of every step a script or a Go operation names, and only those: a
 // step added to a script without it would be dropped from its end (Formed), and one listed but

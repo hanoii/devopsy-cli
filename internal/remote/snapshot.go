@@ -297,7 +297,7 @@ func SnapshotsRemoveScript(t *Target, projectName string, ids []string) string {
 func RestoreDataScript(t *Target, projectName string, r *RestoreOptions) string {
 	// Its steps are checks (check-fit, check-tars, release-check), whose refusal's code it
 	// reads, or no check, which never exits it.
-	step := func(word string, args ...string) string {
+	dataStep := func(word string, args ...string) string {
 		return "(cd \"$base/current\" && " + checkCall(projectName, []string{SnapshotStepFlag, word}) + " " + strings.Join(args, " ") + ")"
 	}
 	s := prelude(t, activity.KindRestoreData, false) + "exec 1>&2\n" + NoExit255
@@ -314,8 +314,8 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	}
 	s += `
 ` + watchSession(false) + syncLock("", "") + settleSync(projectName) + snapshotLock(false) + wipingRefusal(t, "nothing changed", activity.ResultRefused, "exit 1") + releaseImages(projectName, t) + recoverFetch + `devopsy --say info "restoring snapshot ` + inDQ(r.Snapshot) + `'s data under ${cur#releases/}"
-` + restoreSays(projectName, r.WithEnv, true) + timerStart("restore_t") + step("check-fit", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
-` + step("check-tars", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
+` + restoreSays(projectName, r.WithEnv, true) + timerStart("restore_t") + dataStep("check-fit", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
+` + dataStep("check-tars", `"$snap"`) + ` || { ` + actChecked("$?") + `; }
 `
 	// Its run step starts the current release's images on the variables
 	// it leaves: with --with-env, the snapshot's. And the current
@@ -344,7 +344,7 @@ export ` + RestoreByEnv + `=` + Quote(r.By)
 	if t.SnapshotsRelease.Enabled {
 		s += `export ` + snapshotEnv(t, t.SnapshotsManual.Keep) + `
 rs_id=
-` + releaseCheck(step("release-check"), actChecked(`"$rs"`)) + `rd_unsnap() {
+` + releaseCheck(dataStep("release-check"), actChecked(`"$rs"`)) + `rd_unsnap() {
 ` + indent(settleTaken(projectName), "  ") + `}
 if [ -n "$rs_id" ]; then
   # A take from here to its detached tar's end (fd 6): the holding file
@@ -356,9 +356,9 @@ if [ -n "$rs_id" ]; then
   trap 'rd_sig=1' INT TERM HUP
   # A pass that failed under a signal was interrupted, not failed: cancelled.
   rd_failed() { if [ -n "$rd_sig" ]; then act_result cancelled; else act_result failed snapshot; fi; }
-` + indent(logMadeOr(`"$base/$cur"`, SnapshotLogFile, refusedSaying("nothing restored")), "  ") + `  ` + step("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
+` + indent(logMadeOr(`"$base/$cur"`, SnapshotLogFile, refusedSaying("nothing restored")), "  ") + `  ` + dataStep("mirror") + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { devopsy --say error "interrupted: nothing restored" || true; exit 130; }
-  ` + step("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }
+  ` + dataStep("release-stopped", `"$rs_id"`, `"$base/$cur"`, `"$base/$cur"`) + ` || { rd_failed; rd_unsnap; exit 1; }
   [ -z "$rd_sig" ] || { rd_unsnap; devopsy --say error "interrupted: nothing restored, the services started again" || true; exit 130; }
 ` + indent(releaseTarDetached(projectName, `"$base/$cur"`), "  ") + `fi
 `
@@ -370,7 +370,7 @@ trap '' INT TERM HUP
 # From here it goes on whatever happens to the session: the output to the
 # current release's server log, which the session follows.
 ` + followOutput(`"$base/$cur"`, ServerLogFile) + `[ -z "${rs_id:-}" ] || export ` + RestoreSnapshotEnv + `="$rs_id"
-` + step("restore-data", `"$snap"`, `"$base/$cur"`, "no-code") + ` || {
+` + dataStep("restore-data", `"$snap"`, `"$base/$cur"`, "no-code") + ` || {
   rd_status=$?
   set +e
   act_result failed data
@@ -380,7 +380,7 @@ trap '' INT TERM HUP
 rs=0
 (cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || ` + stepFailed("rs") + `
 ` + ranStep(t, "rs", `"${cur#releases/}"`, "the run step failed ($rs) and Docker does not answer: the restore stays marked", "") + `if [ "$rs" = 0 ]; then
-  ` + startedStep(t, "the restore", "restored", step("restored", `"$snap"`), "rs=1") + `  # Once restored started the set on the images it holds: a data service
+  ` + startedStep(t, "the restore", "restored", dataStep("restored", `"$snap"`), "rs=1") + `  # Once restored started the set on the images it holds: a data service
   # the run step left as it was still ran the replaced data (ActivateScript).
   [ "$rs" != 0 ] || img ran "$base" "$base/$cur" || true
 else
