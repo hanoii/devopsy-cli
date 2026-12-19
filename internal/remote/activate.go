@@ -947,11 +947,26 @@ func (a *activation) restartPrevious() string {
     restart_failed=
     ` + inDir(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
 `
-	if a.releaseSnap() {
-		// Services the restart did not start again leave the release before down.
-		// Any failure leaves the release before down as one left down does.
-		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || { act_left_down $? || true; restart_failed=1; }
+	// What the restart did not start again of what devopsy stopped leaves the release before
+	// down: the record's step for it, as after a run step that went through (runStretch), the
+	// sync's for all it names, else a release snapshot's. Any failure leaves the release before
+	// down as one left down does; one that went through takes back what the sync's finish left
+	// down.
+	restartStart := func(call string) string {
+		return call + ` && act_down= || { act_left_down $? || true; restart_failed=1; }
 `
+	}
+	var starts []string
+	if a.sync != nil {
+		starts = append(starts, `[ -n "${sync_left:-}" ]; then
+      `+restartStart(`(cd "$base/current" && `+devopsyCall(a.project, []string{"--sync-services", "start-left"}, false)+`)`))
+	}
+	if a.releaseSnap() {
+		starts = append(starts, `[ -n "${rs_id:-}" ]; then
+      `+restartStart(a.snapStep("release-record", Quote("done"), `"$rel"`)))
+	}
+	if len(starts) > 0 {
+		s += "    if " + strings.Join(starts, "    elif ") + "    fi\n"
 	}
 	return s
 }
