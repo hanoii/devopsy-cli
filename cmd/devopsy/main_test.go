@@ -63,6 +63,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("DEVOPSY_TEST_UNZSTD") != "" && len(os.Args) == 2 {
 		os.Exit(unzstdHelper(os.Args[1]))
 	}
+	if os.Getenv("DEVOPSY_TEST_OPEN_FILES") != "" {
+		openFilesHelper() // TestDoorRaisesItsOpenFiles
+	}
 	if dir := os.Getenv("DEVOPSY_TEST_DOOR_COMPOSE"); dir != "" {
 		doorComposeHelper(dir) // TestDoorComposeHandsThePinnedFile
 	}

@@ -2680,6 +2680,27 @@ func TestDoorLiftsTheFileSizeLimit(t *testing.T) {
 	}
 }
 
+// The door runs with doorOpenFiles open files at least, its caller's soft limit raised to its
+// hard one, and refuses under fewer: its activity lines' opens would fail and nothing else.
+// In a helper process (openFilesHelper), whose hard limit it lowers for good.
+func TestDoorRaisesItsOpenFiles(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		hard    string
+		refused bool
+	}{
+		{"4096", false},
+		{"100", true},
+	} {
+		cmd := exec.Command("/bin/sh", "-c", `ulimit -Sn 64 && ulimit -Hn "$1" && exec "$2"`, "sh", c.hard, os.Args[0])
+		cmd.Env = append(os.Environ(), "DEVOPSY_TEST_OPEN_FILES=1")
+		out, err := cmd.CombinedOutput()
+		if refused := strings.Contains(string(out), "at least 256 open files"); refused != c.refused || err != nil && !c.refused {
+			t.Errorf("hard limit %s: refused %v, want %v (%v):\n%s", c.hard, refused, c.refused, err, out)
+		}
+	}
+}
+
 // The door ignores its caller's terminal stop signals (SIGTSTP, SIGTTIN, SIGTTOU), so it is
 // never held between a check and its use, and gives them back to what it execs: an ignored
 // signal stays ignored across an exec, and compose's Ctrl-Z is compose's.
@@ -3296,4 +3317,19 @@ func TestDoorUIDsAnswersByKind(t *testing.T) {
 			t.Errorf("%s: exits %v for a wait, a refusal and the rest, want %v", c.args[0], got, []int{c.wait, c.refused, c.odd})
 		}
 	}
+}
+
+// openFilesHelper runs doorLimits for TestDoorRaisesItsOpenFiles, under the limits that test
+// set, saying what it refused, else failing where the soft limit stayed under the floor.
+func openFilesHelper() {
+	if err := doorLimits(); err != nil {
+		fmt.Println(err)
+		os.Exit(0)
+	}
+	var l unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &l); err != nil || l.Cur < doorOpenFiles {
+		fmt.Printf("the open files' limit: %+v (%v)\n", l, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
 }
