@@ -376,6 +376,11 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `rebooted` | a note, once the server answers on a new boot after `--reboot` | `the server came back, on a new boot` |
 | `still-up` | a note, when the server is still up when `--reboot` stops waiting for it to go down | `the server was still up when --reboot stopped waiting for it to go down` |
 | `admin-code` | a note of its own, a message for the server's admin said ([Codes](codes.md)) where no operation is open; one an operation says goes in its end's `code` | `said for the admin: <code>: <its description>` |
+| `door-request` | `exec`, a request of a project user's other than compose that the door let through and that changes something, before it runs, its `what` the request's class, counted ([Behind the door](#behind-the-door)) | `the door served a container removed`, or the class it served, or `the door ran a util container: <form>` |
+| `image-fetch` | a note, as the door starts to fetch an image from its registry for a project user, its `image` and `digest` | `fetching <image> from its registry (<digest>)` |
+| `sync-key-added` | one line, as the door authorizes a sync's key for a project user's login, before the key is in place, its `env` the child's, its `op` the sync's | `a sync's key <fingerprint> authorized for <env>` |
+| `door-refused` | a note, a request the door refused a project user, counted | `the door refused <asked>`, with `, by a vet's verdict`, and its kind: `(to fix)`, `(for now)`, `(a wait ran out)` or `(the door could not tell)` |
+| `not-written` | a note, as a project user's lines of one kind first go past a cap in an hour, its `capped` their kind, counted | `lines past their cap not written: <kind> <verb> on <env>` |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `kernel settings`, `daemon.json's logs`, `Docker's restart`).
