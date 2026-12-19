@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,6 +130,7 @@ func activityStart(args []string) int {
 	l.T, l.Pid, l.Env, l.Release, l.Snapshot, l.V = activity.Time(time.Now()), activityPid(opts["pid"]), opts["env"], opts["release"], opts["snapshot"], version
 	setSides(&l, opts["parent"], "")
 	l.SetChanged(strings.Fields(opts["changed"]))
+	l = activity.Formed(l)
 	record := opts["record"]
 	endEarlier(g, record)
 	if activity.WriteRecord(record+activity.NewSuffix, activity.RecordOf(l)) != nil || os.Rename(record+activity.NewSuffix, record) != nil {
@@ -198,6 +198,7 @@ func activityEnd(args []string) int {
 		// one an end gives is a destroy's made-again (--at).
 		l.Result, l.Step, l.Prev, l.Down, l.At = opts["result"], opts["step"], opts["prev"], strings.Fields(opts["down"]), opts["at"]
 		l.Exit, l.StepExit = codes["exit"], codes[stepExitOpt]
+		*l = activity.Formed(*l)
 	})
 	return 0
 }
@@ -237,7 +238,7 @@ func activityNote(args []string) int {
 		if pid := activityPid(opts["pid"]); pid != 0 {
 			l.Pid = pid
 		}
-		activityLog().Append(l)
+		activityLog().Append(activity.Formed(l))
 		return 0
 	}
 	switch words[0] {
@@ -263,7 +264,7 @@ func activityNote(args []string) int {
 	if e, err := strconv.Atoi(opts["exit"]); err == nil {
 		l.Exit = &e
 	}
-	activityLog().Append(l)
+	activityLog().Append(activity.Formed(l))
 	return 0
 }
 
@@ -314,6 +315,7 @@ func activityOneLine(args []string) int {
 	if e, err := strconv.Atoi(opts["exit"]); err == nil && opts["result"] != "" && opts["result"] != activity.ResultOK {
 		l.Exit = &e
 	}
+	l = activity.Formed(l)
 	g := activityLog()
 	if !keys {
 		g.AppendCounted(l)
@@ -373,23 +375,19 @@ func cutText(s string, n int) string {
 
 // gaveUpLine is a lock-gave-up note on env, a script's (activityNote) or Go's (noteGaveUp): the
 // lock by its name, false for one that is none (activity.Locks), the wait's words for what held
-// it cut to activity.MaxHeld, what asked only where it reads as a kind, a flag or a verb
-// (askedWord), never an argument.
+// it cut to activity.MaxHeld, what asked only where it reads as a kind, a flag or a verb within
+// its cap (activity.Forms), never an argument.
 func gaveUpLine(env, lock, held, asked string) (activity.Line, bool) {
 	if !slices.Contains(activity.Locks, lock) {
 		return activity.Line{}, false
 	}
 	l := activityLine(activity.KindLockGaveUp, activity.PhaseNote)
 	l.Env, l.Lock, l.Held = env, lock, cutText(held, activity.MaxHeld)
-	if askedWord.MatchString(asked) {
+	if activity.Fits("asked", asked) {
 		l.Asked = asked
 	}
 	return l, true
 }
-
-// askedWord is what a lock-gave-up's asked keeps: an operation's kind, a compose verb or one of
-// devopsy's flags, by name.
-var askedWord = regexp.MustCompile(`^(--)?[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 // setFor fills l's for, the project a project user is of, only where it reads as a project's
 // name (remote.ValidName), and its project's id where the server keeps one (readProjectID):

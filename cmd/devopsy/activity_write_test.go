@@ -69,8 +69,8 @@ func sweepOf(t *testing.T, env []string, base string) (string, int) {
 
 // An operation's lines through the writer: its start fills the record opened under its new
 // name and renames it, then writes the start, the script's pid its pid; a set changes what its
-// end carries; the end is written once, silent, from the record; and with no log, the start
-// exits ActivityOffExit with no record made.
+// end carries; the end is written once, silent, from the record, a field off its form dropped
+// (activity.Forms); and with no log, the start exits ActivityOffExit with no record made.
 func TestActivityWriteAnOperation(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -80,8 +80,10 @@ func TestActivityWriteAnOperation(t *testing.T) {
 	steps := [][]string{
 		{"start", activity.KindRollback, "--record", record, "--pid", "4242", "--env", "shop/prod"},
 		{"set", "release", "20261201140023", "--record", record},
-		{"end", "--record", record, "--result", activity.ResultFailed, "--step", "prepare", "--exit", "3"},
+		{"end", "--record", record, "--result", activity.ResultFailed, "--step", "prepare", "--exit", "3", "--prev", "yesterday", "--down", "web db;rm"},
 		{"end", "--record", record, "--result", activity.ResultCut},
+		// A field off its form is dropped, the line still written (activity.Forms).
+		{"note", activity.KindLockGaveUp, "--env", "shop/prod", "--pid", "4242", "--lock", activity.Locks[0], "--asked", "--" + strings.Repeat("a", 70)},
 	}
 	for _, args := range steps {
 		if out, code := activityWrite(t, env, args...); code != 0 || out != "" {
@@ -89,9 +91,10 @@ func TestActivityWriteAnOperation(t *testing.T) {
 		}
 	}
 	ls := activityLines(t, host)
-	if len(ls) != 2 || ls[0].Phase != activity.PhaseStart || ls[0].Pid != 4242 || ls[0].Op != "1764597611.3fa2c1" || ls[0].V != binaryVersion(t) ||
+	if len(ls) != 3 || ls[0].Phase != activity.PhaseStart || ls[0].Pid != 4242 || ls[0].Op != "1764597611.3fa2c1" || ls[0].V != binaryVersion(t) ||
 		ls[1].Phase != activity.PhaseEnd || ls[1].Result != activity.ResultFailed || ls[1].Release != "20261201140023" || ls[1].Step != "prepare" ||
-		ls[1].Exit == nil || *ls[1].Exit != 3 || ls[1].Pid != 4242 || ls[1].Took == nil {
+		ls[1].Exit == nil || *ls[1].Exit != 3 || ls[1].Pid != 4242 || ls[1].Took == nil || ls[1].Prev != "" || !slices.Equal(ls[1].Down, []string{"web"}) ||
+		ls[2].Kind != activity.KindLockGaveUp || ls[2].Asked != "" {
 		t.Errorf("%+v", ls)
 	}
 	if entries, _ := os.ReadDir(base); len(entries) != 0 {
