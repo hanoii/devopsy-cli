@@ -166,20 +166,22 @@ func TestReceiveCountsChangeFromItsFirstByte(t *testing.T) {
 func TestFinishExitKeepsAnEarlierFailure(t *testing.T) {
 	t.Parallel()
 	start := errors.New("docker compose start: exit status 1")
+	left := []string{"app", "db"}
 	for _, c := range []struct {
-		name           string
-		code           int
-		accepted, left bool
-		start          error
-		want           int
+		name     string
+		code     int
+		accepted bool
+		down     []string
+		start    error
+		want     int
 	}{
-		{"accepted, left down", 0, true, true, start, remote.LeftDownExit},
-		{"accepted, left down, the record not ended", 1, true, true, start, 1},
-		{"not accepted, left down", 0, false, true, start, 1},
-		{"accepted, nothing left down", 0, true, false, nil, 0},
-		{"the record not ended alone", 1, true, false, nil, 1},
+		{"accepted, left down", 0, true, left, start, remote.LeftDownExit},
+		{"accepted, left down, the record not ended", 1, true, left, start, 1},
+		{"not accepted, left down", 0, false, left, start, 1},
+		{"accepted, nothing left down", 0, true, nil, nil, 0},
+		{"the record not ended alone", 1, true, nil, nil, 1},
 	} {
-		if got := finishExit(c.code, c.accepted, c.left, c.start); got != c.want {
+		if got := finishExit(c.code, c.accepted, c.down, c.start); got != c.want {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}

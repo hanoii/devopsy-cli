@@ -19,6 +19,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
@@ -825,7 +826,8 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 		t.Errorf("a holder whose push failed, the child's services not started again by its abort (%d): its end %+v, %d left-down notes\n%s", code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), out)
 	}
 	// A holder whose finish accepted the copy, the child's services not started again, says it
-	// as a warning and goes on to its run step: one that brings them up ends ok with the
+	// as a warning naming them (its left-down note's), the run step going on, the start's error
+	// under it, and goes on to its run step: one that brings them up ends ok with the
 	// finish's left-down note; one past which they stay down ends live-services-down, exit 1,
 	// noted again with what stays down; one whose run step fails ends live-step-failed and
 	// starts nothing after it, what stays down kept in the record for the next sync.
@@ -846,8 +848,10 @@ func TestActivityOfSyncsLeavingServicesDown(t *testing.T) {
 		ls = activityLines(t, host)[before:]
 		left := fakeDown(s, "shop-dev")
 		holder := syncEnd(ls, activity.KindSync, "shop/dev")
-		if holder == nil || code != c.code || holder.Result != c.result || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) != c.notes || (len(left) > 0) != c.down ||
-			!strings.Contains(out, "devopsy: warning: docker compose start: exit status 1\n") || strings.Contains(out, "devopsy: error: docker compose start") {
+		notes := notesOf(ls, activity.KindLeftDown, "shop/dev")
+		if holder == nil || code != c.code || holder.Result != c.result || len(notes) != c.notes || (len(left) > 0) != c.down ||
+			!strings.Contains(out, "devopsy: warning: "+report.JoinAnd(notes[0].Down)+" did not start again: the run step runs anyway, then devopsy starts what is still down\n") ||
+			!strings.Contains(out, "devopsy: | docker compose start: exit status 1\n") || strings.Contains(out, "devopsy: error: docker compose start") {
 			t.Errorf("%s (%d): its end %+v, %d left-down notes, %v down\n%s", c.name, code, holder, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), left, out)
 			continue
 		}

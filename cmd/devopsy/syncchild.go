@@ -1029,17 +1029,21 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 	}
 	// Its services not all started again: their names for the holder's activity
 	// (remote.LeftDownFile), whatever the word.
-	left := errors.Is(leftDown(p.base, leftStops), errLeftDown)
-	return finishExit(code, accepted, left, startErr)
+	var down []string
+	if errors.Is(leftDown(p.base, leftStops), errLeftDown) {
+		down = slices.Sorted(slices.Values(leftStops))
+	}
+	return finishExit(code, accepted, down, startErr)
 }
 
 // finishExit is a finish's exit, code what failed before its start's error startErr was said:
-// remote.LeftDownExit only once synced (accepted), services left down and nothing else failed,
-// its start's failure then a warning; else the start's failure an error, code kept where it is
-// one (the hook's, the record's).
-func finishExit(code int, accepted, left bool, startErr error) int {
-	if left && accepted && startErr != nil && code == 0 {
-		report.SayErr(report.WarnLevel, startErr)
+// remote.LeftDownExit only once synced (accepted), services left down (down, named to the
+// holder) and nothing else failed, its start's failure then a warning naming them and saying
+// the run step goes on; else the start's failure an error, code kept where it is one (the
+// hook's, the record's).
+func finishExit(code int, accepted bool, down []string, startErr error) int {
+	if len(down) > 0 && accepted && startErr != nil && code == 0 {
+		report.SayAll(report.WarnLevel, report.JoinAnd(down)+" did not start again: the run step runs anyway, then devopsy starts what is still down", startErr)
 		return remote.LeftDownExit
 	}
 	if startErr != nil {
@@ -1050,8 +1054,8 @@ func finishExit(code int, accepted, left bool, startErr error) int {
 	return code
 }
 
-// recordDown is what the sync's record at cwd still names after a restore that failed: its
-// stops, and what a finish could not make.
+// recordDown is what the sync's record at cwd still names (after a restore that failed, for
+// start-left, still-down): its stops, and what a finish could not make.
 func recordDown(cwd string) []string {
 	rec, _ := readSyncRecord(cwd)
 	down := slices.Clone(rec.stops)
