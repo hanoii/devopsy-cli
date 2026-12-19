@@ -360,7 +360,7 @@ func TestEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
 			"inherit write":   InheritWriteScript(tg, nil, "", "vm1:prod", job),
 			"inherit pending": InheritWriteScript(tg, nil, "1.2", "vm1:prod", job),
 			"inherit first":   InheritWriteScript(tg, []string{"A"}, "", "vm1:prod", job),
-			"holder":          HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod", ID: "1.2", Reset: job == activity.KindReset}, false, job),
+			"holder":          HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod", ID: "1.2", Reset: job == activity.KindReset}, job),
 			"upload":          UploadScript(tg, job, true),
 		}
 		for name, script := range built {

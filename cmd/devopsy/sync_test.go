@@ -3882,6 +3882,38 @@ func TestSyncSettle(t *testing.T) {
 	}
 }
 
+// A settle makes a make line as an up does, on the image the current release gives it, never
+// by starting the container an earlier release made on another (makeOpts): the old image would
+// run under the current release.
+func TestSyncSettleMakesAMakeLineOnTheCurrentImage(t *testing.T) {
+	t.Parallel()
+	s := newSyncSetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	dev := filepath.Join(s.root, "shop", "dev")
+	// The current release holds db on y@sha256:new; db's container, exited, is on y@sha256:old.
+	write(t, filepath.Join(dev, s.current("dev"), "devopsy-compose.yaml"),
+		"services:\n  \"db\":\n    labels:\n      \"devopsy.digest\": \"y@sha256:new\"\n", 0o644)
+	containers := s.log + ".containers.shop-dev"
+	write(t, containers, "db y@sha256:old\n", 0o644)
+	write(t, s.log+".stopped.shop-dev", "db\n", 0o644)
+	write(t, filepath.Join(dev, syncState), "make db\n", 0o644)
+	s.logs()
+	cmd := exec.Command(binary, "--sync-services", "settle")
+	cmd.Dir = filepath.Join(dev, "current")
+	cmd.Env = append(append([]string{}, s.env...), "COMPOSE_PROJECT_NAME=shop-dev", "PWD="+cmd.Dir)
+	out, err := cmd.CombinedOutput()
+	docker, _ := s.logs()
+	if err != nil || slices.Contains(fakeDown(s, "shop-dev"), "db") {
+		t.Fatalf("the settle of a make line (%v) left db down:\n%s\n%s", err, out, docker)
+	}
+	if got := readString(containers); !strings.Contains(got, "db y@sha256:new") || strings.Contains(docker, " start db") {
+		t.Errorf("a settle made db, a make line whose container runs another image than the current release gives it, by starting it as it is (its container %q):\n%s\n%s", got, out, docker)
+	}
+}
+
 // A sync's holder killed outright mid-copy (SIGKILL, a reboot) leaves its
 // record (what its prepare stopped, as the sync's own), the claimed file
 // with the copy's writers and no mark: the data may be anything from

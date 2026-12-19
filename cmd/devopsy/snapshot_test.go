@@ -3233,6 +3233,32 @@ func TestReleaseSnapshotSettlesLeftoverTmp(t *testing.T) {
 	s.waitReleaseTars()
 }
 
+// A release snapshot's step after the run step judges only what it starts itself (bringBack
+// without all): db, which the run step started and runs unhealthy, is no longer devopsy's to
+// wait on, so the release ends ok and the record drops its stop lines, as with no release
+// snapshot.
+func TestReleaseSnapshotLeavesWhatTheRunStepStarted(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	startFaultsDocker(t, s)
+	s.envConfig("prod", "{snapshots: {release: true, mirror: true}}")
+	s.releaseProd(nil)
+	s.releaseProd(nil)
+	s.waitReleaseTars()
+	from := len(activityLines(t, host))
+	// The run step ups every service; db, running, is unhealthy wherever its health is asked.
+	out, code := s.run([]string{"FAKE_DEPLOY_UP=1", "FAKE_DB_UNHEALTHY=shop-prod"}, "@prod", "--release")
+	s.waitReleaseTars()
+	if down := heldDown(s, "shop-prod"); len(down) > 0 {
+		t.Fatalf("the run step left %v stopped, the case is not staged (%d):\n%s", down, code, out)
+	}
+	end := syncEnd(activityLines(t, host)[from:], activity.KindRelease, "shop/prod")
+	rec := readString(filepath.Join(s.root, "shop", "prod", syncState))
+	if end == nil || code != 0 || end.Result != activity.ResultOK || strings.Contains(rec, "stop ") {
+		t.Errorf("a release whose run step started all its snapshot stopped, db running unhealthy (%d): its end %+v, the record %q; want it ok with nothing recorded, as with no release snapshot: nothing devopsy stopped is stopped, and nothing it can start\n%s", code, end, rec, out)
+	}
+}
+
 // A release snapshot's detached tar prunes once the activation ended, and
 // removing a snapshot frees images: only under the server's image lock,
 // exclusive, as every removal of images is (another environment's fetch

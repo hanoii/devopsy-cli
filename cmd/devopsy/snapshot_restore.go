@@ -1187,27 +1187,13 @@ func snapshotRestored(cwd string, p snapshotPaths, snap string) error {
 	}
 	// What the restore stopped and its run step left down (a run step
 	// need not up every service) is started, said, as a release
-	// snapshot's set is. What it could not start stays in the record, for
-	// whatever takes the lock next: nothing else would start it.
-	if rec, ok := readSyncRecord(cwd); ok {
-		if down := startLeftDown(cwd, rec.stops); len(down) > 0 {
-			rec.stops = down
-			if err := rec.write(cwd); err != nil {
-				return err
-			}
-			report.Info("the restore of snapshot " + id + " is complete")
-			return leftDown(p.base, down)
-		}
+	// snapshot's set is (startRecorded), every stop line; what else the record holds stays.
+	rec, _ := readSyncRecord(cwd)
+	err := startRecorded(cwd, rec.stops, false)
+	if err == nil || errors.Is(err, errLeftDown) {
+		report.Info("the restore of snapshot " + id + " is complete")
 	}
-	// Every stop line started: what else the record holds stays (save).
-	if rec, ok := readSyncRecord(cwd); ok {
-		rec.stops, rec.own, rec.ownID = nil, nil, ""
-		if err := rec.save(cwd); err != nil {
-			return err
-		}
-	}
-	report.Info("the restore of snapshot " + id + " is complete")
-	return nil
+	return err
 }
 
 // envKeysDiffer are the keys whose values differ between two .env files,

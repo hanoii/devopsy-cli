@@ -997,13 +997,16 @@ func syncDecision(taken, incomplete string) string {
 // and sync_step, the step it is in (prepare, copy, images, finish), for a
 // holder's activity, never act_result or act_ph: an activation runs it at
 // its own phase, and its outcome is the release's. A mark it writes goes
-// through mark_write, with its note.
-func syncBlock(projectName, failed string, release bool) string {
+// through mark_write, with its note. cut is a holder's kind when a run step follows it: once its
+// finish accepted the copy it writes the activating mark (ActivatingFile) of that kind, the
+// current release ($id) and the parent, unless one names current already, and sets sync_cut;
+// none in an activation, which has its own mark.
+func syncBlock(projectName, failed string, release bool, cut string) string {
 	open, started, taken, incomplete := `"$base/`+SyncOpenPrefix+`$sync_id"`, `"$base/`+SyncStartedFile+`"`, `"$base/`+SyncTakenFile+`"`, `"$base/`+SyncIncompleteFile+`"`
 	// The sync's id, in the gate and in the copy's last write
 	// (DoneLine).
 	return syncFinish(projectName) + markWrite + timerStart("sync_t") + `sync_id=$` + SyncIDEnv + `
-sync_r= sync_step= sync_fx=0
+sync_r= sync_step= sync_fx=0 sync_cut= sync_left=
 : >"$base/` + SyncHoldingFile + `"
 ` + syncKinds + `[ "$status" = 0 ] || sync_r=` + activity.ResultRefused + `
 # Across servers, the host keys the push checks this server by, before
@@ -1118,13 +1121,16 @@ if [ "$status" = 0 ]; then
       sync_step=finish
       sync_finish go || status=$?
       # Its services not started again once the copy completed (LeftDownExit): the data is
-      # the parent's, what stayed down in LeftDownFile.
+      # the parent's, what stayed down in LeftDownFile, noted, and the sync goes on to its run
+      # step (sync_left), after which the record's step starts what it still names
+      # (startLeft, startedStep): the end names what stays down then, and a failure on the way
+      # what the finish left down.
       case $status in
         0) ;;
-        ` + strconv.Itoa(LeftDownExit) + `) sync_r=` + activity.ResultLiveServicesDown + ` ;;
+        ` + strconv.Itoa(LeftDownExit) + `) act_left_down "$status" || true; status=0 sync_left=1 ;;
         *) sync_r=` + activity.ResultFailed + ` ;;
       esac
-    fi
+` + cutMark(cut) + `    fi
   else
     # A finish that fails after a refusal or a cancel ends the sync failed in its finish, as
     # the push's does: refused or cancelled says its restore went through. An earlier failure
@@ -1140,6 +1146,22 @@ fi
 [ -z "${` + SyncKeyEnv + `:-}" ] || devopsy ` + SyncKeyFlag + ` remove "$sync_id" || true
 rm -f "$base/` + SyncHoldingFile + `"
 [ "$status" != 0 ] || ` + sayTook("sync_t", `"data synced"`) + syncRestorePipe
+}
+
+// cutMark is syncBlock's activating mark of a holder of kind cut whose run step follows ("" for
+// none): written once its finish accepted the copy, before the taken record goes, so a kill
+// before it leaves the sync's files, which the next settle marks, and a kill after it this mark
+// (its run step perhaps not run); over an earlier holder's on current, which says nothing this
+// one's would not, but never over an activation's, a restart's or a restore's naming current,
+// each kept with its own fix.
+func cutMark(cut string) string {
+	if cut == "" {
+		return ""
+	}
+	return `      if [ "$status" = 0 ] && { ! read_activating || [ "$ra_id" != "$id" ] || case $ra_kind in ` + strings.Join(ActivatingSyncKinds, "|") + `) true ;; *) false ;; esac; }; then
+        printf '%s\t` + cut + `\t%s\t\n' "$id" "$` + SyncFromTargetEnv + `" >"$base/` + ActivatingFile + `" && sync_cut=1 || true
+      fi
+`
 }
 
 // markWrite is mark_write <code> <since> <from> <why>, the one way syncBlock marks the child's
@@ -1193,14 +1215,14 @@ var trimSyncLog = fmt.Sprintf(`{ [ ! -f "$base/.devopsy-sync.log" ] || [ "$(wc -
 
 // HolderScript is the child's side of --sync: under the child's release
 // lock, in its current release, it prepares, prints the marker, waits for
-// go or abort, finishes and, with run, runs the run step of the release
+// go or abort, finishes and runs the run step of the release
 // (its own config's release:, --release-steps release run: what is
 // deployed decides, never the checkout). o says where from (From, the
 // parent's address). Its activity is the sync's or the reset's, its
 // parent o.From, written into the script (SyncFromTargetEnv is exported
 // only once it is disarmed), started before its lock: a lock given up is
 // busy. kind is the job's (activity.KindSync or KindReset), what asked its waits too.
-func HolderScript(t *Target, projectName string, o *SyncOptions, run bool, kind string) string {
+func HolderScript(t *Target, projectName string, o *SyncOptions, kind string) string {
 	refuse := `{ act_checked $?; ` + saidOutcome("nothing changed") + `; exit "$act_cx"; }`
 	s := "set -eu\n" + NoExit255 + basePrelude(t, kind) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: nothing to sync into"
@@ -1224,7 +1246,7 @@ act_start --parent ` + Quote(o.From) + `
 id=$(readlink "$base/current"); id=${id#releases/}; id=${id%/` + CodeDir + `}
 rel="$base/releases/$id"
 act_ph=check
-` + o.sameServerExport() + recoverFetch + startChecks(projectName, run, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", refuse, append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
+` + o.sameServerExport() + recoverFetch + startChecks(projectName, true, InheritPendingEnv+`="$base"/`+Quote(SyncInheritPending(o.ID))+" ", refuse, append([]string{"--sync"}, o.againFlags()...)...) + o.imagesExport() + `# Before anything stops, still armed: the child's data services'
 # versions and tags must allow the parent's data (img sync-check), as
 # their labels read with the pending inherited variables: an abort or a
 # session gone meanwhile ends this, nothing stopped.
@@ -1250,30 +1272,58 @@ act_ph=run
 # A left-down file is a finish's of this holder alone: one an earlier holder, killed before it
 # read its own, left goes first (the release lock is held exclusively).
 rm -f "$base/` + LeftDownFile + `"
-` + syncBlock(projectName, "the run step does not run", false) + `# The sync's result, as syncBlock decided it. Services its finish left down (LeftDownFile, read
-# only when that finish exited non-zero, whatever the copy) are noted and on its end:
-# live-services-down only after a complete copy its finish accepted, else failed in its finish,
-# never cancelled or refused; the run step does not run.
+` + syncBlock(projectName, "the run step does not run", false, kind) + `# The sync's result, as syncBlock decided it. Services a finish it did not accept left down
+# (LeftDownFile, read only when that finish exited non-zero) are noted, and it ends failed in
+# its finish, never cancelled or refused; the run step does not run. One that accepted the copy
+# noted them already and goes on (sync_left).
 if [ "$sync_fx" != 0 ] && [ -e "$base/` + LeftDownFile + `" ]; then
   act_left_down ` + strconv.Itoa(LeftDownExit) + ` || true
-  [ "$sync_r" = ` + activity.ResultLiveServicesDown + ` ] || { sync_r=` + activity.ResultFailed + `; sync_step=finish; }
+  sync_r=` + activity.ResultFailed + ` sync_step=finish
 fi
-[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || status=1
 [ -z "$sync_r" ] || act_result "$sync_r" "$sync_step"
 [ "$status" = 0 ] || exit "$status"
+rs=0
 `
-	if run {
-		// The run step goes on whatever happens to the session, after
-		// the copy: --log shows the copy's lines in their place.
-		s += followOutput(`"$base/releases/$id"`, ServerLogFile)
-		s += "rs=0\n" + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || rs=$?\n"
-		s += "[ \"$rs\" = 0 ] || act_result " + activity.ResultLiveStepFailed + " run\n"
-		// What ran on the data, as after a release's run step; and an
-		// activation cut off past its switch has had its run step now,
-		// the one it skipped (clearCut).
-		s += "img ran \"$base\" \"$rel\" || true\nif [ \"$rs\" = 0 ]; then\n" + clearCut(`"$id"`) + "fi\nexit \"$rs\"\n"
-	}
-	return s
+	// What the finish left down, once the run step went through (a run step need not up every
+	// service), or with none: the record's one step (startLeft), the end naming what still
+	// stays down. Never after a failed run step, whose own end says what it left. What it
+	// leaves down is the record's, which the next settle starts, mark or none.
+	left := `if [ "$rs" = 0 ] && [ -n "$sync_left" ]; then
+  ` + startedStep(t, "the "+kind, "start-left", `(cd "$base/current" && `+devopsyCall(projectName, []string{"--sync-services", "start-left"}, false)+`)`, "rs=1") + `fi
+`
+	end := leftDownEnd(t, "the "+kind+" went through", 1) + `exit "$rs"
+`
+	// The run step goes on whatever happens to the session, after
+	// the copy: --log shows the copy's lines in their place.
+	s += followOutput(`"$base/releases/$id"`, ServerLogFile)
+	s += devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || " + stepFailed("rs") + "\n"
+	// An activation cut off past its switch has had its run step now, the one it skipped, as
+	// has this holder (its own mark), once it went through, before the record's step: a kill
+	// there leaves the record, never a mark of a run step that ran. A run step that failed
+	// while Docker does not answer leaves it all as cut, as an activation's failure path does;
+	// one that failed otherwise is said and ended, its own mark removed, as that path removes
+	// its own, since the mark means cut wherever it is read.
+	s += ranStep(t, "rs", `"$id"`, "the run step failed ($rs) and Docker does not answer: the "+kind+" is left as one cut off past its copy",
+		`[ -z "$sync_cut" ] || rm -f "$base/`+ActivatingFile+`"
+`)
+	// A failed run step is said here: the operator would otherwise say only that the sync failed.
+	// What its finish left down is read again, never started, for its end: the run step may
+	// have started some of it; one not read keeps the finish's names.
+	s += `if [ "$rs" != 0 ]; then
+  act_result ` + activity.ResultLiveStepFailed + ` run; devopsy --say error "the ` + kind + `'s run step failed ($rs) after its copy: what the run step started still runs" ` + sayRemedies(LogHint(HintAddress(t))) + ` || true
+  if [ -z "$sync_left" ]; then
+    :
+  elif (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "still-down"}, false) + `); then
+    act_down=
+  elif [ "$?" = ` + strconv.Itoa(LeftDownExit) + ` ]; then
+    act_down=$(tr '\n' ' ' <"$base/` + LeftDownFile + `" 2>/dev/null)
+    rm -f "$base/` + LeftDownFile + `"
+  fi
+fi
+` + left
+	// What ran on the data, as after a release's run step.
+	s += "img ran \"$base\" \"$rel\" || true\n"
+	return s + end
 }
 
 // syncSourceLock takes the locks a read of a live environment's data

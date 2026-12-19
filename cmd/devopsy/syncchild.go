@@ -624,7 +624,10 @@ func runSyncExec(args []string) int {
 //     by its script, which lives on (importOnTarget);
 //   - list: name, label (<method>+<stop word>), state and entries of mnt,
 //     one service per line, then the service of an import's mark
-//     (listMark).
+//     (listMark);
+//   - start-left: the record's one step after a run step (startLeft);
+//   - still-down: what of the record's lines is not up, starting nothing
+//     (recordDownNow).
 func runSyncServices(cwd string, args []string) int {
 	switch {
 	case len(args) == 1 && (args[0] == "prepare" || args[0] == "list" || args[0] == "settle" || args[0] == "wipe"):
@@ -633,9 +636,13 @@ func runSyncServices(cwd string, args []string) int {
 	case len(args) == 2 && args[0] == "import":
 	case len(args) == 3 && args[0] == "import" && args[2] == "last":
 	case len(args) == 2 && args[0] == "end-import":
+	case len(args) == 1 && args[0] == "start-left":
+		return startLeft(cwd)
+	case len(args) == 1 && args[0] == "still-down":
+		return recordDownNow(cwd)
 	default:
 		// Each step's words, after it.
-		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil}
+		steps := map[string][]string{"prepare": {"[first]"}, "finish": {"go|abort|partial"}, "settle": nil, "import": {"<service>", "[last]"}, "end-import": {"<service>"}, "list": nil, "wipe": nil, "start-left": nil, "still-down": nil}
 		u := cli.UsageError{Flag: cli.SyncServicesFlag, Needs: "a step"}
 		if len(args) > 0 {
 			u.Word = args[0]
@@ -643,7 +650,7 @@ func runSyncServices(cwd string, args []string) int {
 				u = cli.WordsError(cli.SyncServicesFlag, args, append(args[:1:1], words...)...)
 			}
 		}
-		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe"
+		u.Usage = cli.SyncServicesFlag + " prepare [first] | finish go|abort|partial | settle | import <service> [last] | end-import <service> | list | wipe | start-left | still-down"
 		return usage(nil, u)
 	}
 	projectDir, services, err := cli.SyncServices(cwd, os.Environ())
@@ -888,6 +895,7 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 	}
 	hookEnv := env
 	var leftStops []string
+	var startErr error
 	if word == "go" {
 		// The copy may have brought a symbolic link that makes a bind
 		// source lead out of its entry (the parent's data, a restored
@@ -931,9 +939,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			}
 		}
 		if err := restoreServices(p.cwd, services, restoreOpts{create: true, recreate: true, fallback: cli.StoppedNames(set), written: written}); err != nil {
-			code = failErr(err)
 			// The data is complete and unmarked: what the record still names stays down (its
-			// stops, and what it could not make), named to the holder (leftDown).
+			// stops, and what it could not make), named to the holder (leftDown). Said once the
+			// hook decided: a warning where it accepts the copy, the sync going on to its run
+			// step, whose end says the one error for what still stays down.
+			startErr = err
 			leftStops = recordDown(p.cwd)
 		}
 	case "abort":
@@ -942,11 +952,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			// failed, no record at all), or labels unread now: only what this sync stopped
 			// itself starts again, the rest of the record left to whatever settles next; the
 			// hook told what it starts.
-			own, err := restoreOwnStops(p.cwd)
+			own, down, err := restoreOwnStops(p.cwd)
 			hookEnv = dataHookEnv(services, own)
 			if err != nil {
 				code = failErr(err)
-				leftStops = own
+				leftStops = down
 			}
 			break
 		}
@@ -971,11 +981,11 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 			}
 		}
 		if !fileExists(filepath.Join(p.base, remote.SyncTakenFile)) {
-			if own, err := restoreOwnStops(p.cwd); err != nil {
+			if _, down, err := restoreOwnStops(p.cwd); err != nil {
 				code = failErr(err)
 				// What it stopped itself and could not start again; the rest stays down by
 				// design, under the mark.
-				leftStops = own
+				leftStops = down
 			}
 		}
 		// A reset cut in its wipe took every container: nothing stays down that it stopped.
@@ -1018,16 +1028,34 @@ func childFinish(p place, services []cli.SyncService, set []cli.Stopped, env []s
 		accepted = true
 	}
 	// Its services not all started again: their names for the holder's activity
-	// (remote.LeftDownFile), whatever the word; remote.LeftDownExit only once synced, a copy its
-	// finish accepted, else its own code.
-	if errors.Is(leftDown(p.base, leftStops), errLeftDown) && accepted {
+	// (remote.LeftDownFile), whatever the word.
+	var down []string
+	if errors.Is(leftDown(p.base, leftStops), errLeftDown) {
+		down = slices.Sorted(slices.Values(leftStops))
+	}
+	return finishExit(code, accepted, down, startErr)
+}
+
+// finishExit is a finish's exit, code what failed before its start's error startErr was said:
+// remote.LeftDownExit only once synced (accepted), services left down (down, named to the
+// holder) and nothing else failed, its start's failure then a warning naming them and saying
+// the run step goes on; else the start's failure an error, code kept where it is one (the
+// hook's, the record's).
+func finishExit(code int, accepted bool, down []string, startErr error) int {
+	if len(down) > 0 && accepted && startErr != nil && code == 0 {
+		report.SayErr(report.WarnLevel, &report.Failure{Msg: report.JoinAnd(down) + " did not start again", Details: []string{"the run step runs anyway, then devopsy starts what is still down"}, Err: startErr})
 		return remote.LeftDownExit
+	}
+	if startErr != nil {
+		if c := failErr(startErr); code == 0 {
+			code = c
+		}
 	}
 	return code
 }
 
-// recordDown is what the sync's record at cwd still names after a restore that failed: its
-// stops, and what a finish could not make.
+// recordDown is what the sync's record at cwd still names (after a restore that failed, for
+// start-left, still-down): its stops, and what a finish could not make.
 func recordDown(cwd string) []string {
 	rec, _ := readSyncRecord(cwd)
 	down := slices.Clone(rec.stops)

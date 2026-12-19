@@ -412,8 +412,8 @@ func (h envState) entries(at envAt) []remote.StatusEntry {
 		info("release", line)
 	}
 	if h.cut != nil {
-		what, fix := h.cut.Cut(at.hint, at.hint, h.partial != "" && !h.mark.IsImport() && !h.mark.IsRestore())
-		warn("release", what, fix)
+		what, fixes := h.cut.Cut(at.hint, at.hint, h.partial != "" && !h.mark.IsImport() && !h.mark.IsRestore())
+		warn("release", what, fixes...)
 	}
 	if at.parent != "" {
 		line := at.parent

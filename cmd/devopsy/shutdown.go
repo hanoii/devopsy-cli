@@ -420,7 +420,7 @@ func (s shutdownStep) start(ctx context.Context) {
 			if err := s.docker.run(ctx, append([]string{"start"}, ids...)...); err != nil {
 				return stillDown{ids, err}
 			}
-			s.log.Info(p.Name+": started container by container", cutKindWords(cut)+": compose would also have started the services it left stopped", settle)
+			s.log.Info(p.Name+": started container by container", cutKindWords(cut)+": compose would also have started the services that operation left stopped", settle)
 			return nil
 		}
 		err = s.docker.run(ctx, append([]string{"compose", "-p", p.Name, "start", "--"}, services...)...)

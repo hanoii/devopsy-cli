@@ -67,7 +67,7 @@ func activityHelpers(kind, env string) string {
 func activityHelpersIn(kind, env, dir string) string {
 	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$ act_kind=` + kind + ` act_env=` + Quote(env) + `
 ` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
-act_started= act_r= act_step= act_prev= act_ph= act_left= act_down= act_at=
+act_started= act_r= act_step= act_prev= act_ph= act_left= act_down= act_at= act_sf=
 act_start() {
   [ -d ` + dir + ` ] || return 0
   # Made first in a subshell, whose failure is quiet, kept from other users (it holds the

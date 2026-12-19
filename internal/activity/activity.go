@@ -1411,7 +1411,8 @@ func syncCutWords(l Line) string {
 	case AtWipe:
 		return s + " was cut off in its wipe: only a reset completes it"
 	case AtCopied:
-		return s + " was cut off past its copy: the data is the parent's, its run step may not have run"
+		// Never what the data is: an import or a restore since may have replaced it.
+		return s + " was cut off past its copy, before its run step finished"
 	case AtStopped:
 		return stoppedWords(s+" was cut off", l)
 	case AtBefore:

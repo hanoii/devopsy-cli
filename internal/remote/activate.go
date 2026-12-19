@@ -82,15 +82,34 @@ func (a *activation) leftDownExit() int {
 		forRestore(1))
 }
 
-// leftDownEnd ends a script that went through but left services it stopped down (act_down,
-// act_left_down), once everything else ran: live-services-down, said with the way to start
-// them, exiting exit.
+// leftDownEnd ends a script that went through but whose start of what it stopped failed
+// (act_sf, startedStep), or left services down (act_down, act_left_down) with no other result,
+// once everything else ran: the failure's end, or live-services-down, said with the way to
+// start them, exiting exit. A result already set (a failed run step) stands, the names it
+// left down in its end.
 func leftDownEnd(t *Target, what string, exit int) string {
-	return `if [ -n "$act_down" ]; then
+	return `if [ -n "$act_sf" ]; then
+  exit ` + strconv.Itoa(exit) + `
+elif [ -n "$act_down" ] && [ -z "$act_r" ]; then
   act_result ` + activity.ResultLiveServicesDown + `
   devopsy --say error "` + what + `, but $(printf '%s' "$act_down" | sed 's/ *$//; s/ /, /g') did not start again" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + `
   exit ` + strconv.Itoa(exit) + `
 fi
+`
+}
+
+// startedStep is call, a step past the switch that starts what the operation stopped (start-left,
+// release-record done, restored), read by its exit, step its name: 0 started all of it
+// (act_down emptied), LeftDownExit left some down (act_left_down), and any other exit (its
+// devopsy killed, a write that failed) fails the operation in step, said, act_down keeping what
+// was down before it, then runs failed: the script goes on to leftDownEnd, never ending ok
+// with services down.
+func startedStep(t *Target, what, step, call, failed string) string {
+	return call + ` && act_down= || { act_sx=$?; act_left_down "$act_sx" || {
+  act_result ` + activity.ResultLiveStepFailed + ` ` + step + `; act_sf=1
+  devopsy --say error "some of what ` + what + ` stopped may still be down: starting it again failed ($act_sx)" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + ` || true
+  ` + failed + `
+}; }
 `
 }
 
@@ -928,10 +947,26 @@ func (a *activation) restartPrevious() string {
     restart_failed=
     ` + inDir(`"$base/current"`, devopsyCall(a.project, []string{"--release-steps", "restart", "run"}, false), `{ devopsy --say warning "restarting ${prev#releases/} failed too ($?): its services may be down" `+sayRemedies(SeeHint(HintAddress(a.t), "what runs", "--status"))+`; restart_failed=1; }`) + `    img ran "$base" "$base/$prev" || true
 `
-	if a.releaseSnap() {
-		// Services the restart did not start again leave the release before down.
-		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || { act_left_down $? && restart_failed=1; } || true
+	// What the restart did not start again of what devopsy stopped leaves the release before
+	// down: the record's step for it, as after a run step that went through (runStretch), the
+	// sync's for all it names, else a release snapshot's. Any failure leaves the release before
+	// down as one left down does; one that went through takes back what the sync's finish left
+	// down.
+	restartStart := func(call string) string {
+		return call + ` && act_down= || { act_left_down $? || true; restart_failed=1; }
 `
+	}
+	var starts []string
+	if a.sync != nil {
+		starts = append(starts, `[ -n "${sync_left:-}" ]; then
+      `+restartStart(`(cd "$base/current" && `+devopsyCall(a.project, []string{"--sync-services", "start-left"}, false)+`)`))
+	}
+	if a.releaseSnap() {
+		starts = append(starts, `[ -n "${rs_id:-}" ]; then
+      `+restartStart(a.snapStep("release-record", Quote("done"), `"$rel"`)))
+	}
+	if len(starts) > 0 {
+		s += "    if " + strings.Join(starts, "    elif ") + "    fi\n"
 	}
 	return s
 }
@@ -1018,23 +1053,39 @@ func (a *activation) runStretch() string {
 		forRestore(owners))
 	// The run step, once the owners and a sync went through.
 	ownRun := `if [ "$status" = 0 ]; then
-  ` + inDir(`"$base/current"`, a.steps("run"), "status=$?") + `fi
+  ` + inDir(`"$base/current"`, a.steps("run"), stepFailed("status")) + `fi
 `
 	s += byKind(a.kind,
 		// The checkout's run:, said and timed.
 		forRelease(`if [ "$status" = 0 ]; then
-`+runningLine(a.p.Run, "run")+`  `+timerStart("run_t")+`  `+inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?")+`  [ "$status" != 0 ] || `+sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done"))+`fi
+`+runningLine(a.p.Run, "run")+`  `+timerStart("run_t")+`  `+inDir(`"$base/current"`, stepCall(a.project, a.p.Run), stepFailed("status"))+`  [ "$status" != 0 ] || `+sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done"))+`fi
 `),
 		// Its own: its rollback:.
 		forRollback(ownRun),
 		// Its own steps (stepsWord).
 		forRestore(ownRun))
+	// What its sync's finish left down (sync_left), once the run step went through: the
+	// record's one step for all it still names, a release snapshot's set included, one start
+	// and one note.
+	var starts []string
+	if left := byKind(a.kind,
+		forRelease(a.syncStartLeft()),
+		// Neither syncs.
+		forRollback(""),
+		forRestore("")); left != "" {
+		starts = append(starts, left)
+	}
 	if a.releaseSnap() {
 		// Only once something started them: the run step, else the restart
 		// of the release before (below). A cut sync's copy or a failed
 		// restore keeps them down, its record saying so.
-		s += `[ -z "${rs_id:-}" ] || [ "$status" != 0 ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || act_left_down $? || true
-`
+		starts = append(starts, `[ -n "${rs_id:-}" ]; then
+  `+startedStep(a.t, a.what(), "release-record", a.snapStep("release-record", Quote("done"), `"$rel"`), ":"))
+	}
+	if len(starts) > 0 {
+		s += `if [ "$status" != 0 ]; then
+  :
+elif ` + strings.Join(starts, "elif ") + "fi\n"
 	}
 	// What ran on the data, failed or not, before a restart replaces it:
 	// the history the next activation's checks and holds go by.
@@ -1061,11 +1112,9 @@ func (a *activation) ownersSyncFollow(owners, follow string) string {
 	}
 	return owners + `if [ "$status" = 0 ]; then
 ` + a.sync.exports(a.t) + `cd "$base/current"
-` + syncBlock(a.project, "the release does not go live", true) + `cd "$base"
-# A finish that left services down rolls the release back as any failed sync: its file never
-# stays, and its code, between devopsy's pieces, is the sync's failure, 1.
+` + syncBlock(a.project, "the release does not go live", true, "") + `cd "$base"
+# A finish it did not accept leaves no file of its own: whatever one left goes.
 rm -f "$base/` + LeftDownFile + `"
-[ "$status" != ` + strconv.Itoa(LeftDownExit) + ` ] || status=1
 [ "$status" = 0 ] || { failed="the sync"; act_fs=sync; }
 else
   [ -z "${` + InheritPendingEnv + `:-}" ] || rm -f "$` + InheritPendingEnv + `"
@@ -1073,20 +1122,24 @@ fi
 ` + follow
 }
 
+// syncStartLeft is a release's arm of the starts after its run step when it syncs (runStretch):
+// what its sync's finish left down (sync_left), started by the record's one step.
+func (a *activation) syncStartLeft() string {
+	if a.sync == nil {
+		return ""
+	}
+	return `[ -n "${sync_left:-}" ]; then
+  ` + startedStep(a.t, a.what(), "start-left", `(cd "$base/current" && `+devopsyCall(a.project, []string{"--sync-services", "start-left"}, false)+`)`, ":")
+}
+
 // failure is the way back from a failed run stretch.
 func (a *activation) failure() string {
 	s := ""
-	// A failure while Docker does not answer (the machine shutting down,
-	// whose stop ended the run step, or the daemon gone): the restart and
-	// the report could only fail too, current back on images nothing
-	// restored. Left as an activation cut off past its switch instead,
-	// its mark kept, which --status names and the next release finishes.
-	// timeout: a daemon stopping can hang a call, under the lock.
-	s += `if [ "$status" != 0 ] && ! { if command -v timeout >/dev/null 2>&1; then timeout 5 docker version; else docker version; fi; } >/dev/null 2>&1; then
-  devopsy --say error "$failed failed ($status) and Docker does not answer: nothing restarted, the release is left as one cut off past its switch" ` + sayRemedies(report.Hint("once Docker answers again, to see how to finish it:", "devopsy @"+HintAddress(a.t)+" --status")) + `
-  act_leave
-  exit "$status"
-fi
+	// A failure while Docker does not answer: the restart could only fail too, current back on
+	// images nothing restored. Left as an activation cut off past its switch instead, its mark
+	// kept.
+	s += `if [ "$status" != 0 ]; then
+` + indent(dockerGone(a.t, "status", "$failed failed ($status) and Docker does not answer: nothing restarted, the release is left as one cut off past its switch"), "  ") + `fi
 `
 	// What the failed run step started, taken down before current goes back.
 	restoreDown := byKind(a.kind,
@@ -1156,7 +1209,7 @@ devopsy --say info "${prev#releases/} is marked rolled back"
 		// Its mark and record go once the run step started the set, and what ran on the
 		// restored data is recorded then (runStretch). The release it left is never marked
 		// rolled back: a rollback after it goes back there.
-		forRestore(a.snapStep("restored", `"$snap"`)+" || act_left_down $? || { rm -f \"$base/"+ActivatingFile+"\"; act_result "+activity.ResultLiveStepFailed+" restored; exit 1; }\n"+
+		forRestore(startedStep(a.t, a.what(), "restored", a.snapStep("restored", `"$snap"`), `rm -f "$base/`+ActivatingFile+`"; exit 1`)+
 			`img ran "$base" "$rel" || true
 `))
 	// The activation went through: what follows (pruning, after steps)
@@ -1207,7 +1260,7 @@ act_ph=after
 
 // afterSteps run once it is live: a failure leaves it so.
 func (a *activation) afterSteps() string {
-	afterFail := `{ s=$?; act_result ` + activity.ResultLiveStepFailed + ` after; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
+	afterFail := `{ ` + stepFailed("s") + `; act_result ` + activity.ResultLiveStepFailed + ` after; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
 	checkout := ""
 	for _, args := range a.p.After {
 		checkout += a.step("after", `"$base/current"`, args, afterFail)
@@ -1298,7 +1351,7 @@ func notLive(first, outcome, err, named string) string {
   case ${2:-} in
     ` + NotLiveChecked + `) act_checked "$1"; nl_x=$act_cx ;;
     ` + NotLiveSaid + `|` + NotLiveTold + `|'') ;;
-    *) act_result failed "${3:-}" ;;
+    *) act_result failed "${3:-}"; step_rc=$1 ;;
   esac
 ` + first + `  case ${2:-} in
     ` + NotLiveSaid + `|` + NotLiveChecked + `) ` + saidOutcome(outcome) + ` ;;
@@ -1738,6 +1791,15 @@ fi
 // the sync, snapshot, pending, image and release locks) but keep: a job that outlives the
 // script would hold its locks, and what it holds open the script's answer. One list for every
 // such job, so a fd a script starts holding is closed for all of them.
+// stepOwnCodes is the case pattern of devopsy's own codes the operator reads from a script's exit
+// (LockGaveUpExit, LiveServicesDownExit), which a step's exit passed on never ends it with
+// (NoExit255). A step's 130 stays: it was interrupted, as devopsy's 130 says.
+var stepOwnCodes = strconv.Itoa(LockGaveUpExit) + "|" + strconv.Itoa(LiveServicesDownExit)
+
+// stepFailed is shell reading a step's failed exit into v, kept as the step's (step_rc) for the
+// script's exit (NoExit255).
+func stepFailed(v string) string { return v + "=$? step_rc=$?" }
+
 func bgClosed(keep ...int) string {
 	var r []string
 	for fd := 3; fd <= 9; fd++ {
@@ -1755,10 +1817,14 @@ func bgClosed(keep ...int) string {
 // step, an --inherit's one line), the activity's end where the script wrote a start (act_end,
 // activityHelpers), what goes once the end is written (act_post_end: a destroy's directory of
 // records), the server's part's end once followOutput went (fo_exit). Every part has the status
-// the script exits with.
-const NoExit255 = `on_exit() {
+// the script exits with. A step's exit the script passes on (step_rc, stepFailed) that is one of
+// devopsy's own codes the operator reads (stepOwnCodes) ends it with 1, the step's code said in
+// its words: a run step's 78 would run a rolled-back release's local after steps, its 75 say
+// nothing changed.
+var NoExit255 = `on_exit() {
   oe_s=$1
   [ "$oe_s" != 255 ] || oe_s=254
+  [ "$oe_s" != "${step_rc:-}" ] || case $oe_s in ` + stepOwnCodes + `) oe_s=1 ;; esac
   ! command -v act_pre_end >/dev/null 2>&1 || act_pre_end "$oe_s"
   ! command -v act_end >/dev/null 2>&1 || act_end "$oe_s"
   ! command -v act_post_end >/dev/null 2>&1 || act_post_end "$oe_s"

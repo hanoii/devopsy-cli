@@ -315,9 +315,12 @@ case "$*" in
     for s in $(after start "$@"); do grep -vx "$s" "$stopped" > "$stopped.new" 2>/dev/null; mv "$stopped.new" "$stopped"; done ;;
   *" ps --services --status running") for s in $svcs; do [ "$(st $s)" != running ] || echo $s; done ;;
   *" ps --all --format json "*)
-    # What the fake stopped is exited, the rest running and healthy.
+    # What the fake stopped is exited, the rest running and healthy, but one with no
+    # container, which ps does not list.
     for s in $(after json "$@"); do
-      if listed "$s" "$stopped"; then
+      if absent "$s"; then
+        continue
+      elif listed "$s" "$stopped"; then
         printf '{"Service":"%s","State":"exited"}\n' "$s"
       else
         printf '{"Service":"%s","State":"running","Health":"healthy"}\n' "$s"

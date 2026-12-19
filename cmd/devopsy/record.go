@@ -296,27 +296,27 @@ func endSyncFacts(cwd string) error {
 // restoreOwnStops starts what a sync that wrote nothing stopped itself
 // (the record's own lines with its id: none when its prepare failed
 // before stopping, or another sync's) and keeps the rest recorded, for
-// whatever settles next. own are its own lines, started or not.
-func restoreOwnStops(cwd string) (own []string, err error) {
+// whatever settles next. own are its own lines, started or not, and down what of them is still
+// down (bringBack), which stays recorded.
+func restoreOwnStops(cwd string) (own, down []string, err error) {
 	rec, ok := readSyncRecord(cwd)
 	id := os.Getenv(remote.SyncIDEnv)
 	if !ok || id == "" || rec.ownID != id {
-		return nil, nil
+		return nil, nil, nil
 	}
-	own = rec.own
-	s, err := planStarts(cwd, own, startOpts{exited: true})
-	if err != nil {
-		return own, err
-	}
-	if len(s.start) > 0 {
-		report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
-		if err := s.startWaiting(cwd); err != nil {
-			return own, err
+	// A copy: the record's own lines change below, and DeleteFunc clears what it drops.
+	own = slices.Clone(rec.own)
+	down, err = bringBack(cwd, own, startOpts{exited: true}, func(s starts) {
+		if len(s.start) > 0 {
+			report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
 		}
+	})
+	up := func(name string) bool { return slices.Contains(own, name) && !slices.Contains(down, name) }
+	rec.stops, rec.own = slices.DeleteFunc(rec.stops, up), slices.DeleteFunc(rec.own, up)
+	if len(rec.own) == 0 {
+		rec.ownID = ""
 	}
-	rec.stops = slices.DeleteFunc(rec.stops, func(name string) bool { return slices.Contains(own, name) })
-	rec.own, rec.ownID = nil, ""
-	return own, rec.save(cwd)
+	return own, down, errors.Join(err, rec.save(cwd))
 }
 
 // save writes the record, or removes it once it holds no line (empty).
@@ -424,7 +424,7 @@ func settleStops(cwd, base string) error {
 	}
 	if start := intersect(rec.snaps, names); len(start) > 0 {
 		report.Info("starting what snapshot " + rec.snapID + ", cut off, left stopped: " + strings.Join(start, " "))
-		if err := startStops(cwd, start); err != nil {
+		if _, err := startStops(cwd, start); err != nil {
 			return err
 		}
 		goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.Snapshot = rec.snapID; l.SetChanged(start) })
@@ -436,21 +436,27 @@ func settleStops(cwd, base string) error {
 		if len(start) > 0 {
 			report.Info("starting what an earlier operation left stopped: " + strings.Join(start, " "))
 		}
-		if err := startStops(cwd, start); err != nil {
+		down, err := startStops(cwd, start)
+		if err != nil {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
-		} else {
-			if len(start) > 0 {
-				goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(start) })
-			}
-			rec.stops, rec.own, rec.ownID = nil, nil, ""
+		}
+		if up := slices.DeleteFunc(slices.Clone(start), func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {
+			goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(up) })
+		}
+		// What is still down stays, its own lines with it; what the release no longer has goes.
+		gone := func(n string) bool { return !slices.Contains(down, n) }
+		rec.stops, rec.own = slices.DeleteFunc(rec.stops, gone), slices.DeleteFunc(rec.own, gone)
+		if len(rec.own) == 0 {
+			rec.ownID = ""
 		}
 	}
 	if makes {
-		if _, err := makeServices(cwd, services, rec.make, true); err != nil {
+		down, err := makeServices(cwd, services, rec.make, true)
+		if err != nil && len(down) > 0 {
 			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to make")
-		} else {
-			rec.make = nil
 		}
+		// What the release no longer has goes with what runs: nothing can make it.
+		rec.make = down
 	}
 	ranOnData(cwd, base)
 	if !syncing {
@@ -486,27 +492,57 @@ func releaseRecord(cwd, how, next string) error {
 	if !ok {
 		return nil
 	}
-	var down []string
-	switch how {
-	case "live":
-		for _, name := range rec.snaps {
-			if !slices.Contains(rec.stops, name) {
-				rec.stops = append(rec.stops, name)
-			}
-		}
-		rec.snaps, rec.snapID = nil, ""
-	case "done":
+	if how == "done" {
 		data, _ := os.ReadFile(filepath.Join(next, releaseStoppedFile))
-		names := strings.Fields(string(data))
-		// What it could not start stays in the record, for whatever takes
-		// the lock next: nothing else would start it.
-		down = startLeftDown(cwd, intersect(names, rec.stops))
-		rec.stops = slices.DeleteFunc(rec.stops, func(s string) bool { return slices.Contains(names, s) && !slices.Contains(down, s) })
+		return startRecorded(cwd, strings.Fields(string(data)), false)
+	}
+	for _, name := range rec.snaps {
+		if !slices.Contains(rec.stops, name) {
+			rec.stops = append(rec.stops, name)
+		}
+	}
+	rec.snaps, rec.snapID = nil, ""
+	return rec.save(cwd)
+}
+
+// startRecorded is the record's one step once a run step past a switch went through, for each
+// operation whose stops it may have left down (a release snapshot's, release-record done; a
+// restore's, restored; a sync whose finish could not start them, --sync-services start-left):
+// it starts what of names the record still names (its stop and make lines) that is down
+// (startLeftDown), drops from the record what runs, keeps the rest for whatever takes the lock
+// next (nothing else would start it), and names that to its script (leftDown). One step for
+// all three, so a release with a snapshot's and a sync's stops starts them once, in one note.
+func startRecorded(cwd string, names []string, all bool) error {
+	rec, ok := readSyncRecord(cwd)
+	if !ok {
+		return nil
+	}
+	names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { return !slices.Contains(rec.stops, n) && !slices.Contains(rec.make, n) })
+	// A stop line is started as it is, a make line made (makeOpts); one that is both is started.
+	stops := intersect(names, rec.stops)
+	makes := slices.DeleteFunc(intersect(names, rec.make), func(n string) bool { return slices.Contains(stops, n) })
+	down := startLeftDown(cwd, stops, makes, all)
+	gone := func(n string) bool { return slices.Contains(names, n) && !slices.Contains(down, n) }
+	rec.stops, rec.make, rec.own = slices.DeleteFunc(rec.stops, gone), slices.DeleteFunc(rec.make, gone), slices.DeleteFunc(rec.own, gone)
+	if len(rec.own) == 0 {
+		rec.ownID = ""
 	}
 	if err := rec.save(cwd); err != nil {
 		return err
 	}
 	return leftDown(filepath.Dir(cwd), down)
+}
+
+// startLeft is --sync-services start-left: a sync whose finish accepted the copy but left
+// services down, once its run step went through, starts what its record still names
+// (startRecorded).
+func startLeft(cwd string) int {
+	if err := startRecorded(cwd, recordDown(cwd), true); errors.Is(err, errLeftDown) {
+		return remote.LeftDownExit
+	} else if err != nil {
+		return failErr(err)
+	}
+	return 0
 }
 
 // errLeftDown is a step past the switch that went through but left services down, named in
@@ -515,6 +551,23 @@ var errLeftDown = errors.New("services left down")
 
 // leftDown names down, services an operation stopped that did not start again, to its script
 // in the environment's directory base, as errLeftDown; nil when none.
+// recordDownNow is --sync-services still-down: what of the record's stop and make lines is not up
+// (notUp), written for the script as leftDown writes it, starting nothing; 0 when all are up. A
+// failed run step's end names what is down, which the run step may have started since the
+// finish left it down.
+func recordDownNow(cwd string) int {
+	down, err := notUp(cwd, recordDown(cwd))
+	if err == nil {
+		err = leftDown(filepath.Dir(cwd), down)
+	}
+	if errors.Is(err, errLeftDown) {
+		return remote.LeftDownExit
+	} else if err != nil {
+		return failErr(err)
+	}
+	return 0
+}
+
 func leftDown(base string, down []string) error {
 	if len(down) == 0 {
 		return nil

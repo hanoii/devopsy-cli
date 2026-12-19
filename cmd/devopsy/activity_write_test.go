@@ -128,6 +128,8 @@ func TestActivityWriteSweep(t *testing.T) {
 		// Current with no activating mark: past its complete, cut in what follows its switch.
 		{"r2", "", "r2", "", "", activity.AtLive, ""},
 		{"r2", "r0\trollback\tr1\t\n", "r2", "", "", "", ""},
+		// A sync's holder's mark on its release names no activation's switch.
+		{"r2", "r2\tsync\tvm1:prod\t\n", "r2", "", "", "", ""},
 		// A mark whose release never became current is no cut past a switch (--status says none):
 		// killed between the mark and its switch, or the restart's mark and the switch back.
 		{"r2", "r2\trelease\tr1\t\n", "r1", "", "", activity.AtBefore, ""},
@@ -233,10 +235,12 @@ func TestActivitySweepSyncs(t *testing.T) {
 		// Its own files under another's mark (an earlier holder's, kept by its settle).
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncTakenFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncIncompleteFile: remote.IncompleteLine("2026-11-30 09:00:00", "vm1:prod", remote.IncompleteCopy, "the copy was cut", "1764500000.000001")}, activity.AtData, ""},
 		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStartedFile: "vm1:prod 1764597611.3fa2c1\n", remote.SyncWipingFile: "1764597611.3fa2c1\n"}, activity.AtWipe, ""},
-		// Past its complete copy, its finish accepted (in its run step): the last sync is its own,
-		// by id, never another's.
-		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
-		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtCopied, ""},
+		// Past its complete copy, its finish accepted, in its run step (a sync's mark on current, r1):
+		// the last sync is its own, by id, never another's. Past its run step, its mark cleared,
+		// it left nothing.
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n", remote.ActivatingFile: "r1\tsync\tvm1:prod\t\n"}, activity.AtCopied, ""},
+		{activity.KindReset, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n", remote.ActivatingFile: "r1\treset\tvm1:prod\t\n"}, activity.AtCopied, ""},
+		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764597611.3fa2c1\n"}, activity.AtBefore, ""},
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncedFile: "2026-12-01 14:02:12\tvm1:prod\tsame\t1764500000.000001\n"}, activity.AtBefore, ""},
 		{activity.KindSync, `,"parent":"vm1:prod"`, map[string]string{remote.SyncStateFile: "stop db <by>\nown 1764597611.3fa2c1 db\n"}, activity.AtStopped, ""},
 		// Under an import's mark, which a sync runs on to complete it: what the holder stopped

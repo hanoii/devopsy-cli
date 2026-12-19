@@ -405,7 +405,7 @@ const LockGaveUpExit = 75
 const LeftDownExit = 7
 
 // LiveServicesDownExit is a new release's script's exit when it went through but left services
-// down (live-services-down, said): its operator runs the release's local after steps, then
+// down (live-services-down, said), or its start of them failed (startedStep): its operator runs the release's local after steps, then
 // exits 1. Between devopsy's pieces only; a restore, with no local after steps, exits 1.
 const LiveServicesDownExit = 78
 

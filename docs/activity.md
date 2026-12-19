@@ -88,7 +88,7 @@ Its keys come in this order, each where it has a value:
 | `phase` | `start`, `end`, `note` (a line within an operation, or a read), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit` | on an end that is not `ok`: the step it failed in and its exit code |
-| `at` | on a `cut` end, and on a destroy's `ok` end as below: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy: the data is the parent's, its run step may not have run), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's, by its own progress, `before` (before it took anything down: before its gate let it on, its lock waits included, or with no environment before it removed what was left of one), `destroying` (past its gate, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory, or with no environment what was left of one), `moved-aside` (the same, what was left of the directory still moved aside beside where it was) or `removed` (once it went, its uid's claim perhaps left); and on a destroy's `ok` end, `made-again` (the environment made again while it ran, a release since, which keeps its uid) |
+| `at` | on a `cut` end, and on a destroy's `ok` end as below: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy, before its run step finished, which `--status` says), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's, by its own progress, `before` (before it took anything down: before its gate let it on, its lock waits included, or with no environment before it removed what was left of one), `destroying` (past its gate, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory, or with no environment what was left of one), `moved-aside` (the same, what was left of the directory still moved aside beside where it was) or `removed` (once it went, its uid's claim perhaps left); and on a destroy's `ok` end, `made-again` (the environment made again while it ran, a release since, which keeps its uid) |
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; a project's or an instance's level, `<project>/` or `<project>/<instance>/`, for a line of that level; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
@@ -141,8 +141,8 @@ An end's `result` is one of:
 | `cancelled` | the session dropped, went silent or was interrupted before anything live changed |
 | `busy` | it gave up waiting for a lock or another process, nothing changed (exit 75) |
 | `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |
-| `live-step-failed` | it went live, then a step after the switch failed (an after step, a restore's own last step): it stays live |
-| `live-services-down` | it went through, its after steps included, but services it stopped (a release snapshot, a restore) did not start again, named in `down`: it exits 1, and `devopsy @<env> up -d` starts them |
+| `live-step-failed` | it went live, then a step after the switch failed (an after step, the start of what it stopped), or a sync's or a reset's run step failed after its copy: it stays live |
+| `live-services-down` | it went through, its after steps included, but services a release snapshot, a restore or a sync stopped did not start again, named in `down`: it exits 1, and `devopsy @<env> up -d` starts them |
 | `rolled-back` | its run step failed past the switch, and the release before is live again |
 | `rolled-back-down` | its run step failed past the switch, and the release before is current again, but its restart failed or could not run, so its services may be down |
 | `none-live` | a first release's run step failed: nothing is current |
@@ -175,11 +175,15 @@ what came of it. Interrupted before anything was copied, both end
 `cancelled`, but for a push across servers interrupted in a `custom`
 service's import: no word of whether the child had started writing
 comes back to it, so the push ends `failed` while the sync ends
-`cancelled`. Services either side stopped that did not start again are
-noted `left-down` and named in its end's `down`: `live-services-down`
-after a complete copy its finish accepted, else `failed`, in its
-`start` step (the push) or its `finish` step (the sync). A release that syncs is one `release`, its start naming its
-`parent`, its failure step `sync` where the sync failed. A push cut off
+`cancelled`. Services that either side stopped and that did not start
+again are noted `left-down` and named in `down` on that side's end.
+After a complete copy the finish accepted, that end is
+`live-services-down`; the sync's comes once its run step went through,
+`down` naming what did not start after it either, or is `ok` when
+everything started then. Otherwise the end is `failed`, in its `start`
+step (the push) or its `finish` step (the sync). A release that syncs
+is one `release`, its start naming its `parent`, its failure step `sync`
+where the sync failed. A push cut off
 is ended `cut` by the next push or export from that parent, or the next
 command that locks it; with nothing left stopped on the parent, its words leave what reached
 the child to the child's own end.

@@ -118,6 +118,12 @@ sync lock, which makes syncs from one parent run one at a time. There:
 Then, on the child's server, its services start again, `finish child go`
 runs, and then its `run` step.
 
+When the child's services do not start again, devopsy warns, runs the
+`run` step anyway, then starts what is still stopped. A service that
+still does not start fails the sync once the rest of the sync went
+through (in a release that syncs, the after steps included): the error
+names what is down, with the `up -d` that starts it.
+
 The child's stopped services stay down through the imports, so an app
 never runs on a half-imported database. They also stay down after a copy
 that did not complete (When a sync fails, below).
@@ -312,6 +318,14 @@ Starting services again means starting what the sync stopped, which is
 recorded in `<environment>/.devopsy-sync.services` meanwhile. A service
 that was down before the sync, stopped for maintenance for example,
 stays down.
+
+When the child's side is killed outright (the OOM killer, `kill -9`, a
+reboot) during the sync's run step, the copy is in but the run step may
+not have run. `--releases` marks the current release `CUT`, a reload
+refuses, and `--status` names what finishes the sync: a `--sync` again,
+or a release. A run step that fails while Docker does not answer (the
+server is shutting down, or the daemon is gone) is marked and finished
+the same way.
 
 When a side's devopsy on the server is killed outright (the OOM killer,
 `kill -9`), it starts nothing itself. What it stopped stays down until

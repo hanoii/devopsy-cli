@@ -521,6 +521,8 @@ func TestShutdownCutKind(t *testing.T) {
 		{remote.SyncTakenFile, "x\n", cutSync},
 		{remote.SyncStateFile, "stop db op1\n", cutStops},
 		{remote.ActivatingFile, "r1\tx\n", cutRelease},
+		// A sync's holder cut in its run step: the release current's run step may not have run.
+		{remote.ActivatingFile, "r1\tsync\tvm1:prod\t\n", cutRelease},
 		{remote.ActivatingFile, "r2\tx\n", ""},
 		{"", "", ""},
 	} {
@@ -544,6 +546,8 @@ func TestShutdownCutKind(t *testing.T) {
 // shutdown (the gate closed), a deploy user's project there starts container by container, the
 // cut from before the shutdown; a project user's, whose operations the stop did not wait for,
 // stays down and leaves the record, as does one whose cut nothing tells (kept in the record).
+// Its words name the cut: shared-prod's, a sync's holder cut in its run step (its activating
+// mark on the release current), is a sync's as much as a release's.
 // At a later start (the gate open: a record left, an operation since), a cut keeps any project
 // down and out of the record. The start opens the gate.
 func TestShutdownStartWhereAnOperationWasCut(t *testing.T) {
@@ -551,8 +555,16 @@ func TestShutdownStartWhereAnOperationWasCut(t *testing.T) {
 	f := shutdownServer()
 	s, out, _ := shutdownSetup(t, f)
 	bases := cutEnvs(t, t.TempDir(), map[string]string{
-		"app-prod": "", "traefik-prod": "", "whoami-prod": remote.SyncStartedFile, "shared-prod": remote.SyncIncompleteFile,
+		"app-prod": "", "traefik-prod": "", "whoami-prod": remote.SyncStartedFile, "shared-prod": "",
 	})
+	shared := bases["shared-prod"]
+	if err := os.MkdirAll(filepath.Join(shared, "releases", "r1", remote.CodeDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("releases", "r1", remote.CodeDir), filepath.Join(shared, "current")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(shared, remote.ActivatingFile), "r1\tsync\tvm1:prod\t\n", 0o600)
 	s.bases = func() (map[string]string, error) { return bases, nil }
 	s.cutAs = func(_ context.Context, user, name string) (string, error) {
 		if user == "devopsy-shop" && name == "shop-prod" {
@@ -578,6 +590,9 @@ func TestShutdownStartWhereAnOperationWasCut(t *testing.T) {
 	}
 	if f.at("begin start 5b") >= 0 || f.at("begin start b1") >= 0 {
 		t.Errorf("a project user's project started where a cut was, or nothing told: %v", f.events)
+	}
+	if said := out.String(); !strings.Contains(said, "shared-prod: started container by container\ndevopsy: | a release, a rollback, a restore or a sync was cut there") {
+		t.Errorf("the start of shared-prod, a sync's holder cut in its run step there, does not name the sync:\n%s", said)
 	}
 	data, _ := os.ReadFile(s.record)
 	if got := shutdown.ParseRecord(data); !slices.Equal(got, []string{"b1"}) {
