@@ -57,6 +57,18 @@ func TestUIDsInRelease(t *testing.T) {
 	}
 }
 
+// A claim that fails names its environment as an address names it (shop/eu/prod), never by the
+// claims' key: a project user reads it, and knows no other name for it.
+func TestUIDsClaimFailedNamesItsEnvironment(t *testing.T) {
+	t.Parallel()
+	root := project(t, "shop", map[string]string{"target.env": "DEVOPSY_INSTANCE='eu'\n", "compose.yaml": minimalCompose})
+	releaseRoot := strings.TrimSuffix(filepath.Dir(filepath.Dir(filepath.Dir(root))), "/shop/eu/prod")
+	write(t, filepath.Join(releaseRoot, UIDsDir), "")
+	if _, err := loadProject(root, nil); err == nil || !strings.Contains(err.Error(), "the uids of shop/eu/prod: ") {
+		t.Fatalf("a claim that fails: %v", err)
+	}
+}
+
 // A release whose place is not the one its target lines name is refused: its owner is read
 // from where it is, never from a variable a .env could set.
 func TestUIDsReleaseOutOfPlace(t *testing.T) {

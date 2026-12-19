@@ -364,7 +364,7 @@ func openRecords() []activity.Entry {
 // project user, whose reads are not open yet, and on a server with no log.
 func readActivity(age string) (activity.Read, int) {
 	if asProjectUser() {
-		report.Error("the activity log is not open to project users yet: its lines are the server's admin's to read")
+		report.Error("the activity log is not open to project users: it is for the server's admin to read")
 		return activity.Read{}, 1
 	}
 	d, _ := remote.ParseAge(age)

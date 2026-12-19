@@ -49,7 +49,7 @@ func configReadsAsTheUpsOrTheChecks(t *testing.T, check func() error) {
 	if err := check(); err != nil {
 		t.Errorf("compose failing on the files: %v", err)
 	}
-	load := errors.New("the uids of env:shop:prod: the door gave no uids")
+	load := errors.New("the uids of shop/prod: the door gave none")
 	ComposeConfig = func(string, []string) ([]byte, error) { return nil, load }
 	if err := check(); !errors.Is(err, load) || errors.As(err, new(*report.Refusal)) {
 		t.Errorf("a load that failed: %v", err)

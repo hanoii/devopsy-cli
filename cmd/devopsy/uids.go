@@ -93,7 +93,7 @@ func claimsStoreUnder(root string, b *sharedBound) uids.Store {
 func askDoorUIDs(base string) (uint32, uint32, string, error) {
 	out, err := doorAnswered(true, 64, doorAskWait, "uids", base)
 	if k, ok := exitKind(err); ok {
-		return 0, 0, "", doorSaid("the door gave no uids", k)
+		return 0, 0, "", doorSaid("the door gave none", k)
 	}
 	if err != nil {
 		return 0, 0, "", fmt.Errorf("the door gave no uids: %w", err)
@@ -140,7 +140,7 @@ func (s *doorSide) uids(base string) int {
 	}
 	e, p, err := claimsStoreWithin(s.uidRoot, waitBound).LookupPair(envOwner)
 	if err != nil {
-		return s.refused(fmt.Errorf("refused: the uids of %s: %w", envOwner, err))
+		return s.refused(fmt.Errorf("refused: the uids of %s: %w", door.EnvPath(envOwner), err))
 	}
 	if s.projectID != "" {
 		fmt.Println(e, p, s.projectID)
