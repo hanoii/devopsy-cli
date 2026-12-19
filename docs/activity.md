@@ -141,7 +141,7 @@ An end's `result` is one of:
 | `cancelled` | the session dropped, went silent or was interrupted before anything live changed |
 | `busy` | it gave up waiting for a lock or another process, nothing changed (exit 75) |
 | `cut` | it ended with no end of its own (killed outright, a reboot, Docker not answering past its switch): written by the next command that locks the environment, in the words `--status` says it in |
-| `live-step-failed` | it went live, then a step after the switch failed (an after step, a restore's own last step): it stays live |
+| `live-step-failed` | it went live, then a step after the switch failed (an after step, the start of what it stopped): it stays live |
 | `live-services-down` | it went through, its after steps included, but services a release snapshot, a restore or a sync stopped did not start again, named in `down`: it exits 1, and `devopsy @<env> up -d` starts them |
 | `rolled-back` | its run step failed past the switch, and the release before is live again |
 | `rolled-back-down` | its run step failed past the switch, and the release before is current again, but its restart failed or could not run, so its services may be down |

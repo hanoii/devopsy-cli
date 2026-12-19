@@ -82,15 +82,34 @@ func (a *activation) leftDownExit() int {
 		forRestore(1))
 }
 
-// leftDownEnd ends a script that went through but left services it stopped down (act_down,
-// act_left_down), once everything else ran: live-services-down, said with the way to start
-// them, exiting exit.
+// leftDownEnd ends a script that went through but whose start of what it stopped failed
+// (act_sf, startedStep), or left services down (act_down, act_left_down) with no other result,
+// once everything else ran: the failure's end, or live-services-down, said with the way to
+// start them, exiting exit. A result already set (a failed run step) stands, the names it
+// left down in its end.
 func leftDownEnd(t *Target, what string, exit int) string {
-	return `if [ -n "$act_down" ]; then
+	return `if [ -n "$act_sf" ]; then
+  exit ` + strconv.Itoa(exit) + `
+elif [ -n "$act_down" ] && [ -z "$act_r" ]; then
   act_result ` + activity.ResultLiveServicesDown + `
   devopsy --say error "` + what + `, but $(printf '%s' "$act_down" | sed 's/ *$//; s/ /, /g') did not start again" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + `
   exit ` + strconv.Itoa(exit) + `
 fi
+`
+}
+
+// startedStep is call, a step past the switch that starts what the operation stopped (start-left,
+// release-record done, restored), read by its exit, step its name: 0 started all of it
+// (act_down emptied), LeftDownExit left some down (act_left_down), and any other exit (its
+// devopsy killed, a write that failed) fails the operation in step, said, act_down keeping what
+// was down before it, then runs failed: the script goes on to leftDownEnd, never ending ok
+// with services down.
+func startedStep(t *Target, what, step, call, failed string) string {
+	return call + ` && act_down= || { act_sx=$?; act_left_down "$act_sx" || {
+  act_result ` + activity.ResultLiveStepFailed + ` ` + step + `; act_sf=1
+  devopsy --say error "starting again what ` + what + ` stopped failed ($act_sx): some of it may still be down" ` + sayRemedies(report.Fix("", "devopsy @"+HintAddress(t)+" up -d")) + ` || true
+  ` + failed + `
+}; }
 `
 }
 
@@ -930,7 +949,8 @@ func (a *activation) restartPrevious() string {
 `
 	if a.releaseSnap() {
 		// Services the restart did not start again leave the release before down.
-		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || { act_left_down $? && restart_failed=1; } || true
+		// Any failure leaves the release before down as one left down does.
+		s += `    [ -z "${rs_id:-}" ] || ` + a.snapStep("release-record", Quote("done"), `"$rel"`) + ` || { act_left_down $? || true; restart_failed=1; }
 `
 	}
 	return s
@@ -1045,8 +1065,7 @@ func (a *activation) runStretch() string {
 		// of the release before (below). A cut sync's copy or a failed
 		// restore keeps them down, its record saying so.
 		starts = append(starts, `[ -n "${rs_id:-}" ]; then
-  `+a.snapStep("release-record", Quote("done"), `"$rel"`)+` || act_left_down $? || true
-`)
+  `+startedStep(a.t, a.what(), "release-record", a.snapStep("release-record", Quote("done"), `"$rel"`), ":"))
 	}
 	if len(starts) > 0 {
 		s += `if [ "$status" != 0 ]; then
@@ -1095,8 +1114,7 @@ func (a *activation) syncStartLeft() string {
 		return ""
 	}
 	return `[ -n "${sync_left:-}" ]; then
-  (cd "$base/current" && ` + devopsyCall(a.project, []string{"--sync-services", "start-left"}, false) + `) || act_left_down $? || true
-`
+  ` + startedStep(a.t, a.what(), "start-left", `(cd "$base/current" && `+devopsyCall(a.project, []string{"--sync-services", "start-left"}, false)+`)`, ":")
 }
 
 // failure is the way back from a failed run stretch.
@@ -1182,7 +1200,7 @@ devopsy --say info "${prev#releases/} is marked rolled back"
 		// Its mark and record go once the run step started the set, and what ran on the
 		// restored data is recorded then (runStretch). The release it left is never marked
 		// rolled back: a rollback after it goes back there.
-		forRestore(a.snapStep("restored", `"$snap"`)+" || act_left_down $? || { rm -f \"$base/"+ActivatingFile+"\"; act_result "+activity.ResultLiveStepFailed+" restored; exit 1; }\n"+
+		forRestore(startedStep(a.t, a.what(), "restored", a.snapStep("restored", `"$snap"`), `rm -f "$base/`+ActivatingFile+`"; exit 1`)+
 			`img ran "$base" "$rel" || true
 `))
 	// The activation went through: what follows (pruning, after steps)

@@ -1123,10 +1123,11 @@ if [ "$status" = 0 ]; then
       # Its services not started again once the copy completed (LeftDownExit): the data is
       # the parent's, what stayed down in LeftDownFile, noted, and the sync goes on to its run
       # step (sync_left), after which the record's step starts what it still names
-      # (startLeft): the end names only what stays down then, and a failure on the way none.
+      # (startLeft, startedStep): the end names what stays down then, and a failure on the way
+      # what the finish left down.
       case $status in
         0) ;;
-        ` + strconv.Itoa(LeftDownExit) + `) act_left_down "$status" || true; act_down= status=0 sync_left=1 ;;
+        ` + strconv.Itoa(LeftDownExit) + `) act_left_down "$status" || true; status=0 sync_left=1 ;;
         *) sync_r=` + activity.ResultFailed + ` ;;
       esac
 ` + cutMark(cut) + `    fi
@@ -1286,8 +1287,7 @@ rs=0
 	// service), or with none: the record's one step (startLeft), the end naming what still
 	// stays down. Never after a failed run step, whose own end says what it left.
 	left := `if [ "$rs" = 0 ] && [ -n "$sync_left" ]; then
-  (cd "$base/current" && ` + devopsyCall(projectName, []string{"--sync-services", "start-left"}, false) + `) || act_left_down $? || true
-fi
+  ` + startedStep(t, "the "+kind, "start-left", `(cd "$base/current" && `+devopsyCall(projectName, []string{"--sync-services", "start-left"}, false)+`)`, "rs=1") + `fi
 `
 	end := leftDownEnd(t, "the "+kind+" went through", 1) + `exit "$rs"
 `
