@@ -356,10 +356,13 @@ func TestServerInfoReport(t *testing.T) {
 			i.Door = &remote.DoorFacts{Space: "/space", SSHDRefuses: "line 3: Bad configuration option: Bogus"}
 		}, "", "sshd refuses its config: line 3: Bad configuration option: Bogus\nits next reload or start ends every new login, and devopsy reloads it for none of the door's changes|see what it refuses, as root:\n$ sshd -t"},
 		// The door's pieces that differ from this devopsy's, each named, and setup, which
-		// writes them again.
+		// writes them again; a sudo rule that differs says the op its lines can lack.
 		{"door pieces stale", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, Stale: []string{"the group " + remote.DoorRunGroup, remote.DoorSudoers}}
-		}, "", "the door's pieces on the host differ from this devopsy's\nthe group " + remote.DoorRunGroup + "\n" + remote.DoorSudoers + "|write them as this devopsy does:\n$ devopsy @vm1: --project-users setup"},
+		}, "", "the door's pieces on the host differ from this devopsy's\nthe group " + remote.DoorRunGroup + "\n" + remote.DoorSudoers + "\nwhile the sudo rule differs, the door's lines in the activity log can lack their op: the rule on the host might not pass it to the door|write them as this devopsy does:\n$ devopsy @vm1: --project-users setup"},
+		{"door group stale", func(i *remote.ServerInfo) {
+			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, Stale: []string{"the group " + remote.DoorRunGroup}}
+		}, "", "the door's pieces on the host differ from this devopsy's\nthe group " + remote.DoorRunGroup + "|write them as this devopsy does:\n$ devopsy @vm1: --project-users setup"},
 		{"door pieces unread", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, StaleUnread: "devopsy.internal/util:5 is not here"}
 		}, "", "the door's pieces on the host were not checked: devopsy.internal/util:5 is not here|"},

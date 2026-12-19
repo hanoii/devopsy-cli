@@ -210,9 +210,15 @@ func doorPiecesNames(pieces []remote.StalePiece) []string {
 	return names
 }
 
-// doorStaleLines is the warning of the door's pieces stale on the host, each named.
+// doorStaleLines is the warning of the door's pieces stale on the host, each named, and what a
+// sudo rule other than this devopsy's loses until it is written again: the op it keeps for the
+// door's lines (remote.OpEnv).
 func doorStaleLines(stale []string) []string {
-	return append([]string{"the door's pieces on the host differ from this devopsy's"}, stale...)
+	lines := append([]string{"the door's pieces on the host differ from this devopsy's"}, stale...)
+	if slices.Contains(stale, remote.DoorSudoers) {
+		lines = append(lines, "while the sudo rule differs, the door's lines in the activity log can lack their op: the rule on the host might not pass it to the door")
+	}
+	return lines
 }
 
 // sshdBehindLines is the warning of an sshd that has not read its config since it last changed

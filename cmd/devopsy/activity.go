@@ -308,6 +308,7 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
 	if d, err := remote.ServerDoor(); err == nil {
 		a.DoorTurns, a.DoorUnwritten, a.DoorRefused = doorTurnsRead(d, remote.DoorDir())
+		a.DoorNoRoom = doorNoRoom(a.DoorTurns, dir, activity.HasRoom)
 	}
 	user := cmp.Or(me.name, strconv.Itoa(me.uid))
 	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)

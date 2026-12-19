@@ -342,7 +342,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `vars-unset` | one line, as a `--vars unset` ends, on the same | `variables removed: <keys>`, with `; <keys> not there`, `nothing changed`, or how it ended |
 | `ssh-key-added` | one line, as `--ssh-keys add` (or `--ssh-keys-generate` on a server) authorizes a key, on the server, `for` a project user's | `key <fingerprint> (<comment>) authorized`, `for project <project>'s user`, `, restricted` |
 | `ssh-key-removed` | one line for each line of the keys file `--ssh-keys remove` dropped | `key <fingerprint> (<comment>) removed`, as above, or `line <id> removed` for a line that holds no key |
-| `lock-gave-up` | a note, where a wait for a lock gave up, before its error | `<asked> gave up waiting for the <lock> lock (<held>)` |
+| `lock-gave-up` | a note, where a wait for a lock gave up, before its error | `<asked> gave up waiting for the <lock> lock (<held>)`, or `gave up waiting for the project's turn to write to the activity log` for a project's `activity` lock |
 | `project-user-ended` | a note, once a project user's processes were ended, after a key of its removed or by `--project-users remove` | `the processes of project <project>'s user ended` |
 | `marked` | a note, when an environment's data is marked as not complete | `marked: <why>`, for example `the copy from <parent> did not complete` |
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |

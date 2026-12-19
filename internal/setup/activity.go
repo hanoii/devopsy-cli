@@ -73,10 +73,13 @@ type ActivityFact struct {
 	// DoorUnwritten the project users whose last line the log or their state did not take
 	// (activity.DoorSigns), and DoorRefused what keeps that directory from taking a file, ""
 	// while it takes one: each W0016, the door refusing those users' starts for now, which no
-	// apply changes.
+	// apply changes. DoorNoRoom are those of the door's turns' directory and the log's
+	// directory whose disk has no room (activity.HasRoom), read only while DoorTurns is set:
+	// W0016's fix is a disk's only for them.
 	DoorTurns     string   `json:"door_turns,omitempty"`
 	DoorUnwritten []string `json:"door_unwritten,omitempty"`
 	DoorRefused   string   `json:"door_refused,omitempty"`
+	DoorNoRoom    []string `json:"door_no_room,omitempty"`
 }
 
 // Changes says whether an apply changes something of the log, or writes the line that shows

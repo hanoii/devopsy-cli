@@ -514,6 +514,32 @@ func TestDoorTurnsReadSaysW0016(t *testing.T) {
 	if !strings.Contains(said, "devopsy-shop") || !strings.Contains(said, "no space left on device") {
 		t.Errorf("the door's W0016, want devopsy-shop and the directory's failure:\n%s", said)
 	}
+	// Its fix is a disk's only for a disk with no room (doorNoRoom, the log's named as the
+	// server has it), else what refuses writes on a disk with room (an immutable log).
+	full := func(p string) bool { return p != dir }
+	if got := doorNoRoom(dir, "/host/var/lib/devopsy", full); strings.Join(got, " ") != dir {
+		t.Errorf("no room in the turns' directory alone: %q", got)
+	}
+	if got := doorNoRoom(dir, "/host/var/lib/devopsy", func(string) bool { return false }); strings.Join(got, " ") != dir+" "+activity.Dir {
+		t.Errorf("no room in either: %q", got)
+	}
+	if got := doorNoRoom("", "/host/var/lib/devopsy", func(string) bool { return false }); got != nil {
+		t.Errorf("nothing said for the door, yet its disks read: %q", got)
+	}
+	fixOf := func(noRoom []string) string {
+		for _, e := range setupItems(setup.Facts{Activity: &setup.ActivityFact{DoorTurns: dir, DoorUnwritten: users, DoorNoRoom: noRoom}}, setup.ShowInfo, nil, nil, "") {
+			if len(e.Lines) > 0 && e.Lines[0] == report.ActivityUnwritten.Msg() && len(e.Remedies) == 1 {
+				return e.Remedies[0].Text
+			}
+		}
+		return ""
+	}
+	if f := fixOf([]string{dir}); f != "free the disk that holds "+dir {
+		t.Errorf("a disk with no room's fix: %q", f)
+	}
+	if f := fixOf(nil); strings.Contains(f, "free the disk") || !strings.Contains(f, activity.Path) || !strings.Contains(f, dir) {
+		t.Errorf("disks with room, the fix sends to a disk or names neither path: %q", f)
+	}
 	if os.Getuid() == 0 {
 		return
 	}

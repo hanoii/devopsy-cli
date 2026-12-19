@@ -157,6 +157,23 @@ func doorTurnsRead(d *remote.Door, doorDir string) (dir string, users []string, 
 	return probed, users, refused
 }
 
+// doorNoRoom are those of the door's turns' directory, turns, and the log's directory, logDir
+// (activity.Dir as the host has it), whose disk has no room by room, the log's named as
+// activity.Dir; none where turns is "", the door having nothing to say.
+func doorNoRoom(turns, logDir string, room func(string) bool) []string {
+	if turns == "" {
+		return nil
+	}
+	var full []string
+	if !room(turns) {
+		full = append(full, turns)
+	}
+	if !room(logDir) {
+		full = append(full, activity.Dir)
+	}
+	return full
+}
+
 // doorOwners are the live project users' turns' directories' owners, by the directory's name
 // (doorTurnsDir): a "<user> <project> <id>" line of the live users' list each, by its id, and a
 // user of the deploy user's config with no id yet by its login, each under its entry's caps and

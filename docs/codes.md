@@ -182,4 +182,7 @@ when it cannot write the project's state under `door/activity` beside
 the deploy user's `server.yaml`, so the disk that holds `server.yaml`
 needs room too. `--server-info` warns while `door/activity` takes no
 file, or, where `door/activity` was never made, while the door's own
-directory takes none.
+directory takes none. The warning's fix names a disk to free only when
+that disk is full; otherwise it says to find and undo what keeps the
+log or `door/activity` from taking writes (for example an immutable
+attribute, an owner or a mode).

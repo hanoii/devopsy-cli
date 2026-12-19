@@ -592,6 +592,10 @@ var Kinds = []Kind{
 	}},
 	{Name: KindLockGaveUp, Phase: PhaseNote, OpenOnly: true, Words: func(l Line) string {
 		w := "gave up waiting for the " + l.Lock + " lock"
+		// A project's activity lock is its turn: the door's lock of no one's operation.
+		if l.Lock == LockActivity {
+			w = "gave up waiting for the project's turn to write to the activity log"
+		}
 		if l.Asked != "" {
 			w = l.Asked + " " + w
 		}

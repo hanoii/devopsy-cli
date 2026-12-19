@@ -762,7 +762,24 @@ func (g Log) logTakes() bool {
 	if err := syscall.Fstatfs(int(f.Fd()), &fs); err != nil {
 		return false
 	}
-	return uint64(fs.Bavail)*uint64(fs.Bsize) >= uint64(cmp.Or(g.Max, MaxLine))
+	return bytesFor(fs, cmp.Or(g.Max, MaxLine))
+}
+
+// bytesFor says whether fs has room for n bytes for a user that is not root.
+func bytesFor(fs syscall.Statfs_t, n int) bool {
+	return uint64(fs.Bavail)*uint64(fs.Bsize) >= uint64(n)
+}
+
+// HasRoom says whether the filesystem that holds path has room for a line and a file, as a
+// turn needs (a line for the log, its state's temporary file): bytes for a line for a user
+// that is not root, and an inode where it counts them; true where statfs cannot tell, so a
+// fix never sends to a disk it did not see full.
+func HasRoom(path string) bool {
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(path, &fs); err != nil {
+		return true
+	}
+	return bytesFor(fs, MaxLine) && (fs.Files == 0 || fs.Ffree > 0)
 }
 
 // DoorUnwrote counts n lines of the project whose state is file the log did not take
