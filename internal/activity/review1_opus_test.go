@@ -160,3 +160,32 @@ func TestReviewOpusOwedNotWrittenTwiceAcrossRotations(t *testing.T) {
 		t.Errorf("the hour's count written %d times across two rotations, want once", counts)
 	}
 }
+
+// Bug (review 1, Opus), the cause of an owed count written twice: a state keeps a count it wrote
+// as owed until a read finds its line, and --activity's pending rows (DoorPendingLines) leave
+// one out only where the window read holds that line, so a count written before the window (a
+// day by default) shows as due, a line not yet written, until the project's next turn or a flush.
+func TestReviewOpusWrittenCountNotPending(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := filepath.Join(root, who.Project, "state")
+	exec := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", As: who.As, Project: who.Project}
+	doorTurns(t, g, state, who, DoorCapsOf(0), exec, exec, exec)
+	st := ReadDoorState(state)
+	st.Hour = "2000-01-01T00:00:00Z"
+	for _, e := range st.Counts {
+		e.Hour = st.Hour
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	// Its line is in the log, older than what the view read.
+	if ps := DoorPendingLines(root, nil); len(ps) != 0 {
+		t.Errorf("a count the log holds shown as %s, not yet written: %+v", ps[0].State, ps[0].Line)
+	}
+}
