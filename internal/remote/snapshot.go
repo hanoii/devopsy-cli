@@ -378,7 +378,7 @@ trap '' INT TERM HUP
 }
 ` + sayTook("restore_t", `"snapshot `+inDQ(r.Snapshot)+`'s data restored"`) + `exec 6>&- 5>&-
 rs=0
-(cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || rs=$?
+(cd "$base/current" && ` + devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + `) || ` + stepFailed("rs") + `
 if [ "$rs" = 0 ]; then
   ` + startedStep(t, "the restore", "restored", step("restored", `"$snap"`), "rs=1") + `  # Once restored started the set on the images it holds: a data service
   # the run step left as it was still ran the replaced data (ActivateScript).

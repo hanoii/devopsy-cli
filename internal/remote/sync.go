@@ -1299,8 +1299,10 @@ rs=0
 	// The run step goes on whatever happens to the session, after
 	// the copy: --log shows the copy's lines in their place.
 	s += followOutput(`"$base/releases/$id"`, ServerLogFile)
-	s += devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || rs=$?\n"
-	s += "[ \"$rs\" = 0 ] || act_result " + activity.ResultLiveStepFailed + " run\n"
+	s += devopsyCall(projectName, []string{"--release-steps", "release", "run"}, false) + " || " + stepFailed("rs") + "\n"
+	// A failed run step is said here: the operator would otherwise say only that the sync failed.
+	s += `[ "$rs" = 0 ] || { act_result ` + activity.ResultLiveStepFailed + ` run; devopsy --say error "the run step failed ($rs) after the ` + kind + `'s copy: what it started runs" ` + sayRemedies(LogHint(HintAddress(t))) + ` || true; }
+`
 	// An activation cut off past its switch has had its run step now, the one it skipped
 	// (clearCut), as has this holder (its own mark), once it went through, before the record's
 	// step: a kill there leaves the record, never a mark of a run step that ran. A run step

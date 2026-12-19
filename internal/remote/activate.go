@@ -1038,12 +1038,12 @@ func (a *activation) runStretch() string {
 		forRestore(owners))
 	// The run step, once the owners and a sync went through.
 	ownRun := `if [ "$status" = 0 ]; then
-  ` + inDir(`"$base/current"`, a.steps("run"), "status=$?") + `fi
+  ` + inDir(`"$base/current"`, a.steps("run"), stepFailed("status")) + `fi
 `
 	s += byKind(a.kind,
 		// The checkout's run:, said and timed.
 		forRelease(`if [ "$status" = 0 ]; then
-`+runningLine(a.p.Run, "run")+`  `+timerStart("run_t")+`  `+inDir(`"$base/current"`, stepCall(a.project, a.p.Run), "status=$?")+`  [ "$status" != 0 ] || `+sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done"))+`fi
+`+runningLine(a.p.Run, "run")+`  `+timerStart("run_t")+`  `+inDir(`"$base/current"`, stepCall(a.project, a.p.Run), stepFailed("status"))+`  [ "$status" != 0 ] || `+sayTook("run_t", Quote("'devopsy "+strings.Join(a.p.Run, " ")+"' done"))+`fi
 `),
 		// Its own: its rollback:.
 		forRollback(ownRun),
@@ -1251,7 +1251,7 @@ act_ph=after
 
 // afterSteps run once it is live: a failure leaves it so.
 func (a *activation) afterSteps() string {
-	afterFail := `{ s=$?; act_result ` + activity.ResultLiveStepFailed + ` after; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
+	afterFail := `{ ` + stepFailed("s") + `; act_result ` + activity.ResultLiveStepFailed + ` after; devopsy --say error "an after step failed ($s): it stays live"; exit "$s"; }`
 	checkout := ""
 	for _, args := range a.p.After {
 		checkout += a.step("after", `"$base/current"`, args, afterFail)
@@ -1342,7 +1342,7 @@ func notLive(first, outcome, err, named string) string {
   case ${2:-} in
     ` + NotLiveChecked + `) act_checked "$1"; nl_x=$act_cx ;;
     ` + NotLiveSaid + `|` + NotLiveTold + `|'') ;;
-    *) act_result failed "${3:-}" ;;
+    *) act_result failed "${3:-}"; step_rc=$1 ;;
   esac
 ` + first + `  case ${2:-} in
     ` + NotLiveSaid + `|` + NotLiveChecked + `) ` + saidOutcome(outcome) + ` ;;
@@ -1782,6 +1782,15 @@ fi
 // the sync, snapshot, pending, image and release locks) but keep: a job that outlives the
 // script would hold its locks, and what it holds open the script's answer. One list for every
 // such job, so a fd a script starts holding is closed for all of them.
+// stepOwnCodes is the case pattern of devopsy's own codes the operator reads from a script's exit
+// (LockGaveUpExit, LiveServicesDownExit), which a step's exit passed on never ends it with
+// (NoExit255). A step's 130 stays: it was interrupted, as devopsy's 130 says.
+var stepOwnCodes = strconv.Itoa(LockGaveUpExit) + "|" + strconv.Itoa(LiveServicesDownExit)
+
+// stepFailed is shell reading a step's failed exit into v, kept as the step's (step_rc) for the
+// script's exit (NoExit255).
+func stepFailed(v string) string { return v + "=$? step_rc=$?" }
+
 func bgClosed(keep ...int) string {
 	var r []string
 	for fd := 3; fd <= 9; fd++ {
@@ -1799,10 +1808,14 @@ func bgClosed(keep ...int) string {
 // step, an --inherit's one line), the activity's end where the script wrote a start (act_end,
 // activityHelpers), what goes once the end is written (act_post_end: a destroy's directory of
 // records), the server's part's end once followOutput went (fo_exit). Every part has the status
-// the script exits with.
-const NoExit255 = `on_exit() {
+// the script exits with. A step's exit the script passes on (step_rc, stepFailed) that is one of
+// devopsy's own codes the operator reads (stepOwnCodes) ends it with 1, the step's code said in
+// its words: a run step's 78 would run a rolled-back release's local after steps, its 75 say
+// nothing changed.
+var NoExit255 = `on_exit() {
   oe_s=$1
   [ "$oe_s" != 255 ] || oe_s=254
+  [ "$oe_s" != "${step_rc:-}" ] || case $oe_s in ` + stepOwnCodes + `) oe_s=1 ;; esac
   ! command -v act_pre_end >/dev/null 2>&1 || act_pre_end "$oe_s"
   ! command -v act_end >/dev/null 2>&1 || act_end "$oe_s"
   ! command -v act_post_end >/dev/null 2>&1 || act_post_end "$oe_s"

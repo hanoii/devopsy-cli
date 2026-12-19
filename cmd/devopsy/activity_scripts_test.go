@@ -471,19 +471,20 @@ func TestActivityRestoreDataRunStepFails(t *testing.T) {
 }
 
 // A project's step that fails before the switch ends the release as failed in that step, with
-// its exit code, whatever the code: 75 and 130, devopsy's own for a lock given up and an
-// interrupt, are the step's here (not_live naming it sets the result).
+// its exit code, said in its error: 130, an interrupt, is the step's here (not_live naming it
+// sets the result), but 75 and 78, devopsy's own codes the operator reads (a wait given up,
+// services left down), end it with 1.
 func TestActivityStepExitIsTheProjects(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
 	write(t, filepath.Join(s.dot, "commands", "slow"), "#!/bin/sh\n## Description: a prepare step that fails\nexit \"${FAKE_PREPARE_EXIT:-0}\"\n", 0o755)
 	// 255, ssh's own, ends the script as 254, and its end says so too.
-	for _, c := range [][2]int{{7, 7}, {75, 75}, {130, 130}, {255, 254}} {
+	for _, c := range [][2]int{{7, 7}, {75, 1}, {78, 1}, {130, 130}, {255, 254}} {
 		step, code := c[0], c[1]
 		before := len(activityLines(t, host))
 		out, got := s.run([]string{"FAKE_PREPARE_EXIT=" + strconv.Itoa(step)}, "@slow", "--release")
-		if got != code {
-			t.Fatalf("a prepare step exiting %d: the release exits %d\n%s", code, got, out)
+		if got != code || !strings.Contains(out, "failed ("+strconv.Itoa(step)+")") {
+			t.Fatalf("a prepare step exiting %d: the release exits %d\n%s", step, got, out)
 		}
 		var end *activity.Line
 		for _, l := range activityLines(t, host)[before:] {
