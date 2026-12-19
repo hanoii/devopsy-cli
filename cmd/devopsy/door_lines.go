@@ -610,7 +610,9 @@ func (s *doorSide) composeFact(file map[string]any, real string, argv []string) 
 	default:
 		l.SetChanged(named)
 	}
-	if rel, ok := releaseOf(s.policy.Tree, real); ok {
+	// A release's directory by its id alone: any other name is the caller's, of any length, and
+	// would take the place of what the door checked (the service) in a line at its cap.
+	if rel, ok := releaseOf(s.policy.Tree, real); ok && remote.ReleaseIDFormat.MatchString(filepath.Base(rel)) {
 		l.Release = filepath.Base(rel)
 	}
 	l.TTY = term.IsTerminal(int(os.Stdin.Fd()))

@@ -471,6 +471,7 @@ func (g Log) readLog(st *DoorState, who DoorWho) error {
 	if size < pos.Offset {
 		pos.Offset = 0
 	}
+	began := pos.Offset
 	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
 		return err
 	}
@@ -479,7 +480,9 @@ func (g Log) readLog(st *DoorState, who DoorWho) error {
 		return err
 	}
 	pos.Offset += n
-	if size-st.Read.Offset > doorReadMax && st.Read.Ino == ino {
+	// Judged by where this read began (a new file's start after a rotation): a read that stopped
+	// short of the log's end would start the next one where the project's own next line is not.
+	if size-began > doorReadMax {
 		pos.Offset = size
 	}
 	for _, e := range append(es, more...) {
@@ -513,6 +516,10 @@ func readOldUpTo(old string, pos Position, n int64) []Entry {
 // empty file made with no lock: the project's next turn writes the lock-gave-up it could not
 // (gaveUp) and removes it.
 const DoorGaveUp = "gave-up"
+
+// DoorGaveUpTaken is a mark a turn took (DoorGaveUp, renamed under the lock), removed once its
+// line's write is checked: a turn ended first leaves it for the next.
+const DoorGaveUpTaken = "gave-up.taken"
 
 // DoorTurn is one turn of who's lines, under its lock, which its caller holds and unlock lets
 // go: l the turn's own line (nil for a flush's turn, which has none). The clock read once, the
@@ -593,7 +600,10 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		}
 		return f, nil
 	}
-	mark := filepath.Join(filepath.Dir(file), DoorGaveUp)
+	// A mark is taken by a rename to the turn's own name, under the lock: a wait that runs out
+	// while this turn holds the lock makes a new mark, which this turn leaves for the next.
+	mark := filepath.Join(filepath.Dir(file), DoorGaveUpTaken)
+	_ = os.Rename(filepath.Join(filepath.Dir(file), DoorGaveUp), mark)
 	_, merr := os.Lstat(mark)
 	marked := merr == nil
 	if marked {
@@ -648,7 +658,8 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		if marked {
 			_ = os.Remove(mark)
 		}
-		letGo()
+		// Ended under the lock: a turn of the project's that fails once it is let go leaves its
+		// sign, which no turn before it removes.
 		if g.logTakes() {
 			_ = os.Remove(doorSignOf(file))
 		}
@@ -686,6 +697,12 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 	if marked {
 		_ = os.Remove(mark)
 	}
+	// The sign and the server's count ended under the lock, as above; a sync that fails after
+	// raises them again.
+	if g.Unwritten != "" {
+		_ = os.Remove(g.Unwritten)
+	}
+	_ = os.Remove(doorSignOf(file))
 	letGo()
 	if g.ended("append") {
 		return fate, nil
@@ -695,10 +712,6 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 			return failed(fate, err)
 		}
 	}
-	if g.Unwritten != "" {
-		_ = os.Remove(g.Unwritten)
-	}
-	_ = os.Remove(doorSignOf(file))
 	return fate, nil
 }
 
@@ -811,7 +824,9 @@ func (g Log) now() time.Time {
 // ended says whether a test ends the turn after step ("state": its state written; "cut": inside
 // its write, half its bytes appended; "append": its lines appended, unsynced), as a door killed
 // there would.
-func (g Log) ended(step string) bool { return g.test != nil && g.test.endAt != nil && g.test.endAt(step) }
+func (g Log) ended(step string) bool {
+	return g.test != nil && g.test.endAt != nil && g.test.endAt(step)
+}
 
 // encoded is l as Encode writes it at g's cap, read back: a key is read from the line as written,
 // cut as it was cut.
@@ -850,7 +865,7 @@ func DoorPendingLines(dir string, owners DoorOwners, read []Entry) []Pending {
 		}
 		st := ReadDoorState(filepath.Join(dir, de.Name(), "state"))
 		// A wait that ran out, its lock-gave-up not written yet, by the mark's time.
-		if fi, err := os.Lstat(filepath.Join(dir, de.Name(), DoorGaveUp)); err == nil {
+		if fi, ok := markOf(filepath.Join(dir, de.Name())); ok {
 			if o, _, known := DoorOwnerOf(dir, de.Name(), owners); known {
 				l := DoorGaveUpLine(o.Who)
 				l.Env, l.T = o.Level, Time(fi.ModTime())
@@ -1031,10 +1046,22 @@ func mergeKeys(a, b map[string]bool) map[string]bool {
 	return m
 }
 
-// hasMark says whether a wait for the turns in dir ran out since their last turn (DoorGaveUp).
+// hasMark says whether a wait for the turns in dir ran out since their last turn (markOf).
 func hasMark(dir string) bool {
-	_, err := os.Lstat(filepath.Join(dir, DoorGaveUp))
-	return err == nil
+	_, ok := markOf(dir)
+	return ok
+}
+
+// markOf is the mark of a wait that ran out in dir, as a mark taken by a turn not yet written
+// (DoorGaveUpTaken) or one left since (DoorGaveUp), the oldest; false for none.
+func markOf(dir string) (os.FileInfo, bool) {
+	var oldest os.FileInfo
+	for _, name := range []string{DoorGaveUpTaken, DoorGaveUp} {
+		if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil && (oldest == nil || fi.ModTime().Before(oldest.ModTime())) {
+			oldest = fi
+		}
+	}
+	return oldest, oldest != nil
 }
 
 // DoorGaveUpLine is the lock-gave-up a mark of who's stands for (DoorGaveUp): its project's
