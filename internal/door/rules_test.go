@@ -3,7 +3,6 @@ package door
 import (
 	"encoding/json"
 	"errors"
-	"github.com/hanoii/devopsy-cli/internal/uids"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/images"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 var testPolicy = Policy{

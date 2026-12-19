@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -64,7 +63,7 @@ func ownerEnv(o uids.Owner) string {
 	if o.Env == "" {
 		return ""
 	}
-	return path.Join(o.Project, o.Instance, o.Env)
+	return door.EnvPath(o)
 }
 
 // claimsStoreWithin is claimsStore for a door ask's side: its waits, one after another (a free's

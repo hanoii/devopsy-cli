@@ -282,7 +282,7 @@ func TestRemoveProjectUserDropsSyncKeysUnderTheirLock(t *testing.T) {
 		}
 		return nil
 	}
-	if err := editSyncKeys(syncKeys, "/usr/local/bin/devopsy", []string{"add", "1762600000.00000a", "/home/devopsy-shop/shop/dev", "vm2:dev", "-", blob}, time.Now(), still); err != nil {
+	if err := editSyncKeys(syncKeys, "/usr/local/bin/devopsy", []string{"add", "1762600000.00000a", "/home/devopsy-shop/shop/dev", "vm2:dev", "-", blob}, time.Now(), still, nil); err != nil {
 		t.Fatal(err)
 	}
 	select {

@@ -37,7 +37,7 @@ func runSyncKey(args []string) int {
 	if err != nil {
 		return failErr(err)
 	}
-	if err := editSyncKeys(filepath.Join(home, ".ssh", "authorized_keys"), selfPath(), args, time.Now(), nil); err != nil {
+	if err := editSyncKeys(filepath.Join(home, ".ssh", "authorized_keys"), selfPath(), args, time.Now(), nil, nil); err != nil {
 		return failErr(err)
 	}
 	return 0
@@ -62,7 +62,7 @@ func selfPath() string {
 // sweeping the sync keys whose expiry passed; remove drops a sync's, if any. Every other
 // line stays as it is. still, if any, refuses an add under that lock: the door's, for a
 // request its user's keys changed under (doorSide.keysAt).
-func editSyncKeys(file, devopsy string, args []string, now time.Time, still func() error) error {
+func editSyncKeys(file, devopsy string, args []string, now time.Time, still func() error, added func(id, base, line string) error) error {
 	switch {
 	case len(args) == 6 && args[0] == "add" && (args[4] == "reset" || args[4] == "-"):
 		line, err := remote.SyncKeyLine(devopsy, args[1], args[2], args[3], args[4] == "reset", args[5], now.Add(remote.SyncKeyLife))
@@ -87,6 +87,13 @@ func editSyncKeys(file, devopsy string, args []string, now time.Time, still func
 					continue
 				}
 				kept = append(kept, l)
+			}
+			// Past every check, last before the file is replaced: a line said of it then is of a
+			// key the add would put in.
+			if added != nil {
+				if err := added(args[1], args[2], line); err != nil {
+					return nil, err
+				}
 			}
 			return append(kept, line), nil
 		})

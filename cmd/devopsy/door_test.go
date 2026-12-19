@@ -26,6 +26,7 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -2565,6 +2566,13 @@ func doorComposeHelper(dir string) {
 		side.vets = []remote.DoorVet{{Label: "vetted.*", Command: vet}}
 	}
 	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
+	// The request's writer, on a log the test made (TestDoorWritesAFactBeforeItsChange), asked
+	// the word a test gives.
+	if log := os.Getenv("DEVOPSY_TEST_DOOR_ACTIVITY"); log != "" {
+		side.writer = newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, os.Getenv("DEVOPSY_TEST_DOOR_ASKED"))
+		doorWriter = side.writer
+		report.Default().OnCode = doorCodeSaid
+	}
 	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {

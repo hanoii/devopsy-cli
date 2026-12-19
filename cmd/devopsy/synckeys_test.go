@@ -32,7 +32,8 @@ func TestKeysLockWaitNamesNoDoorPath(t *testing.T) {
 // A sync's key goes in beside the file's other lines, one per sync: a second for one sync
 // is refused, the keys whose expiry passed go with the next add, and remove drops only that
 // sync's, a removal of none being no error (what settles a cut sync removes whatever is
-// left). Every other line stays as it was.
+// left). Every other line stays as it was. An add says the key it puts in past its checks
+// (the door's line), never one it refused.
 func TestEditSyncKeys(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), ".ssh", "authorized_keys")
@@ -49,15 +50,20 @@ func TestEditSyncKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
+	// What the add says it puts in, past its checks (the door's line, syncKeyFact).
+	var said []string
 	add := func(id string, at time.Time) error {
-		return editSyncKeys(file, "/usr/local/bin/devopsy", []string{"add", id, "/srv/shop/stage", "vm2:stage", "-", blob}, at, nil)
+		return editSyncKeys(file, "/usr/local/bin/devopsy", []string{"add", id, "/srv/shop/stage", "vm2:stage", "-", blob}, at, nil, func(id, base, line string) error {
+			said = append(said, id+" "+base)
+			return nil
+		})
 	}
 	if err := add("1762600000.000001", now.Add(-remote.SyncKeyLife-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	// Another environment's sync key stays; an earlier sync's into this
 	// one goes with the next add, its holder gone.
-	if err := editSyncKeys(file, "/usr/local/bin/devopsy", []string{"add", "1762600000.000009", "/srv/shop/prod", "vm2:prod", "-", blob}, now, nil); err != nil {
+	if err := editSyncKeys(file, "/usr/local/bin/devopsy", []string{"add", "1762600000.000009", "/srv/shop/prod", "vm2:prod", "-", blob}, now, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := add("1762600000.000003", now); err != nil {
@@ -66,11 +72,11 @@ func TestEditSyncKeys(t *testing.T) {
 	if err := add("1762600000.000002", now); err != nil {
 		t.Fatal(err)
 	}
-	if err := editSyncKeys(file, "", []string{"remove", "1762600000.000009"}, now, nil); err != nil {
+	if err := editSyncKeys(file, "", []string{"remove", "1762600000.000009"}, now, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := add("1762600000.000002", now); err == nil || !strings.Contains(err.Error(), "has a key already") {
-		t.Fatalf("a second key for one sync: %v", err)
+	if err := add("1762600000.000002", now); err == nil || !strings.Contains(err.Error(), "has a key already") || len(said) != 3 {
+		t.Fatalf("a second key for one sync: %v, the adds said %q", err, said)
 	}
 	got, _ := os.ReadFile(file)
 	lines := strings.Split(strings.TrimSpace(string(got)), "\n")
@@ -81,7 +87,7 @@ func TestEditSyncKeys(t *testing.T) {
 		t.Errorf("mode %v", fi.Mode().Perm())
 	}
 	for _, id := range []string{"1762600000.000002", "1762600000.000002"} {
-		if err := editSyncKeys(file, "", []string{"remove", id}, now, nil); err != nil {
+		if err := editSyncKeys(file, "", []string{"remove", id}, now, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -89,7 +95,7 @@ func TestEditSyncKeys(t *testing.T) {
 		t.Fatalf("after remove:\n%s", got)
 	}
 	for _, bad := range [][]string{{"add", "x", "/srv/shop/stage", "vm2:stage", "-", blob}, {"add", "1762600000.000003", "/srv/shop/stage", "vm2:stage", "maybe", blob}, {"remove", `1" x`}, {"list"}} {
-		if err := editSyncKeys(file, "/usr/local/bin/devopsy", bad, now, nil); err == nil {
+		if err := editSyncKeys(file, "/usr/local/bin/devopsy", bad, now, nil, nil); err == nil {
 			t.Errorf("%q: taken", bad)
 		}
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -33,6 +35,16 @@ func (s *doorSide) request(config string, argv []string) int {
 	}
 	if err != nil {
 		return refused(err)
+	}
+	// Its line, right after it was allowed and before anything of it changes: a request that
+	// only reads writes none, one of no class one all the same.
+	if !activity.DoorClassReads(a.Class) {
+		l := s.writer.line(activity.KindDoorRequest)
+		l.What = cmp.Or(a.Class, "unknown")
+		l.Env = s.writer.envOf(s.envOfAction(a))
+		if err := s.factFirst(l); err != nil {
+			return refused(err)
+		}
 	}
 	for _, e := range a.Entries {
 		if err := s.closedDir(filepath.Dir(e.Path), "rX"); err != nil {

@@ -2,12 +2,12 @@ package door
 
 import (
 	"errors"
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -1112,7 +1112,7 @@ func TestDecideClassesEachRequest(t *testing.T) {
 		{[]string{"image", "prune", "-f"}, activity.DoorClaimsDropped, nil, false},
 		{[]string{"tag", "sha256:abc", "busybox:devopsy-shop-prod-20260101"}, read, nil, false},
 		{[]string{"tag", "postgres:16", "busybox:devopsy-shop-prod-20260101"}, activity.DoorHoldTagged, nil, false},
-		{[]string{"pull", "-q", "nginx:1.27"}, activity.DoorPulled, nil, false},
+		{[]string{"pull", "-q", "nginx:1.27"}, activity.DoorRead, nil, false},
 		{[]string{"volume", "create", "--label", "com.docker.compose.project=shop-prod", "--label", "com.docker.compose.volume=db", "shop-prod_db"}, activity.DoorVolumeMade, []string{"shop-prod"}, false},
 		{[]string{"rm", "-f", "mine"}, activity.DoorRemoved, []string{"shop-prod"}, false},
 		{[]string{"exec", "-i", "task", "rsync", "--server", "--daemon", "--config=/tmp/rsyncd.conf", "."}, activity.DoorServed, []string{"shop-dev"}, false},

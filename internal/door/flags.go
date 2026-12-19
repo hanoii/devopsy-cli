@@ -30,6 +30,9 @@ var Verbs = map[string]map[string]int{
 		"--no-start": 0, "--no-deps": 0, "--quiet-pull": 0, "--no-recreate": 0, "--wait-timeout": 1},
 }
 
+// ReadVerbs are the verbs of Verbs that only read: the door writes no line for them.
+var ReadVerbs = []string{"images", "logs", "port", "ps", "top"}
+
 // CheckVerb checks a compose command: its verb, and every flag up to where its
 // arguments stop being compose's. Compose takes a flag after a service too, so
 // only what follows exec's and run's service is not compose's.
@@ -124,4 +127,40 @@ func operands(argv []string) []string {
 		}
 	}
 	return words
+}
+
+// ComposeWords are what a checked compose argv says, as CheckVerb reads it, for the door's line:
+// its flags by the names Verbs has them under, each once, never a value; and the operands that
+// name a service of the checked file (service), the first for exec and run, whose words past it
+// are the command's, all of them for the other verbs.
+func ComposeWords(argv []string, service func(string) bool) (flags, services []string) {
+	if len(argv) == 0 {
+		return nil, nil
+	}
+	verb, known := argv[0], Verbs[argv[0]]
+	one := verb == "exec" || verb == "run"
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			if service(arg) && !slices.Contains(services, arg) {
+				services = append(services, arg)
+			}
+			if one {
+				break
+			}
+			continue
+		}
+		name, _, hasValue := strings.Cut(arg, "=")
+		takes, ok := known[name]
+		if !ok {
+			continue
+		}
+		if !slices.Contains(flags, name) {
+			flags = append(flags, name)
+		}
+		if takes == 1 && !hasValue {
+			i++
+		}
+	}
+	return flags, services
 }

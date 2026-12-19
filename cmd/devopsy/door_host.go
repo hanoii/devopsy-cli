@@ -47,7 +47,7 @@ type doorSide struct {
 	env        []string
 	vets       []remote.DoorVet
 	// projectID is the caller's project id, "" while it has none, and liveUsers the live users'
-	// list (door.LiveUsersOf), both as the request's start left them (doorUsers.atStart); gens
+	// list (door.LiveUsersOf), both as the request's start left them (doorUsers.idAtStart); gens
 	// the generations of the door's projects' starts, which a start takes before its vets.
 	projectID, liveUsers string
 	gens                 generations
@@ -91,6 +91,10 @@ type doorSide struct {
 	// byKind is a request that answers by the kind of its refusal (answersByKind), as a judge
 	// does.
 	byKind bool
+	// lines makes the request's writer from the user's id (begin), nil for none; writer is it,
+	// nil where the server writes no log.
+	lines  func(id string) *doorLines
+	writer *doorLines
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the

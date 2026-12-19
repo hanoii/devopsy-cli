@@ -1,12 +1,12 @@
 package door
 
 import (
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 

@@ -126,20 +126,17 @@ func (u doorUsers) idOf(project string, renew bool) (id string, made bool, err e
 	return id, true, u.rewrite()
 }
 
-// atStart is a door request's start for project's user, past its stillAsked: a user under
-// door: users: with no entry file and no id gets its id now, its first need, then the live
-// users' list is rewritten. It is the user's id, "" while it has none (an entry made before
-// ids, given one by add).
-func (u doorUsers) atStart(project string) (string, error) {
-	id, ok, err := readProjectID(door.ProjectIDFileOf(u.dir, project))
-	if err != nil {
-		return "", err
-	}
-	if !ok && !fileExists(door.EntryFileOf(u.dir, project)) {
-		id, _, err := u.idOf(project, false)
+// idAtStart is a door request's start for project's user, past its stillAsked: a user under
+// door: users: with no entry file and no id gets its id now, its first need. It is the user's
+// id, "" while it has none (an entry made before ids, given one by add). The live users' list
+// is rewritten after it (rewrite), once the request's writer has the id.
+func (u doorUsers) idAtStart(project string) (string, error) {
+	file := door.ProjectIDFileOf(u.dir, project)
+	id, ok, err := readProjectID(file)
+	if err != nil || ok || fileExists(door.EntryFileOf(u.dir, project)) {
 		return id, err
 	}
-	return id, u.rewrite()
+	return writeProjectID(file, false)
 }
 
 // drop removes project's user's id, and then each of also (its entry), then rewrites the live

@@ -3,12 +3,12 @@ package door
 import (
 	"encoding/csv"
 	"encoding/json"
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/shutdown"
 )
@@ -319,7 +319,7 @@ func Decide(argv []string, p Policy, d Daemon, h Host, known Known) (*Action, er
 		if err := p.Claimable(args[1]); err != nil {
 			return nil, err
 		}
-		return &Action{Claims: []string{args[1]}, Class: activity.DoorPulled}, nil
+		return &Action{Claims: []string{args[1]}, Class: activity.DoorRead}, nil
 	case "exec":
 		// A sync's own daemon serving one connection over the pipe, and nothing else: the
 		// daemon has no network, and the push relays to it from a socket of its own.
