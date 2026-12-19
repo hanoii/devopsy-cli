@@ -132,6 +132,10 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// Unwrote counts n lines the log did not take, Unwritten's (W0016): a line its writer could not
+// even try (the door's turn, its lock's file or its state failing).
+func (g Log) Unwrote(n int) { g.unwritten(n) }
+
 // unwritten counts n lines the log did not take.
 func (g Log) unwritten(n int) {
 	if g.Unwritten == "" {

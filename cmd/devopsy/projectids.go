@@ -144,6 +144,11 @@ func (u doorUsers) idAtStart(project string) (string, error) {
 // again for a project no longer live: a destroy's last step, whose start locks' free has waited
 // out its starts.
 func (u doorUsers) drop(project string, also ...string) error {
+	// The user's counts, written before its id goes, its turns' directory with it once it owes
+	// nothing (a door in a turn keeps it, for a later flush).
+	if id, ok, err := readProjectID(door.ProjectIDFileOf(u.dir, project)); err == nil && ok {
+		defer flushDoorTurns(u.dir, time.Time{}, id)
+	}
 	for _, f := range append([]string{door.ProjectIDFileOf(u.dir, project)}, also...) {
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err

@@ -1,16 +1,25 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
+	"syscall"
+	"time"
 
 	"golang.org/x/term"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/uids"
@@ -35,7 +44,66 @@ type doorLines struct {
 	asked, env string
 	pid        int
 	boot       string
+	// turns is the directory of the project's turns (doorTurns), "" for none: each line is then
+	// appended as it is (a test's writer).
+	turns doorTurns
 }
+
+// doorTurns is where a writer's lines take their turn (activity.Log.DoorTurn): the project's
+// directory under the door's (doorTurnsDir), whose lines it counts (who) under which caps; the
+// lock tried once and never waited for (once, the server's own), else waited for within the
+// request's bound, said through say.
+type doorTurns struct {
+	dir   string
+	who   activity.DoorWho
+	caps  activity.DoorCaps
+	once  bool
+	bound *sharedBound
+	say   *report.Logger
+}
+
+// doorTurnWait bounds a wait for a project's turn: a turn is a millisecond's work.
+const doorTurnWait = 10 * time.Second
+
+// doorTurnsDir is the directory of the turns of the project user as, by its id (its name while
+// it has none, which never reads as an id), under the door's: the deploy user's, which no
+// project user reaches; the server's own lines' under .server, a name no user's can be.
+func doorTurnsDir(as, id string) string {
+	if d := remote.DoorDir(); d != "" {
+		return filepath.Join(d, "activity", cmp.Or(id, as, activity.DoorServerTurns))
+	}
+	return ""
+}
+
+// doorFlushSweep bounds the flush a sweep runs: a sweep runs at most operations' starts.
+const doorFlushSweep = 2 * time.Second
+
+// flushDoorTurns writes what the projects' states under doorDir, the door's directory, owe the
+// log (activity.Log.FlushDoorTurns), until until (none for the zero time), only's directory alone
+// where set: the turns' directory of a user the live users' list does not name removed once it
+// owes nothing. Nothing where the server has no door or writes no log.
+func flushDoorTurns(doorDir string, until time.Time, only string) {
+	if doorDir == "" {
+		return
+	}
+	live, err := liveIDs(door.LiveUsersOf(doorDir))
+	isLive := func(name string) bool { return live[name] }
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Unread, every directory is taken for a live user's: none is removed.
+		isLive = func(string) bool { return true }
+	}
+	doorActivityLog().FlushDoorTurns(filepath.Join(doorDir, "activity"), isLive, only, until)
+}
+
+// turnRanOut is a wait for a project's turn that ran out: the request refuses by it (a fact's),
+// and its refusal writes no line, which would wait for the same lock (doorRecord).
+type turnRanOut struct{ ended waitEnded }
+
+func (t turnRanOut) Error() string { return t.ended.Error() }
+func (t turnRanOut) Unwrap() error { return t.ended }
+
+// errTurnHeld is a turn tried once (doorTurns.once) that found its lock held.
+var errTurnHeld = errors.New("held")
 
 // doorWriter is the request's writer (begin's), which the hooks with no request of their own
 // write through: a wait given up (noteGaveUp), a code said (doorCodeSaid), a refusal
@@ -59,11 +127,23 @@ func doorActivityLog() activity.Log {
 
 // newDoorLines is the writer for a request of the project user as, of project (its name) and
 // id (its id, "" for none), asked its word and op the invocation's id; nil with no log.
-func newDoorLines(g activity.Log, as, project, id, op, asked string) *doorLines {
+func newDoorLines(g activity.Log, as, project, id, op, asked string, turns doorTurns) *doorLines {
 	if g.Path == "" {
 		return nil
 	}
-	return &doorLines{log: g, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost())}
+	turns.who = activity.DoorWho{As: as, Project: id}
+	return &doorLines{log: g, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost()), turns: turns}
+}
+
+// serverDoorLines is the writer of the server's own lines from the door (doorCodeSaid): no
+// user, its turn tried once, never waited for, every tenant's door taking it.
+func serverDoorLines() *doorLines {
+	g := doorActivityLog()
+	if g.Path == "" {
+		return nil
+	}
+	return &doorLines{log: g, user: currentLogin().name, op: doorOp, pid: os.Getpid(), boot: bootIDOf(deployUserHost()),
+		turns: doorTurns{dir: doorTurnsDir("", ""), who: activity.DoorWho{Server: true}, once: true}}
 }
 
 // askedWord is the request's word, "" for none or no writer.
@@ -136,8 +216,7 @@ func (w *doorLines) fact(l activity.Line) (waited bool, err error) {
 		return false, nil
 	}
 	w.fill(&l)
-	w.append(l)
-	return false, nil
+	return w.take(&l)
 }
 
 // note writes l, a line about what was already refused, given up or said.
@@ -146,16 +225,99 @@ func (w *doorLines) note(l activity.Line) {
 		return
 	}
 	w.fill(&l)
-	w.append(l)
+	_, _ = w.take(&l)
 }
 
-// append writes l, counted where its kind is.
-func (w *doorLines) append(l activity.Line) {
-	if k, ok := activity.KindOf(l.Kind); ok && k.CountKey != nil {
-		w.log.AppendCounted(l)
-		return
+// take has l's turn (activity.Log.DoorTurn) under the project's lock, its wait announced and
+// bounded (doorTurnWait, within the request's bound): what the wait says once the lock is taken
+// is said after it is let go, since a caller that does not read its pipe would hold the door
+// there. A wait that ran out counts l unwritten and is its error (turnRanOut); a lock or a state
+// that fails counts it unwritten and goes on, as does a turn the server's lines find held,
+// which leaves its line out. waited says the lock was not free at first.
+func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
+	t := w.turns
+	if t.dir == "" {
+		w.log.Append(*l)
+		return false, nil
 	}
-	w.log.Append(l)
+	if err := os.MkdirAll(t.dir, 0o700); err != nil {
+		w.log.Unwrote(1)
+		return false, nil
+	}
+	say := cmp.Or(t.say, report.Default())
+	held := &heldWriter{to: say.Writer()}
+	tries := 0
+	wait := boundedWait{what: "another request's turn at the activity log", bound: t.bound.within(doorTurnWait), every: 10 * time.Millisecond}
+	lock, err := pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
+		counted := func() (bool, error) {
+			tries++
+			ok, err := try()
+			if ok {
+				held.hold()
+			}
+			return ok, err
+		}
+		if t.once {
+			if ok, err := counted(); err != nil || ok {
+				return err
+			}
+			return errTurnHeld
+		}
+		return wait.wait(context.Background(), say.To(held), counted)
+	})
+	waited = tries > 1
+	if err != nil {
+		held.release()
+		var ended waitEnded
+		switch {
+		case errors.Is(err, errTurnHeld):
+			return waited, nil
+		case errors.As(err, &ended):
+			w.log.Unwrote(1)
+			return waited, turnRanOut{ended}
+		}
+		w.log.Unwrote(1)
+		return waited, nil
+	}
+	_, _ = w.log.DoorTurn(filepath.Join(t.dir, "state"), t.who, t.caps, l, activity.DoorFlushMax, func() {
+		lock.Close()
+		held.release()
+	})
+	return waited, nil
+}
+
+// heldWriter writes to to, but what it is given between hold and release, which it writes then:
+// what a wait says while its lock is held.
+type heldWriter struct {
+	mu   sync.Mutex
+	to   io.Writer
+	held bool
+	buf  bytes.Buffer
+}
+
+func (h *heldWriter) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held {
+		return h.buf.Write(p)
+	}
+	return h.to.Write(p)
+}
+
+func (h *heldWriter) hold() {
+	h.mu.Lock()
+	h.held = true
+	h.mu.Unlock()
+}
+
+func (h *heldWriter) release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.held = false
+	if h.buf.Len() > 0 {
+		_, _ = h.to.Write(h.buf.Bytes())
+		h.buf.Reset()
+	}
 }
 
 // doorServerCodes are the codes the door says for a condition of the server's, not a user's:
@@ -167,25 +329,18 @@ var doorServerCodes = []string{report.FirewallNotLoaded.ID, report.SpaceUnguarde
 // doorCodeSaid is the door's loggers' OnCode (runDoor): a code the door says for the admin, an
 // admin-code line (doorCodeSaidOn) through the request's writer (doorWriter), the server's log
 // for the server's own.
-func doorCodeSaid(c report.Code) { doorCodeSaidOn(doorActivityLog, doorWriter, c) }
+func doorCodeSaid(c report.Code) { doorCodeSaidOn(serverDoorLines, doorWriter, c) }
 
 // doorCodeSaidOn writes c, a code the door said for the admin: the request's line through w
 // from begin on, and the server's line, with no as, for a code of the server's
 // (doorServerCodes) whenever it is said, on server's log; none for the door's verdicts before
 // begin read the id.
-func doorCodeSaidOn(server func() activity.Log, w *doorLines, c report.Code) {
+func doorCodeSaidOn(server func() *doorLines, w *doorLines, c report.Code) {
 	l := activity.Line{Kind: activity.KindAdminCode, Phase: activity.PhaseNote, Code: c.ID}
-	if !slices.Contains(doorServerCodes, c.ID) {
-		w.note(l)
-		return
+	if slices.Contains(doorServerCodes, c.ID) {
+		w = server()
 	}
-	g := server()
-	if g.Path == "" {
-		return
-	}
-	s := activityLine(activity.KindAdminCode, activity.PhaseNote)
-	s.Op, s.Code, s.By, s.Run, s.From = doorOp, c.ID, "", "", ""
-	g.AppendCounted(s)
+	w.note(l)
 }
 
 // doorGaveUp writes a wait the door gave up (noteGaveUp) through w, the request's writer: the

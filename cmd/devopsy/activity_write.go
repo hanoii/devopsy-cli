@@ -956,6 +956,7 @@ func sweepServer(start bool) string {
 		return ""
 	}
 	defer g.Flush()
+	defer flushDoorTurns(remote.DoorDir(), time.Now().Add(doorFlushSweep), "")
 	dir := serverRecords()
 	if dir == "" {
 		return ""

@@ -2567,9 +2567,14 @@ func doorComposeHelper(dir string) {
 	}
 	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
 	// The request's writer, on a log the test made (TestDoorWritesAFactBeforeItsChange), asked
-	// the word a test gives.
+	// the word a test gives, its turns beside the log, their wait bounded as a test asks.
 	if log := os.Getenv("DEVOPSY_TEST_DOOR_ACTIVITY"); log != "" {
-		side.writer = newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, os.Getenv("DEVOPSY_TEST_DOOR_ASKED"))
+		turns := doorTurns{dir: filepath.Join(filepath.Dir(log), "turns", testProjectID), caps: activity.DoorCapsOf(0)}
+		if b, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_TURN_BOUND")); err == nil {
+			turns.bound = newSharedBound(b)
+		}
+		g := activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}
+		side.writer = newDoorLines(g, "devopsy-shop", "shop", testProjectID, testOp, os.Getenv("DEVOPSY_TEST_DOOR_ASKED"), turns)
 		doorWriter = side.writer
 		report.Default().OnCode = doorCodeSaid
 	}

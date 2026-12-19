@@ -294,7 +294,8 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 			what += ": " + strings.Join(details, "; ")
 		}
 	}
-	doorRecord(refusalLine{kind: doorKindOf(err), code: adminCode}, what)
+	// A wait for the project's turn that ran out writes no line, which would wait for it again.
+	doorRecord(refusalLine{kind: doorKindOf(err), code: adminCode, none: errors.As(err, new(turnRanOut))}, what)
 	return code
 }
 
@@ -331,12 +332,14 @@ type refusalLine struct {
 	kind doorKind
 	vet  bool
 	code string
+	// none: the refusal writes refused.log's line alone.
+	none bool
 }
 
 // doorRecord keeps a refusal, what its words: a line of refused.log once the server's space is
 // known, then from begin on (doorWriter) a door-refused line, by r, never by what.
 func doorRecord(r refusalLine, what string) {
-	if doorWriter != nil {
+	if doorWriter != nil && !r.none {
 		l := doorWriter.line(activity.KindDoorRefused)
 		exit := kindExits[r.kind]
 		l.Asked, l.Exit, l.Code = doorWriter.asked, &exit, r.code
@@ -466,8 +469,13 @@ func runDoor(args []string) int {
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
 	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound}
+	lines := activity.DoorLines
+	if settings.ActivityLines != nil {
+		lines = *settings.ActivityLines
+	}
 	side.lines = func(id string) *doorLines {
-		return newDoorLines(doorActivityLog(), doorWho, policy.Project, id, asked.Op, doorAskedWord(args))
+		turns := doorTurns{dir: doorTurnsDir(doorWho, id), caps: activity.DoorCapsOf(lines), bound: bound}
+		return newDoorLines(doorActivityLog(), doorWho, policy.Project, id, asked.Op, doorAskedWord(args), turns)
 	}
 	if code := side.begin(serverDoorUsers(), args); code != 0 {
 		return code

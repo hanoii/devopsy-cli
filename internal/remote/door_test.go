@@ -131,6 +131,21 @@ func TestDoorUserShutdownPriorityFits(t *testing.T) {
 	}
 }
 
+// A project user's activity-lines is a whole number of lines, 1 or more: none would write
+// nothing of what the door does for it.
+func TestDoorUserActivityLinesArePositive(t *testing.T) {
+	t.Parallel()
+	for value, ok := range map[string]bool{"400": true, "1": true, "0": false, "-5": false, "1.5": false, "many": false} {
+		var n yaml.Node
+		if err := yaml.Unmarshal([]byte("project: shop\nactivity-lines: "+value+"\n"), &n); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decodeDoorUser("devopsy-shop", *n.Content[0]); (err == nil) != ok {
+			t.Errorf("%s: %v", value, err)
+		}
+	}
+}
+
 // door: labels: lists the labels the admin lets through with no vet, and each of door: vets:
 // the label its program judges and its command (checkDoorLabels): no vet with no label or no
 // command, said before its label's own mistakes, a key it does not know said before both (a
