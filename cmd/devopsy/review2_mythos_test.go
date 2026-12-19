@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // Review round 2 (Mythos) of fix/sync-run-step. Each test says what it keeps true; one that
@@ -81,5 +82,38 @@ func TestReview2MythosAReleaseSnapshotsStopsStartedByTheRunStep(t *testing.T) {
 	rec := readString(filepath.Join(s.root, "shop", "prod", syncState))
 	if end == nil || code != 0 || end.Result != activity.ResultOK || strings.Contains(rec, "stop ") {
 		t.Errorf("a release whose run step started all its snapshot stopped, db running unhealthy (%d): its end %+v, the record %q; want it ok with nothing recorded, as with no release snapshot: nothing devopsy stopped is stopped, and nothing it can start\n%s", code, end, rec, out)
+	}
+}
+
+// BUG (round 2): a holder whose run step fails with its script alive removes its own mark
+// whatever made the step fail. An activation's failure path, which that removal says it follows,
+// keeps its mark when the step failed while Docker does not answer (the machine shutting down,
+// whose stop ended the run step, or the daemon gone: "left as one cut off past its switch"). So
+// a sync whose run step a shutdown ended leaves no mark: after the boot --status and --releases
+// name nothing cut, a reload goes through, and the operator, whose session went with the
+// machine and whose hint is --status, is told nothing of a run step that did not finish.
+func TestReview2MythosHolderRunStepFailedWithoutDockerKeepsItsMark(t *testing.T) {
+	t.Parallel()
+	s, _ := activitySetup(t)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Docker answers nothing once the file is there: the run step makes it as it starts
+	// (FAKE_DEPLOY_WAIT, let go at once), then fails (FAKE_FAIL_DEPLOY).
+	gone := filepath.Join(t.TempDir(), "docker-gone")
+	s.fake("docker", "#!/bin/sh\n[ ! -e "+remote.Quote(gone)+" ] || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }\nexec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	write(t, gone+".go", "", 0o644)
+	out, code := s.run([]string{"FAKE_DEPLOY_WAIT=" + gone, "FAKE_FAIL_DEPLOY=1"}, "@dev", "--sync", "--yes")
+	if code != 3 || !fileExists(gone) || !strings.Contains(out, "run step failed (3)") {
+		t.Fatalf("the holder's run step did not fail with Docker gone, the case is not staged (%d):\n%s", code, out)
+	}
+	a := remote.ParseActivating(readString(filepath.Join(s.root, "shop", "dev", remote.ActivatingFile)))
+	if a == nil || !a.BySync() {
+		t.Errorf("a holder whose run step failed while Docker does not answer left the mark %+v: want its own kept, as an activation keeps its own then, for --status to name once Docker answers again\n%s", a, out)
 	}
 }
