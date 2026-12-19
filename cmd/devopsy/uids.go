@@ -254,27 +254,11 @@ func envUID(claims []uids.Claim, name string) (uint32, bool) {
 // alone, and never a name the directory is not: a --destroy takes an environment's
 // containers down by its name, so a container on its uid under another would outlive its free.
 func dirOwners(project, tree, real, name string, claims []uids.Claim) []uids.Owner {
-	rel, ok := strings.CutPrefix(real, strings.TrimRight(tree, "/")+"/")
-	if !ok {
+	o, ok := door.EnvOfDir(project, tree, real, name)
+	if !ok || !slices.ContainsFunc(claims, func(c uids.Claim) bool { return c.Owner == o }) {
 		return nil
 	}
-	parts := strings.Split(rel, "/")
-	var candidates []uids.Owner
-	if o, err := uids.EnvOwner(project, "", parts[0]); err == nil {
-		candidates = append(candidates, o)
-	}
-	if len(parts) > 1 {
-		if o, err := uids.EnvOwner(project, parts[0], parts[1]); err == nil {
-			candidates = append(candidates, o)
-		}
-	}
-	var owners []uids.Owner
-	for _, o := range candidates {
-		if o.ComposeName() == name && slices.ContainsFunc(claims, func(c uids.Claim) bool { return c.Owner == o }) {
-			owners = append(owners, o)
-		}
-	}
-	return owners
+	return []uids.Owner{o}
 }
 
 // uidsOfOwners are what a container of those environments may run as: each one's uid and its

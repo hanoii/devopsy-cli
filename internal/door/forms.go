@@ -1,6 +1,7 @@
 package door
 
 import (
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -341,6 +342,27 @@ func (r mountRule) takes(m mount, kind sourceKind) bool {
 	return r.target.MatchString(m.target) && slices.Contains(r.kinds, kind) && (m.readOnly || !r.readOnly)
 }
 
+// place adds what a mount of kind at real acts on to a's places: an entry's or a mnt's compose
+// name, a volume's, a directory of the tree, a clone unplaced.
+func (a *Action) place(p Policy, kind sourceKind, real string) {
+	switch kind {
+	case kindEntry, kindMnt:
+		if name, _, ok := p.MntPath(real); ok {
+			a.Names = append(a.Names, name)
+			return
+		}
+	case kindVolume:
+		if name := p.volumeName(real); name != "" {
+			a.Names = append(a.Names, name)
+			return
+		}
+	case kindTreeIn, kindTreeOut:
+		a.Dirs = append(a.Dirs, real)
+		return
+	}
+	a.Unplaced = true
+}
+
 // decideForm checks a util container against the table, and says what it comes to.
 func decideForm(cmd []string, mounts []mount, opts []string, network, conf string, p Policy, h Host, known Known) (*Action, error) {
 	var f *form
@@ -399,7 +421,7 @@ func decideForm(cmd []string, mounts []mount, opts []string, network, conf strin
 			return nil, refuse("docker run: %s: an owner: %s", f.name, why)
 		}
 	}
-	action := &Action{}
+	action := &Action{Class: activity.DoorFormClass(f.name)}
 	entry, file := "", false
 	if f.narrow != nil {
 		var ok bool
@@ -423,6 +445,7 @@ func decideForm(cmd []string, mounts []mount, opts []string, network, conf strin
 		if rule < 0 {
 			return nil, refuse("docker run: %s cannot hold %s at %s", f.name, m.source, m.target)
 		}
+		action.place(p, kind, real)
 		switch kind {
 		case kindTreeIn:
 			copied, err := h.CopyIn(real, h.IsDir(real))
@@ -435,7 +458,7 @@ func decideForm(cmd []string, mounts []mount, opts []string, network, conf strin
 			// Whether a directory of its tree takes reflinks: a clone there would hold
 			// other uids' files in a tree that user owns. No, and devopsy copies another way.
 			if f.name == "probe" {
-				return &Action{Exit: 1}, nil
+				return &Action{Exit: 1, Class: action.Class}, nil
 			}
 			dir, err := h.WorkDir()
 			if err != nil {

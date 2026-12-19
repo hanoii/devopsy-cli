@@ -163,6 +163,17 @@ func (p Policy) OwnVolume(name string) bool {
 	return false
 }
 
+// volumeName is the compose name of the project's that the volume name is of (OwnVolume), ""
+// for none.
+func (p Policy) volumeName(name string) string {
+	for i := strings.Index(name, "_"); i > 0; i = next(name, i) {
+		if p.OwnName(name[:i]) && Word.MatchString(name[i+1:]) {
+			return name[:i]
+		}
+	}
+	return ""
+}
+
 // next is the index of the next _ in name after i, -1 without one.
 func next(name string, i int) int {
 	j := strings.Index(name[i+1:], "_")
