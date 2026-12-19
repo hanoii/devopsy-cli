@@ -92,7 +92,9 @@ func TestWatchHeartbeat(t *testing.T) {
 	write(t, armed+".next", "", 0o644)
 	cmd, w = watch(`--heartbeat 1 --armed "` + armed + `"`)
 	_, _ = w.Write([]byte{0})
-	time.Sleep(300 * time.Millisecond)
+	// Polled: under load the watcher reads the beat later than any fixed sleep.
+	for deadline := time.Now().Add(startWait); (fileExists(armed+".next") || !fileExists(armed+".off")) && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	}
 	if fileExists(armed+".next") || !fileExists(armed+".off") {
 		t.Errorf("a beat did not disarm it: next %v, off %v", fileExists(armed+".next"), fileExists(armed+".off"))
 	}
