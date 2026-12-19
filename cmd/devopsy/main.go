@@ -51,6 +51,11 @@ func run() int {
 	takeNested()
 	takeCheckCodes()
 	takeLoadKind()
+	// This invocation's id, which every session it opens carries, and the door's client hands
+	// the door for its lines (withOp): made before the docker name's dispatch, the door's client
+	// of a compose word typed with no session. Each devopsy that opens a session makes its own,
+	// and only a server's side reads its session's (activityLog).
+	remote.Op = remote.NewOp()
 	color := styleFor(os.Stderr).on
 	args := os.Args[1:]
 	// Before anything reads a project or the environment: every word here is a
@@ -94,10 +99,6 @@ func run() int {
 	// The command as typed, for the hints said in the sessions this devopsy opens: a session's
 	// own when this one runs in one, so it stays the operator's through every hop.
 	remote.Command = remote.OperatorCommand(os.Getenv, os.Args[1:])
-	// This invocation's id, which every session it opens carries: each devopsy that opens one
-	// makes its own, and only a server's side reads its session's (activityLog).
-	remote.Op = remote.NewOp()
-
 	// -v or -vv, and --ssh-option, go before everything else, in any
 	// order. -v is passed on through DEVOPSY_VERBOSE to nested devopsy
 	// calls: project commands calling devopsy, and devopsy on servers;

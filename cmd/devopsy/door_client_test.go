@@ -286,6 +286,35 @@ func TestComposeThroughTheDoorKeepsTheSessionsToken(t *testing.T) {
 	}
 }
 
+// The door's client hands the door the invocation's id in sudo's environment (withOp), which
+// the door's rule keeps (doorKept) for its lines: its session's, else its own, made before the
+// docker name's dispatch, so a compose word typed with no session has one too.
+func TestDoorClientHandsTheInvocationsID(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this user reaches " + dockerSocket + ": it has no door here")
+	}
+	link, log := t.TempDir(), filepath.Join(t.TempDir(), "sudo.log")
+	if err := os.Symlink(binary, filepath.Join(link, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(link, "sudo"), "#!/bin/sh\nprintf '%s %s\\n' \"${"+remote.OpEnv+"-none}\" \"$*\" >>"+remote.Quote(log)+"\n", 0o755)
+	for _, session := range []string{"", "1764597611.3fa2c1"} {
+		write(t, log, "", 0o644)
+		env := []string{"PATH=" + link + ":/usr/bin:/bin"}
+		if session != "" {
+			env = append(env, remote.OpEnv+"="+session)
+		}
+		cmd := exec.Command(filepath.Join(link, "docker"), "rm", "web")
+		cmd.Env = env
+		out, _ := cmd.CombinedOutput()
+		op, _, _ := strings.Cut(readString(log), " ")
+		if !remote.SyncIDPattern.MatchString(op) || session != "" && op != session {
+			t.Errorf("the session's id %q: the door was asked with %q:\n%s%s", session, op, readString(log), out)
+		}
+	}
+}
+
 // A project user's docker compose hands the door only the verb and what follows it, so a
 // global flag of compose's that changes what the command does (--dry-run, which would take a
 // project down for real, or one compose adds later) is refused, never dropped; one that
