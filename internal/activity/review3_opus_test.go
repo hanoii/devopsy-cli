@@ -286,3 +286,61 @@ func otherOf(project string) string {
 	}
 	return "aa"
 }
+
+// Review 3 (Opus), a property through the turn itself: a door's line with every field of its
+// key at a hostile length (a service's name of any length, a release's directory up to a name's
+// 255 bytes, an environment past MaxDoorEnv as the door fills it, a login at its longest), and
+// the fields the door fills beside it (op, user, pid, boot), is counted only where its count's
+// line pays it: once the hour is over, each count is written once and paid, never again at a
+// later turn, and what the turns counted is what the counts' lines say.
+func TestReview3OpusAHostileKeyIsNeverWrittenAgain(t *testing.T) {
+	t.Parallel()
+	r := rand.New(rand.NewPCG(7, 11))
+	words := func(max int) string { return strings.Repeat("x", r.IntN(max+1)) }
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	for i := range 150 {
+		g, state := doorTestLog(t)
+		clock := hour
+		g.test = &turnHooks{clock: func() time.Time { return clock }, noSync: true}
+		who := DoorWho{As: "devopsy-" + strings.Repeat("u", r.IntN(24)), Project: "0123456789abcdef"}
+		l := Line{As: who.As, Project: who.Project, Env: DoorEnv(words(260) + "/" + words(60)), User: "devopsy", Pid: 4194304,
+			Boot: "0f0e0d0c-0b0a-4908-8706-050403020100", Op: "1764597611.3fa2c1"}
+		switch i % 3 {
+		case 0:
+			l.Kind, l.Phase, l.Verb, l.Service, l.Release, l.TTY = KindCompose, PhaseExec, "exec", words(1200), words(255), r.IntN(2) == 0
+			l.Flags = []string{"-T", "-e", "-w", "-u"}
+		case 1:
+			l.Kind, l.Phase, l.What = KindDoorRequest, PhaseExec, DoorFormClass("snapshot tar")
+		default:
+			exit := 5
+			l.Kind, l.Phase, l.Asked, l.Exit, l.Code, l.What = KindDoorRefused, PhaseNote, "compose", &exit, "W0013", DoorRefusedVet
+		}
+		counted := 0
+		for range 4 {
+			clock = clock.Add(time.Minute)
+			if fs := doorTurns(t, g, state, who, DoorCapsOf(0), l); fs[0] == FateCounted {
+				counted++
+			}
+		}
+		clock = clock.Add(time.Hour)
+		for range 3 {
+			if err := flushTurn(t, g, state, who); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clock = clock.Add(time.Hour)
+		doorTurns(t, g, state, who, DoorCapsOf(0), l)
+		paid := 0
+		names := map[string]bool{}
+		for _, c := range countLines(t, g.Path) {
+			if names[owedName(c)] {
+				t.Fatalf("case %d: a count's line written again: %s", i, owedName(c))
+			}
+			names[owedName(c)] = true
+			paid += int(c.Count)
+		}
+		if paid != counted || len(ReadDoorState(state).Owed) != 0 {
+			t.Fatalf("case %d: %d counted, %d in the counts' lines, %d still owed", i, counted, paid, len(ReadDoorState(state).Owed))
+		}
+	}
+}
