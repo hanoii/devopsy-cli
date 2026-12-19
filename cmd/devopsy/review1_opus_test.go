@@ -1,10 +1,13 @@
 package main
 
 import (
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/sources"
@@ -55,5 +58,39 @@ func TestReview1OpusEndKeepsAStartedStepsStep(t *testing.T) {
 		if err != nil || claim.Step != step {
 			t.Errorf("a project user's live-step-failed end in %s: step %q, %v", step, claim.Step, err)
 		}
+	}
+}
+
+// The admin's --activity of the whole server offers why the last release that failed did by the
+// deploy user's own lines: a project user's claim of a failed release never takes the place of
+// the admin's own failure, and is never said in devopsy's own words as what happened.
+//
+// Bug, review 1: activityHints reads claims as it reads facts, so a project user's devopsy (or a
+// program of its own) asking for a failed release's end after the admin's own failure makes
+// --activity end with "release <claimed> ended failed on shop/prod" as devopsy's info, unmarked,
+// and drops the hint to the admin's own failed release.
+func TestReview1OpusAClaimTakesNoHintOfTheAdmins(t *testing.T) {
+	t.Parallel()
+	env, host := activityHost(t)
+	now := time.Now().Add(-time.Minute)
+	line := func(l activity.Line, at time.Duration) string {
+		b, err := activity.Encode(l, now.Add(at), activity.MaxLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	own, claimed := "20261201120000", "20261201130000"
+	log := line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, 0) +
+		line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, time.Second) +
+		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 2*time.Second) +
+		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 3*time.Second)
+	write(t, filepath.Join(host, activity.Path), log, 0o640)
+	c := exec.Command(binary, "--activity")
+	c.Env, c.Dir = env, t.TempDir()
+	b, _ := c.CombinedOutput()
+	out := string(b)
+	if c.ProcessState.ExitCode() != 0 || !strings.Contains(out, "--log "+own) || strings.Contains(out, "devopsy: release "+claimed) {
+		t.Errorf("--activity (%d):\n%s", c.ProcessState.ExitCode(), out)
 	}
 }
