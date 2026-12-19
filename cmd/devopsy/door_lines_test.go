@@ -258,6 +258,15 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 	if w := strings.Index(out, "waiting for another request's write"); w < 0 || w > strings.Index(out, "ARGS: compose ") {
 		t.Errorf("its wait not said, or said after compose ran:\n%s", out)
 	}
+	// Bug: the mark's lock-gave-up carries the op and pid of the request whose turn wrote it,
+	// which never gave up (doorLines.take fills it as its own line), so a reader joining lines
+	// by op finds a later invocation, a release's say, giving up on a wait that was another's.
+	// The mark keeps no op, and stands for however many waits ran out, so its line claims none,
+	// as a count's line claims none. Seen on a server: three requests ran out on a held turn,
+	// and the next one's `up -d` wrote the gave-up under its own op and pid.
+	if g := ls[0]; g.Op != "" || g.Pid != 0 {
+		t.Errorf("the mark's line claims the op %q and pid %d of the request that wrote it", g.Op, g.Pid)
+	}
 }
 
 // A turn whose directory the flush removed while it waited on its lock makes the directory
