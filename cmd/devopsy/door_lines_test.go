@@ -302,3 +302,88 @@ func TestDoorTurnMakesItsDirectoryAgain(t *testing.T) {
 	}
 }
 
+// A fact whose line the log does not take (here an append that fails) refuses what starts
+// something or gives access, for now, as a wait that ran out, with nothing changed and the code
+// for the admin; and lets through what stops or removes, its line counted unwritten: a full
+// disk never keeps a project from stopping, nor lets it act unseen. In a helper process
+// (doorComposeHelper), since the door execs compose.
+func TestDoorRefusesAStartItCannotWrite(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	fakeManifest(t, dir, plainManifest("private"), "registry.example.com/blog/private:1")
+	log := filepath.Join(dir, "activity.log")
+	refused := filepath.Join(dir, "refused.log")
+	run := func(taken bool, verb string) (int, string) {
+		_ = os.Chmod(log, 0o600)
+		write(t, log, "", 0o600)
+		if !taken {
+			if err := os.Chmod(log, 0o400); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+refused,
+			"DEVOPSY_TEST_DOOR_VERB="+verb, "DEVOPSY_TEST_DOOR_ASKED="+strings.Fields(verb)[0], "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, _ := c.CombinedOutput()
+		return c.ProcessState.ExitCode(), string(out)
+	}
+	unwritten := func() int64 { return activity.UnwrittenCount(log + ".unwritten") }
+	// The first start fetches its image: refused at that fetch's line, the image not fetched.
+	for _, verb := range []string{"up -d web", "start", "exec web true"} {
+		code, out := run(false, verb)
+		if code == 0 || strings.Contains(out, "ARGS: compose ") ||
+			!strings.Contains(out, "devopsy: error: refused for now: the server could not log this request: try again\n") ||
+			!strings.Contains(out, report.ActivityUnwritten.ID) {
+			t.Errorf("%s with its line not taken (%d):\n%s", verb, code, out)
+		}
+	}
+	if _, out := run(true, "up -d web"); !strings.Contains(out, "ARGS: compose ") {
+		t.Fatalf("up with its lines taken:\n%s", out)
+	}
+	if ls := activityLinesAt(t, log); len(ls) == 0 || ls[0].Kind != activity.KindImageFetch {
+		t.Errorf("the image fetched only once its line was taken: %+v", ls)
+	}
+	for _, verb := range []string{"stop", "down", "rm -f"} {
+		before := unwritten()
+		// Through to compose (the fake's own exit aside), its line counted unwritten.
+		if code, out := run(false, verb); !strings.Contains(out, "ARGS: compose ") || unwritten() <= before {
+			t.Errorf("%s with its line not taken (%d), want it through and its line counted unwritten (%d, was %d):\n%s", verb, code, unwritten(), before, out)
+		}
+	}
+}
+
+// A sync's key the door would add with its line not taken is refused, and an action no entry of
+// activity's table classes is taken as a start and refused with it, where a stop goes through.
+func TestDoorRefusesAKeyAndAnUnclassedAction(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "activity.log")
+	write(t, log, "", 0o400)
+	tree := "/home/devopsy-shop/shop"
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: tree}, claims: testShopClaims}
+	side.writer = newDoorLines(activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key",
+		doorTurns{dir: filepath.Join(dir, "turns", testProjectID), caps: activity.DoorCapsOf(0)})
+	_, pub, err := remote.NewSyncKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := remote.SyncKeyLine("/usr/local/bin/devopsy", "1762600000.00000a", tree+"/prod", "vm2:prod", false, strings.Fields(pub)[1], time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := side.syncKeyFact("1762600000.00000a", tree+"/prod", line); doorKindOf(err) != waitRanOut {
+		t.Errorf("a sync's key with its line not taken: %v, want refused as a wait that ran out", err)
+	}
+	unclassed := side.writer.line(activity.KindCompose)
+	unclassed.Verb = "frobnicate"
+	if err := side.factFirst(unclassed); doorKindOf(err) != waitRanOut {
+		t.Errorf("an unclassed action with its line not taken: %v, want refused", err)
+	}
+	stop := side.writer.line(activity.KindCompose)
+	stop.Verb = "stop"
+	if err := side.factFirst(stop); err != nil {
+		t.Errorf("a stop with its line not taken: %v, want it through", err)
+	}
+}

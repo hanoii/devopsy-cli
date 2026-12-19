@@ -283,6 +283,11 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 	} else {
 		l.Fail(err)
 	}
+	// A line the log did not take: the admin's to free room for, said with its code.
+	if errors.As(err, new(lineUnwritten)) && adminCode == "" {
+		l.SayForAdmin(report.WarnLevel, report.ActivityUnwritten)
+		adminCode = report.ActivityUnwritten.ID
+	}
 	what := err.Error()
 	// A Failure under a mark of its kind (report.Refused) keeps its details in the log too.
 	if f := (*report.Failure)(nil); errors.As(err, &f) {

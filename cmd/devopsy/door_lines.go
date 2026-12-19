@@ -209,8 +209,9 @@ func (w *doorLines) fill(l *activity.Line) {
 
 // fact writes l, a line for what the door is about to do, before it does it: the site's change
 // comes after it, and a door ended between the two changed nothing. Its error is a wait that
-// ran out, which the site refuses its request by, and waited whether the line waited for its
-// turn, the site then asking stillAsked again before its change.
+// ran out (turnRanOut) or a line the log or the project's state did not take (lineUnwritten),
+// which factFirst weighs, and waited whether the line waited for its turn, the site then asking
+// stillAsked again before its change.
 func (w *doorLines) fact(l activity.Line) (waited bool, err error) {
 	if w == nil {
 		return false, nil
@@ -250,7 +251,8 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 	var lock *pathlock.Lock
 	for {
 		if err = os.MkdirAll(t.dir, 0o700); err != nil {
-			break
+			w.log.Unwrote(1)
+			return false, lineUnwritten{err}
 		}
 		wait := boundedWait{what: "another request's write to the server's activity log", bound: max(time.Until(deadline), time.Millisecond), every: 10 * time.Millisecond}
 		lock, err = pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
@@ -289,17 +291,31 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 			return waited, turnRanOut{ended}
 		}
 		w.log.Unwrote(1)
-		return waited, nil
+		return waited, lineUnwritten{err}
 	}
 	gaveUp := activity.DoorGaveUpLine(t.who)
 	gaveUp.Env = w.level
 	w.fill(&gaveUp)
-	_, _ = w.log.DoorTurn(filepath.Join(t.dir, "state"), t.who, t.caps, l, gaveUp, activity.DoorFlushMax, func() {
+	if _, err := w.log.DoorTurn(filepath.Join(t.dir, "state"), t.who, t.caps, l, gaveUp, activity.DoorFlushMax, func() {
 		lock.Close()
 		held.release()
-	})
+	}); err != nil {
+		return waited, lineUnwritten{err}
+	}
 	return waited, nil
 }
+
+// lineUnwritten is a line of the door's the log or the project's state did not take (a disk
+// full, a write that failed), already counted unwritten: what starts something or gives access
+// is refused for it, as a wait that ran out, its cause in refused.log alone (factFirst).
+type lineUnwritten struct{ cause error }
+
+// lineUnwrittenWords are what the door says of it, its own words, never the cause's, which may
+// name the deploy user's paths.
+const lineUnwrittenWords = "the server could not log this request"
+
+func (e lineUnwritten) Error() string   { return lineUnwrittenWords + ": " + e.cause.Error() }
+func (e lineUnwritten) Unwrap() []error { return []error{waitEnded(lineUnwrittenWords), e.cause} }
 
 // heldWriter writes to to, but what it is given between hold and release, which it writes then:
 // what a wait says while its lock is held.
@@ -352,6 +368,10 @@ func doorCodeSaid(c report.Code) { doorCodeSaidOn(serverDoorLines, doorWriter, c
 // begin read the id.
 func doorCodeSaidOn(server func() *doorLines, w *doorLines, c report.Code) {
 	l := activity.Line{Kind: activity.KindAdminCode, Phase: activity.PhaseNote, Code: c.ID}
+	if c.ID == report.ActivityUnwritten.ID {
+		// The log's own, said for a line it did not take: no line of its own.
+		return
+	}
 	if slices.Contains(doorServerCodes, c.ID) {
 		w = server()
 	}
@@ -372,6 +392,11 @@ func doorGaveUp(w *doorLines, lock, held, env string) {
 // again, so it stays the last check before the change.
 func (s *doorSide) factFirst(l activity.Line) error {
 	waited, err := s.writer.fact(l)
+	// A line not taken refuses what starts something or gives access, and lets through what
+	// stops or removes (activity.DoorGateOf): a full disk must not keep a project from stopping.
+	if errors.As(err, new(lineUnwritten)) && activity.DoorGateOf(l) == activity.DoorStops {
+		err = nil
+	}
 	if err != nil {
 		return err
 	}

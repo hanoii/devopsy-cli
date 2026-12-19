@@ -841,7 +841,10 @@ user's project down where `--status` shows an operation cut
 
 `activity-lines` is how many lines an hour the activity log takes of
 what the door does for the project user, 200 by default
-([Behind the door](activity.md#behind-the-door)).
+([Behind the door](activity.md#behind-the-door)). Reaching that number
+never refuses a request. A request that starts something or gives
+access is refused for now when the log does not take its line, as that
+section says.
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in

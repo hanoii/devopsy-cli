@@ -495,6 +495,18 @@ project's `activity` lock, however many waits ran out; until then
 it](#reading-it)). `refused.log` has each refusal, and none counts as a
 line the log did not take (`W0016`).
 
+When the door cannot write a line for a request (the disk is full, a
+write fails, or the project's state beside the deploy user's
+`server.yaml` cannot be written), it counts the line as one the log
+did not take (`W0016`). If the request starts something or gives
+access (compose's `up`, `start`, `run`, `exec` and the like, an image
+fetched, a sync's key added, data served or written), the door refuses
+it for now, changes nothing and tells the project user to report
+`W0016` to the server's admin. If the request stops or removes
+something (compose's `stop`, `kill`, `down` and `rm`, a container or
+an image removed), the door lets it through. Reaching a cap never
+refuses a request.
+
 The log is one file that every project user's door writes to, each line
 in one write. A project user can keep its door off the processor in the
 middle of that write, and every other line then waits, the deploy user's
@@ -551,8 +563,9 @@ user's `server.yaml`; past 1000 at once, a new one is written whole.
   without its rotation, and `--server-setup` refuses the rotation with
   its fix (`devopsy --server-setup-howto tools`): the log grows until
   they are installed.
-- A line the log does not take never fails what devopsy does: it is
-  counted, and `--server-info` and `--server-setup` warn with `W0016`
+- A line the log does not take fails nothing devopsy does, except a
+  project user's request that starts something or gives access
+  ([Behind the door](#behind-the-door)). The line is counted, and `--server-info` and `--server-setup` warn with `W0016`
   ([Codes](codes.md#w0016)) until a line goes through: `--server-setup`
   then applies, if only to write its own line, which ends the warning
   once the log takes it. On a server

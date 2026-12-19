@@ -60,6 +60,66 @@ var doorClassWords = map[string]string{
 	DoorStream:        "a restore's data streamed in",
 }
 
+// DoorGate is what an action the door serves does, for when its line cannot be written: one
+// that starts something or gives access is refused for now then, one that stops or removes
+// goes through (DoorGateOf).
+type DoorGate int
+
+const (
+	// DoorStarts: it starts something or gives access (a container run, an image fetched, a
+	// key added, data served or written).
+	DoorStarts DoorGate = iota
+	// DoorStops: it stops or removes, which a full disk must never keep from going.
+	DoorStops
+)
+
+// doorGates is every action that writes a line behind the door, once, by its kind and its
+// compose verb or request class (doorAction): the one place what an action does is decided.
+var doorGates = map[string]DoorGate{
+	"compose build": DoorStarts, "compose create": DoorStarts, "compose exec": DoorStarts,
+	"compose pull": DoorStarts, "compose restart": DoorStarts, "compose run": DoorStarts,
+	"compose start": DoorStarts, "compose up": DoorStarts,
+	"compose down": DoorStops, "compose kill": DoorStops, "compose rm": DoorStops, "compose stop": DoorStops,
+
+	"request " + DoorRemoved: DoorStops, "request " + DoorImageRemoved: DoorStops, "request " + DoorClaimsDropped: DoorStops,
+	"request " + DoorVolumeMade: DoorStarts, "request " + DoorHoldTagged: DoorStarts, "request " + DoorUtilBuilt: DoorStarts,
+	"request " + DoorRelay: DoorStarts, "request " + DoorServed: DoorStarts, "request " + DoorStream: DoorStarts,
+	"request " + DoorFormClass("removal"): DoorStops, "request " + DoorFormClass("empty"): DoorStops,
+	"request " + DoorFormClass("owners"): DoorStarts, "request " + DoorFormClass("volume owner"): DoorStarts,
+	"request " + DoorFormClass("export"): DoorStarts, "request " + DoorFormClass("import"): DoorStarts,
+	"request " + DoorFormClass("clone"): DoorStarts, "request " + DoorFormClass("snapshot tar"): DoorStarts,
+	"request " + DoorFormClass("share"): DoorStarts, "request " + DoorFormClass("rsync"): DoorStarts,
+	"request " + DoorFormClass("receive"): DoorStarts, "request " + DoorFormClass("daemon"): DoorStarts,
+
+	KindImageFetch: DoorStarts, KindSyncKeyAdded: DoorStarts,
+}
+
+// doorAction is the action l is the line of, as doorGates names it.
+func doorAction(l Line) string {
+	switch l.Kind {
+	case KindCompose:
+		return "compose " + l.Verb
+	case KindDoorRequest:
+		return "request " + l.What
+	}
+	return l.Kind
+}
+
+// DoorClassed says whether the action l is the line of is in doorGates.
+func DoorClassed(l Line) bool {
+	_, ok := doorGates[doorAction(l)]
+	return ok
+}
+
+// DoorGateOf is what the action l is the line of does (doorGates): one no entry names starts
+// something, so that an action added with no entry is refused rather than let through unseen.
+func DoorGateOf(l Line) DoorGate {
+	if g, ok := doorGates[doorAction(l)]; ok {
+		return g
+	}
+	return DoorStarts
+}
+
 // DoorFormClass is the class of a util container of the door's form name (internal/door's
 // forms), its spaces dashes.
 func DoorFormClass(form string) string { return "form:" + strings.ReplaceAll(form, " ", "-") }

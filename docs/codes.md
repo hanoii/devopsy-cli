@@ -162,9 +162,16 @@ the error in `<space>/refused.log`.
 ## W0016
 
 devopsy appends a line to the server's activity log
-(`/var/lib/devopsy/activity.log`) for each operation, and never fails an
-operation for a line the log does not take. It counts those lines in
-`activity-unwritten` beside the deploy user's `server.yaml` instead, and
-removes the count once a line goes through: `--server-info` warns while
-the count is there. The log stops taking lines when its file is gone from
-its directory, its owner or mode changed, or the disk is full.
+(`/var/lib/devopsy/activity.log`) for each operation. A line the log
+does not take fails no operation, except a project user's request that
+starts something or gives access: the door refuses that request for
+now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
+devopsy counts the lines the log does not take in `activity-unwritten`
+beside the deploy user's `server.yaml`, and removes the count once a
+line goes through: `--server-info` warns while the count is there.
+
+The log stops taking lines when its file is gone from its directory,
+the file's owner or mode changed, or the disk is full. A project
+user's request is also refused when the door cannot write the
+project's state under `door/activity` beside the deploy user's
+`server.yaml`: the disk that holds `server.yaml` then needs room too.
