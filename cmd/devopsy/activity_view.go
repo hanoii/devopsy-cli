@@ -259,7 +259,7 @@ func runActivityRead(args []string) int {
 
 // activitySnapshot is what --activity shows of this server's log since age (readActivity), its
 // operations still open after its lines (openRecords), then its counts not yet written
-// (activity.PendingLines), read so that no operation shows "no end
+// (activity.PendingLines, and the project users' activity.DoorPendingLines), read so that no operation shows "no end
 // written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
 // of which only the ends of starts read and not ended, or of records listed, are shown. A record is in place before its
 // start is written, and its taken name until its end is (Log.End), so a start read has its
@@ -306,7 +306,12 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 		}
 	}
 	// Then the counts not yet written, the running hour's among them, read with no lock.
-	for _, p := range activity.PendingLines(activityLog().Counts) {
+	pending := activity.PendingLines(activityLog().Counts)
+	if d := remote.DoorDir(); d != "" {
+		// The project users' too, from their states (activity.DoorPendingLines).
+		pending = append(pending, activity.DoorPendingLines(filepath.Join(d, "activity"), append(r.Entries, more...))...)
+	}
+	for _, p := range pending {
 		shown = append(shown, activity.Parse(activity.PendingLine(p)))
 	}
 	return shown, rest, pos, -1

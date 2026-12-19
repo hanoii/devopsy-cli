@@ -213,6 +213,10 @@ door:
       # the only one its labels may say. Default: none, its projects
       # stopping with those at 0 and never waited for.
       shutdown-priority: 100
+      # The lines of what the door did for it, and of what its devopsy
+      # asked, the activity log takes in an hour, each; the lines of one
+      # kind on one environment follow, 3 in 20. Default: 200.
+      activity-lines: 400
 
 # Settings for releases landing on this machine: on a server, its own
 # file. Never from a project.

@@ -1,16 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -116,7 +119,7 @@ func TestDoorWritesASyncKeyAdded(t *testing.T) {
 	}
 	tree := "/home/devopsy-shop/shop"
 	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: tree}, claims: testShopClaims}
-	side.writer = newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key")
+	side.writer = newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key", doorTurns{})
 	line, err := remote.SyncKeyLine("/usr/local/bin/devopsy", "1762600000.00000a", tree+"/prod", "vm2:prod", false, strings.Fields(pub)[1], time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -142,8 +145,10 @@ func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
 	userLog, serverLog := filepath.Join(dir, "user.log"), filepath.Join(dir, "server.log")
 	write(t, userLog, "", 0o600)
 	write(t, serverLog, "", 0o600)
-	w := newDoorLines(activity.Log{Path: userLog, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up")
-	server := func() activity.Log { return activity.Log{Path: serverLog} }
+	w := newDoorLines(activity.Log{Path: userLog, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up", doorTurns{})
+	server := func() *doorLines {
+		return &doorLines{log: activity.Log{Path: serverLog}, turns: doorTurns{dir: filepath.Join(dir, ".server"), who: activity.DoorWho{Server: true}, once: true}}
+	}
 	doorCodeSaidOn(server, w, report.VetFailed)
 	doorCodeSaidOn(server, nil, report.VetFailed)
 	doorCodeSaidOn(server, w, report.DoorRecordsUnwritten)
@@ -163,5 +168,81 @@ func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
 	}
 	if !slices.Equal(codes, []string{report.DoorRecordsUnwritten.ID, report.DoorConfigUnread.ID}) {
 		t.Errorf("the server's codes: %q", codes)
+	}
+}
+
+// A request's line waits its turn under its project's lock, announced and bounded: held past the
+// bound, a fact's request is refused with nothing changed, the wait ran out, and no line, its
+// refusal in refused.log alone; a refusal's own line is left out and counted unwritten. Let go,
+// the same request is served and its line written, and a request that waited says its wait only
+// once the lock is let go. In a helper process (doorComposeHelper), since the door execs compose.
+func TestDoorWaitsItsTurn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	fakeManifest(t, dir, plainManifest("private"), "registry.example.com/blog/private:1")
+	log := filepath.Join(dir, "activity.log")
+	refused := filepath.Join(dir, "refused.log")
+	// run runs a request, at calls each line it says as it says it.
+	run := func(at func(line string), env ...string) (int, string, []activity.Line) {
+		write(t, log, "", 0o600)
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+refused,
+			"DEVOPSY_TEST_DOOR_TURN_BOUND=1s", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Stdout, c.Stderr = w, w
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		var out strings.Builder
+		sc := bufio.NewScanner(r)
+		for sc.Scan() {
+			out.WriteString(sc.Text() + "\n")
+			if at != nil {
+				at(sc.Text())
+			}
+		}
+		_ = c.Wait()
+		r.Close()
+		return c.ProcessState.ExitCode(), out.String(), activityLinesAt(t, log)
+	}
+	turns := filepath.Join(dir, "turns", testProjectID)
+	if err := os.MkdirAll(turns, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hold, err := pathlock.Take(filepath.Join(turns, "lock"), "test", syscall.LOCK_EX, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out, ls := run(nil, "DEVOPSY_TEST_DOOR_VERB=up -d web", "DEVOPSY_TEST_DOOR_ASKED=up")
+	if code != 1 || strings.Contains(out, "ARGS: compose ") || len(ls) != 0 {
+		t.Errorf("a fact's turn held: exit %d, lines %+v:\n%s", code, ls, out)
+	}
+	if b, _ := os.ReadFile(refused); strings.Count(string(b), "\n") != 1 || !strings.Contains(out, "did not end in") {
+		t.Errorf("a fact's turn held: refused.log, want one line, and its wait said ran out:\n%s\n%s", b, out)
+	}
+	code, out, ls = run(nil, "DEVOPSY_TEST_DOOR_VERB=up --pull always", "DEVOPSY_TEST_DOOR_ASKED=up")
+	if code != 1 || len(ls) != 0 {
+		t.Errorf("a refusal's turn held: exit %d, lines %+v:\n%s", code, ls, out)
+	}
+	if b, _ := os.ReadFile(log + ".unwritten"); strings.TrimSpace(string(b)) == "" {
+		t.Error("a refusal's line left out was not counted unwritten")
+	}
+	// Let go once a request waits: served, its line written, its wait said after it.
+	code, out, ls = run(func(line string) {
+		if strings.Contains(line, "waiting for another request's turn") {
+			hold.Close()
+		}
+	}, "DEVOPSY_TEST_DOOR_VERB=up -d web", "DEVOPSY_TEST_DOOR_ASKED=up", "DEVOPSY_TEST_DOOR_TURN_BOUND=1m")
+	if code != 0 || !strings.Contains(out, "ARGS: compose ") || len(ls) == 0 || !doorLineIs(ls[len(ls)-1], activity.KindCompose, "shop/prod") {
+		t.Errorf("a turn let go: exit %d, lines %+v:\n%s", code, ls, out)
+	}
+	if w := strings.Index(out, "waiting for another request's turn"); w < 0 || w > strings.Index(out, "ARGS: compose ") {
+		t.Errorf("its wait not said, or said after compose ran:\n%s", out)
 	}
 }
