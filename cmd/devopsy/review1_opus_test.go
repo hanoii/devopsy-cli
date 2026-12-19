@@ -94,3 +94,27 @@ func TestReview1OpusAClaimTakesNoHintOfTheAdmins(t *testing.T) {
 		t.Errorf("--activity (%d):\n%s", c.ProcessState.ExitCode(), out)
 	}
 }
+
+// A claim is never placed among the notes of the deploy user's operation, whatever op it claims:
+// a start and its end pair only within one user (keyOf, its as), and so does a note with its
+// operation, a server's (serverOwner) or an environment's (noteOwner).
+//
+// Bug, review 1: noteOwner and serverOwner match a note to an operation by op alone, so a project
+// user's claimed snapshot-pruned note carrying the op of the admin's --gc, written while it runs,
+// shows as the gc's own note; the op is a claim's field (claimFields), so the claim picks the row
+// it lands under. Knowing a running op of the deploy user's is what it takes.
+func TestReview1OpusAClaimIsNoNoteOfTheAdmins(t *testing.T) {
+	t.Parallel()
+	gc := "1764597611.0000aa"
+	es := []activity.Entry{
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseStart, User: "devopsy", Pid: 100}},
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindSnapshotPruned, Phase: activity.PhaseNote, Env: "shop/prod", Snapshot: "20261201120000",
+			As: "devopsy-shop", Project: "00000000000000aa", Claim: true, User: "devopsy", Pid: 200}},
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseEnd, Result: activity.ResultOK, User: "devopsy", Pid: 100}},
+	}
+	for _, op := range activityOps(es) {
+		if op.start != nil && op.start.Line.Kind == activity.KindGC && len(op.notes) > 0 {
+			t.Errorf("the admin's --gc holds a claim as its note: %s of %s", op.notes[0].Line.Kind, op.notes[0].Line.As)
+		}
+	}
+}
