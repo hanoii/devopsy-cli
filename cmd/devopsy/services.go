@@ -539,7 +539,7 @@ func makeServices(cwd string, services []cli.SyncService, names []string, left b
 	if len(made) == 0 {
 		return nil, nil
 	}
-	report.Info("creating " + strings.Join(made, " "))
+	report.Info("creating " + report.Names(made).String())
 	if err := compose(cwd, errOut, append([]string{"up", "-d", "--wait"}, made...)...); err != nil {
 		// What it asked up and does not run is down; all of it when that does not read.
 		if down, derr := notUp(cwd, made); derr == nil {
@@ -654,10 +654,11 @@ func restoreServices(cwd string, services []cli.SyncService, o restoreOpts) erro
 	// touch (the release goes back).
 	down, err := bringBack(cwd, stop, startOpts{exited: true, recreate: o.recreate, written: o.written}, func(s starts) {
 		if len(s.again) > 0 {
-			report.Info("recreating " + strings.Join(s.again, " ") + " on the image its release gives it now")
+			again := report.Names(s.again)
+			report.Info("recreating " + again.String() + " on the " + again.Pick("image the release now gives it", "images the release now gives them"))
 		}
 		if len(s.start) > 0 {
-			report.Info("starting " + strings.Join(s.start, ", "))
+			report.Info("starting " + report.Names(s.start).String())
 		}
 	})
 	if err != nil {
@@ -857,7 +858,7 @@ func (e *notUpError) Error() string {
 		case stateStarting:
 			what = is + " still starting"
 		case stateTimedOut:
-			what = names.Pick("was", "were") + " not healthy within " + healthyTimeout.String()
+			what = names.Pick("was", "were") + " not healthy within " + strings.TrimSuffix(healthyTimeout.String(), "0s")
 		default:
 			what = is + " " + st
 		}
@@ -875,13 +876,23 @@ func (e psEntry) oneOff() bool {
 	return strings.Contains(","+e.Labels+",", ",com.docker.compose.oneoff=True,")
 }
 
-// startStops starts names and waits until they are healthy. One whose container another image
-// than the current release gives it runs (a release cut between its switch and its run step:
-// its stopped set is the release before's containers) is made again (planStarts): compose start
-// would run the old code under the new current (review round 6, a reboot mid-release).
-// down is what of them is still down (bringBack).
-func startStops(cwd string, names []string) (down []string, err error) {
-	return bringBack(cwd, names, startOpts{recreate: true}, nil)
+// startStops starts what of names, a settle's leftover stop lines, is down (exited, created, or
+// with no container, made anew), says it first with what left it so ("starting db and
+// app: <what> left them stopped"), nothing where all of it runs, and waits until they are healthy.
+// One whose container another image than the current release gives it runs (a release cut
+// between its switch and its run step: its stopped set is the release before's containers) is
+// made again (planStarts): compose start would run the old code under the new current (review
+// round 6, a reboot mid-release). One running is left as it is: something started it since, and
+// it is no longer devopsy's. back is what it started, down what of that is still down
+// (bringBack).
+func startStops(cwd string, names []string, what string) (back, down []string, err error) {
+	down, err = bringBack(cwd, names, startOpts{exited: true, absent: true, recreate: true}, func(s starts) {
+		if back = s.names; len(back) > 0 {
+			names := report.Names(back)
+			report.Info("starting " + names.String() + ": " + what + " left " + names.Pick("it", "them") + " stopped")
+		}
+	})
+	return back, down, err
 }
 
 // startLeftDown starts what of names (services a release snapshot, a
@@ -911,13 +922,14 @@ func startLeftDown(cwd string, stops, makes []string, all bool) (down []string) 
 	// run the old image on that data (review).
 	down, err = bringBack(cwd, intersect(stops, have), startOpts{exited: true, absent: true, recreate: true, all: all}, func(s starts) {
 		if names := report.Names(s.names); len(names) > 0 {
-			report.Warn("the run step left " + names.String() + " stopped, which devopsy stopped before it: starting " + names.Pick("it", "them"))
+			them := names.Pick("it", "them")
+			report.Warn("starting " + names.String() + ": devopsy stopped " + them + " before the run step, which left " + them + " stopped")
 		}
 	})
 	// What stays down is said as the operation's error once it ended, with the way to start it.
 	sayStillDown(down, err, "stays down", "stay down")
 	unmade, err := makeLeft(cwd, intersect(makes, have), all)
-	sayStillDown(unmade, err, "is still not created", "are still not created")
+	sayStillDown(unmade, err, "still does not run", "still do not run")
 	return append(down, unmade...)
 }
 
@@ -945,7 +957,7 @@ func makeLeft(cwd string, names []string, all bool) (down []string, err error) {
 	var back []string
 	down, err = bringBack(cwd, names, o, func(s starts) {
 		if back = s.names; len(back) > 0 {
-			report.Info("creating " + report.JoinAnd(back) + ", which an earlier operation did not create")
+			report.Info("creating " + report.Names(back).String() + ", which an earlier operation did not create")
 		}
 	})
 	if up := slices.DeleteFunc(slices.Clone(back), func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {

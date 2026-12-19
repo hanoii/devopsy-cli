@@ -308,7 +308,8 @@ func restoreOwnStops(cwd string) (own, down []string, err error) {
 	own = slices.Clone(rec.own)
 	down, err = bringBack(cwd, own, startOpts{exited: true}, func(s starts) {
 		if len(s.start) > 0 {
-			report.Info("starting " + strings.Join(s.start, ", ") + ": nothing was written into their data")
+			start := report.Names(s.start)
+			report.Info("starting " + start.String() + ": nothing was written into " + start.Pick("its", "their") + " data")
 		}
 	})
 	up := func(name string) bool { return slices.Contains(own, name) && !slices.Contains(down, name) }
@@ -423,24 +424,22 @@ func settleStops(cwd, base string) error {
 		names = append(names, s.Name)
 	}
 	if start := intersect(rec.snaps, names); len(start) > 0 {
-		report.Info("starting what snapshot " + rec.snapID + ", cut off, left stopped: " + strings.Join(start, " "))
-		if _, err := startStops(cwd, start); err != nil {
+		back, _, err := startStops(cwd, start, "snapshot "+rec.snapID+", cut off,")
+		if err != nil {
 			return err
 		}
-		goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.Snapshot = rec.snapID; l.SetChanged(start) })
+		if len(back) > 0 {
+			goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.Snapshot = rec.snapID; l.SetChanged(back) })
+		}
 	}
 	rec, _ = readSyncRecord(cwd)
 	rec.snaps, rec.snapID = nil, ""
 	if stops {
-		start := intersect(rec.stops, names)
-		if len(start) > 0 {
-			report.Info("starting what an earlier operation left stopped: " + strings.Join(start, " "))
-		}
-		down, err := startStops(cwd, start)
+		back, down, err := startStops(cwd, intersect(rec.stops, names), "an earlier operation")
 		if err != nil {
-			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to start")
+			report.Warn(report.Default().Words(err), "the next release, sync, import or snapshot here starts "+report.Names(down).Pick("it", "them"))
 		}
-		if up := slices.DeleteFunc(slices.Clone(start), func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {
+		if up := slices.DeleteFunc(slices.Clone(back), func(n string) bool { return slices.Contains(down, n) }); len(up) > 0 {
 			goNote(base, activity.KindStartedAgain, func(l *activity.Line) { l.SetChanged(up) })
 		}
 		// What is still down stays, its own lines with it; what the release no longer has goes.
@@ -453,7 +452,7 @@ func settleStops(cwd, base string) error {
 	if makes {
 		down, err := makeServices(cwd, services, rec.make, true)
 		if err != nil && len(down) > 0 {
-			report.Warn(report.Default().Words(err), "they stay down, recorded, for the next release, sync, import or snapshot here to make")
+			report.Warn(report.Default().Words(err), "the next release, sync, import or snapshot here creates "+report.Names(down).Pick("it", "them"))
 		}
 		// What the release no longer has goes with what runs: nothing can make it.
 		rec.make = down

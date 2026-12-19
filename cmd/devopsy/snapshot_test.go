@@ -663,7 +663,7 @@ func TestSnapshotLeftoverLines(t *testing.T) {
 	write(t, s.log+".stopped.shop-prod", "db\napp\n", 0o644)
 	out, code := s.run(nil, "@prod", "--release")
 	docker, _ := s.logs()
-	if code != 0 || !strings.Contains(out, "starting what snapshot 20261025000000, cut off, left stopped: db app") || !strings.Contains(docker, "start db app") || fileExists(record) {
+	if code != 0 || !strings.Contains(out, "starting db and app: snapshot 20261025000000, cut off, left them stopped") || !strings.Contains(docker, "start db app") || fileExists(record) {
 		t.Errorf("settled (%d), record %q:\n%s\n%s", code, readString(record), out, docker)
 	}
 
@@ -2693,7 +2693,7 @@ func TestReleaseSnapshot(t *testing.T) {
 				rest = rest[i+len(want):]
 			}
 		}
-		if i, j := strings.Index(out, "stopped pass"), strings.Index(out, "current is now"); strings.Contains(out, "starting db, app") || j < 0 {
+		if i, j := strings.Index(out, "stopped pass"), strings.Index(out, "current is now"); j < 0 || strings.Contains(out[:j], "starting db and app") {
 			t.Errorf("mirror %v: the services started again before the switch, or no switch (%d, %d):\n%s", mirror, i, j, out)
 		}
 		var rs []releaseSnapshot
@@ -2711,7 +2711,7 @@ func TestReleaseSnapshot(t *testing.T) {
 		// The fake's deploy starts nothing: what the snapshot stopped,
 		// running before the release, is started once the run step ended,
 		// said, never left down unrecorded.
-		if stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod")); stopped != "" || !strings.Contains(out, "stopped, which devopsy stopped before it: starting them") {
+		if stopped := strings.TrimSpace(readString(s.log + ".stopped.shop-prod")); stopped != "" || !strings.Contains(out, "starting db and app: devopsy stopped them before the run step, which left them stopped") {
 			t.Errorf("mirror %v: left stopped after the run step: %q\n%s", mirror, stopped, out)
 		}
 	}
@@ -4715,7 +4715,7 @@ func TestTakeStartsLeftoverStops(t *testing.T) {
 			record := filepath.Join(s.root, "shop", "prod", ".devopsy-sync.services")
 			write(t, record, rec, 0o644)
 			write(t, s.log+".stopped.shop-prod", "db\napp\n", 0o644)
-			if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an earlier operation recorded db app as stopped") {
+			if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an earlier operation left db and app stopped") {
 				t.Errorf("--status over %s named nothing left stopped:\n%s", name, out)
 			}
 			out, code := s.run(nil, "@prod", "--snapshot")
@@ -4763,7 +4763,7 @@ func TestLeftStopsAfterReboot(t *testing.T) {
 				t.Errorf("%v changed what was left stopped, record %q:\n%s", args, readString(record), out)
 			}
 		}
-		if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation recorded db app as stopped: the next release, sync, import or snapshot here starts what of them is down") {
+		if out, _ := s.run(nil, "@dev", "--status"); !strings.Contains(out, "an earlier operation left db and app stopped: the next release, sync, import or snapshot here starts those still down") {
 			t.Errorf("--status after a reboot:\n%s", out)
 		}
 	})
@@ -4803,7 +4803,7 @@ func TestExportKilledLeavesItsStops(t *testing.T) {
 	if !slices.Contains(stopped, "db") {
 		t.Fatalf("the killed export left nothing stopped (%v), the fake did not kill it:\n%s", stopped, errs)
 	}
-	if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an earlier operation recorded") {
+	if out, _ := s.run(nil, "@prod", "--status"); !strings.Contains(out, "an earlier operation left db") {
 		t.Errorf("--status after an export killed outright named nothing left stopped (%v):\n%s", stopped, out)
 	}
 	out, code := s.run(nil, "@prod", "--snapshot")

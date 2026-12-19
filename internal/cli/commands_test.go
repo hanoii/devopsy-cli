@@ -222,7 +222,7 @@ func TestShell(t *testing.T) {
 
 	// No label: the only running service, else an error naming them.
 	bare := project(t, "bare", map[string]string{"compose.yaml": "services:\n  a:\n    image: x\n  b:\n    image: y\n"})
-	if _, err := build(bare, []string{"--shell"}, nil); err == nil || err.Error() != "--shell: which service?" || !slices.Contains(report.Details(err), "services: a, b") || !strings.Contains(fmt.Sprint(err.(*ExitError).Err.(*report.Failure).Remedies), "name it after --shell (--shell a, say)") {
+	if _, err := build(bare, []string{"--shell"}, nil); err == nil || err.Error() != "--shell: which service?" || !slices.Contains(report.Details(err), "services: a and b") || !strings.Contains(fmt.Sprint(err.(*ExitError).Err.(*report.Failure).Remedies), "name it after --shell (--shell a, say)") {
 		t.Fatalf("no label: %v", err)
 	}
 	saved := RunningServices

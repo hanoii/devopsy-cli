@@ -31,7 +31,7 @@ func TestServicesNotUpSaidByWhatEachIs(t *testing.T) {
 		{[]string{"db"}, map[string]string{"db": "exited"}, "db exited after starting"},
 		{[]string{"db", "files"}, map[string]string{"db": "exited", "files": "exited"}, "db and files exited after starting"},
 		{[]string{"db", "web", "files"}, map[string]string{"db": "exited", "web": "unhealthy", "files": "exited"}, "db and files exited after starting, and web is unhealthy"},
-		{[]string{"app"}, map[string]string{"app": stateTimedOut}, "app was not healthy within " + healthyTimeout.String()},
+		{[]string{"app"}, map[string]string{"app": stateTimedOut}, "app was not healthy within 5m"},
 		{[]string{"app", "gone", "mail"}, map[string]string{"app": stateStarting, "gone": stateNone, "mail": "restarting"}, "app is still starting, gone has no container, and mail is restarting"},
 	} {
 		if got := (&notUpError{names: c.names, state: c.state}).Error(); got != c.want {

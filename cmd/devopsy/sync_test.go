@@ -229,7 +229,7 @@ func TestReleaseFirstSync(t *testing.T) {
 	out, code := s.run(nil, "@dev", "--release")
 	docker, _ := s.logs()
 	os.Remove(s.log + ".shop-dev")
-	if code != 0 || !strings.Contains(out, "devopsy: creating app db\n") || strings.Count(out, "devopsy: stopping db") != 1 || !strings.Contains(docker, "shop-dev compose -f "+filepath.Join(s.root, "shop", "dev", "current", ".devopsy", "compose.yaml")+" up -d --wait app db\n") || strings.Contains(docker, "shop-prod compose -f "+filepath.Join(s.root, "shop", "prod", "current", ".devopsy", "compose.yaml")+" up -d") {
+	if code != 0 || !strings.Contains(out, "devopsy: creating app and db\n") || strings.Count(out, "devopsy: stopping db") != 1 || !strings.Contains(docker, "shop-dev compose -f "+filepath.Join(s.root, "shop", "dev", "current", ".devopsy", "compose.yaml")+" up -d --wait app db\n") || strings.Contains(docker, "shop-prod compose -f "+filepath.Join(s.root, "shop", "prod", "current", ".devopsy", "compose.yaml")+" up -d") {
 		t.Fatalf("first release with no containers (%d):\n%s\n%s", code, out, docker)
 	}
 	os.RemoveAll(filepath.Join(s.root, "shop", "dev"))
@@ -378,7 +378,7 @@ func TestSyncReflinkClone(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("a stopped stream (%d):\n%s", code, out)
 	}
-	inOrder("a stopped stream", out, "the data clones by reflinks", "exporting db", "starting db, app", "rsync mnt/storage")
+	inOrder("a stopped stream", out, "the data clones by reflinks", "exporting db", "starting db and app", "rsync mnt/storage")
 	inOrder("a stopped stream", docker, "-clone ", "start db app", " -v "+clone, "/src/storage/")
 	s.labels("FAKE_APP=mnt+own\nFAKE_DB=stream")
 	out, code = s.run(reflink, "@dev", "--sync", "--yes")
@@ -980,7 +980,7 @@ func TestSyncImportFailsAfterParentStarts(t *testing.T) {
 		t.Fatalf("an import that fails (%d), marked %v:\n%s", code, fileExists(filepath.Join(s.root, "shop", "dev", remote.SyncIncompleteFile)), out)
 	}
 	rest := out
-	for _, want := range []string{"devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db, app", "import db into shop-dev", "import app: exit status 3"} {
+	for _, want := range []string{"devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db and app", "import db into shop-dev", "import app: exit status 3"} {
 		i := strings.Index(rest, want)
 		if i < 0 {
 			t.Fatalf("missing %q in order:\n%s", want, out)
@@ -1056,7 +1056,7 @@ func TestSyncCapability(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("two streams (%d):\n%s", code, out)
 	}
-	inOrder("two streams", out, code, "prepare child in shop-dev volumes= custom=db app stop=db app", "devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db, app", "import db into shop-dev", "import app into shop-dev", "devopsy: starting db, app", "deploy in shop-dev")
+	inOrder("two streams", out, code, "prepare child in shop-dev volumes= custom=db app stop=db app", "devopsy: stopping db (own) and app (depends on db)", "devopsy: copying", "devopsy: stopping db (own) and app (depends on db)", "devopsy: exporting db", "devopsy: exporting app", "devopsy: starting db and app", "import db into shop-dev", "import app into shop-dev", "devopsy: starting db and app", "deploy in shop-dev")
 	if strings.Contains(docker, "up -d --wait") || strings.Contains(out, "rsync mnt/") {
 		t.Errorf("two streams docker:\n%s", docker)
 	}
@@ -1894,7 +1894,7 @@ func TestSyncLabels(t *testing.T) {
 	out, code = s.run(nil, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
 	rest := out
-	for _, want := range []string{"devopsy: stopping db (own), app (depends on db)", "devopsy: copying", "devopsy: stopping db (own), app (depends on db)", "rsync mnt/db", "rsync mnt/storage", "devopsy: starting db, app", "devopsy: starting db, app", "deploy in shop-dev"} {
+	for _, want := range []string{"devopsy: stopping db (own) and app (depends on db)", "devopsy: copying", "devopsy: stopping db (own) and app (depends on db)", "rsync mnt/db", "rsync mnt/storage", "devopsy: starting db and app", "devopsy: starting db and app", "deploy in shop-dev"} {
 		i := strings.Index(rest, want)
 		if code != 0 || i < 0 {
 			t.Fatalf("missing %q in order (%d):\n%s", want, code, out)
@@ -1907,7 +1907,7 @@ func TestSyncLabels(t *testing.T) {
 	// Both own: the union, one compose stop, Compose orders them.
 	out, code = s.run([]string{"FAKE_APP=mnt+own"}, "@dev", "--sync", "--yes")
 	docker, _ = s.logs()
-	if code != 0 || strings.Count(out, "devopsy: stopping db (own), app (own)") != 2 || strings.Count(docker, " stop db app\n") != 2 {
+	if code != 0 || strings.Count(out, "devopsy: stopping db (own) and app (own)") != 2 || strings.Count(docker, " stop db app\n") != 2 {
 		t.Errorf("both stopped (%d):\n%s\n%s", code, out, docker)
 	}
 	// An app labeled import: down on the child, where data is imported,
@@ -2584,7 +2584,7 @@ func TestExportImport(t *testing.T) {
 	stopped := append(env, "FAKE_DB=stream+own")
 	out, errs, code := s.runIO(stopped, nil, "--export", "db")
 	docker, _ := s.logs()
-	if code != 0 || string(out) != "dump of db from shop custom=db stop=db app\n" || !strings.Contains(errs, "devopsy: stopping db (own), app (depends on db)") || !strings.Contains(errs, "devopsy: starting db, app") {
+	if code != 0 || string(out) != "dump of db from shop custom=db stop=db app\n" || !strings.Contains(errs, "devopsy: stopping db (own) and app (depends on db)") || !strings.Contains(errs, "devopsy: starting db and app") {
 		t.Fatalf("--export stream (%d): %q\n%s", code, out, errs)
 	}
 	if i, j := strings.Index(docker, " stop db app"), strings.Index(docker, " start db app"); i < 0 || j < i {
@@ -2935,7 +2935,7 @@ func TestExportImport(t *testing.T) {
 	// with the way to start it; the spool goes. Without a target no
 	// mark.
 	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ -z \"${FAKE_FAIL_IMPORT:-}\" ] || exit 4\n{ echo \"import $1 into $COMPOSE_PROJECT_NAME\"; cat; } > \"$FAKE_IMPORTED\"\n", 0o755)
-	if _, errs, code := s.runIO(append(stopped, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "import db: exit status 4") || !strings.Contains(errs, "the import of db did not complete: its data may be partial, and db, app stay down") || !strings.Contains(errs, "$ devopsy start db app") {
+	if _, errs, code := s.runIO(append(stopped, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "import db: exit status 4") || !strings.Contains(errs, "the import of db did not complete: its data may be partial, and db and app stay down") || !strings.Contains(errs, "$ devopsy start db app") {
 		t.Errorf("failing import (%d):\n%s", code, errs)
 	}
 	if docker, _ := s.logs(); !strings.Contains(docker, " stop db app") || strings.Contains(docker, " start ") {
@@ -2973,7 +2973,7 @@ func TestExportImport(t *testing.T) {
 	// said partial.
 	write(t, s.log+".shop", "FAKE_ONEOFF=db\n", 0o644)
 	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\nexit 4\n", 0o755)
-	if _, errs, code := s.runIO(append(env, "FAKE_DB=stream"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "the import of db did not complete: its data may be partial, and db, app stay down") {
+	if _, errs, code := s.runIO(append(env, "FAKE_DB=stream"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "the import of db did not complete: its data may be partial, and db and app stay down") {
 		t.Errorf("a failing import of a running stream (%d):\n%s", code, errs)
 	}
 	if docker, _ := s.logs(); !strings.Contains(docker, "rm -f shop-db-run-1") || !strings.Contains(docker, " stop db app") || strings.Contains(docker, " start ") {
@@ -3453,7 +3453,7 @@ func TestSyncFirstReleaseCreates(t *testing.T) {
 		}
 		rest = rest[i+len(want):]
 	}
-	if strings.Contains(docker, dev+" stop") || !strings.Contains(out, "devopsy: creating app db") || strings.Index(out, "devopsy: creating app db") > strings.Index(out, "finish child go") {
+	if strings.Contains(docker, dev+" stop") || !strings.Contains(out, "devopsy: creating app and db") || strings.Index(out, "devopsy: creating app and db") > strings.Index(out, "finish child go") {
 		t.Errorf("first release:\n%s\n%s", out, docker)
 	}
 	if _, err := os.Stat(filepath.Join(s.root, "shop", "dev", ".devopsy-sync.services")); err == nil {

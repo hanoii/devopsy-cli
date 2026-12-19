@@ -672,7 +672,7 @@ func TestSyncServicesImplicitDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	set := DataStops(services, ExportOne, "db")
-	if got := StoppingLine(set, StoppedNames(set)); got != "stopping db (own), a (depends on db), b (depends on db), c (depends on db), d (depends on db)" {
+	if got := StoppingLine(set, StoppedNames(set)); got != "stopping db (own), a (depends on db), b (depends on db), c (depends on db) and d (depends on db)" {
 		t.Errorf("implicit dependencies: %s", got)
 	}
 }
@@ -734,11 +734,11 @@ func TestDataStops(t *testing.T) {
 		svc("worker", CopyNone, StopNever, "app"),
 	}
 	set := DataStops(shop, ExportOne, "database")
-	if got := StoppingLine(set, StoppedNames(set)); got != "stopping database (own), app (depends on database), worker (depends on app)" {
+	if got := StoppingLine(set, StoppedNames(set)); got != "stopping database (own), app (depends on database) and worker (depends on app)" {
 		t.Errorf("dependents: %s", got)
 	}
 	// Only the running ones are said.
-	if got := StoppingLine(set, []string{"app", "database"}); got != "stopping database (own), app (depends on database)" {
+	if got := StoppingLine(set, []string{"app", "database"}); got != "stopping database (own) and app (depends on database)" {
 		t.Errorf("running only: %s", got)
 	}
 	if got := names(DataStops(shop, ExportOne, "app")); got != "" {
@@ -747,7 +747,7 @@ func TestDataStops(t *testing.T) {
 	// A stream database (never) with the app import: the app and its
 	// worker for an import, nothing for an export.
 	shop[0].Stop, shop[2].Copy, shop[2].Stop = StopImport, CopyCustom, StopNever
-	if got := StoppingLine(DataStops(shop, ImportOne, "database"), []string{"app", "worker"}); got != "stopping app (import), worker (depends on app)" {
+	if got := StoppingLine(DataStops(shop, ImportOne, "database"), []string{"app", "worker"}); got != "stopping app (import) and worker (depends on app)" {
 		t.Errorf("stream import: %s", got)
 	}
 	if got := names(DataStops(shop, ExportOne, "database")); got != "" {

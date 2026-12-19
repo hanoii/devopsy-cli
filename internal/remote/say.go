@@ -92,3 +92,10 @@ func echoLine(lv report.Level, msg string, remedies ...report.Remedy) string {
 func echoDetailed(lv report.Level, msg string, details []string, remedies ...report.Remedy) string {
 	return framedLines(report.Lines(lv, msg, details, remedies)...)
 }
+
+// namesSaid is shell writing the names in the variable v, separated by spaces, as every list of
+// names is written (report.Names: "db, app and files"), for a line a script says: a list
+// written another way there reads as another kind of list.
+func namesSaid(v string) string {
+	return `$(printf '%s\n' "$` + v + `" | sed 's/^  *//; s/  *$//; s/   */ /g; s/ /, /g; s/\(.*\), /\1 and /')`
+}

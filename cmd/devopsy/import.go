@@ -209,11 +209,17 @@ func runImport(cwd string, args []string) int {
 			code, upLeft = failErr(err), true
 		}
 		if err := restore(); err != nil {
-			who := "devopsy start " + strings.Join(stopped, " ")
+			// The state first, the error under it, then who starts them: the next lock-taker on a
+			// target, or a command now.
+			names := report.Names(stopped)
+			them := names.Pick("it", "them")
+			f := &report.Failure{Msg: names.String() + " " + names.Pick("stays down", "stay down"), Err: err,
+				Remedies: []report.Remedy{report.Fix("start "+them+" on the data as it is:", "devopsy start "+strings.Join(stopped, " "))}}
 			if onTarget {
-				who = "the next release or import starts them"
+				f.Details = []string{"the next release or import here starts " + them}
+				f.Remedies = []report.Remedy{report.Offer(report.Fix, "start "+them+" now:", sessionHint(cwd).On("up -d"))}
 			}
-			code = failErr(fmt.Errorf("%w: %s stay down: %s", err, strings.Join(stopped, ", "), who))
+			code = failErr(f)
 			left = stopped
 			if rec, ok := readSyncRecord(cwd); onTarget && ok {
 				left = rec.stops
@@ -683,12 +689,12 @@ func (r importRun) failed(cause error) int {
 	restartAlwaysNotice(r.services, down)
 	what := "nothing was stopped"
 	if len(down) > 0 {
-		what = strings.Join(down, ", ") + " stay down"
+		what = report.Names(down).String() + " " + report.Names(down).Pick("stays down", "stay down")
 	}
 	if !r.onTarget {
 		fixes := []report.Remedy{report.Fix("import it again, a complete file on its stdin:", "devopsy "+cli.ImportFlag+" "+r.name)}
 		if len(down) > 0 {
-			fixes = append(fixes, report.Fix("start them on the data as it is:", "devopsy start "+strings.Join(down, " ")))
+			fixes = append(fixes, report.Fix("start "+report.Names(down).Pick("it", "them")+" on the data as it is:", "devopsy start "+strings.Join(down, " ")))
 		}
 		report.Fail(&report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
 		return exit
