@@ -359,6 +359,19 @@ func Parse(raw string) Entry {
 	return e
 }
 
+// unparsedLine is what --json prints for a line of the log that does not parse (a line cut
+// short, a line no writer of devopsy's wrote): its bytes as a string, invalid UTF-8 replaced.
+type unparsedLine struct {
+	Unparsed string `json:"unparsed"`
+}
+
+// UnparsedLine is raw, a line that does not parse, as --json prints it: an object of the
+// reader's own, as an open record (OpenLine) and a pending count (PendingLine) are.
+func UnparsedLine(raw string) string {
+	b, _ := json.Marshal(unparsedLine{Unparsed: raw})
+	return string(b)
+}
+
 // lineStart is how every line of the log starts: t is a line's first key, always set, a line
 // holds no object within it, and no value holds these bytes, a quote in one being escaped.
 const lineStart = `{"t":"`

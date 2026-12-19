@@ -64,7 +64,9 @@ interrupted; it ends on the server with its session. `--json` prints
 the lines as they are, one JSON object a line, for agents and log
 shippers, an operation still open as `{"open":<its start>,"state":"running"}`
 (or `"cut"`) after them, then each count not yet written as
-`{"pending":<its line>,"state":"so-far"}` (or `"due"`); at a terminal, a control character in them
+`{"pending":<its line>,"state":"so-far"}` (or `"due"`), and a line that
+does not parse (a line cut short) as `{"unparsed":<its bytes>}`, so that
+every line it prints parses; at a terminal, a control character in them
 shows escaped, as in everything devopsy prints. An environment of a
 project with instances needs its instance in the address.
 
@@ -83,6 +85,8 @@ Its keys come in this order, each where it has a value:
 | Key | What |
 |---|---|
 | `t` | the server's clock, UTC, to the millisecond |
+| `as` | on a line the door wrote, the login of the project user that asked ([Behind the door](#behind-the-door)) |
+| `project` | on a project user's lines, its project's id where the server keeps one |
 | `op` | the invocation's id, the same in every session one devopsy opens, and the sync's id: a sync's lines on both servers carry it |
 | `kind` | what it was, one of the kinds below |
 | `phase` | `start`, `end`, `note` (a line within an operation, or a read), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
@@ -115,8 +119,7 @@ Its keys come in this order, each where it has a value:
 | `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
-| `for`, `project` | on a project user's lines, its project by name, and that project's id where the server keeps one |
-| `as` | on a line the door wrote, the login of the project user that asked ([Behind the door](#behind-the-door)) |
+| `for` | on a project user's lines, its project by name |
 | `flags` | on a compose line the door wrote, compose's flags after its command, by name, never their values |
 | `image`, `digest` | on an `image-fetch`, the image as the compose file names it and the digest fetched |
 | `capped` | on a `not-written` line, the kind of the lines not written |
