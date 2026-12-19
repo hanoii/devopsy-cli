@@ -131,14 +131,12 @@ func TestLiveUsersListWaitsForAnother(t *testing.T) {
 	}
 }
 
-// Bug: a full disk keeps a project from stopping. A request's start (doorSide.begin) rewrites
-// the live users' list whatever it holds, and a full disk fails that write, so every request
-// is refused by W0015 before the door knows what it asks: a stop, a down, a kill, and the uids
-// a release's devopsy asks before any compose word, though the door lets a stop through when
-// its line cannot be written (TestDoorRefusesAStartItCannotWrite). Seen on a server whose disk
-// was filled: `stop`, `kill` and `down` refused, exit 1, W0015 said, W0016 never reached. Here
-// the door's directory takes no file by its mode, as a full disk would, its list and its user's
-// id already there as the last request left them.
+// A request's start on a full disk goes on to what it asks where the live users' list and its
+// user's id are as the last request left them (doorUsers.rewrite leaves a list that holds its
+// lines unwritten): the door then lets a stop through though its line cannot be written
+// (TestDoorRefusesAStartItCannotWrite), where a start that rewrote the list would refuse every
+// request by W0015, a stop, a down, a kill and the uids a release's devopsy asks first among
+// them. Here the door's directory takes no file by its mode, as a full disk would.
 func TestDoorStartOnAFullDiskLetsAStopThrough(t *testing.T) {
 	t.Parallel()
 	u := testDoorUsers(t, map[string]remote.DoorUser{"devopsy-shop": {Project: "shop"}})

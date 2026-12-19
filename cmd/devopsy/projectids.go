@@ -173,8 +173,9 @@ func (u doorUsers) drop(project string, also ...string) error {
 // "<user> <project> <id>" line for each project user there is (an entry, a plain --project-users
 // remove's included, or a door: users: line) with an id, from the users and ids read under the
 // lock, replaced by rename, never written in place: a vet reading part of it would miss the
-// users past that part. It makes no id, and an id that does not read fails it, never drops its
-// user.
+// users past that part. A list that already holds those lines is left as it is: every request's
+// start rewrites it, and a write on a full disk would refuse every request, a stop included. It
+// makes no id, and an id that does not read fails it, never drops its user.
 func (u doorUsers) rewrite() error {
 	file := door.LiveUsersOf(u.dir)
 	if err := u.writeUnderLock(file); err != nil {
@@ -208,6 +209,9 @@ func (u doorUsers) writeUnderLock(file string) error {
 				fmt.Fprintf(&lines, "%s %s %s\n", who, project, id)
 			}
 		}
+	}
+	if b, err := os.ReadFile(file); err == nil && string(b) == lines.String() {
+		return nil
 	}
 	// The lock held, the temporary file is no other's.
 	tmp := file + ".tmp"
