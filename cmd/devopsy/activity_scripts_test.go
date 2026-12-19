@@ -738,6 +738,65 @@ func TestActivityOfAHolderCutInItsRunStep(t *testing.T) {
 	}
 }
 
+// A holder killed once its run step went through, in the record's step that starts what its
+// finish left down (its mark cleared), is swept by what it left down, never as cut past its copy
+// before its run step finished (sweptAt's copied, only under a sync's mark on current).
+func TestActivityOfAHolderCutPastItsRunStep(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("FAKE_CUT_HOW=kill reads /proc")
+	}
+	staged := func() (*syncSetup, string) {
+		s, host := activitySetup(t)
+		s.releaseProd(nil)
+		if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+			t.Fatalf("dev (%d):\n%s", code, out)
+		}
+		return s, host
+	}
+	// The start-left's start: the last start of dev's services, once its finish's failed.
+	s, _ := staged()
+	count := filepath.Join(t.TempDir(), "count")
+	if out, code := s.run([]string{"FAIL_START=shop-dev", "FAKE_CUT_COUNT=" + count}, "@dev", "--sync", "--yes"); code != 1 {
+		t.Fatalf("the sync whose starts fail (%d):\n%s", code, out)
+	}
+	at := 0
+	for i, l := range strings.Split(strings.TrimSpace(readString(count)), "\n") {
+		if strings.HasPrefix(l, "shop-dev ") && strings.Contains(l, " start ") {
+			at = i + 1
+		}
+	}
+	if at == 0 {
+		t.Fatalf("no start of dev's services among the calls:\n%s", readString(count))
+	}
+	s, host := staged()
+	count = filepath.Join(t.TempDir(), "count")
+	from := len(activityLines(t, host))
+	out, _ := s.run([]string{"FAIL_START=shop-dev", "FAKE_CUT_COUNT=" + count, "FAKE_CUT_AT=" + strconv.Itoa(at), "FAKE_CUT_HOW=kill"}, "@dev", "--sync", "--yes")
+	dev := filepath.Join(s.root, "shop", "dev")
+	log := readString(filepath.Join(dev, s.current("dev"), remote.ServerLogFile))
+	if !strings.Contains(log, "deploy in shop-dev") || fileExists(filepath.Join(dev, remote.ActivatingFile)) {
+		t.Fatalf("the holder was not killed past its run step, its mark cleared:\n%s\n--- the server's log:\n%s", out, log)
+	}
+	// The next lock-taker ends the cut holder's record.
+	if again, code := s.run(nil, "@dev", "--sync", "--yes"); code != 0 {
+		t.Fatalf("the next sync (%d):\n%s", code, again)
+	}
+	var cut *activity.Line
+	ls := activityLines(t, host)[from:]
+	for i, l := range ls {
+		if l.Kind == activity.KindSync && l.Env == "shop/dev" && l.Phase == activity.PhaseEnd && l.Result == activity.ResultCut {
+			cut = &ls[i]
+		}
+	}
+	if cut == nil {
+		t.Fatalf("no cut end of the killed holder among %+v", ls)
+	}
+	if cut.At == activity.AtCopied {
+		t.Errorf("a holder killed once its run step went through is ended cut %q, at %s: its run step finished", cut.Msg, cut.At)
+	}
+}
+
 // A reset whose copy went in whole (its mark cleared) and whose services could not be made,
 // not by its finish nor once its run step went through, ends live-services-down, exit 1, those
 // it was to make (its record's make lines) on its end and in its left-down notes: its wipe left
@@ -763,6 +822,44 @@ func TestActivityOfAResetWhoseServicesWereNotMade(t *testing.T) {
 	if end.Result != activity.ResultLiveServicesDown || end.Exit == nil || *end.Exit != 1 || len(end.Down) == 0 || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
 		t.Errorf("a reset whose services were not made ends %s (%q) with down %v and %d left-down notes: %v have no container\n%s",
 			end.Result, end.Msg, end.Down, len(notesOf(ls, activity.KindLeftDown, "shop/dev")), fakeDown(s, "shop-dev"), out)
+	}
+}
+
+// The record's step after a run step makes a make line with its dependencies, as the finish's
+// create and a settle do (makeOpts): a reset whose finish could not make app, which depends on db
+// outside the child's set (its container gone with the wipe), and whose run step ups nothing,
+// makes db with app.
+func TestStartLeftMakesAMakeLineWithItsDependencies(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	// db carries no data and no label on either side: app's dependency alone, which an up of
+	// app makes with it, as Compose does (FAKE_UP_DEPS), unless --no-deps.
+	s.labels("FAKE_DB=none\nFAKE_UP_DEPS=1")
+	// The finish's create fails once, nothing made: app is left to make (its make line).
+	failed := filepath.Join(t.TempDir(), "create-failed")
+	write(t, s.log+".shop-dev", `FAKE_DB=none
+FAKE_UP_DEPS=1
+case "$*" in
+  *" up -d --wait "*) [ -e '`+failed+`' ] || { : >'`+failed+`'; exit 1; } ;;
+esac
+`, 0o644)
+	from := len(activityLines(t, host))
+	out, code := s.run(nil, "@dev", "--reset", "--yes")
+	ls := activityLines(t, host)[from:]
+	if !fileExists(failed) || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+		t.Fatalf("the finish's create did not fail and leave app to make, the case is not staged (%d):\n%s", code, out)
+	}
+	end := syncEnd(ls, activity.KindReset, "shop/dev")
+	down := fakeDown(s, "shop-dev")
+	if end == nil || slices.Contains(down, "app") {
+		t.Fatalf("the record's step did not make app (%d), its end %+v, %v down:\n%s", code, end, down, out)
+	}
+	if slices.Contains(down, "db") {
+		t.Errorf("a reset whose finish could not make app ended %s (%d) with app made by the record's step and db, which app depends on, without a container: the finish's create and a settle make a make line with its dependencies\n%s", end.Result, code, out)
 	}
 }
 
@@ -3040,31 +3137,41 @@ func TestStartLeftKilledFailsItsOperation(t *testing.T) {
 	}
 }
 
-// A run step that fails after a finish that left services down ends live-step-failed (a sync)
-// or rolled-back (a release that syncs) naming them: act_down keeps the finish's names until the
-// record's step went through.
-func TestFailedRunStepEndNamesWhatTheFinishLeftDown(t *testing.T) {
+// A run step that fails after a finish that left services down ends naming what is still down
+// then: a sync live-step-failed, read again without starting anything (still-down), since its
+// run step may have started some; a release that syncs rolled back, its restart running the
+// record's step as after a run step that went through (restartPrevious), rolled-back-down when
+// some stay down.
+func TestFailedRunStepEndNamesWhatIsStillDown(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name, kind, result string
+		env                []string
 		args               []string
 	}{
-		{"a sync", activity.KindSync, activity.ResultLiveStepFailed, []string{"--sync", "--yes"}},
-		{"a release that syncs", activity.KindRelease, activity.ResultRolledBack, []string{"--release-sync", "--yes"}},
+		{"a sync whose run step ups nothing", activity.KindSync, activity.ResultLiveStepFailed, []string{"FAKE_FAIL_DEPLOY=1"}, []string{"--sync", "--yes"}},
+		{"a sync whose run step ups everything", activity.KindSync, activity.ResultLiveStepFailed, []string{"FAKE_DEPLOY_UP=1", "FAKE_FAIL_DEPLOY=1"}, []string{"--sync", "--yes"}},
+		// The release's run step fails before its up, the restart's goes through.
+		{"a release whose restart ups nothing", activity.KindRelease, activity.ResultRolledBackDown, []string{"FAKE_FAIL_ONCE=<once>"}, []string{"--release-sync", "--yes"}},
+		{"a release whose restart ups everything", activity.KindRelease, activity.ResultRolledBack, []string{"FAKE_FAIL_ONCE=<once>", "FAKE_DEPLOY_UP=1"}, []string{"--release-sync", "--yes"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			s, host := startFaultsChild(t)
 			from := len(activityLines(t, host))
-			out, code := s.run([]string{"FAIL_START=shop-dev", "FAKE_FAIL_ONCE=" + filepath.Join(t.TempDir(), "failed-once")}, append([]string{"@dev"}, c.args...)...)
-			ls := activityLines(t, host)[from:]
-			down := heldDown(s, "shop-dev")
-			end := syncEnd(ls, c.kind, "shop/dev")
-			if end == nil || code != 3 || end.Result != c.result || len(down) == 0 {
-				t.Fatalf("no run step failed after a finish that left services down, the case is not staged (%d), its end %+v, %v down:\n%s", code, end, down, out)
+			env := []string{"FAIL_START=shop-dev"}
+			for _, e := range c.env {
+				env = append(env, strings.ReplaceAll(e, "<once>", filepath.Join(t.TempDir(), "failed-once")))
 			}
-			if !slices.Equal(end.Down, down) {
-				t.Errorf("%s whose run step failed after its finish left %v down: its end names %v", c.name, down, end.Down)
+			out, code := s.run(env, append([]string{"@dev"}, c.args...)...)
+			ls := activityLines(t, host)[from:]
+			end := syncEnd(ls, c.kind, "shop/dev")
+			if end == nil || code != 3 || end.Step != "run" || len(notesOf(ls, activity.KindLeftDown, "shop/dev")) == 0 {
+				t.Fatalf("no run step failed after a finish that left services down, the case is not staged (%d), its end %+v:\n%s", code, end, out)
+			}
+			down := heldDown(s, "shop-dev")
+			if named := slices.Sorted(slices.Values(end.Down)); end.Result != c.result || !slices.Equal(named, down) {
+				t.Errorf("%s: its end %s names %v down, and %v are down:\n%s", c.name, end.Result, named, down, out)
 			}
 		})
 	}
@@ -3121,5 +3228,64 @@ func TestHolderCutInItsRunStepWithServicesDown(t *testing.T) {
 	}
 	if end := syncEnd(ls, activity.KindSync, "shop/dev"); cut == nil || cut.At != activity.AtCopied || end == nil || end.Result != activity.ResultOK {
 		t.Errorf("the cut holder's end %+v, want cut past its copy, and the next sync's %+v, want ok", cut, end)
+	}
+}
+
+// A holder whose run step failed while Docker does not answer keeps its own mark and leaves its
+// record unended (ranStep, dockerGone), as an activation's failure path does: once Docker answers
+// again, --status names the run step that did not finish.
+func TestHolderRunStepFailedWithoutDockerKeepsItsMark(t *testing.T) {
+	t.Parallel()
+	s, _ := activitySetup(t)
+	shared, err := syncBinOnce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Docker answers nothing once the file is there: the run step makes it as it starts
+	// (FAKE_DEPLOY_WAIT, let go at once), then fails (FAKE_FAIL_DEPLOY).
+	gone := filepath.Join(t.TempDir(), "docker-gone")
+	s.fake("docker", "#!/bin/sh\n[ ! -e "+remote.Quote(gone)+" ] || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }\nexec "+remote.Quote(filepath.Join(shared, "docker"))+" \"$@\"\n")
+	s.releaseProd(nil)
+	if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
+		t.Fatalf("dev (%d):\n%s", code, out)
+	}
+	write(t, gone+".go", "", 0o644)
+	out, code := s.run([]string{"FAKE_DEPLOY_WAIT=" + gone, "FAKE_FAIL_DEPLOY=1"}, "@dev", "--sync", "--yes")
+	if code != 3 || !fileExists(gone) || !strings.Contains(out, "run step failed (3)") {
+		t.Fatalf("the holder's run step did not fail with Docker gone, the case is not staged (%d):\n%s", code, out)
+	}
+	a := remote.ParseActivating(readString(filepath.Join(s.root, "shop", "dev", remote.ActivatingFile)))
+	if a == nil || !a.BySync() {
+		t.Errorf("a holder whose run step failed while Docker does not answer left the mark %+v: want its own kept, as an activation keeps its own then, for --status to name once Docker answers again\n%s", a, out)
+	}
+}
+
+// A --no-code restore clears a cut's mark right after its run step went through, before its
+// restored step (ranStep): a kill there leaves no mark saying the run step may not have run.
+func TestNoCodeRestoreClearsACutOnceItsRunStepWentThrough(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("FAKE_KILL_RUN reads /proc")
+	}
+	s, _ := startFaultsChild(t)
+	out, code := s.run(nil, "@dev", "--snapshot")
+	m := snapshotID.FindStringSubmatch(out)
+	if code != 0 || m == nil {
+		t.Fatalf("no snapshot taken (%d):\n%s", code, out)
+	}
+	holderCut(s)
+	dev := filepath.Join(s.root, "shop", "dev")
+	log := filepath.Join(dev, s.current("dev"), remote.ServerLogFile)
+	ran := strings.Count(readString(log), "deploy in shop-dev")
+	// Every start of dev's services kills its devopsy, from the first: restored's.
+	killed := filepath.Join(t.TempDir(), "start-killed")
+	write(t, killed, "", 0o644)
+	out, code = s.run([]string{"FAIL_START=shop-dev", "FAKE_START_KILLED=" + killed}, "@dev", "--snapshots", "restore", m[1], "--no-code", "--yes")
+	if !fileExists(killed+".killed") || strings.Count(readString(log), "deploy in shop-dev") <= ran || code == 0 {
+		t.Fatalf("the restore's run step did not go through before its restored step was killed (%d):\n%s\n--- the server's log:\n%s", code, out, readString(log))
+	}
+	if mark := filepath.Join(dev, remote.ActivatingFile); fileExists(mark) {
+		status, _ := s.run(nil, "@dev", "--status")
+		t.Errorf("a --no-code restore whose run step went through left the mark %q, which says it may not have run:\n%s\n--- --status:\n%s", readString(mark), out, status)
 	}
 }
