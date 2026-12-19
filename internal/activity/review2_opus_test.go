@@ -153,3 +153,61 @@ func TestReview2OpusPendingMarkWithNoStateNamesItsProject(t *testing.T) {
 		t.Errorf("a project's mark with no state shown as no project user's: %+v", l)
 	}
 }
+
+// Review 2 (Opus), a bug (low): a count written once is written again when the log's file it was
+// marked to is removed (gzip removes it after its second rotation, compress and delaycompress)
+// and its inode is reused by the log (a later rotation's create), before the project's next
+// turn: readLog takes the new log for the file its last read ended in (a Position is its inode
+// alone), reads it from the old offset to its end without the line, and settle owes the count
+// again. Simulated here by setting the state's inodes to the new log's, as a reuse leaves them.
+// A sweep that settled marked counts at once (the test above) narrows the window to the time
+// between the write and the next sweep; the cause is a file known by its inode alone.
+func TestReview2OpusCountWrittenOnceAcrossAnInodesReuse(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	review2OwedCount(t, g, state, who)
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if n := review2Counts(t, g.Path); n != 1 {
+		t.Fatalf("the count written %d times, want once", n)
+	}
+	// Rotated away, removed, and the log made anew, longer than where the last read ended,
+	// with another project's lines.
+	if err := os.Rename(g.Path, g.Path+".2"); err != nil {
+		t.Fatal(err)
+	}
+	other := Log{Path: g.Path, Max: MaxDoorLine}
+	if err := os.WriteFile(g.Path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		if !other.Append(Line{Kind: KindCompose, Phase: PhaseExec, Env: "blog/prod", Verb: "up", As: "devopsy-blog", Project: "00000000000000bb"}) {
+			t.Fatal("another project's line")
+		}
+	}
+	f, err := os.Open(g.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused := inoOf(f)
+	f.Close()
+	st := ReadDoorState(state)
+	if fi, _ := os.Stat(g.Path); fi.Size() < st.Read.Offset {
+		t.Fatalf("the new log, %d bytes, shorter than the last read's end, %d", fi.Size(), st.Read.Offset)
+	}
+	st.Read.Ino = reused
+	for _, e := range st.Owed {
+		e.Ino = reused
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, DoorGaveUpLine(who), 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if n := review2Counts(t, g.Path); n != 1 {
+		t.Errorf("the count, its file's inode reused by the log: written %d times, want once", n)
+	}
+}
