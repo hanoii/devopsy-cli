@@ -456,13 +456,14 @@ type activityOp struct {
 	startAt, endAt int
 }
 
-// opKey pairs an operation's lines.
+// opKey pairs an operation's lines, a project user's (as) never with another's or the deploy
+// user's, whatever op they carry.
 type opKey struct {
-	op, kind, env string
-	pid           int
+	op, kind, env, as string
+	pid               int
 }
 
-func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.Pid} }
+func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.As, l.Pid} }
 
 // activityOps are es as --activity's rows, in the order of their first line: a start with
 // its end, or its open record's state (none for a record whose end the log holds, written
@@ -565,10 +566,11 @@ func openOnly(l activity.Line) bool {
 
 // rowAlone says whether e is always a row of its own, never under an operation of its op: a
 // line of what devopsy ran (PhaseExec), which a host shell's or a project command's op shares
-// with whatever else it ran; a counted line (its kind's count key in the registry), which stands
+// with whatever else it ran; a line the door wrote (doorFact), whose op is its caller's word; a
+// counted line (its kind's count key in the registry), which stands
 // for every call of its key in its hour; and a count not yet written.
 func rowAlone(e activity.Entry) bool {
-	if e.Pending != "" || e.Line.Phase == activity.PhaseExec {
+	if e.Pending != "" || e.Line.Phase == activity.PhaseExec || doorFact(e.Line) {
 		return true
 	}
 	k, ok := activity.KindOf(e.Line.Kind)
@@ -647,7 +649,7 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	if l.Took != nil {
 		cells[4] = report.Took(time.Duration(*l.Took) * time.Millisecond)
 	}
-	cells[5] = cmp.Or(l.By, l.User)
+	cells[5] = whoOf(l)
 	// A count's times in loc too, its words saying the count alone.
 	cells[6] = l.Msg + activity.CountTimes(l, loc)
 	if e.Pending == activity.PendingSoFar {
@@ -657,6 +659,22 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 		cells[i] = report.Copyable(cells[i])
 	}
 	return cells
+}
+
+// doorFact says whether l is a line the door wrote for a project user: its as, and no claim.
+func doorFact(l activity.Line) bool { return l.As != "" && !l.Claim }
+
+// whoOf is who a line is of: a project user's (as) by its name, what it claimed of who runs it
+// after it, marked as claimed, never in its place; else what the session claimed (by), else
+// the login.
+func whoOf(l activity.Line) string {
+	switch {
+	case l.As != "" && l.By != "":
+		return l.As + " (claims " + l.By + ")"
+	case l.As != "":
+		return l.As
+	}
+	return cmp.Or(l.By, l.User)
 }
 
 // activityHints offers why the last release in es that did not go live cleanly failed, only

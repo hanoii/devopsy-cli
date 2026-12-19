@@ -2,6 +2,7 @@ package activity
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"io/fs"
 	"os"
@@ -17,6 +18,9 @@ type Log struct {
 	// Counts is the counter's file (AppendCounted), beside Unwritten, "" for none: every counted
 	// line is then written in full.
 	Counts string
+	// Max is a line's cap, its newline included: MaxLine when 0, MaxDoorLine for the door's
+	// lines, which always encode at it.
+	Max int
 }
 
 // reopenWait is how long an open of the log waits out a rotation (openPast).
@@ -44,7 +48,7 @@ func (g Log) appendOwed(ls []Line, owed int) bool {
 	n := 0
 	now := time.Now()
 	for i, l := range ls {
-		line, err := Encode(l, now, MaxLine)
+		line, err := Encode(l, now, cmp.Or(g.Max, MaxLine))
 		switch {
 		case err != nil && i >= owed:
 			g.unwritten(1)

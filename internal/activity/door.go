@@ -41,10 +41,9 @@ const (
 	DoorRelay         = "relay"
 	DoorServed        = "serve"
 	DoorStream        = "stream"
-	DoorPulled        = "pull"
-	// DoorReads are the classes of a request that only reads, which writes no line: a listing,
-	// an inspect, the version, and the util containers that read (DoorFormClass of probe,
-	// space, du and volume roots).
+	// DoorRead is the class of a request that only reads, which writes no line: a listing, an
+	// inspect, the version (and the util containers that read, DoorReadForms). A pull is one
+	// too: what it changes is its fetch, an image-fetch line of its own.
 	DoorRead = "read"
 )
 
@@ -59,7 +58,6 @@ var doorClassWords = map[string]string{
 	DoorRelay:         "a forward's relay started, in a service's network",
 	DoorServed:        "a sync's data served out",
 	DoorStream:        "a restore's data streamed in",
-	DoorPulled:        "an image pulled",
 }
 
 // DoorFormClass is the class of a util container of the door's form name (internal/door's

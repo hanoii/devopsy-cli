@@ -131,8 +131,8 @@ func TestLiveUsersListWaitsForAnother(t *testing.T) {
 	}
 }
 
-// A door request's start (doorUsers.atStart) rewrites the live users' list and gives its user's
-// id: a door: users: user with no entry file and no id gets one there, its first need, and
+// A door request's start (doorSide.begin: doorUsers.idAtStart, then rewrite) rewrites the live
+// users' list and gives its user's id: a door: users: user with no entry file and no id gets one there, its first need, and
 // keeps it after; a user with an entry file and no id (one added before ids) gets none, its
 // add again giving it one.
 func TestDoorStartRewritesLiveUsers(t *testing.T) {
@@ -141,15 +141,22 @@ func TestDoorStartRewritesLiveUsers(t *testing.T) {
 	write(t, door.EntryFileOf(u.dir, "blog"), "project: blog\n", 0o600)
 	list := door.LiveUsersOf(u.dir)
 	write(t, list, "devopsy-gone gone 00000000000000ff\n", 0o600)
-	id, err := u.atStart("shop")
+	atStart := func(project string) (string, error) {
+		id, err := u.idAtStart(project)
+		if err == nil {
+			err = u.rewrite()
+		}
+		return id, err
+	}
+	id, err := atStart("shop")
 	if err != nil || !door.ValidProjectID(id) || readString(list) != "devopsy-shop shop "+id+"\n" {
 		t.Fatalf("a config user's first request: id %q (%v), the list %q", id, err, readString(list))
 	}
-	if again, err := u.atStart("shop"); err != nil || again != id {
+	if again, err := atStart("shop"); err != nil || again != id {
 		t.Errorf("its next request: %q (%v), want %q", again, err, id)
 	}
 	write(t, list, "", 0o600)
-	if got, err := u.atStart("blog"); err != nil || got != "" || fileExists(door.ProjectIDFileOf(u.dir, "blog")) || readString(list) != "devopsy-shop shop "+id+"\n" {
+	if got, err := atStart("blog"); err != nil || got != "" || fileExists(door.ProjectIDFileOf(u.dir, "blog")) || readString(list) != "devopsy-shop shop "+id+"\n" {
 		t.Errorf("an entry with no id: %q (%v), the list %q", got, err, readString(list))
 	}
 }

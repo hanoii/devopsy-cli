@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -269,6 +270,12 @@ func doorRefused(code int, err error) int { return doorRefusedOn(report.Default(
 // line for it (waitLine), by the wait's own words alone (waitEnded, each wait's what), since the
 // error around them may name the deploy user's paths; any other refusal whole.
 func doorRefusedOn(l *report.Logger, code int, err error) int {
+	return doorRefusedSaying(l, code, err, "")
+}
+
+// doorRefusedSaying is doorRefusedOn, adminCode the id of a code said for the admin with the
+// refusal (its door-refused line's code), "" for none.
+func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) int {
 	if doorKindOf(err) == waitRanOut {
 		var ended waitEnded
 		errors.As(err, &ended)
@@ -287,7 +294,7 @@ func doorRefusedOn(l *report.Logger, code int, err error) int {
 			what += ": " + strings.Join(details, "; ")
 		}
 	}
-	doorRecord(what)
+	doorRecord(refusalLine{kind: doorKindOf(err), code: adminCode}, what)
 	return code
 }
 
@@ -318,7 +325,26 @@ func (s *doorSide) refused(err error) int { return doorRefused(s.exitOf(err), er
 // having its whole time.
 func waitLine(what string) string { return "refused for now: " + what + ": try again" }
 
-func doorRecord(what string) {
+// refusalLine is what a refusal's door-refused line says (doorRecord): its kind, whether a vet's
+// verdict refused it, and the id of a code said for the admin with it.
+type refusalLine struct {
+	kind doorKind
+	vet  bool
+	code string
+}
+
+// doorRecord keeps a refusal, what its words: a line of refused.log once the server's space is
+// known, then from begin on (doorWriter) a door-refused line, by r, never by what.
+func doorRecord(r refusalLine, what string) {
+	if doorWriter != nil {
+		l := doorWriter.line(activity.KindDoorRefused)
+		exit := kindExits[r.kind]
+		l.Asked, l.Exit, l.Code = doorWriter.asked, &exit, r.code
+		if r.vet {
+			l.What = activity.DoorRefusedVet
+		}
+		defer doorWriter.note(l)
+	}
 	if doorLog == "" {
 		return
 	}
@@ -332,6 +358,24 @@ func doorRecord(what string) {
 
 var doorWho string
 
+// doorAskedWord is what a request's door-refused and lock-gave-up lines say was asked, args its
+// words: the compose verb where it is one of door.Verbs, else the request's word where it is one
+// of the door's (doorRequests), else none, never a word of the caller's own.
+func doorAskedWord(args []string) string {
+	if len(args) == 0 || !slices.Contains(doorRequests, args[0]) {
+		return ""
+	}
+	if args[0] == "compose" && len(args) > 5 {
+		if _, ok := door.Verbs[args[5]]; ok {
+			return args[5]
+		}
+	}
+	return args[0]
+}
+
+// doorRequests are the words a request of the door's starts with (doorSide.answer).
+var doorRequests = []string{"entries", "mnt", "entry", "clone", "mark", "compose", "judge", "down", "request", "sync-key", "firewall", "uids", "free", "uid-claims"}
+
 // inDoor is set by runDoor first thing: this devopsy serves a door's request, and writes no line
 // of the activity log (activityLog).
 var inDoor bool
@@ -342,6 +386,8 @@ func runDoor(args []string) int {
 	// Nothing of the door's side of a request writes the activity log (activityLog): what the
 	// door serves is written as its own, never by its deploy user's lines.
 	inDoor = true
+	// A code the door says for the admin is a line of the activity log.
+	report.Default().OnCode = doorCodeSaid
 	// Every refusal before the request is read kept the door from telling.
 	refusal := doorUntold(args)
 	// Before anything of the environment or a config is read: which user's config this is, is
@@ -363,6 +409,7 @@ func runDoor(args []string) int {
 	if err != nil {
 		return doorRefused(refusal, err)
 	}
+	doorOp = asked.Op
 	// The caller's directory is its own, and none of the deploy user's business.
 	_ = os.Chdir(home)
 	// A rendered file holds the project's environment, so it goes first, whatever comes
@@ -395,13 +442,13 @@ func runDoor(args []string) int {
 	// From here every refusal is recorded, the space's own included.
 	doorLog = filepath.Join(policy.Space, "refused.log")
 	if err := refuseUnguarded(report.Default(), policy.Space); err != nil {
-		doorRecord(err.Error())
+		doorRecord(refusalLine{kind: couldNotTell}, err.Error())
 		return refusal
 	}
 	// The firewall request answers whatever the load left, for a release to pass W0001 on.
 	if len(args) != 1 || args[0] != "firewall" {
 		if err := refuseUnloaded(report.Default(), remote.FirewallMark); err != nil {
-			doorRecord(err.Error())
+			doorRecord(refusalLine{kind: couldNotTell}, err.Error())
 			return refusal
 		}
 	}
@@ -419,6 +466,9 @@ func runDoor(args []string) int {
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
 	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound}
+	side.lines = func(id string) *doorLines {
+		return newDoorLines(doorActivityLog(), doorWho, policy.Project, id, asked.Op, doorAskedWord(args))
+	}
 	if code := side.begin(serverDoorUsers(), args); code != 0 {
 		return code
 	}
@@ -428,7 +478,8 @@ func runDoor(args []string) int {
 // begin is a request's start, args its words: the user still asking (stillAsked: with no key
 // left, or an end pending, what a removed key left running gets nothing), then the live users'
 // list rewritten, the vets' to read, a user under door: users: given its id first when it has
-// none (doorUsers.atStart), and the user's id and generations taken from users. Its code is the
+// none (doorUsers.idAtStart), its writer made (lines) with the id, and the user's id and
+// generations taken from users. Its code is the
 // request's exit, 0 to go on, a judge's by the kind of what refused it (doorExit): a wait for the
 // list's lock that ran out said by startFailed, as its other failures.
 func (s *doorSide) begin(users doorUsers, args []string) int {
@@ -438,7 +489,16 @@ func (s *doorSide) begin(users doorUsers, args []string) int {
 		return s.refused(fmt.Errorf("refused: %w", err))
 	}
 	var err error
-	if s.projectID, err = users.atStart(s.policy.Project); err != nil {
+	if s.projectID, err = users.idAtStart(s.policy.Project); err != nil {
+		return s.startFailed(err)
+	}
+	// The request's writer, once it has the id its lines carry, before the list's rewrite, whose
+	// wait given up is then written as any.
+	if s.lines != nil {
+		s.writer = s.lines(s.projectID)
+		doorWriter = s.writer
+	}
+	if err := users.rewrite(); err != nil {
 		return s.startFailed(err)
 	}
 	s.liveUsers = door.LiveUsersOf(users.dir)
@@ -463,15 +523,15 @@ func (s *doorSide) builderTiming() builderTiming {
 func (s *doorSide) startFailed(err error) int {
 	l := s.logger()
 	var unread *remote.DoorUnread
+	said := report.DoorRecordsUnwritten
 	switch {
 	case doorKindOf(err) == waitRanOut:
 		return doorRefusedOn(l, s.exitOf(err), err)
 	case errors.As(err, &unread):
-		l.SayForAdmin(report.ErrorLevel, report.DoorConfigUnread)
-	default:
-		l.SayForAdmin(report.ErrorLevel, report.DoorRecordsUnwritten)
+		said = report.DoorConfigUnread
 	}
-	doorRecord(fmt.Sprintf("refused: %v", err))
+	l.SayForAdmin(report.ErrorLevel, said)
+	doorRecord(refusalLine{kind: doorKindOf(err), code: said.ID}, fmt.Sprintf("refused: %v", err))
 	return s.exitOf(err)
 }
 
@@ -587,7 +647,7 @@ func (s *doorSide) syncKey(args []string) int {
 	// A user's end drops its sync keys and makes its keys file anew under this lock
 	// (endProjectUser): a request begun before it, past its sudo, which no end reaches, finds
 	// that file changed and adds none.
-	if err := editSyncKeys(remote.DoorSyncKeysFile(s.policy.User), selfPath(), args, time.Now(), s.stillAsked); err != nil {
+	if err := editSyncKeys(remote.DoorSyncKeysFile(s.policy.User), selfPath(), args, time.Now(), s.stillAsked, s.syncKeyFact); err != nil {
 		return s.refused(fmt.Errorf("refused: %w", err))
 	}
 	return 0

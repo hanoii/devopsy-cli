@@ -1,0 +1,167 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/door"
+	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
+)
+
+// testProjectID and testOp are the project user's id and the invocation's id a test's door
+// writes its lines with.
+const (
+	testProjectID = "00000000000000aa"
+	testOp        = "1764597611.3fa2c1"
+)
+
+// doorLineIs says whether l is a line of kind the door wrote for the test's project user
+// (doorComposeHelper's writer), on env.
+func doorLineIs(l activity.Line, kind, env string) bool {
+	return l.Kind == kind && l.Env == env && l.As == "devopsy-shop" && l.Project == testProjectID && l.Op == testOp && l.By == "" && !l.Claim
+}
+
+// The door writes a line for what it lets through that changes containers, images or data,
+// before the change and from what it checked, never a caller's word: a compose word that is no
+// read (its verb, its flags by name, the services the file has, on the environment its
+// directory is), none for one that only reads; a down by name, on the environment whose claim
+// holds the name; a request that changes something, by its class; an image fetched; and a
+// refusal, by what was asked and the refusal's kind. In a helper process (doorComposeHelper), since the door execs
+// compose, here the fake docker.
+func TestDoorWritesAFactBeforeItsChange(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	private := "registry.example.com/blog/private"
+	p1 := fakeManifest(t, dir, plainManifest("private"), private+":1")
+	log := filepath.Join(dir, "activity.log")
+	run := func(env ...string) (string, []activity.Line) {
+		write(t, log, "", 0o600)
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"),
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
+		out, _ := c.CombinedOutput()
+		return string(out), activityLinesAt(t, log)
+	}
+	// The first start fetches its image, a line of its own before it, the reference as asked
+	// and the manifest's digest; the next ones find it the project's (the skip), and write none.
+	for i, c := range []struct {
+		verb, service string
+		flags, named  []string
+	}{
+		{"up -d --wait web", "", []string{"-d", "--wait"}, []string{"web"}},
+		{"run --rm -e X=1 web nope", "web", []string{"--rm", "-e"}, nil},
+		{"down --volumes", "", []string{"--volumes"}, nil},
+	} {
+		out, ls := run("DEVOPSY_TEST_DOOR_VERB="+c.verb, "DEVOPSY_TEST_DOOR_ASKED="+strings.Fields(c.verb)[0])
+		if i == 0 && len(ls) > 0 {
+			if f := ls[0]; !doorLineIs(f, activity.KindImageFetch, "shop/prod") || f.Image != private+":1" || f.Digest != p1 {
+				t.Errorf("%s: its image fetched: %+v", c.verb, f)
+			}
+			ls = ls[1:]
+		}
+		if !strings.Contains(out, "ARGS: compose ") || len(ls) != 1 || !doorLineIs(ls[0], activity.KindCompose, "shop/prod") ||
+			ls[0].Verb != strings.Fields(c.verb)[0] || !slices.Equal(ls[0].Flags, c.flags) || ls[0].Service != c.service || !slices.Equal(ls[0].Changed, c.named) {
+			t.Errorf("%s: the door's lines %+v, want one compose line of its verb, flags %q and services %q:\n%s", c.verb, ls, c.flags, append(c.named, c.service), out)
+		}
+	}
+	if out, ls := run("DEVOPSY_TEST_DOOR_VERB=ps -a"); !strings.Contains(out, "ARGS: compose ") || len(ls) != 0 {
+		t.Errorf("a read wrote %+v:\n%s", ls, out)
+	}
+	if out, ls := run("DEVOPSY_TEST_DOOR_DOWN=-v", "DEVOPSY_TEST_DOOR_ASKED=down"); !strings.Contains(out, "ARGS: compose -p shop-prod down -v") || len(ls) != 1 ||
+		!doorLineIs(ls[0], activity.KindCompose, "shop/prod") || ls[0].Verb != "down" || !slices.Equal(ls[0].Flags, []string{"-v"}) {
+		t.Errorf("a down by name wrote %+v:\n%s", ls, out)
+	}
+	volume := "volume create --label com.docker.compose.project=shop-prod --label com.docker.compose.volume=db shop-prod_db"
+	if out, ls := run("DEVOPSY_TEST_DOOR_REQUEST="+volume, "DEVOPSY_TEST_DOOR_ASKED=request"); len(ls) != 1 || !doorLineIs(ls[0], activity.KindDoorRequest, "shop/prod") || ls[0].What != activity.DoorVolumeMade {
+		t.Errorf("a volume made wrote %+v:\n%s", ls, out)
+	}
+	if out, ls := run("DEVOPSY_TEST_DOOR_REQUEST=version", "DEVOPSY_TEST_DOOR_ASKED=request"); len(ls) != 0 {
+		t.Errorf("a read request wrote %+v:\n%s", ls, out)
+	}
+	out, ls := run("DEVOPSY_TEST_DOOR_VERB=up --pull always", "DEVOPSY_TEST_DOOR_ASKED=up")
+	if len(ls) != 1 || !doorLineIs(ls[0], activity.KindDoorRefused, "shop/prod") || ls[0].Asked != "up" || ls[0].Exit == nil || *ls[0].Exit != doorAskRefused || strings.Contains(out, "ARGS: compose ") {
+		t.Errorf("a refusal wrote %+v:\n%s", ls, out)
+	}
+	// A vet that failed: its code said for the admin, a line of its own, and the refusal's by
+	// the vet, of the kind that kept the door from telling, with that code.
+	vet := filepath.Join(dir, "vet")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\nexit 9\n", 0o755)
+	file := `{"name":"shop-prod","services":{"web":{"image":"` + private + `:1","user":"10001:10001","security_opt":["no-new-privileges"],"labels":{"vetted.x":"1"}}}}`
+	out, ls = run("DEVOPSY_TEST_DOOR_VERB=up -d", "DEVOPSY_TEST_DOOR_ASKED=up", "DEVOPSY_TEST_DOOR_FILE="+file, "DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"))
+	if len(ls) != 2 || !doorLineIs(ls[0], activity.KindAdminCode, "shop/prod") || ls[0].Code != report.VetFailed.ID ||
+		!doorLineIs(ls[1], activity.KindDoorRefused, "shop/prod") || ls[1].What != activity.DoorRefusedVet || ls[1].Code != report.VetFailed.ID || ls[1].Exit == nil || *ls[1].Exit != doorCouldNotTell {
+		t.Errorf("a vet that failed wrote %+v:\n%s", ls, out)
+	}
+}
+
+// A sync's key the door adds is a line of its own: the sync's id as its op, the environment its
+// directory is by its words and the claims, and the key's fingerprint, never its options or
+// comment.
+func TestDoorWritesASyncKeyAdded(t *testing.T) {
+	t.Parallel()
+	log := filepath.Join(t.TempDir(), "activity.log")
+	write(t, log, "", 0o600)
+	_, pub, err := remote.NewSyncKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := "/home/devopsy-shop/shop"
+	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: tree}, claims: testShopClaims}
+	side.writer = newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key")
+	line, err := remote.SyncKeyLine("/usr/local/bin/devopsy", "1762600000.00000a", tree+"/prod", "vm2:prod", false, strings.Fields(pub)[1], time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := side.syncKeyFact("1762600000.00000a", tree+"/prod", line); err != nil {
+		t.Fatal(err)
+	}
+	k, _ := remote.ParseAuthorizedKey(line)
+	fp, _ := k.Fingerprint()
+	ls := activityLinesAt(t, log)
+	if len(ls) != 1 || ls[0].Kind != activity.KindSyncKeyAdded || ls[0].Op != "1762600000.00000a" || ls[0].Env != "shop/prod" || ls[0].Key != fp || ls[0].Result != activity.ResultOK || ls[0].Comment != "" || ls[0].As != "devopsy-shop" {
+		t.Errorf("a sync's key added wrote %+v", ls)
+	}
+}
+
+// A code the door says for the admin is a line: a verdict's (a vet's, the labels' check) the
+// request's, through its writer, none before begin read the id; a condition of the server's
+// (doorServerCodes) the server's, with no as, whenever it is said. A wait the door gave up is
+// the request's line, the lock by its name and what was asked, on the request's environment.
+func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	userLog, serverLog := filepath.Join(dir, "user.log"), filepath.Join(dir, "server.log")
+	write(t, userLog, "", 0o600)
+	write(t, serverLog, "", 0o600)
+	w := newDoorLines(activity.Log{Path: userLog, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up")
+	server := func() activity.Log { return activity.Log{Path: serverLog} }
+	doorCodeSaidOn(server, w, report.VetFailed)
+	doorCodeSaidOn(server, nil, report.VetFailed)
+	doorCodeSaidOn(server, w, report.DoorRecordsUnwritten)
+	doorCodeSaidOn(server, nil, report.DoorConfigUnread)
+	doorGaveUp(w, activity.LockProjectUsers, "another rewrite of the live project users' list", "")
+	user := activityLinesAt(t, userLog)
+	if len(user) != 2 || !doorLineIs(user[0], activity.KindAdminCode, "shop/") || user[0].Code != report.VetFailed.ID ||
+		!doorLineIs(user[1], activity.KindLockGaveUp, "shop/") || user[1].Lock != activity.LockProjectUsers || user[1].Asked != "up" {
+		t.Errorf("the request's lines: %+v", user)
+	}
+	codes := []string{}
+	for _, l := range activityLinesAt(t, serverLog) {
+		if l.Kind != activity.KindAdminCode || l.As != "" || l.Project != "" {
+			t.Errorf("a server's line: %+v", l)
+		}
+		codes = append(codes, l.Code)
+	}
+	if !slices.Equal(codes, []string{report.DoorRecordsUnwritten.ID, report.DoorConfigUnread.ID}) {
+		t.Errorf("the server's codes: %q", codes)
+	}
+}

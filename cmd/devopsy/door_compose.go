@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -90,6 +91,10 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	// containers, which compose then holds.
 	c.name, _ = file["name"].(string)
 	owners := dirOwners(s.policy.Project, s.policy.Tree, real, c.name, s.claims)
+	// The environment every line of the request names, read from the path and name checked.
+	if o, ok := door.EnvOfDir(s.policy.Project, s.policy.Tree, real, c.name); ok {
+		s.writer.setEnv(o)
+	}
 	starts := door.StartsContainers(argv[0])
 	if starts {
 		if owners, c.locks, err = s.startLocks(real, c.name); err != nil {
@@ -127,7 +132,7 @@ func (s *doorSide) startChecks(config string, file map[string]any, profiles, dir
 	}
 	if argv[0] == "pull" {
 		c.answered = true
-		return c, s.pull(config, file, profiles, dir, argv)
+		return c, s.pull(config, file, profiles, dir, real, argv)
 	}
 	s.policy.Label(file)
 	// The image check pins what it checked into the file (startImage), so the file compose
@@ -290,6 +295,10 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 			}
 		}
 	}
+	// Its line, last before the exec, as main's is past its start locks.
+	if err := s.composeFact(file, real, argv); err != nil {
+		return s.refused(err)
+	}
 	err = execDecided(s.real, append(cmd, argv...), env)
 	// The locks' descriptors stay open up to the exec (main's KeepAlive says why).
 	runtime.KeepAlive(locks)
@@ -414,6 +423,13 @@ func (s *doorSide) checkedDown(name string, flags []string) (argv, env []string,
 		}
 		if err := s.stillAsked(); err != nil {
 			return fmt.Errorf("refused: %w", err)
+		}
+		// Its line, on the environment whose claim holds the name, before the down.
+		l := s.writer.line(activity.KindCompose)
+		l.Env = s.writer.envOf(envOfName(s.claims, name))
+		l.Verb, l.Flags = "down", flagsOf(down)
+		if err := s.factFirst(l); err != nil {
+			return err
 		}
 		argv = append([]string{"docker", "compose", "-p", name}, down...)
 		return nil
@@ -568,13 +584,17 @@ func (r imageLabelsRefused) Unwrap() []error {
 // a vet (door: vets:) or let it through (door: labels:).
 func (s *doorSide) refusedLabels(err error, why ...error) int {
 	l := s.logger()
-	code := doorRefusedOn(l, s.exitOf(err), err)
-	for _, e := range why {
+	unchecked := slices.ContainsFunc(why, func(e error) bool {
 		var u *door.UncheckedLabel
-		if errors.As(e, &u) {
-			l.SayForAdmin(report.ErrorLevel, report.LabelUnchecked)
-			break
-		}
+		return errors.As(e, &u)
+	})
+	said := ""
+	if unchecked {
+		said = report.LabelUnchecked.ID
+	}
+	code := doorRefusedSaying(l, s.exitOf(err), err, said)
+	if unchecked {
+		l.SayForAdmin(report.ErrorLevel, report.LabelUnchecked)
 	}
 	return code
 }

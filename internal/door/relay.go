@@ -1,10 +1,11 @@
 package door
 
 import (
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // A forward's relay (--forward): devopsy itself, the binary mounted read-only, in the network

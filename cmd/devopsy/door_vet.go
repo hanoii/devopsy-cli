@@ -160,35 +160,35 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	switch {
 	case run.startErr != nil:
 		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
-		doorRecord("refused: the vet " + v.Command + " did not start: " + report.OneLine(run.startErr))
+		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, "refused: the vet "+v.Command+" did not start: "+report.OneLine(run.startErr))
 	case run.killed && run.short:
 		// The request's time ran out, spent mostly on the waits before the vet: its own two
 		// minutes never came, so no W0012, and the next try waits less.
 		line := vetCutShort(v.Label, s.judging)
 		log.Error(line)
-		doorRecord(fmt.Sprintf("%s: the vet %s had %s left: %s", line, v.Command, boundWords(run.bound), run.said))
+		doorRecord(refusalLine{kind: waitRanOut, vet: true}, fmt.Sprintf("%s: the vet %s had %s left: %s", line, v.Command, boundWords(run.bound), run.said))
 		return s.exit(waitRanOut)
 	case run.killed:
 		log.SayForAdmin(report.ErrorLevel, report.VetTimedOut)
-		doorRecord(fmt.Sprintf("refused: the vet %s did not end in %s: %s", v.Command, boundWords(cmp.Or(s.vetWait, vetWait)), run.said))
+		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetTimedOut.ID}, fmt.Sprintf("refused: the vet %s did not end in %s: %s", v.Command, boundWords(cmp.Or(s.vetWait, vetWait)), run.said))
 	case run.broken != "":
 		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
-		doorRecord(fmt.Sprintf("refused: the vet %s is broken, %s: %s", v.Command, run.broken, run.said))
+		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, fmt.Sprintf("refused: the vet %s is broken, %s: %s", v.Command, run.broken, run.said))
 	case run.status == 0:
 		return 0
 	case run.status == vetRefusedNow:
 		line := vetForNow(v.Label, s.judging)
 		log.Error(line)
-		doorRecord(line + ": " + run.said)
+		doorRecord(refusalLine{kind: refusedForNow, vet: true}, line+": "+run.said)
 		return s.exit(refusedForNow)
 	case run.status == vetRefused:
 		line := vetRefusal(v.Label, run.problems, s.judging)
 		log.Error(line)
-		doorRecord(line + ": " + run.said)
+		doorRecord(refusalLine{kind: refusedToFix, vet: true}, line+": "+run.said)
 		return s.exit(refusedToFix)
 	default:
 		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
-		doorRecord(fmt.Sprintf("refused: the vet %s exited %d: %s", v.Command, run.status, run.said))
+		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, fmt.Sprintf("refused: the vet %s exited %d: %s", v.Command, run.status, run.said))
 	}
 	return s.exit(couldNotTell)
 }
