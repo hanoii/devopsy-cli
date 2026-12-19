@@ -101,6 +101,14 @@ const (
 type Line struct {
 	// T is the server's clock, UTC, in milliseconds (TimeFormat).
 	T string `json:"t"`
+	// As is the project user a line behind the door is about (sudo's SUDO_USER), Project that
+	// user's project's id where the server has one (on a line of the deploy user's about a project
+	// user too, For naming it), and Claim marks a line a project user's devopsy asked the door to
+	// write, history and never evidence: none of the three is ever a caller's word. They come
+	// first after T, so that a line cut short says whose it was in its first bytes.
+	As      string `json:"as,omitempty"`
+	Project string `json:"project,omitempty"`
+	Claim   bool   `json:"claim,omitempty"`
 	// Op is the invocation's id (OpPattern).
 	Op    string `json:"op,omitempty"`
 	Kind  string `json:"kind"`
@@ -208,19 +216,12 @@ type Line struct {
 	Image  string   `json:"image,omitempty"`
 	Digest string   `json:"digest,omitempty"`
 	Capped string   `json:"capped,omitempty"`
-	// User is the login that ran it, a fact. As is the project user a line behind the door is
-	// about (sudo's SUDO_USER), Project that user's project's id where the server has one (on a
-	// line of the deploy user's about a project user too, For naming it), and Claim marks a line
-	// a project user's devopsy asked the door to write, history and never evidence: none of the
-	// four is ever a caller's word. By, From and Run are what the session claims: the operator
+	// User is the login that ran it, a fact, never a caller's word. By, From and Run are what the session claims: the operator
 	// (remote.Whoami), the client's address and port, a CI run's URL.
-	User    string `json:"user,omitempty"`
-	As      string `json:"as,omitempty"`
-	Project string `json:"project,omitempty"`
-	Claim   bool   `json:"claim,omitempty"`
-	By      string `json:"by,omitempty"`
-	From    string `json:"from,omitempty"`
-	Run     string `json:"run,omitempty"`
+	User string `json:"user,omitempty"`
+	By   string `json:"by,omitempty"`
+	From string `json:"from,omitempty"`
+	Run  string `json:"run,omitempty"`
 	// Msg is the line in words, from its kind's (Kind.Words).
 	Msg string `json:"msg"`
 	// Pid is the operation's process, Boot the kernel's boot id.
@@ -1630,5 +1631,9 @@ func CountTimes(l Line, loc *time.Location) string {
 // cutWords is a line's Msg once cut to fit.
 const cutWords = "(its words cut: the line was too long)"
 
-// MaxLine is a line's cap, its newline included.
+// MaxLine is a line's cap, its newline included: the smallest page's size, no more
+// (TestLinesFitAPage). A write is cut only between two pages of the file, so the write after a
+// cut starts on a page and either fits in it whole or holds a newline: no two pieces of cut
+// lines are ever joined with no newline between them, which the reader's fix (parseLogLine) and
+// its 64 KiB a line (lineReader) rely on.
 const MaxLine = 4096

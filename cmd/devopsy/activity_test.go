@@ -257,6 +257,26 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 	if code != 0 || strings.TrimSpace(out) != strings.TrimSpace(readString(filepath.Join(host, activity.Path))) {
 		t.Errorf("--json (%d):\n%s", code, out)
 	}
+	// A line cut short, and the line appended after it: every line --json prints parses, the
+	// piece as an object of the reader's own holding its bytes, the line after it whole.
+	logged := strings.Split(strings.TrimSpace(readString(filepath.Join(host, activity.Path))), "\n")
+	whole := logged[len(logged)-1]
+	cut := whole[:len(whole)/2]
+	f, err := os.OpenFile(filepath.Join(host, activity.Path), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString(cut + whole + "\n")
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, code = s.run(nil, "@devopsy@one:", "--activity", "--json")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	var got map[string]any
+	if code != 0 || len(lines) < 3 || json.Unmarshal([]byte(lines[len(lines)-2]), &got) != nil || got["unparsed"] != cut || lines[len(lines)-1] != whole {
+		t.Errorf("--json after a line cut short (%d), want the piece as {\"unparsed\":...} and the line after it whole:\n%s", code, out)
+	}
 	out, code = s.run(nil, "@devopsy@one:", "--activity", "--since", "2h")
 	if code != 0 || !strings.Contains(out, "(server)") || !strings.Contains(out, "server-setup") || !strings.Contains(out, "the server's setup applied: ") {
 		t.Errorf("(%d):\n%s", code, out)

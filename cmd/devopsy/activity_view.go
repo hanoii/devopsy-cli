@@ -205,12 +205,18 @@ func (v *activityViewer) streamed(raw string) {
 	v.line(e)
 }
 
-// printRaw prints e's bytes, quoted at a terminal.
+// printRaw prints e's bytes, quoted at a terminal, a line that does not parse as an object of
+// the reader's own holding them (activity.UnparsedLine): every line --json prints parses, so a
+// consumer that parses each one never stops at a line cut short.
 func (v *activityViewer) printRaw(e activity.Entry) {
+	raw := e.Raw
+	if !e.Parsed {
+		raw = activity.UnparsedLine(raw)
+	}
 	if term.IsTerminal(int(os.Stdout.Fd())) {
-		fmt.Println(report.Copyable(e.Raw))
+		fmt.Println(report.Copyable(raw))
 	} else {
-		fmt.Println(e.Raw)
+		fmt.Println(raw)
 	}
 }
 

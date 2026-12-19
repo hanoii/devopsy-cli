@@ -113,3 +113,33 @@ func TestDoorKindsWords(t *testing.T) {
 		}
 	}
 }
+
+// smallestPage is the smallest page size of a system devopsy runs on (4 KiB on amd64 and
+// arm64), the unit a write to the log can be cut at.
+const smallestPage = 4096
+
+// No line is longer than a page, its newline included: a cut falls only between two pages, so
+// with lines within one the write after a cut holds a newline or fits in its page whole, and
+// pieces of cut lines never add up to one line past the reader's 64 KiB, which would drop the
+// next whole line, anyone's, from every read and every turn's count. A cap raised past a page
+// brings that back with nothing else failing.
+func TestLinesFitAPage(t *testing.T) {
+	t.Parallel()
+	if MaxLine > smallestPage || MaxDoorLine > smallestPage {
+		t.Errorf("MaxLine %d, MaxDoorLine %d: a line past a page (%d) lets cut pieces join", MaxLine, MaxDoorLine, smallestPage)
+	}
+}
+
+// A line says whose it is in its first keys, after t: as, project and claim, so a line cut short
+// anywhere after them still says it was a project user's, and a claim.
+func TestLinesSayWhoseFirst(t *testing.T) {
+	t.Parallel()
+	l := Line{T: "2026-12-01T14:02:11.412Z", Kind: KindRelease, Phase: PhaseEnd, Result: ResultOK, Env: "shop/prod", User: "devopsy", As: "devopsy-shop", Project: "00000000000000aa", Claim: true}
+	b, err := Encode(l, time.Now(), MaxDoorLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"t":"2026-12-01T14:02:11.412Z","as":"devopsy-shop","project":"00000000000000aa","claim":true,`; !strings.HasPrefix(string(b), want) {
+		t.Errorf("a line starts %q, want %q", b, want)
+	}
+}
