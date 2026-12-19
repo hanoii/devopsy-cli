@@ -39,3 +39,53 @@ func TestReviewOpusFlushWritesTheMarksLockGaveUp(t *testing.T) {
 		}
 	}
 }
+
+// Bug (review 1, Opus): one project's state that cannot be written refuses its starts with
+// W0016 (lineUnwritten) for as long as it lasts, but the count --server-info warns by is the
+// log's, removed by the next line any other project or the deploy user gets into the log: the
+// admin is told the log takes lines again while that project's starts are still refused. On a
+// server whose server.yaml (and so door/activity and the count) is on a full disk and the log
+// on another, the count cannot even grow. The state's failure is a condition of its own, not
+// the log's lines.
+func TestReviewOpusUnwrittenKeptWhileAStateFails(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	shop := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	blog := DoorWho{As: "devopsy-blog", Project: "00000000000000bb"}
+	line := func(who DoorWho, env string) Line {
+		return Line{Kind: KindCompose, Phase: PhaseExec, Env: env, Verb: "up", As: who.As, Project: who.Project}
+	}
+	shopDir := filepath.Join(root, shop.Project)
+	if err := os.MkdirAll(shopDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// shop's state alone cannot be written.
+	if err := os.Chmod(shopDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shopDir, 0o700) })
+	turn := func(who DoorWho, l Line) error {
+		_, err := g.DoorTurn(filepath.Join(root, who.Project, "state"), who, DoorCapsOf(0), &l, DoorGaveUpLine(who), DoorFlushMax, func() {})
+		return err
+	}
+	if err := turn(shop, line(shop, "shop/prod")); err == nil {
+		t.Fatal("shop's turn went with its state unwritable")
+	}
+	if UnwrittenCount(g.Unwritten) == 0 {
+		t.Fatal("shop's line not counted unwritten")
+	}
+	// Another project's line goes through, shop's state still unwritable.
+	if err := turn(blog, line(blog, "blog/prod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := turn(shop, line(shop, "shop/prod")); err == nil {
+		t.Fatal("shop's turn went with its state still unwritable")
+	}
+	if err := turn(blog, line(blog, "blog/prod")); err != nil {
+		t.Fatal(err)
+	}
+	if UnwrittenCount(g.Unwritten) == 0 {
+		t.Error("W0016's count gone while shop's state still cannot be written and its starts are refused")
+	}
+}
