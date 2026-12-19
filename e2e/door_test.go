@@ -319,7 +319,8 @@ func doorUserOn(t *testing.T, alias, project string) string {
 
 // A project user added and removed on a real server writes the server's own lines, by its
 // project: the add's start and end, ok, and the removal's, ok, on no environment. A project
-// user's requests write the door's own lines, capped by the hour.
+// user's requests write the door's own lines, capped by the hour, and its devopsy's release
+// asks the door for its own lines, written as claims.
 func TestDoorActivityE2E(t *testing.T) {
 	const project = "dooract"
 	name := doorServer(t)
@@ -400,6 +401,26 @@ func TestDoorActivityE2E(t *testing.T) {
 	// verb (the release's pull and up among them).
 	if compose != 3 || over < 1 || reads != 0 {
 		t.Errorf("compose lines written %d (want 3), not-written lines %d (want 1 or more), reads written %d (want 0)", compose, over, reads)
+	}
+
+	// The project user's own devopsy asked the door for its release's lines: claims, its user's
+	// and project's, written by the door as the deploy user; none of a compose word, the door's
+	// facts being those.
+	var claimed []string
+	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
+		l := e.Line
+		if !l.Claim || e.Pending != "" {
+			continue
+		}
+		if l.As != user || l.Project == "" || l.User != "devopsy" || l.Env != capped+"/prod" || l.Kind == activity.KindCompose {
+			t.Errorf("a claim not its user's, or of a compose word: %+v", l)
+		}
+		claimed = append(claimed, l.Kind+" "+l.Phase+" "+l.Result)
+	}
+	for _, want := range []string{activity.KindRelease + " start ", activity.KindUpload + " note ", activity.KindSwitch + " note ", activity.KindRelease + " end ok"} {
+		if !slices.Contains(claimed, want) {
+			t.Errorf("the release's claims %q, want %q among them", claimed, want)
+		}
 	}
 }
 
