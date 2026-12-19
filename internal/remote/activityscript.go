@@ -128,13 +128,16 @@ act_end() {
   if [ -z "$act_r" ]; then
 ` + actByState + `  fi
   [ -n "$act_r" ] || return 0
-  act_x=
+  act_x= act_sx=
   [ "$1" = 0 ] || [ "$act_r" = ok ] || act_x=$1
   case $act_r in
-    ` + activity.ResultFailed + `|` + activity.ResultLiveStepFailed + `|` + activity.ResultRolledBack + `|` + activity.ResultRolledBackDown + `|` + activity.ResultNoneLive + `) act_step=${act_step:-$act_ph} ;;
+    ` + activity.ResultFailed + `|` + activity.ResultLiveStepFailed + `|` + activity.ResultRolledBack + `|` + activity.ResultRolledBackDown + `|` + activity.ResultNoneLive + `)
+      act_step=${act_step:-$act_ph}
+      # The step's own exit where the script's is another (a run step's 78 ends it with 1).
+      [ -z "${step_rc:-}" ] || [ "$step_rc" = "${act_x:-0}" ] || act_sx=$step_rc ;;
     *) act_step= ;;
   esac
-  ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_prev:+--prev "$act_prev"} ${act_down:+--down "$act_down"} ${act_at:+--at "$act_at"} 4>&- </dev/null >/dev/null 2>&1 || true
+  ` + activityWrite + ` end --record "$act_rec" --result "$act_r" ${act_step:+--step "$act_step"} ${act_x:+--exit "$act_x"} ${act_sx:+` + StepExitFlag + ` "$act_sx"} ${act_prev:+--prev "$act_prev"} ${act_down:+--down "$act_down"} ${act_at:+--at "$act_at"} 4>&- </dev/null >/dev/null 2>&1 || true
 }
 `
 }

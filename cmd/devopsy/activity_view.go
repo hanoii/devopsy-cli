@@ -659,18 +659,28 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	return cells
 }
 
-// activityHints offers why the last release in es that did not go live cleanly failed: by its
-// log on the environment of t's address, else at the environment's address on the server,
-// from its project's checkout (environmentAt).
+// activityHints offers why the last release in es that did not go live cleanly failed, only
+// where it is its environment's latest activation's end (a release, a rollback, a restore), none
+// once a later one went through: by its log on the environment of t's address, else at the
+// environment's address on the server, from its project's checkout (environmentAt).
 func activityHints(t *remote.Target, es []activity.Entry) {
-	var last *activity.Line
+	latest := map[string]*activity.Line{}
+	var order []string
 	for i := range es {
 		l := &es[i].Line
-		if es[i].Parsed && l.Phase == activity.PhaseEnd && l.Release != "" && releaseFailed(l.Result) {
-			switch l.Kind {
-			case activity.KindRelease, activity.KindRollback, activity.KindRestore:
-				last = l
-			}
+		if !es[i].Parsed || l.Phase != activity.PhaseEnd || l.Release == "" {
+			continue
+		}
+		switch l.Kind {
+		case activity.KindRelease, activity.KindRollback, activity.KindRestore:
+			order = append(slices.DeleteFunc(order, func(env string) bool { return env == l.Env }), l.Env)
+			latest[l.Env] = l
+		}
+	}
+	var last *activity.Line
+	for _, env := range order {
+		if releaseFailed(latest[env].Result) {
+			last = latest[env]
 		}
 	}
 	if last == nil {

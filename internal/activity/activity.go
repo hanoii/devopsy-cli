@@ -105,12 +105,15 @@ type Line struct {
 	Op    string `json:"op,omitempty"`
 	Kind  string `json:"kind"`
 	Phase string `json:"phase"`
-	// Result is an end's; Step the step it failed in, and Exit its code (0 an exit too), on an
-	// end that is not ok; At where a cut one was (AtSwitch and the others).
-	Result string `json:"result,omitempty"`
-	Step   string `json:"step,omitempty"`
-	Exit   *int   `json:"exit,omitempty"`
-	At     string `json:"at,omitempty"`
+	// Result is an end's; Step the step it failed in, and Exit the exit its operator saw (0 an
+	// exit too), on an end that is not ok, StepExit the step's own where it is another (a run
+	// step's 78, which its operator exits 1 for); At where a cut one was (AtSwitch and the
+	// others).
+	Result   string `json:"result,omitempty"`
+	Step     string `json:"step,omitempty"`
+	Exit     *int   `json:"exit,omitempty"`
+	StepExit *int   `json:"step_exit,omitempty"`
+	At       string `json:"at,omitempty"`
 	// Env is the environment's directory form, <project>/[<instance>/]<environment>, empty for
 	// a server's line.
 	Env string `json:"env,omitempty"`
@@ -236,13 +239,24 @@ func (l *Line) SetDown(names []string) {
 	l.Down, l.DownMore = slices.Clone(names), 0
 }
 
-// downWords is l's Down in words, with the count of the rest.
-func downWords(l Line) string {
-	w := strings.Join(l.Down, ", ")
-	if l.DownMore > 0 {
-		w += fmt.Sprintf(" and %d more", l.DownMore)
+// downWords is l's Down in words (serviceList).
+func downWords(l Line) string { return serviceList(l.Down, l.DownMore) }
+
+// serviceList is a capped list of services (capList) in words, with the count of the rest,
+// written as every list of services is (report.Names).
+func serviceList(names []string, more int) string {
+	if more > 0 {
+		names = append(slices.Clone(names), fmt.Sprintf("%d more", more))
 	}
-	return w
+	return report.Names(names).String()
+}
+
+// downWas is one when l's Down names one thing, else many: the words that agree with it.
+func downWas(l Line, one, many string) string {
+	if len(l.Down)+l.DownMore == 1 {
+		return one
+	}
+	return many
 }
 
 // SetChanged puts names into l's list, the first MaxList and the count of the rest.
@@ -488,11 +502,11 @@ var Kinds = []Kind{
 		case l.Result == ResultCut && len(l.Changed) == 0 && len(l.Down) == 0:
 			return "nothing started again after the server's shutdown: the start was cut"
 		case l.Result == ResultCut && len(l.Changed) == 0:
-			return "nothing started again after the server's shutdown: " + downWords(l) + " was starting when the start was cut"
+			return "nothing started again after the server's shutdown: the start was cut while " + downWords(l) + downWas(l, " was", " were") + " starting"
 		case l.Result == ResultCut && len(l.Down) == 0:
 			return w + "; then the start was cut"
 		case l.Result == ResultCut:
-			return w + "; " + downWords(l) + " was starting when the start was cut"
+			return w + "; then the start was cut while " + downWords(l) + downWas(l, " was", " were") + " starting"
 		case len(l.Changed) == 0 && len(l.Down) == 0 && l.Result == ResultFailed:
 			return "nothing started again after the server's shutdown: the containers in the shutdown's record could not be read from Docker"
 		case len(l.Changed) == 0 && len(l.Down) == 0:
@@ -532,7 +546,7 @@ var Kinds = []Kind{
 	{Name: KindPrune, Phase: PhaseNote, Words: func(l Line) string {
 		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
 	}},
-	{Name: KindLeftDown, Phase: PhaseNote, Words: func(l Line) string { return strings.Join(l.Down, ", ") + " did not start again" }},
+	{Name: KindLeftDown, Phase: PhaseNote, Words: func(l Line) string { return downWords(l) + " did not start again" }},
 	{Name: KindSync, Phase: PhaseStart, Words: syncWords},
 	{Name: KindReset, Phase: PhaseStart, Words: syncWords},
 	{Name: KindPush, Phase: PhaseStart, Words: syncWords},
@@ -573,7 +587,7 @@ var Kinds = []Kind{
 	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
 	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
 	{Name: KindStartedAgain, Phase: PhaseNote, Words: func(l Line) string {
-		w := listWords(l) + " started again, "
+		w := serviceList(l.Changed, l.More) + " started again, "
 		if l.Snapshot != "" {
 			return w + "left stopped by snapshot " + l.Snapshot + ", cut off"
 		}
@@ -862,7 +876,7 @@ func servicesWords(l Line) string {
 	if l.Service != "" {
 		return l.Service
 	}
-	return listWords(l)
+	return serviceList(l.Changed, l.More)
 }
 
 // shellWords are a --shell's: interactive, a command run (never named), or through the project's
@@ -1070,7 +1084,7 @@ func dataWords(l Line) string {
 	case ResultOK:
 		return done
 	case ResultLiveServicesDown:
-		return done + ", but " + strings.Join(l.Down, ", ") + " did not start again" + exitWords(l)
+		return done + ", but " + downWords(l) + " did not start again" + exitWords(l)
 	case ResultRefused:
 		return s + " refused before anything changed"
 	case ResultCancelled:
@@ -1087,7 +1101,7 @@ func dataWords(l Line) string {
 	w := s + " failed" + exitWords(l)
 	if len(l.Down) > 0 {
 		// What it stopped and could not start again.
-		w += ", " + strings.Join(l.Down, ", ") + " did not start again"
+		w += ", " + downWords(l) + " did not start again"
 	}
 	return w
 }
@@ -1220,7 +1234,7 @@ func syncWords(l Line) string {
 	case ResultOK:
 		return done
 	case ResultLiveServicesDown:
-		return done + ", but " + strings.Join(l.Down, ", ") + " did not start again" + exitWords(l)
+		return done + ", but " + downWords(l) + " did not start again" + exitWords(l)
 	case ResultLiveStepFailed:
 		w := done + ", then its run step failed"
 		if l.Step != "" {
@@ -1242,7 +1256,7 @@ func syncWords(l Line) string {
 	w := s + " failed" + exitWords(l)
 	if len(l.Down) > 0 {
 		// A restore that failed before or after its copy, what it stopped still down.
-		w += ", " + strings.Join(l.Down, ", ") + " did not start again"
+		w += ", " + downWords(l) + " did not start again"
 	}
 	return w
 }
@@ -1294,13 +1308,22 @@ func exitWords(l Line) string {
 	if l.Step != "" {
 		w = append(w, "its "+l.Step+" step")
 	}
-	if l.Exit != nil {
-		w = append(w, fmt.Sprintf("exit %d", *l.Exit))
+	if x := stepExit(l); x != nil {
+		w = append(w, fmt.Sprintf("exit %d", *x))
 	}
 	if len(w) == 0 {
 		return ""
 	}
 	return " (" + strings.Join(w, ", ") + ")"
+}
+
+// stepExit is the exit l's words say: the step's own where it has one (StepExit), else the
+// operator's (Exit), never a code the step did not exit with read as its.
+func stepExit(l Line) *int {
+	if l.Step != "" && l.StepExit != nil {
+		return l.StepExit
+	}
+	return l.Exit
 }
 
 // wentThrough is how an operation of l's kind that went through says so.
@@ -1328,7 +1351,7 @@ func operationWords(l Line) string {
 	case ResultOK:
 		return s + wentThrough(l)
 	case ResultLiveServicesDown:
-		return s + wentThrough(l) + ", but " + strings.Join(l.Down, ", ") + " did not start again" + exitWords(l)
+		return s + wentThrough(l) + ", but " + downWords(l) + " did not start again" + exitWords(l)
 	case ResultRefused:
 		return s + " refused before anything changed"
 	case ResultCancelled:
@@ -1342,8 +1365,8 @@ func operationWords(l Line) string {
 		if l.Step != "" {
 			w = s + " went live, then its " + l.Step + " step failed"
 		}
-		if l.Exit != nil {
-			w += fmt.Sprintf(" (exit %d)", *l.Exit)
+		if x := stepExit(l); x != nil {
+			w += fmt.Sprintf(" (exit %d)", *x)
 		}
 		return w
 	case ResultRolledBack:
