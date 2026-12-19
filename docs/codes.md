@@ -168,10 +168,13 @@ starts something or gives access: the door refuses that request for
 now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
 devopsy counts the lines the log does not take in `activity-unwritten`
 beside the deploy user's `server.yaml`, and removes the count once a
-line goes through: `--server-info` warns while the count is there.
+line goes through: `--server-info` warns while the count is there. It
+also warns, naming each project user whose last line was not taken,
+until the door writes a line for a request of that user's again.
 
 The log stops taking lines when its file is gone from its directory,
 the file's owner or mode changed, or the disk is full. A project
 user's request is also refused when the door cannot write the
 project's state under `door/activity` beside the deploy user's
-`server.yaml`: the disk that holds `server.yaml` then needs room too.
+`server.yaml`: the disk that holds `server.yaml` then needs room too,
+and `--server-info` warns while `door/activity` takes no file.

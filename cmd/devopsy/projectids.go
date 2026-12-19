@@ -144,10 +144,15 @@ func (u doorUsers) idAtStart(project string) (string, error) {
 // again for a project no longer live: a destroy's last step, whose start locks' free has waited
 // out its starts.
 func (u doorUsers) drop(project string, also ...string) error {
-	// The user's counts, written before its id goes, its turns' directory with it once it owes
-	// nothing (a door in a turn keeps it, for a later flush).
+	// The user's counts, written once its id is gone, as its own, its owner read before (the
+	// list without it no longer names it), its turns' directory with it once it owes nothing (a
+	// door in a turn keeps it, for a later flush).
 	if id, ok, err := readProjectID(door.ProjectIDFileOf(u.dir, project)); err == nil && ok {
-		defer flushDoorTurns(u.dir, time.Time{}, id)
+		if d, err := remote.ServerDoor(); err == nil {
+			if owners, err := doorOwners(d, u.dir); err == nil {
+				defer flushDoorTurnsOf(u.dir, owners, time.Time{}, id)
+			}
+		}
 	}
 	for _, f := range append([]string{door.ProjectIDFileOf(u.dir, project)}, also...) {
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {

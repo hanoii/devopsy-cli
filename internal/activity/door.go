@@ -80,6 +80,9 @@ var doorGates = map[string]DoorGate{
 	"compose pull": DoorStarts, "compose restart": DoorStarts, "compose run": DoorStarts,
 	"compose start": DoorStarts, "compose up": DoorStarts,
 	"compose down": DoorStops, "compose kill": DoorStops, "compose rm": DoorStops, "compose stop": DoorStops,
+	// A kill with a signal of the caller's choice stops nothing the door can tell (a SIGHUP
+	// reloads, a SIGCONT resumes); a plain one is a SIGKILL.
+	"compose kill -s": DoorStarts,
 
 	"request " + DoorRemoved: DoorStops, "request " + DoorImageRemoved: DoorStops, "request " + DoorClaimsDropped: DoorStops,
 	"request " + DoorVolumeMade: DoorStarts, "request " + DoorHoldTagged: DoorStarts, "request " + DoorUtilBuilt: DoorStarts,
@@ -94,10 +97,16 @@ var doorGates = map[string]DoorGate{
 	KindImageFetch: DoorStarts, KindSyncKeyAdded: DoorStarts,
 }
 
-// doorAction is the action l is the line of, as doorGates names it.
+// doorAction is the action l is the line of, as doorGates names it: a compose verb with the
+// flag that changes what it does, where doorGates names that flag (kill's -s).
 func doorAction(l Line) string {
 	switch l.Kind {
 	case KindCompose:
+		for _, f := range l.Flags {
+			if _, ok := doorGates["compose "+l.Verb+" "+f]; ok {
+				return "compose " + l.Verb + " " + f
+			}
+		}
 		return "compose " + l.Verb
 	case KindDoorRequest:
 		return "request " + l.What

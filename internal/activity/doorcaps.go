@@ -10,8 +10,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 )
 
 // The caps of the lines the door writes for a project user (internals/activity.md): per key and
@@ -85,8 +88,11 @@ func (w DoorWho) owns(l Line) bool {
 // counts owed (a past hour's whose line the log does not hold yet), each by its key's name and
 // hour.
 type DoorState struct {
-	// Who is whose lines it counts, for a flush, which knows only its directory.
+	// Who is whose lines it counts, under which caps, and the project's level (a mark's line's
+	// env), as the last turn had them: a flush of a user no longer live knows only these.
 	Who    DoorWho                `json:"who"`
+	Caps   DoorCaps               `json:"caps"`
+	Level  string                 `json:"level,omitempty"`
 	Read   Position               `json:"read"`
 	Hour   string                 `json:"hour"`
 	Sorts  map[string]*doorSort   `json:"sorts,omitempty"`
@@ -222,6 +228,13 @@ func (st *DoorState) read(l Line) {
 	if !ok || when.UTC().Format(HourFormat) != st.Hour {
 		return
 	}
+	st.spend(l)
+}
+
+// spend takes l, a line in the log (or one its turn writes), into its sort: a not-written one
+// makes its over key, any other spends its sort's total and its cap key's, and makes its count
+// key.
+func (st *DoorState) spend(l Line) {
 	s := st.sort(sortOf(l))
 	if l.Kind == KindNotWritten {
 		key, _ := countedKey(l)
@@ -233,6 +246,48 @@ func (st *DoorState) read(l Line) {
 	if key, counted := countedKey(l); counted {
 		s.Made[countKey(key)] = true
 	}
+}
+
+// sortsCopy is a copy of st's sorts, for a turn's tally (DoorTurn) to spend on and leave unsaved.
+func (st *DoorState) sortsCopy() map[string]*doorSort {
+	if st.Sorts == nil {
+		return nil
+	}
+	c := make(map[string]*doorSort, len(st.Sorts))
+	for name, s := range st.Sorts {
+		if s != nil {
+			c[name] = &doorSort{Total: s.Total, Caps: maps.Clone(s.Caps), Made: maps.Clone(s.Made), Over: maps.Clone(s.Over)}
+		}
+	}
+	return c
+}
+
+// settle weighs each owed count a turn wrote to the log's file e.Ino, once the read past it is
+// done (read having paid those it found): one whose file the read followed to its end was never
+// written (a door ended between its state and its write) and is owed again; one whose file it no
+// longer follows (rotated past .1 since, or read in part) is counted as paid, since no read can
+// find its line, which is never written twice.
+func (st *DoorState) settle(followed map[uint64]bool) {
+	for name, e := range st.Owed {
+		switch {
+		case e == nil || e.Ino == 0:
+		case followed[e.Ino]:
+			e.Ino = 0
+		default:
+			delete(st.Owed, name)
+		}
+	}
+}
+
+// due are the counts st owes whose line no turn wrote yet (countEntry.Ino), by name.
+func (st *DoorState) due() map[string]*countEntry {
+	d := map[string]*countEntry{}
+	for name, e := range st.Owed {
+		if e != nil && e.Ino == 0 {
+			d[name] = e
+		}
+	}
+	return d
 }
 
 // owedName is the name a count's line l is owed under: its key's and its hour.
@@ -281,10 +336,11 @@ func (st *DoorState) count(key Line, t string) {
 	e.Last = t
 }
 
-// owedLines are the lines st owes, the oldest first, n at most (all where n is 0).
-func (st *DoorState) owedLines(n int) []Line {
+// owedLines are the lines st owes and no turn wrote yet, the oldest first, n at most (all where
+// n is 0), with their entries.
+func (st *DoorState) owedLines(n int) ([]Line, []*countEntry) {
 	es := make([]*countEntry, 0, len(st.Owed))
-	for _, e := range st.Owed {
+	for _, e := range st.due() {
 		es = append(es, e)
 	}
 	slices.SortFunc(es, func(a, b *countEntry) int {
@@ -297,13 +353,13 @@ func (st *DoorState) owedLines(n int) []Line {
 	for _, e := range es {
 		ls = append(ls, e.countLine())
 	}
-	return ls
+	return ls, es
 }
 
 // Quiet says whether st has nothing for the log at now: nothing owed, and nothing only counted
 // in an hour now over (a flush leaves it with no lock).
 func (st *DoorState) Quiet(now time.Time) bool {
-	if len(st.Owed) > 0 {
+	if len(st.due()) > 0 {
 		return false
 	}
 	if st.Hour == now.UTC().Format(HourFormat) {
@@ -319,7 +375,7 @@ func (st *DoorState) Quiet(now time.Time) bool {
 
 // Empty says whether st owes and counts nothing: a directory no user counts under goes then.
 func (st *DoorState) Empty() bool {
-	if len(st.Owed) > 0 {
+	if len(st.due()) > 0 {
 		return false
 	}
 	for _, e := range st.Counts {
@@ -340,66 +396,80 @@ func ReadDoorState(file string) *DoorState {
 	return st
 }
 
-// write replaces file with st whole: a temporary file renamed over it, so a read with no lock
-// finds a whole one.
+// write replaces file with st whole: its one temporary file (doorStateTemp), written anew and
+// renamed over it under the project's lock, so a read with no lock finds a whole one and a door
+// ended between the two leaves only that file, which the next turn writes over.
 func (st *DoorState) write(file string) error {
 	b, err := json.Marshal(st)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".*")
+	tmp := filepath.Join(filepath.Dir(file), doorStateTemp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(b)
-	if cerr := tmp.Close(); err == nil {
+	_, err = f.Write(b)
+	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
-	if err != nil {
-		return err
+	if err == nil {
+		err = os.Rename(tmp, file)
 	}
-	return os.Rename(tmp.Name(), file)
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
+
+// doorStateTemp is the name of a state's temporary file, beside it.
+const doorStateTemp = ".state.tmp"
 
 // readLog takes into st who's lines in the log at g.Path past st.Read, doorReadMax at most (a
 // new state's from the first whole line within doorReadMax of the log's end): the read past
-// there skipped, the next read starting at the log's end as this one found it.
-func (g Log) readLog(st *DoorState, who DoorWho) error {
+// there skipped, the next read starting at the log's end as this one found it. followed are the
+// files (their inodes) it read from st.Read to their end, the log's and a rotated one's.
+func (g Log) readLog(st *DoorState, who DoorWho) (followed map[uint64]bool, err error) {
+	followed = map[uint64]bool{}
 	f, gap, err := openLog(g.Path, os.O_RDONLY)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || gap:
-		return nil
+		return followed, nil
 	case err != nil:
-		return err
+		return nil, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ino, size := inoOf(f), fi.Size()
 	pos := st.Read
 	var es []Entry
+	whole := true
 	switch {
 	case pos.Ino == 0:
 		pos = Position{Ino: ino, Offset: max(0, size-doorReadMax)}
+		whole = pos.Offset == 0
 	case pos.Ino != ino:
 		// Rotated since: the rest of the file read, by its inode, then the new one's start.
-		es = readOldUpTo(g.Path+".1", pos, doorReadMax)
+		var all bool
+		es, all = readOldUpTo(g.Path+".1", pos, doorReadMax)
+		followed[pos.Ino] = all
 		pos = Position{Ino: ino}
 	}
 	if size < pos.Offset {
-		pos.Offset = 0
+		pos.Offset, whole = 0, false
 	}
 	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
-		return err
+		return nil, err
 	}
 	more, n, err := readLines(io.LimitReader(f, doorReadMax), time.Time{}, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	pos.Offset += n
+	followed[ino] = whole && pos.Offset >= size
 	if size-st.Read.Offset > doorReadMax && st.Read.Ino == ino {
 		pos.Offset = size
 	}
@@ -409,25 +479,26 @@ func (g Log) readLog(st *DoorState, who DoorWho) error {
 		}
 	}
 	st.Read = pos
-	return nil
+	return followed, nil
 }
 
 // readOldUpTo is the lines of old, the log's rotated file, past pos to its end, n bytes at most,
-// where it is the file pos was read in.
-func readOldUpTo(old string, pos Position, n int64) []Entry {
+// where it is the file pos was read in, and whether it read that file to its end.
+func readOldUpTo(old string, pos Position, n int64) ([]Entry, bool) {
 	f, err := openRegular(old, os.O_RDONLY)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer f.Close()
-	if inoOf(f) != pos.Ino {
-		return nil
+	fi, err := f.Stat()
+	if err != nil || inoOf(f) != pos.Ino {
+		return nil, false
 	}
 	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
-		return nil
+		return nil, false
 	}
-	es, _, _ := readLines(io.LimitReader(f, n), time.Time{}, true)
-	return es
+	es, read, err := readLines(io.LimitReader(f, n), time.Time{}, true)
+	return es, err == nil && pos.Offset+read >= fi.Size()
 }
 
 // DoorGaveUp is the mark a wait for a project's turn that ran out leaves beside its state, an
@@ -438,12 +509,16 @@ const DoorGaveUp = "gave-up"
 // DoorTurn is one turn of who's lines, under its lock, which its caller holds and unlock lets
 // go: l the turn's own line (nil for a flush's turn, which has none), the clock read once, the
 // state in file read, the log read from where the state's read ended, a new hour started, the
-// lines' fates decided (Fate), the state written, then one write of what the turn has for the
-// log: the owed counts' lines first (flush of them at most, all for 0), then gaveUp where a wait
-// that ran out left its mark (DoorGaveUp), then l or its not-written line; the mark removed once
-// that write went through, then the lock let go and only then the log synced. A failure (the
-// state's write, the log's) writes nothing more and counts the turn's lines unwritten; it is no
-// cap. The fate is l's: written (or its not-written line), counted, or neither.
+// lines' fates decided (Fate) over one tally of the turn's, which each line it writes spends and
+// which is never saved, the log opened, the state written (caps, its owed counts written marked
+// with the log's file), then one write of what the turn has for the log: the owed counts' lines
+// first (flush of them at most, all for 0), then gaveUp where a wait that ran out left its mark
+// (DoorGaveUp), then l or its not-written line; the mark removed once that write went through,
+// then the lock let go and only then the log synced. A failure (the log's read, the state's
+// write, the log's) writes nothing more, and counts the turn's lines unwritten, its own among
+// them whatever its fate, and leaves the project's sign (DoorUnwrote), which only a turn whose
+// state and log both went through removes; it is no cap. The fate is l's: written (or its
+// not-written line), counted, or neither.
 func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp Line, flush int, unlock func()) (fate Fate, err error) {
 	locked := true
 	defer func() {
@@ -451,18 +526,30 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 			unlock()
 		}
 	}()
+	own := 0
+	if l != nil {
+		own = 1
+	}
 	now := g.now()
 	st := ReadDoorState(file)
-	st.Who = who
+	st.Who, st.Caps = who, caps
+	if gaveUp.Env != "" {
+		st.Level = gaveUp.Env
+	}
 	if st.Hour == "" {
 		st.Hour = now.UTC().Format(HourFormat)
 	}
-	if err := g.readLog(st, who); err != nil {
-		g.unwritten(1)
+	followed, err := g.readLog(st, who)
+	if err != nil {
+		g.DoorUnwrote(file, own)
 		return FateWritten, err
 	}
+	st.settle(followed)
 	g.unwritten(st.newHour(now.UTC().Format(HourFormat)))
-	write := st.owedLines(flush)
+	write, owed := st.owedLines(flush)
+	// The turn's tally: what its lines spend, decided over and never saved, since a place is
+	// spent only by a line the log holds, which the next turn reads.
+	saved := st.sortsCopy()
 	// place decides one line's fate over st, adding what it writes.
 	place := func(l Line) (Fate, error) {
 		if l.T == "" {
@@ -479,8 +566,10 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		case FateOver:
 			turn.T = cut.T
 			write = append(write, turn)
+			st.spend(turn)
 		default:
 			write = append(write, cut)
+			st.spend(cut)
 		}
 		return f, nil
 	}
@@ -490,26 +579,51 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 	if marked {
 		gaveUp.T = ""
 		if _, err := place(gaveUp); err != nil {
-			g.unwritten(1)
+			g.DoorUnwrote(file, own)
 			return FateWritten, err
 		}
 	}
 	fate = FateWritten
 	if l != nil {
 		if fate, err = place(*l); err != nil {
-			g.unwritten(1)
+			g.DoorUnwrote(file, own)
 			return FateWritten, err
 		}
 	}
+	st.Sorts = saved
+	// The turn's lines not taken where it fails: those for the log, and its own when only counted.
+	lost := len(write)
+	if l != nil && fate == FateCounted {
+		lost++
+	}
+	// The log opened before the state is written, its file the one the owed counts are marked
+	// written to.
+	var f *os.File
+	var ferr error
+	if len(write) > 0 {
+		if f, ferr = openPast(g.Path, os.O_WRONLY|os.O_APPEND); ferr == nil {
+			for _, e := range owed {
+				e.Ino = inoOf(f)
+			}
+		}
+	}
+	closeLog := func() {
+		if f != nil {
+			f.Close()
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		g.unwritten(len(write))
+		closeLog()
+		g.DoorUnwrote(file, lost)
 		return fate, err
 	}
 	if err := st.write(file); err != nil {
-		g.unwritten(len(write))
+		closeLog()
+		g.DoorUnwrote(file, lost)
 		return fate, err
 	}
 	if g.ended("state") {
+		closeLog()
 		return fate, nil
 	}
 	if len(write) == 0 {
@@ -518,18 +632,29 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		}
 		return fate, nil
 	}
-	f, err := g.writeOnly(write, now)
-	if err == nil && marked {
+	if ferr == nil {
+		ferr = g.writeOnly(f, write, now)
+	}
+	if ferr != nil && !errors.Is(ferr, errTurnCut) && len(owed) > 0 {
+		// Not written after all: owed again, the state put back as it was decided.
+		for _, e := range owed {
+			e.Ino = 0
+		}
+		_ = st.write(file)
+	}
+	if ferr == nil && marked {
 		_ = os.Remove(mark)
 	}
 	locked = false
 	unlock()
-	if errors.Is(err, errTurnCut) {
+	if errors.Is(ferr, errTurnCut) {
+		closeLog()
 		return fate, nil
 	}
-	if err != nil {
-		g.unwritten(len(write))
-		return fate, err
+	if ferr != nil {
+		closeLog()
+		g.DoorUnwrote(file, len(write))
+		return fate, ferr
 	}
 	if g.ended("append") {
 		f.Close()
@@ -542,13 +667,66 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		err = cerr
 	}
 	if err != nil {
-		g.unwritten(len(write))
+		g.DoorUnwrote(file, len(write))
 		return fate, err
 	}
 	if g.Unwritten != "" {
 		_ = os.Remove(g.Unwritten)
 	}
+	_ = os.Remove(doorSignOf(file))
 	return fate, nil
+}
+
+// DoorUnwrote counts n lines of the project whose state is file the log did not take
+// (Unwritten), and leaves the project's sign (doorSignOf), its own and apart from Unwritten,
+// which a line of anyone else's removes: W0016 is said while the sign is there.
+func (g Log) DoorUnwrote(file string, n int) {
+	g.unwritten(n)
+	if f, err := os.OpenFile(doorSignOf(file), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600); err == nil {
+		f.Close()
+	}
+}
+
+// DoorSignSuffix ends the name of a project's sign (doorSignOf), beside its directory.
+const DoorSignSuffix = ".unwritten"
+
+// doorSignOf is the sign of the project whose state is file: a file beside its directory, named
+// for it, so that a directory the flush removes leaves it.
+func doorSignOf(file string) string { return filepath.Dir(file) + DoorSignSuffix }
+
+// DoorSigns are the projects' directories' names under dir with a sign (DoorUnwrote): each a
+// project whose last line the log or its state did not take.
+func DoorSigns(dir string) []string {
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, de := range des {
+		if name, ok := strings.CutSuffix(de.Name(), DoorSignSuffix); ok && de.Type().IsRegular() {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// DoorTakesFiles says whether dir, the door's turns' directory, takes a file now: a block written
+// and synced, then removed. Its error is what keeps every project's state from being written
+// there (a disk full, no inode left), which no sign can record.
+func DoorTakesFiles(dir string) error {
+	f, err := os.CreateTemp(dir, ".probe-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(make([]byte, 4096))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // errTurnCut is a test's turn ended inside its write (Log.ended's "cut").
@@ -581,9 +759,9 @@ func (g Log) encoded(l Line, now time.Time) (Line, error) {
 	return cut, nil
 }
 
-// writeOnly appends ls to the log in one write, each encoded alone, and gives the file back
-// unsynced, for its caller to sync once its lock is let go.
-func (g Log) writeOnly(ls []Line, now time.Time) (*os.File, error) {
+// writeOnly appends ls to f, the log opened for appending, in one write, each encoded alone,
+// and leaves f open and unsynced, for its caller to sync once its lock is let go.
+func (g Log) writeOnly(f *os.File, ls []Line, now time.Time) error {
 	var b []byte
 	for _, l := range ls {
 		line, err := Encode(l, now, cmp.Or(g.Max, MaxLine))
@@ -593,36 +771,22 @@ func (g Log) writeOnly(ls []Line, now time.Time) (*os.File, error) {
 		}
 		b = append(b, line...)
 	}
-	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
-	if err != nil {
-		return nil, err
-	}
 	if g.ended("cut") {
 		// A test's door killed inside its write: the bytes up to the cut, and no more.
 		_, _ = f.Write(b[:len(b)/2])
-		f.Close()
-		return nil, errTurnCut
+		return errTurnCut
 	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
+	_, err := f.Write(b)
+	return err
 }
 
 // DoorPendingLines are the counts the projects' states under dir have not written yet, as
 // PendingLines gives the deploy user's, read with no lock, writing nothing: a count owed whose
-// line read holds already (written, not yet read back by a turn) left out.
-func DoorPendingLines(dir string, read []Entry) []Pending {
+// line a turn wrote (countEntry.Ino) left out.
+func DoorPendingLines(dir string) []Pending {
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
-	}
-	logged := map[string]bool{}
-	for _, e := range read {
-		if e.Parsed && e.Line.Count > 0 {
-			logged[owedName(e.Line)] = true
-		}
 	}
 	now := time.Now().UTC().Format(HourFormat)
 	var ps []Pending
@@ -637,16 +801,13 @@ func DoorPendingLines(dir string, read []Entry) []Pending {
 			l.T = Time(fi.ModTime())
 			ps = append(ps, Pending{State: PendingDue, Line: l})
 		}
-		for _, m := range []map[string]*countEntry{st.Owed, st.Counts} {
+		for _, m := range []map[string]*countEntry{st.due(), st.Counts} {
 			for _, name := range slices.Sorted(maps.Keys(m)) {
 				e := m[name]
 				if e == nil || e.Count == 0 {
 					continue
 				}
 				l := e.countLine()
-				if logged[owedName(l)] {
-					continue
-				}
 				l.T = l.Last
 				state := PendingDue
 				if e.Hour == now {
@@ -663,14 +824,30 @@ func DoorPendingLines(dir string, read []Entry) []Pending {
 // the door's turns': no project user's id or login can be it.
 const DoorServerTurns = ".server"
 
+// DoorOwner is whose a project's turns' directory is, from what names it (the live users' list,
+// the user's entry): whose lines its state counts, under which caps, and the project's level, a
+// mark's line's env.
+type DoorOwner struct {
+	Who   DoorWho
+	Caps  DoorCaps
+	Level string
+}
+
+// errFlushHeld is a lock the flush found held, tried once.
+var errFlushHeld = errors.New("held")
+
 // FlushDoorTurns writes what each project's state under dir owes the log (DoorTurn with no line
-// of its own and no cap on what it owes), the states that owed the longest first, until until
-// (none for the zero time), the oldest always: a state with nothing for the log is left alone, read with no lock,
-// and a lock held is skipped, tried once and never waited for, a door stopped in its turn
-// holding it. A directory live does not name (a project user since destroyed, or one a door
-// past its sudo made again) is removed under its lock once its state owes and counts nothing;
-// a live one stays, as does .server. only, where set, flushes that directory alone.
-func (g Log) FlushDoorTurns(dir string, live func(name string) bool, only string, until time.Time) {
+// of its own), the states that owed the longest first, until until (none for the zero time), the
+// oldest always: a state with nothing for the log is left alone, read with no lock, and a lock
+// held is skipped, tried once and never waited for, a door stopped in its turn holding it. Each
+// turn is its owner's, under its caps, a mark's line filled by stamp (the flushing process's
+// user, pid and boot) at the project's level: owners names a live user's directory (.server
+// being the server's own), and a directory it does not name (a project user since destroyed, or
+// one a door past its sudo made again) is its state's last owner's where that state names it;
+// one with no owner is never turned, only removed. A directory owners does not name is removed
+// under its lock, with its sign, once its state owes and counts nothing. only, where set,
+// flushes that directory alone.
+func (g Log) FlushDoorTurns(dir string, owners func(name string) (DoorOwner, bool), stamp func(*Line), only string, until time.Time) {
 	if g.Path == "" || dir == "" {
 		return
 	}
@@ -683,6 +860,9 @@ func (g Log) FlushDoorTurns(dir string, live func(name string) bool, only string
 		name   string
 		st     *DoorState
 		oldest string
+		owner  DoorOwner
+		live   bool
+		known  bool
 	}
 	var turns []turn
 	for _, de := range des {
@@ -691,12 +871,21 @@ func (g Log) FlushDoorTurns(dir string, live func(name string) bool, only string
 			continue
 		}
 		st := ReadDoorState(filepath.Join(dir, name, "state"))
-		kept := name == DoorServerTurns || live(name)
-		marked := hasMark(filepath.Join(dir, name))
-		if st.Quiet(now) && !marked && (kept || !st.Empty()) {
+		t := turn{name: name, st: st, oldest: st.oldest()}
+		switch {
+		case name == DoorServerTurns:
+			t.owner, t.live, t.known = DoorOwner{Who: DoorWho{Server: true}}, true, true
+		default:
+			t.owner, t.live = owners(name)
+			t.known = t.live
+			if w := st.Who; !t.live && w.As != "" && !w.Server && cmp.Or(w.Project, w.As) == name {
+				t.owner, t.known = DoorOwner{Who: w, Caps: st.Caps, Level: st.Level}, true
+			}
+		}
+		if st.Quiet(now) && !hasMark(filepath.Join(dir, name)) && (t.live || !st.Empty()) {
 			continue
 		}
-		turns = append(turns, turn{name, st, st.oldest()})
+		turns = append(turns, t)
 	}
 	slices.SortFunc(turns, func(a, b turn) int { return cmp.Compare(a.oldest, b.oldest) })
 	for i, t := range turns {
@@ -706,28 +895,33 @@ func (g Log) FlushDoorTurns(dir string, live func(name string) bool, only string
 			return
 		}
 		d := filepath.Join(dir, t.name)
-		lock, err := os.OpenFile(filepath.Join(d, "lock"), os.O_CREATE|os.O_RDWR|syscall.O_CLOEXEC, 0o600)
+		lock, err := pathlock.Take(filepath.Join(d, "lock"), "", syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
+			if ok, err := try(); err != nil || !ok {
+				return cmp.Or(err, errFlushHeld)
+			}
+			return nil
+		})
 		if err != nil {
 			continue
 		}
-		if ok, err := tryLock(lock); err != nil || !ok {
-			lock.Close()
-			continue
-		}
 		file := filepath.Join(d, "state")
-		gone := !(t.name == DoorServerTurns || live(t.name))
-		if !t.st.Quiet(now) || hasMark(d) {
-			who := ReadDoorState(file).Who
-			_, _ = g.DoorTurn(file, who, DoorCaps{}, nil, DoorGaveUpLine(who), 0, func() {})
-			if gone {
-				// Read back what it wrote, so that a user gone owes nothing once it is in the log.
-				_, _ = g.DoorTurn(file, who, DoorCaps{}, nil, DoorGaveUpLine(who), 0, func() {})
+		if t.known && (!t.st.Quiet(now) || hasMark(d)) {
+			caps := t.owner.Caps
+			if caps == (DoorCaps{}) {
+				caps = DoorCapsOf(0)
 			}
+			gaveUp := DoorGaveUpLine(t.owner.Who)
+			gaveUp.Env = t.owner.Level
+			if stamp != nil {
+				stamp(&gaveUp)
+			}
+			_, _ = g.DoorTurn(file, t.owner.Who, caps, nil, gaveUp, 0, func() {})
 		}
-		if gone && ReadDoorState(file).Empty() && !hasMark(d) {
+		if !t.live && (!t.known || ReadDoorState(file).Empty() && !hasMark(d)) {
 			_ = os.RemoveAll(d)
+			_ = os.Remove(doorSignOf(file))
 		}
-		lock.Close()
+		_ = lock.Close()
 	}
 }
 
@@ -743,19 +937,10 @@ func DoorGaveUpLine(who DoorWho) Line {
 	return Line{Kind: KindLockGaveUp, Phase: PhaseNote, Lock: LockActivity, As: who.As, Project: who.Project}
 }
 
-// tryLock takes f's lock if it is free now: false, with no error, when another holds it.
-func tryLock(f *os.File) (bool, error) {
-	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
 // oldest is the hour of the oldest count st owes or only counts, "" for none.
 func (st *DoorState) oldest() string {
 	var hours []string
-	for _, m := range []map[string]*countEntry{st.Owed, st.Counts} {
+	for _, m := range []map[string]*countEntry{st.due(), st.Counts} {
 		for _, e := range m {
 			if e != nil && e.Count > 0 {
 				hours = append(hours, e.Hour)

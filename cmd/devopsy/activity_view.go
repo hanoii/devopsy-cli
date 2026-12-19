@@ -315,7 +315,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 	pending := activity.PendingLines(activityLog().Counts)
 	if d := remote.DoorDir(); d != "" {
 		// The project users' too, from their states (activity.DoorPendingLines).
-		pending = append(pending, activity.DoorPendingLines(filepath.Join(d, "activity"), append(r.Entries, more...))...)
+		pending = append(pending, activity.DoorPendingLines(filepath.Join(d, "activity"))...)
 	}
 	for _, p := range pending {
 		shown = append(shown, activity.Parse(activity.PendingLine(p)))

@@ -16,6 +16,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
 // testProjectID and testOp are the project user's id and the invocation's id a test's door
@@ -385,5 +386,142 @@ func TestDoorRefusesAKeyAndAnUnclassedAction(t *testing.T) {
 	stop.Verb = "stop"
 	if err := side.factFirst(stop); err != nil {
 		t.Errorf("a stop with its line not taken: %v, want it through", err)
+	}
+}
+
+// What a wait for a project's turn says is devopsy's own on the session, proven with its token
+// as every line the door says (held while the lock is, turnSay), its bound in whole seconds; and
+// a wait that ends within doorTurnQuiet says nothing.
+func TestDoorTurnsWaitIsSaidProvenInSeconds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "activity.log")
+	write(t, log, "", 0o600)
+	turns := filepath.Join(dir, "turns", testProjectID)
+	if err := os.MkdirAll(turns, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The session's stderr as the door writes it: a writer that proves devopsy's own lines.
+	session := &lockedBuffer{}
+	said := func() string { return readProven([]byte(session.String()), proofToken) }
+	w := newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
+		doorTurns{dir: turns, caps: activity.DoorCapsOf(0), say: report.New(report.Proving(session, proofToken), false, 0)})
+	turn := func(until func() bool) {
+		hold, err := pathlock.Take(filepath.Join(turns, "lock"), "test", syscall.LOCK_EX, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			l := w.line(activity.KindCompose)
+			l.Verb = "up"
+			_, err := w.fact(l)
+			done <- err
+		}()
+		for start := time.Now(); !until(); time.Sleep(10 * time.Millisecond) {
+			if time.Since(start) > startWait {
+				hold.Close()
+				t.Fatal("the turn never waited")
+			}
+		}
+		hold.Close()
+		if err := <-done; err != nil {
+			t.Fatalf("the turn: %v", err)
+		}
+	}
+	// Held a moment: nothing said.
+	start := time.Now()
+	turn(func() bool { return time.Since(start) > 100*time.Millisecond })
+	if session.String() != "" {
+		t.Errorf("a wait that ended soon said:\n%s", session.String())
+	}
+	// Held until it says it waits.
+	turn(func() bool { return strings.Contains(said(), "waiting for") })
+	got := said()
+	if want := "[P:devopsy: waiting for another request's write to the server's activity log, up to 10 seconds]"; !strings.Contains(got, want) {
+		t.Errorf("the wait's start, want %s:\n%s", want, got)
+	}
+	if !strings.Contains(got, "[P:devopsy: done waiting for another request's write") {
+		t.Errorf("the wait's end not proven:\n%s", got)
+	}
+	// Nothing of devopsy's is left outside a proven line.
+	plain := got
+	for {
+		i := strings.Index(plain, "[P:")
+		j := strings.Index(plain[max(i, 0):], "]")
+		if i < 0 || j < 0 {
+			break
+		}
+		plain = plain[:i] + plain[i+j+1:]
+	}
+	if strings.Contains(plain, report.Prefix) {
+		t.Errorf("lines of the wait reach the session with no proof:\n%s", plain)
+	}
+}
+
+// --server-info says W0016 for the door while a project user's sign is there (named by its login
+// where the live users' list names it, the server's own lines' left out) and while the door's
+// turns' directory takes no file, which no sign can record; nothing while neither.
+func TestDoorTurnsReadSaysW0016(t *testing.T) {
+	t.Parallel()
+	doorDir := t.TempDir()
+	dir := filepath.Join(doorDir, "activity")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, users, refused := doorTurnsRead(nil, doorDir); got != "" || users != nil || refused != "" {
+		t.Errorf("with no sign: %q %q %q", got, users, refused)
+	}
+	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop "+testProjectID+"\n", 0o600)
+	for _, name := range []string{testProjectID, activity.DoorServerTurns} {
+		write(t, filepath.Join(dir, name+activity.DoorSignSuffix), "", 0o600)
+	}
+	got, users, refused := doorTurnsRead(nil, doorDir)
+	if got != dir || strings.Join(users, " ") != "devopsy-shop" || refused != "" {
+		t.Errorf("with a sign: %q %q %q", got, users, refused)
+	}
+	es := setupItems(setup.Facts{Activity: &setup.ActivityFact{DoorTurns: got, DoorUnwritten: users, DoorRefused: "no space left on device"}}, setup.ShowInfo, nil, nil, "")
+	said := ""
+	for _, e := range es {
+		if len(e.Lines) > 0 && e.Lines[0] == report.ActivityUnwritten.Msg() {
+			said = strings.Join(e.Lines, "\n")
+		}
+	}
+	if !strings.Contains(said, "devopsy-shop") || !strings.Contains(said, "no space left on device") {
+		t.Errorf("the door's W0016, want devopsy-shop and the directory's failure:\n%s", said)
+	}
+	if os.Getuid() == 0 {
+		return
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, _, refused := doorTurnsRead(nil, doorDir); refused == "" {
+		t.Error("a directory that takes no file not said")
+	}
+}
+
+// A turns' directory's owner comes from what names it: a line of the live users' list by its id,
+// its caps from the user's entry and its level from the project; a user with no id yet by its
+// login; never the directory itself.
+func TestDoorOwners(t *testing.T) {
+	t.Parallel()
+	doorDir := t.TempDir()
+	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop "+testProjectID+"\n", 0o600)
+	lines := 40
+	d := &remote.Door{Users: map[string]remote.DoorUser{"devopsy-shop": {Project: "shop", ActivityLines: &lines}, "devopsy-blog": {Project: "blog"}}}
+	owners, err := doorOwners(d, doorDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := owners[testProjectID]; o.Who != (activity.DoorWho{As: "devopsy-shop", Project: testProjectID}) || o.Caps != activity.DoorCapsOf(40) || o.Level != "shop/" {
+		t.Errorf("the listed user's owner: %+v", o)
+	}
+	if o := owners["devopsy-blog"]; o.Who != (activity.DoorWho{As: "devopsy-blog"}) || o.Caps != activity.DoorCapsOf(0) || o.Level != "blog/" {
+		t.Errorf("a user with no id's owner: %+v", o)
+	}
+	if _, ok := owners["devopsy-shop"]; ok || len(owners) != 2 {
+		t.Errorf("the owners: %+v", owners)
 	}
 }

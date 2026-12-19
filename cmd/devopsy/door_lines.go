@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -65,6 +65,10 @@ type doorTurns struct {
 // doorTurnWait bounds a wait for a project's turn: a turn is a millisecond's work.
 const doorTurnWait = 10 * time.Second
 
+// doorTurnQuiet is how long a wait for a project's turn goes on before the door says it waits:
+// most end within milliseconds.
+const doorTurnQuiet = 2 * time.Second
+
 // doorTurnsDir is the directory of the turns of the project user as, by its id (its name while
 // it has none, which never reads as an id), under the door's: the deploy user's, which no
 // project user reaches; the server's own lines' under .server, a name no user's can be.
@@ -80,19 +84,101 @@ const doorFlushSweep = 2 * time.Second
 
 // flushDoorTurns writes what the projects' states under doorDir, the door's directory, owe the
 // log (activity.Log.FlushDoorTurns), until until (none for the zero time), only's directory alone
-// where set: the turns' directory of a user the live users' list does not name removed once it
-// owes nothing. Nothing where the server has no door or writes no log.
+// where set, each as its owner's (doorOwners): the turns' directory of a user the live users'
+// list does not name removed once it owes nothing. Nothing where the server has no door or
+// writes no log, or where the list or the config does not read, which would take every
+// directory for a user gone.
 func flushDoorTurns(doorDir string, until time.Time, only string) {
 	if doorDir == "" {
 		return
 	}
-	live, err := liveIDs(door.LiveUsersOf(doorDir))
-	isLive := func(name string) bool { return live[name] }
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// Unread, every directory is taken for a live user's: none is removed.
-		isLive = func(string) bool { return true }
+	d, err := remote.ServerDoor()
+	if err != nil {
+		return
 	}
-	doorActivityLog().FlushDoorTurns(filepath.Join(doorDir, "activity"), isLive, only, until)
+	owners, err := doorOwners(d, doorDir)
+	if err != nil {
+		return
+	}
+	flushDoorTurnsOf(doorDir, owners, until, only)
+}
+
+// flushDoorTurnsOf is flushDoorTurns with the owners read already (a drop's, read before it
+// removes the user).
+func flushDoorTurnsOf(doorDir string, owners map[string]activity.DoorOwner, until time.Time, only string) {
+	ownerOf := func(name string) (activity.DoorOwner, bool) {
+		o, ok := owners[name]
+		return o, ok
+	}
+	user, pid, boot := currentLogin().name, os.Getpid(), bootIDOf(deployUserHost())
+	stamp := func(l *activity.Line) { l.User, l.Pid, l.Boot = user, pid, boot }
+	doorActivityLog().FlushDoorTurns(filepath.Join(doorDir, "activity"), ownerOf, stamp, only, until)
+}
+
+// doorTurnsRead is what the door's turns' directory under doorDir says for W0016, as the deploy
+// user reads it: the directory, the project users whose sign is there (activity.DoorSigns), by
+// login where the live users' list or d, the door's config, names them, and what keeps it from
+// taking a file (activity.DoorTakesFiles); nothing where the server has no door or the
+// directory is not there.
+func doorTurnsRead(d *remote.Door, doorDir string) (dir string, users []string, refused string) {
+	if doorDir == "" {
+		return "", nil, ""
+	}
+	dir = filepath.Join(doorDir, "activity")
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return "", nil, ""
+	}
+	owners, _ := doorOwners(d, doorDir)
+	for _, name := range activity.DoorSigns(dir) {
+		// The server's own lines from the door refuse nothing.
+		if name == activity.DoorServerTurns {
+			continue
+		}
+		if o, ok := owners[name]; ok {
+			name = o.Who.As
+		}
+		users = append(users, name)
+	}
+	if err := activity.DoorTakesFiles(dir); err != nil {
+		refused = err.Error()
+	}
+	if len(users) == 0 && refused == "" {
+		return "", nil, ""
+	}
+	return dir, users, refused
+}
+
+// doorOwners are the live project users' turns' directories' owners, by the directory's name
+// (doorTurnsDir): a "<user> <project> <id>" line of the live users' list each, by its id, and a
+// user of the deploy user's config with no id yet by its login, each under its entry's caps and
+// at its project's level: whose a directory is comes from what names it, never from the
+// directory. d is the deploy user's config's door, nil for none.
+func doorOwners(d *remote.Door, doorDir string) (map[string]activity.DoorOwner, error) {
+	capsOf := func(user string) activity.DoorCaps {
+		lines := 0
+		if d != nil {
+			if u, ok := d.Users[user]; ok && u.ActivityLines != nil {
+				lines = *u.ActivityLines
+			}
+		}
+		return activity.DoorCapsOf(lines)
+	}
+	owners := map[string]activity.DoorOwner{}
+	if d != nil {
+		for user, u := range d.Users {
+			owners[user] = activity.DoorOwner{Who: activity.DoorWho{As: user}, Caps: capsOf(user), Level: door.ProjectLevel(u.Project)}
+		}
+	}
+	lines, err := liveLines(door.LiveUsersOf(doorDir))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, l := range lines {
+		user, project, id := l[0], l[1], l[2]
+		delete(owners, user)
+		owners[id] = activity.DoorOwner{Who: activity.DoorWho{As: user, Project: id}, Caps: capsOf(user), Level: door.ProjectLevel(project)}
+	}
+	return owners, nil
 }
 
 // turnRanOut is a wait for a project's turn that ran out: the request refuses by it (a fact's),
@@ -229,32 +315,35 @@ func (w *doorLines) note(l activity.Line) {
 	_, _ = w.take(&l)
 }
 
-// take has l's turn (activity.Log.DoorTurn) under the project's lock, its wait announced and
-// bounded (doorTurnWait, within the request's bound): what the wait says once the lock is taken
-// is said after it is let go, since a caller that does not read its pipe would hold the door
-// there. A wait that ran out leaves the project's mark (activity.DoorGaveUp), which its next turn
-// writes as a lock-gave-up, and is l's error (turnRanOut); counted in no file of the server's,
-// where a project user that holds its own lock would raise W0016 at will. A directory the flush
-// removed while the wait went on is made again and the lock taken again, within the same bound.
-// A lock or a state that fails counts l unwritten and goes on, as does a turn the server's lines
-// find held, which leaves its line out. waited says the lock was not free at first.
+// take has l's turn (activity.Log.DoorTurn) under the project's lock, its wait announced once it
+// goes on (doorTurnQuiet) and bounded (doorTurnWait, within the request's bound, its own bound
+// shared by its tries): what the wait says once the lock is taken is held (turnSay) and said
+// after it is let go, since a caller that does not read its pipe would hold the door there. A
+// wait that ran out leaves the project's mark (activity.DoorGaveUp), which its next turn writes
+// as a lock-gave-up, and is l's error (turnRanOut); counted in no file of the server's, where a
+// project user that holds its own lock would raise W0016 at will. A directory the flush removed
+// while the wait went on is made again and the lock taken again, within the same bound. A lock,
+// a directory or a turn that fails otherwise counts l unwritten with the project's sign
+// (activity.Log.DoorUnwrote) and is l's error (lineUnwritten); a turn the server's lines find
+// held leaves its line out. waited says the lock was not free at first.
 func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 	t := w.turns
 	if t.dir == "" {
 		w.log.Append(*l)
 		return false, nil
 	}
+	state := filepath.Join(t.dir, "state")
 	say := cmp.Or(t.say, report.Default())
-	held := &heldWriter{to: say.Writer()}
+	held := newTurnSay(say.Writer())
 	tries := 0
-	deadline := time.Now().Add(t.bound.within(doorTurnWait))
+	turn := newSharedBound(t.bound.within(doorTurnWait))
 	var lock *pathlock.Lock
 	for {
 		if err = os.MkdirAll(t.dir, 0o700); err != nil {
-			w.log.Unwrote(1)
+			w.log.DoorUnwrote(state, 1)
 			return false, lineUnwritten{err}
 		}
-		wait := boundedWait{what: "another request's write to the server's activity log", bound: max(time.Until(deadline), time.Millisecond), every: 10 * time.Millisecond}
+		wait := boundedWait{what: "another request's write to the server's activity log", bound: turn.within(doorTurnWait), every: 10 * time.Millisecond, quiet: doorTurnQuiet}
 		lock, err = pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
 			counted := func() (bool, error) {
 				tries++
@@ -273,7 +362,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 			return wait.wait(context.Background(), say.To(held), counted)
 		})
 		// Its directory removed under it by the flush: made again, while the bound lasts.
-		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(deadline) {
+		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(turn.deadline) {
 			break
 		}
 	}
@@ -290,19 +379,75 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 			}
 			return waited, turnRanOut{ended}
 		}
-		w.log.Unwrote(1)
+		w.log.DoorUnwrote(state, 1)
 		return waited, lineUnwritten{err}
 	}
 	gaveUp := activity.DoorGaveUpLine(t.who)
 	gaveUp.Env = w.level
 	w.fill(&gaveUp)
-	if _, err := w.log.DoorTurn(filepath.Join(t.dir, "state"), t.who, t.caps, l, gaveUp, activity.DoorFlushMax, func() {
+	if _, err := w.log.DoorTurn(state, t.who, t.caps, l, gaveUp, activity.DoorFlushMax, func() {
 		lock.Close()
 		held.release()
 	}); err != nil {
 		return waited, lineUnwritten{err}
 	}
 	return waited, nil
+}
+
+// turnSay is what a wait for a project's turn says through: passed on to its writer as it comes
+// until the lock is taken (hold), then held in a report.Held, devopsy's lines kept as its own,
+// and passed on with their proof once the lock is let go (release).
+type turnSay struct {
+	mu   sync.Mutex
+	to   report.Prover
+	held *report.Held
+}
+
+// newTurnSay is a turnSay passing on to w, proving through w where it proves (report.Prover).
+func newTurnSay(w io.Writer) *turnSay {
+	p, ok := w.(report.Prover)
+	if !ok {
+		p = report.Proving(w, "")
+	}
+	return &turnSay{to: p}
+}
+
+func (h *turnSay) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held != nil {
+		return h.held.Write(p)
+	}
+	return h.to.Write(p)
+}
+
+func (h *turnSay) Own(text string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held == nil {
+		return h.to.Own(text)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		h.held.Proven(line)
+	}
+	return true
+}
+
+func (h *turnSay) hold() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held == nil {
+		h.held = &report.Held{}
+	}
+}
+
+func (h *turnSay) release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held != nil {
+		h.held.PassOn(h.to)
+		h.held = nil
+	}
 }
 
 // lineUnwritten is a line of the door's the log or the project's state did not take (a disk
@@ -316,40 +461,6 @@ const lineUnwrittenWords = "the server could not log this request"
 
 func (e lineUnwritten) Error() string   { return lineUnwrittenWords + ": " + e.cause.Error() }
 func (e lineUnwritten) Unwrap() []error { return []error{waitEnded(lineUnwrittenWords), e.cause} }
-
-// heldWriter writes to to, but what it is given between hold and release, which it writes then:
-// what a wait says while its lock is held.
-type heldWriter struct {
-	mu   sync.Mutex
-	to   io.Writer
-	held bool
-	buf  bytes.Buffer
-}
-
-func (h *heldWriter) Write(p []byte) (int, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.held {
-		return h.buf.Write(p)
-	}
-	return h.to.Write(p)
-}
-
-func (h *heldWriter) hold() {
-	h.mu.Lock()
-	h.held = true
-	h.mu.Unlock()
-}
-
-func (h *heldWriter) release() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.held = false
-	if h.buf.Len() > 0 {
-		_, _ = h.to.Write(h.buf.Bytes())
-		h.buf.Reset()
-	}
-}
 
 // doorServerCodes are the codes the door says for a condition of the server's, not a user's:
 // the firewall's load and the space's guard (refuseUnloaded, refuseUnguarded), the door's

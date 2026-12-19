@@ -463,6 +463,18 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 			}
 			es = append(es, e)
 		}
+		// The door's: its users' starts refused for now while it lasts, which no apply changes.
+		if a.DoorTurns != "" {
+			lines := []string{report.ActivityUnwritten.Msg()}
+			if users := report.Names(a.DoorUnwritten); len(users) > 0 {
+				lines = append(lines, "for "+users.String()+", the door refuses every request that starts something until a line for "+users.Pick("it", "each")+" is taken again: the last was not")
+			}
+			if a.DoorRefused != "" {
+				lines = append(lines, "the door's directory takes no file: "+report.OneLine(errors.New(a.DoorRefused)))
+			}
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemActivity), Lines: lines,
+				Remedies: []report.Remedy{report.Fix("free the disks that hold " + a.DoorTurns + " and " + activity.Dir)}})
+		}
 		if a.Flag == setup.FlagUnsupported {
 			entry(remote.StatusInfo, setup.ItemActivity, activity.Path+" is not append-only: the server keeps no such flag (its filesystem has none, or its root is a user namespace's)")
 		}

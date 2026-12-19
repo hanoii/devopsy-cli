@@ -143,3 +143,17 @@ func TestLinesSayWhoseFirst(t *testing.T) {
 		t.Errorf("a line starts %q, want %q", b, want)
 	}
 }
+
+// A compose kill with a signal of the caller's choice (-s) is a start, refused when its line is
+// not taken: it stops nothing the door can tell. A plain kill (SIGKILL) and an rm -s stay stops.
+func TestDoorGateOfAKillWithASignal(t *testing.T) {
+	t.Parallel()
+	if DoorGateOf(Line{Kind: KindCompose, Verb: "kill", Flags: []string{"-s"}}) != DoorStarts {
+		t.Error("compose kill -s gated as a stop")
+	}
+	for _, l := range []Line{{Kind: KindCompose, Verb: "kill"}, {Kind: KindCompose, Verb: "rm", Flags: []string{"-s"}}} {
+		if DoorGateOf(l) != DoorStops {
+			t.Errorf("compose %s %v is no stop", l.Verb, l.Flags)
+		}
+	}
+}
