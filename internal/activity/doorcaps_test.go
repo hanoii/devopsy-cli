@@ -331,6 +331,7 @@ func TestDoorTurnsAtOnceKeepTheCap(t *testing.T) {
 	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
 	caps := DoorCapsOf(0)
 	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	g.test = &turnHooks{noSync: true}
 	var wg sync.WaitGroup
 	for range 3 * caps.Cap {
 		wg.Go(func() { flockTurn(t, g, state, who, caps, up) })
@@ -482,20 +483,20 @@ func TestDoorTurnsHoldWhateverTheirOrder(t *testing.T) {
 	t.Parallel()
 	caps := DoorCaps{Total: 12, Cap: 4, Keys: 3}
 	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)
-	for seed := range int64(20) {
+	for seed := range int64(40) {
 		r := rand.New(rand.NewPCG(uint64(seed), 1))
 		g, _ := doorTestLog(t)
 		root := filepath.Join(filepath.Dir(g.Path), "turns")
 		clock := hour
 		end := ""
-		g.test = &turnHooks{clock: func() time.Time { return clock }, endAt: func(step string) bool { return step == end }}
+		g.test = &turnHooks{clock: func() time.Time { return clock }, endAt: func(step string) bool { return step == end }, noSync: true}
 		whos := []DoorWho{{As: "devopsy-shop", Project: "aa"}, {As: "devopsy-blog", Project: "bb"}}
 		type done struct {
 			l    Line
 			fate Fate
 		}
 		var went []done
-		for i := range 60 {
+		for i := range 80 {
 			clock = clock.Add(time.Duration(r.IntN(90)) * time.Second)
 			who := whos[r.IntN(2)]
 			l := Line{As: who.As, Project: who.Project, Pid: i + 1, Env: who.Project + "/e" + strconv.Itoa(r.IntN(3))}

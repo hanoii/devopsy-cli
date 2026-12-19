@@ -25,10 +25,13 @@ type Log struct {
 	test *turnHooks
 }
 
-// turnHooks are a test's: DoorTurn's clock, and where it ends a turn as a kill would.
+// turnHooks are a test's: DoorTurn's clock, where it ends a turn as a kill would, and whether it
+// skips its sync, which only a crash of the machine would tell (macOS's is a full flush, which a
+// test of many turns would spend its time in).
 type turnHooks struct {
-	clock func() time.Time
-	endAt func(step string) bool
+	clock  func() time.Time
+	endAt  func(step string) bool
+	noSync bool
 }
 
 // reopenWait is how long an open of the log waits out a rotation (openPast).
