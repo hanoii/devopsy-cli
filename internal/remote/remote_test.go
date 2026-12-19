@@ -4664,10 +4664,10 @@ func TestParseActivating(t *testing.T) {
 		{"4\trestore\t3\t1\n", false, "the restore of snapshot 1 as 4 was cut off past its switch: its run step may not have run", "run it again:|devopsy @vm1:prod --snapshots restore 1"},
 		// A kind this devopsy does not know, as a newer one may write: still said, with a release's fix.
 		{"3\trehearsal\t2\t\n", false, "release 3 was cut off past its switch: its run step may not have run", "release it again:|devopsy @app-prod --release"},
-		// A sync's holder cut in its run step, its parent the third field: a sync again, or the
-		// release again, but where a partial copy refuses the release.
-		{"3\tsync\tvm2:prod\t\n", false, "the sync from vm2:prod was cut off past its copy: the data is the parent's, but the run step may not have run", "sync it again:|devopsy @vm1:prod --sync; release it again:|devopsy @app-prod --release"},
-		{"3\treset\tvm2:prod\t\n", true, "the reset from vm2:prod was cut off past its copy: the data is the parent's, but the run step may not have run", "sync it again:|devopsy @vm1:prod --sync"},
+		// A sync's holder cut in its run step, its parent the third field: the release again, on
+		// the data as it is, but where a partial copy refuses it, or a sync again.
+		{"3\tsync\tvm2:prod\t\n", false, "the sync from vm2:prod was cut off past its copy, before its run step finished", "release it again, its run step on the data as it is:|devopsy @app-prod --release; sync it again:|devopsy @vm1:prod --sync"},
+		{"3\treset\tvm2:prod\t\n", true, "the reset from vm2:prod was cut off past its copy, before its run step finished", "sync it again:|devopsy @vm1:prod --sync"},
 	} {
 		a := ParseActivating(c.line)
 		if a == nil {

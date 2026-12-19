@@ -228,16 +228,18 @@ func ParseActivating(line string) *Activating {
 // as typed, an alias's with its source), a rollback again, a restore
 // again (ref the target's as typed); a sync where a sync's partial copy
 // (syncPartial) refuses a release, and its run step finishes the cut one.
-// A sync's holder cut in its run step (BySync) offers a sync again, and the release again
-// unless a partial copy refuses it.
+// A sync's holder cut in its run step (BySync) offers the release again unless a partial copy
+// refuses it, then a sync again.
 func (a *Activating) Cut(ref, releaseRef string, syncPartial bool) (what string, fixes []report.Remedy) {
 	release := report.Fix("release it again:", "devopsy @"+releaseRef+" --release")
 	if a.BySync() {
-		// In the activity's words for a holder cut past its copy (activity.AtCopied).
-		fixes = []report.Remedy{report.Fix("sync it again:", "devopsy @"+ref+" --sync")}
+		// In the activity's words for a holder cut past its copy (activity.AtCopied). A release
+		// first, which runs the run step on the data as it is (an import or a restore since may
+		// have replaced the copy), unless a partial copy refuses it; else a sync again.
 		if !syncPartial {
-			fixes = append(fixes, release)
+			fixes = append(fixes, report.Fix("release it again, its run step on the data as it is:", "devopsy @"+releaseRef+" --release"))
 		}
+		fixes = append(fixes, report.Fix("sync it again:", "devopsy @"+ref+" --sync"))
 		return activity.CutWords(activity.Line{Kind: a.Kind, Parent: a.From, Release: a.ID, At: activity.AtCopied}), fixes
 	}
 	// In the activity's words for the cut it ends (activity.CutWords).
