@@ -3,8 +3,11 @@ package activity
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -277,5 +280,67 @@ func TestReview1ATurnSweepsAnEndedTurnsTemporaryState(t *testing.T) {
 		if n := de.Name(); n != "lock" && n != "state" && n != DoorGaveUp {
 			t.Errorf("left in the project's directory after a turn and a flush: %s", n)
 		}
+	}
+}
+
+// A lock the flush lets go is free at once: a turn right after a flush never finds its
+// project's lock held, whatever the deploy user's devopsy starts beside its flush.
+//
+// BUG (review 1): FlushDoorTurns lets each lock go by closing its file alone, where every flock
+// devopsy takes in Go goes by pathlock.Release, its unlock and then the close
+// (internals/uids.md): a fork in flight anywhere in the process holds a copy of every
+// descriptor until its exec, and the lock stays held while a copy is open. The sweep's flush
+// runs in the deploy user's devopsy as an operation starts its commands: a project's turn
+// then waits, and says so, on a lock nobody holds, and the server's own line from a door,
+// whose turn is tried once, is left out.
+func TestReview1TheFlushLetsItsLocksGo(t *testing.T) {
+	t.Parallel()
+	g, state := doorTestLog(t)
+	dir := filepath.Dir(state)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	doorTurns(t, g, state, who, DoorCapsOf(0), Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project})
+	// What the deploy user's devopsy does beside a sweep: it starts commands.
+	stop := make(chan struct{})
+	var forks sync.WaitGroup
+	for range 8 {
+		forks.Add(1)
+		go func() {
+			defer forks.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = exec.Command("true").Run()
+				}
+			}
+		}()
+	}
+	defer func() {
+		close(stop)
+		forks.Wait()
+	}()
+	const flushes = 200
+	held := 0
+	for range flushes {
+		// A mark, so that the flush takes the directory's lock.
+		review1Mark(t, dir)
+		g.FlushDoorTurns(filepath.Dir(dir), func(string) bool { return true }, "", time.Time{})
+		f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ok, err := tryLock(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			held++
+		}
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}
+	if held > 0 {
+		t.Errorf("the lock was still held right after %d of %d flushes", held, flushes)
 	}
 }
