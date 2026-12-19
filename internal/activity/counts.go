@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/hanoii/devopsy-cli/internal/pathlock"
 )
 
 // HourFormat is a counted line's Hour: the start of the clock hour its count is of, RFC 3339 in
@@ -75,7 +77,7 @@ func (g Log) appendCounted(l Line, now time.Time) {
 		g.Append(l)
 		return
 	}
-	defer f.Close()
+	defer pathlock.Release(f)
 	hour := now.UTC().Format(HourFormat)
 	changed := g.flushPast(c, hour)
 	name := countKey(key)
@@ -125,7 +127,7 @@ func (g Log) flush(now time.Time) {
 	if !ok {
 		return
 	}
-	defer f.Close()
+	defer pathlock.Release(f)
 	if g.flushPast(c, now.UTC().Format(HourFormat)) {
 		g.writeCounts(f, c)
 	}
@@ -142,13 +144,19 @@ func countedKey(l Line) (Line, bool) {
 }
 
 // lockCounts opens the Counts file and takes its lock, tried once, with what it holds: an empty
-// map for a file that does not parse. False where it cannot be opened or its lock is held.
+// map for a file that does not parse. False where it cannot be opened or its lock is held. Its
+// caller lets it go with pathlock.Release, never a close alone, which a fork in flight would
+// leave held.
 func (g Log) lockCounts() (*os.File, counts, bool) {
 	f, err := os.OpenFile(g.Counts, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0o600)
 	if err != nil {
 		return nil, nil, false
 	}
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() || syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, false
+	}
+	if ok, err := pathlock.TryFlock(f, syscall.LOCK_EX); err != nil || !ok {
 		f.Close()
 		return nil, nil, false
 	}
