@@ -1192,3 +1192,20 @@ func TestAClaimIsANoteOfItsOwnClaimsAlone(t *testing.T) {
 			len(underFact), len(underFact[0].notes))
 	}
 }
+
+// A project user's first add gives its project an id while it runs, which its end carries and
+// its start, written before, does not (projectusers.go's op.set): the two are one operation of
+// the deploy user's, paired in one row, never a start with no end written beside its end.
+//
+// Bug: keyOf pairs by whose (as, project, claim), so the start without the id and the end with
+// it are two rows, the start shown as `no end written` (seen on a server, --project-users add).
+func TestAProjectUsersAddPairsWithTheIdItGave(t *testing.T) {
+	t.Parallel()
+	ops := activityOps(activityEntries(strings.Join([]string{
+		`{"t":"2026-12-20T04:36:11.213Z","op":"1797741369.c029fe","kind":"project-user-add","phase":"start","v":"v1.0.0","for":"shop","user":"devopsy","by":"ops@laptop","msg":"adding project shop's user started","pid":6691,"boot":"1eab4643-bede-42b1-88cc-07f76e25c942"}`,
+		`{"t":"2026-12-20T04:36:13.918Z","project":"19d25231ddae46f5","op":"1797741369.c029fe","kind":"project-user-add","phase":"end","result":"ok","took":2705,"for":"shop","user":"devopsy","by":"ops@laptop","msg":"project shop's user added","pid":6691,"boot":"1eab4643-bede-42b1-88cc-07f76e25c942"}`,
+	}, "\n")))
+	if len(ops) != 1 || ops[0].start == nil || ops[0].end == nil {
+		t.Errorf("a project user's add whose end carries the id it gave: %d row(s), want one with its start and its end", len(ops))
+	}
+}
