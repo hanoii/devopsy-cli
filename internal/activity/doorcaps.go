@@ -596,11 +596,13 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		f, turn := st.Fate(cut, caps, who)
 		switch f {
 		case FateCounted:
-			st.count(turn, cut.T)
+			// A mark's count keeps the mark's time as its last (its line's Last).
+			st.count(turn, cmp.Or(cut.Last, cut.T))
 		case FateOver:
 			// The request's own line, the first past its cap, names the request as its line
-			// does; its count's line, standing for every one after it, names none.
-			turn.T, turn.User, turn.Pid, turn.Boot, turn.Op = cut.T, cut.User, cut.Pid, cut.Boot, cut.Op
+			// does; its count's line, standing for every one after it, names none. A mark's keeps
+			// the mark's time.
+			turn.T, turn.User, turn.Pid, turn.Boot, turn.Op, turn.Last = cut.T, cut.User, cut.Pid, cut.Boot, cut.Op, cut.Last
 			write = append(write, turn)
 			st.spend(turn)
 		default:
@@ -613,12 +615,14 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 	// while this turn holds the lock makes a new mark, which this turn leaves for the next.
 	mark := filepath.Join(filepath.Dir(file), DoorGaveUpTaken)
 	_ = os.Rename(filepath.Join(filepath.Dir(file), DoorGaveUp), mark)
-	_, merr := os.Lstat(mark)
+	mfi, merr := os.Lstat(mark)
 	marked := merr == nil
 	if marked {
 		// The mark stands for however many waits ran out, none of them this turn's: its line
-		// names no process or invocation, as a count's line names none.
+		// names no process or invocation, as a count's line names none. Its last is the mark's
+		// own time, which a read's row of that mark pays by (pays), whatever line stands for it.
 		gaveUp.T, gaveUp.Op, gaveUp.Pid, gaveUp.Boot = "", "", 0, ""
+		gaveUp.Last = Time(mfi.ModTime())
 		if _, err := place(gaveUp); err != nil {
 			return failed(FateWritten, err)
 		}
@@ -910,18 +914,23 @@ func Pays(ps []Pending, l Line) bool {
 
 // pays says whether l, a line read, pays p, a row looked at: a count's line the row of its own
 // name (owedName: its key and its hour), whatever either's count, the line being what was
-// written; a lock-gave-up line of the door's (no op) of p's project the mark's row, written no
-// earlier than the mark (a taken mark's included, its line written by the next turn).
+// written; a mark's row (one per mark file) by identity, the mark's own time in the line's last
+// (DoorTurn): its project's lock-gave-up on its turns' lock that is no claim, or the not-written
+// line or count standing for it past its cap.
 func pays(p Pending, l Line) bool {
 	if p.Line.Count > 0 {
 		return l.Count > 0 && owedName(p.Line) == owedName(l)
 	}
-	if p.Line.Kind != KindLockGaveUp || l.Kind != KindLockGaveUp || l.Op != "" || l.Project != p.Line.Project || l.As != p.Line.As {
+	if p.Line.Kind != KindLockGaveUp || p.Line.Last == "" || l.Last != p.Line.Last || l.Claim || l.Project != p.Line.Project || l.As != p.Line.As {
 		return false
 	}
-	lt, ok := l.When()
-	mt, mok := p.Line.When()
-	return ok && mok && !lt.Before(mt)
+	switch l.Kind {
+	case KindLockGaveUp:
+		return l.Lock == LockActivity
+	case KindNotWritten:
+		return l.Capped == KindLockGaveUp
+	}
+	return false
 }
 
 // DoorReadSuffix names a project's read lock beside its turns' directory, by its id
@@ -977,11 +986,16 @@ func doorPendingOf(dir, name string, owners DoorOwners, logged map[string]bool, 
 	now := time.Now().UTC().Format(HourFormat)
 	var ps []Pending
 	st := ReadDoorState(filepath.Join(dir, name, "state"))
-	// A wait that ran out, its lock-gave-up not written yet, by the mark's time.
-	if fi, ok := markOf(filepath.Join(dir, name)); ok && !fi.ModTime().Before(since) {
+	// A wait that ran out, its lock-gave-up not written yet: a row per mark file, by its time,
+	// which its line carries as its last (DoorTurn) and pays it by (pays).
+	for _, mark := range []string{DoorGaveUpTaken, DoorGaveUp} {
+		fi, err := os.Lstat(filepath.Join(dir, name, mark))
+		if err != nil || fi.ModTime().Before(since) {
+			continue
+		}
 		if o, _, known := DoorOwnerOf(dir, name, owners); known {
 			l := DoorGaveUpLine(o.Who)
-			l.Env, l.T = o.Level, Time(fi.ModTime())
+			l.Env, l.T, l.Last = o.Level, Time(fi.ModTime()), Time(fi.ModTime())
 			ps = append(ps, Pending{State: PendingDue, Line: l})
 		}
 	}
