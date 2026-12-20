@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/compose-spec/compose-go/v2/schema"
 )
 
 // One ask is one line, each field in its form: a list past MaxList keeps its first names and
@@ -66,5 +68,28 @@ func TestReview2MythosOneAskIsOneLineWhateverTheFormsOrder(t *testing.T) {
 	}
 	if got.More < 0 || got.More > listCount {
 		t.Errorf("the door's line counts %d more, past its form (%d):\n%s", got.More, listCount, b)
+	}
+}
+
+// A line's service, down and role take a service's name as compose takes one, by compose's own
+// schema (the pattern of a service's key), no more and no less: what a release left down is
+// named by the names compose gave the script.
+//
+// Found in review 2 (a bug, kept failing until fixed): ServiceName takes no name that starts
+// with "_", "." or "-", each of which compose takes, and the writer now holds a deploy user's
+// own lines to it (Formed in --activity-write's end and note, where main kept down as given): a
+// release that left a service _db down ends with no service named, its left-down note's words
+// " did not start again".
+func TestReview2MythosAServicesNameIsComposes(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"web", "db-1", "9lives", "a.b", "Web_2", "_db", ".cache", "-x", "a b", "a/b", "a:b", "café"} {
+		composes := schema.Validate(map[string]any{"services": map[string]any{name: map[string]any{"image": "busybox:1.37"}}}) == nil
+		if got := Fits("service", name); got != composes {
+			t.Errorf("service %q: the form takes it %v, compose %v", name, got, composes)
+		}
+		l := Formed(Line{Kind: KindLeftDown, Phase: PhaseNote, Env: "shop/prod", Down: []string{name}})
+		if got := slices.Contains(l.Down, name); got != composes {
+			t.Errorf("down %q: the form keeps it %v, compose takes it %v", name, got, composes)
+		}
 	}
 }
