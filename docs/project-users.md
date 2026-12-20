@@ -959,8 +959,9 @@ a read-only bind of the release has its own path, where a start has
 the door's copy. The door then checks the images' own labels too, once
 a release has fetched them. A start runs the program again.
 
-What it says goes on stderr, which the project user sees. Its exit
-says the verdict:
+What the program says goes on stderr. The project user sees it once
+the program ends, above the door's verdict. The program's exit says
+the verdict:
 
 - 0 allows the file;
 - 1 refuses it for the project to fix, and the door ends what the

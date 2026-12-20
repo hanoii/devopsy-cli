@@ -48,7 +48,8 @@ func TestVetWhatNamesItsLabel(t *testing.T) {
 // the project user to pass on, doorCouldNotTell: the project has nothing to change. Its stdout
 // holds only whole lines of its own forms, at most one problems line, within what the door
 // reads: anything else is a broken vet, the admin's, never run again even when it asked to be.
-// A start handed over exits 1 for every refusal, as any command does.
+// Its words on stderr are said with its verdict, above the door's line, an allow's too. A start
+// handed over exits 1 for every refusal, as any command does.
 func TestDoorVetVerdicts(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -62,11 +63,12 @@ func TestDoorVetVerdicts(t *testing.T) {
 	}{
 		"allows":                {"exit 0", 0, ""},
 		"allows, a count":       {"echo 'problems 0'; exit 0", 0, ""},
-		"the project's":         {"echo 'bad label' >&2; exit 1", doorAskRefused, refusal + ", for what it says above, so nothing would start\n"},
+		"the project's":         {"echo 'bad label' >&2; exit 1", doorAskRefused, "bad label\n" + refusal + ", for what it says above, so nothing would start\n"},
 		"the project's, counts": {"echo 'problems 2'; exit 1", doorAskRefused, refusal + ": 2 problems, above, so nothing would start\n"},
 		"the project's, one":    {"echo 'problems 1'; exit 1", doorAskRefused, refusal + ": 1 problem, above, so nothing would start\n"},
-		"for now":               {"echo 'blog still starts' >&2; exit 3", doorForNow, forNow + ", so nothing would start: try again\n"},
-		"the admin's":           {"echo 'no jq' >&2; exit 2", doorCouldNotTell, failed},
+		"for now":               {"echo 'blog still starts' >&2; exit 3", doorForNow, "blog still starts\n" + forNow + ", so nothing would start: try again\n"},
+		"the admin's":           {"echo 'no jq' >&2; exit 2", doorCouldNotTell, "no jq\n" + failed},
+		"allows, its words":     {"echo 'checked' >&2; exit 0", 0, "checked\n"},
 		"another status":        {"exit 4", doorCouldNotTell, failed},
 		"killed by a signal":    {"kill -9 $$", doorCouldNotTell, failed},
 		"not there":             {"", doorCouldNotTell, failed},
