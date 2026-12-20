@@ -18,6 +18,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -321,8 +322,9 @@ func doorUserOn(t *testing.T, alias, project string) string {
 // project: the add's start and end, ok, and the removal's, ok, on no environment. A project
 // user's requests write the door's own lines, capped by the hour, and its devopsy's release
 // asks the door for its own lines, written as claims. A project user reads its own project's
-// lines alone, another project user none of them, and a user made anew under the same name none
-// of its former tenant's; its --follow is refused.
+// lines alone, the rotated files' included, read through real sudo as the deploy user in adm,
+// another project user none of them, and a user made anew under the same name none of its
+// former tenant's; its --follow is refused.
 func TestDoorActivityE2E(t *testing.T) {
 	const project = "dooract"
 	name := doorServer(t)
@@ -466,13 +468,47 @@ func TestDoorActivityE2E(t *testing.T) {
 	if capID == "" || mine != 3 {
 		t.Errorf("%s's read shows %d of its 3 compose lines (its id %q)", user, mine, capID)
 	}
+	// The log rotated as --server-setup rotates it, by logrotate through real sudo: the rotated
+	// files root's, group adm, 0640, which the door reads as the deploy user in adm. Its lines go
+	// to .1, then to .2.gz once another user's add fills the log again and it rotates again.
+	conf := setup.LogrotateText("devopsy", setup.AdmGroup, 10<<20, 366)
+	rotate := func() {
+		t.Helper()
+		if out, code := asRoot(t, name, "logrotate -f -s /tmp/devopsy-e2e-logrotate.state /tmp/devopsy-e2e-logrotate 2>&1"); code != 0 {
+			t.Fatalf("logrotate (%d): %s", code, out)
+		}
+	}
+	if out, code := asRoot(t, name, "usermod -aG "+setup.AdmGroup+" devopsy && printf '%s' "+quote(conf)+" >/tmp/devopsy-e2e-logrotate"); code != 0 {
+		t.Fatalf("the rotation's setup (%d): %s", code, out)
+	}
+	t.Cleanup(func() { asRoot(t, name, "rm -f /tmp/devopsy-e2e-logrotate /tmp/devopsy-e2e-logrotate.state") })
+	rotate()
 	// Another project user reads none of it.
 	other := doorUser(t, "dooractother")
 	t.Cleanup(func() { op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove dooractother") })
+	rotate()
+	if out, code := asRoot(t, name, "stat -c '%n %U:%G %a' "+activity.Path+".1 "+activity.Path+".2.gz 2>&1"); code != 0 ||
+		strings.TrimSpace(out) != activity.Path+".1 root:adm 640\n"+activity.Path+".2.gz root:adm 640" {
+		t.Fatalf("the rotated files (%d): %s", code, out)
+	}
+	otherShown := false
 	for _, e := range ownRead(other) {
 		if l := e.Line; l.Project == capID || l.As == user || l.For == project {
 			t.Errorf("%s's read shows another project's line: %+v", other, l)
 		}
+		otherShown = otherShown || e.Line.Kind == activity.KindProjectUserAdd
+	}
+	// Its add, in .1 now, and the compose lines in .2.gz: a door that does not read them (sudo
+	// with no adm in its groups) shows neither, and says W0018.
+	rotated := 0
+	for _, e := range ownRead(user) {
+		if e.Pending == "" && e.Open == "" && e.Line.As == user && e.Line.Kind == activity.KindCompose && e.Line.Count == 0 {
+			rotated++
+		}
+	}
+	if !otherShown || rotated != 3 {
+		said, _ := op(t, "/", "devopsy @"+user+"@doorsrv: --activity 2>&1 >/dev/null")
+		t.Errorf("the reads of the rotated files: %s's add shown %v, %s's compose lines %d of 3; the door said:\n%s", other, otherShown, user, rotated, said)
 	}
 	// --follow is refused before anything is read, never a read with no end.
 	if out, code := op(t, "/", "timeout 60 devopsy @"+user+"@doorsrv: --activity --follow 2>&1"); code != 1 {
