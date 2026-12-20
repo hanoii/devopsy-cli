@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -76,5 +78,41 @@ func TestReview3OpusAnAsksWaitForTheLiveUsersListIsSaid(t *testing.T) {
 	}
 	if !strings.Contains(said.String(), "waiting for another rewrite of the live project users' list") {
 		t.Errorf("an ask's wait for the live users' list said nothing to its caller: %q", said.String())
+	}
+}
+
+// A project user's operation started before a reboot and cut by it is one row in the admin's
+// --activity, and its open record, as the view takes it (userRecords) and --json prints it,
+// names the boot its start names: the door wrote that start in the boot it ran in, and the
+// deploy user's own open records keep their start's boot (openRecords, activity.OpenLine).
+//
+// Found in review 3 (kept failing until fixed): userRecords builds the record with
+// activity.DoorClaim, which sets the boot of the read, this one, where the door's start names
+// the boot it was asked in, so the record says the operation it shows cut began in this boot.
+func TestReview3OpusAClaimsOpenRecordNamesItsStartsBoot(t *testing.T) {
+	t.Parallel()
+	const before = "11111111-1111-4111-8111-111111111111"
+	log := filepath.Join(t.TempDir(), "activity.log")
+	write(t, log, "", 0o600)
+	w := newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, doorActivityRequest, doorTurns{})
+	// The door that wrote the start ran in the boot before this one.
+	w.boot = before
+	// What the user's devopsy asked at its start, and what its record holds (startOn).
+	start := activity.Formed(activity.Line{T: "2026-12-01T14:02:11.412Z", Op: testOp, Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: 4000000, Boot: before})
+	claim, err := activity.Claimed(start, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.claim(claim); err != nil {
+		t.Fatal(err)
+	}
+	logged := readString(log)
+	read := activity.OpenLine(activity.OpenCut, start) + "\n"
+	es := append(activityEntries(logged), userRecords([]byte(read), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid()))...)
+	if len(es) != 2 {
+		t.Fatalf("%d lines, want the start and its open record:\n%s%s", len(es), logged, read)
+	}
+	if es[0].Line.Boot != before || es[1].Line.Boot != es[0].Line.Boot {
+		t.Errorf("the door's start names boot %q, its open record %q", es[0].Line.Boot, es[1].Line.Boot)
 	}
 }
