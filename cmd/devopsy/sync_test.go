@@ -2926,7 +2926,7 @@ func TestExportImport(t *testing.T) {
 	_ = cmd.Process.Signal(syscall.SIGTERM)
 	_ = cmd.Wait()
 	waitFile(t, exportStopped, "the export's end", 10*time.Second, func() string { return eerr.String() })
-	if docker, _ := s.logs(); cmd.ProcessState.ExitCode() == 0 || !strings.Contains(eerr.String(), "export db: interrupted: what was written is incomplete") || !strings.Contains(docker, " start db app") {
+	if docker, _ := s.logs(); cmd.ProcessState.ExitCode() == 0 || !strings.Contains(eerr.String(), "export db: interrupted: what went to stdout is incomplete") || !strings.Contains(docker, " start db app") {
 		t.Errorf("interrupted export (%d):\n%s\n%s", cmd.ProcessState.ExitCode(), eerr.String(), docker)
 	}
 	write(t, filepath.Join(caps, "export"), "#!/bin/sh\necho \"dump of $1 from $COMPOSE_PROJECT_NAME custom=$DEVOPSY_DATA_CUSTOM stop=$DEVOPSY_DATA_STOP\"\n", 0o755)
@@ -2935,7 +2935,7 @@ func TestExportImport(t *testing.T) {
 	// with the way to start it; the spool goes. Without a target no
 	// mark.
 	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\n[ -z \"${FAKE_FAIL_IMPORT:-}\" ] || exit 4\n{ echo \"import $1 into $COMPOSE_PROJECT_NAME\"; cat; } > \"$FAKE_IMPORTED\"\n", 0o755)
-	if _, errs, code := s.runIO(append(stopped, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "import db: exit status 4") || !strings.Contains(errs, "the import of db did not complete: its data may be partial, and db and app stay down") || !strings.Contains(errs, "$ devopsy start db app") {
+	if _, errs, code := s.runIO(append(stopped, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "import db: exit status 4") || !strings.Contains(errs, "the import of db did not complete: db's data may be partial\ndevopsy: | db and app stay down\n") || !strings.Contains(errs, "$ devopsy start db app") {
 		t.Errorf("failing import (%d):\n%s", code, errs)
 	}
 	if docker, _ := s.logs(); !strings.Contains(docker, " stop db app") || strings.Contains(docker, " start ") {
@@ -2973,7 +2973,7 @@ func TestExportImport(t *testing.T) {
 	// said partial.
 	write(t, s.log+".shop", "FAKE_ONEOFF=db\n", 0o644)
 	write(t, filepath.Join(caps, "import"), "#!/bin/sh\ncat >/dev/null\nexit 4\n", 0o755)
-	if _, errs, code := s.runIO(append(env, "FAKE_DB=stream"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "the import of db did not complete: its data may be partial, and db and app stay down") {
+	if _, errs, code := s.runIO(append(env, "FAKE_DB=stream"), []byte("rows\n"), "--import", "db"); code == 0 || !strings.Contains(errs, "the import of db did not complete: db's data may be partial\ndevopsy: | db and app stay down\n") {
 		t.Errorf("a failing import of a running stream (%d):\n%s", code, errs)
 	}
 	if docker, _ := s.logs(); !strings.Contains(docker, "rm -f shop-db-run-1") || !strings.Contains(docker, " stop db app") || strings.Contains(docker, " start ") {

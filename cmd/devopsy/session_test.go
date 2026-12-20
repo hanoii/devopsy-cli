@@ -153,7 +153,7 @@ func TestServerHintsNameWhatTheOperatorTyped(t *testing.T) {
 	write(t, filepath.Join(s.base, "current", ".devopsy", "commands", "said"), saidCommand, 0o755)
 
 	if _, out, code := s.runIO(append(s.env, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "@box", "--import", "db", "--yes"); code == 0 || !s.mark().IsImport() ||
-		!strings.Contains(out, "see the ways out:\ndevopsy: | $ devopsy @box --status\n") {
+		!strings.Contains(out, "to see the ways out:\ndevopsy: | $ devopsy @box --status\n") {
 		t.Fatalf("a failing import's way out by the address typed (%d):\n%s", code, out)
 	}
 	for _, args := range [][]string{{"@box", "--import", "db", "--resolved", "--yes"}, {"@box", "fix"}} {

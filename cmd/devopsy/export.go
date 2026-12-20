@@ -184,7 +184,7 @@ func runExport(cwd string, args []string) int {
 		if canClone {
 			_ = os.Remove(checked)
 		}
-		code := failErr(err)
+		code := failErr(fmt.Errorf("export %s: %w: nothing exported", name, err))
 		restoreErr = restore()
 		return ends(err, code)
 	}
@@ -250,7 +250,7 @@ func runExport(cwd string, args []string) int {
 	code := 0
 	if err != nil {
 		err = interrupted(ctx, err)
-		err = fmt.Errorf("export %s: %w: what was written is incomplete", name, err)
+		err = fmt.Errorf("export %s: %w: what went to stdout is incomplete", name, err)
 		code = failErr(err)
 	}
 	if !restored {

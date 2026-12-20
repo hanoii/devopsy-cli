@@ -443,7 +443,7 @@ func stopForNewOwners(ctx context.Context, cwd string, owned projectOwned, entri
 	}
 	report.Info(cli.StoppingLine(set, stop))
 	if err := compose(cwd, errOut, append([]string{"stop"}, stop...)...); err != nil {
-		return fmt.Errorf("docker compose stop: %w", err)
+		return stopFailed(stop, err)
 	}
 	return nil
 }

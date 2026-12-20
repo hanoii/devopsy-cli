@@ -139,7 +139,7 @@ func TestImportMarkOnTarget(t *testing.T) {
 	// and worker (depending on it) stay down, recorded.
 	_, out, code := s.runIO(append(s.env, "FAKE_FAIL_IMPORT=1"), []byte("rows\n"), "@prod", "--import", "db", "--yes")
 	docker, _ := s.logs()
-	if m := s.mark(); code == 0 || !m.IsImport() || m.From != "db" || !strings.Contains(out, "the import of db did not complete: its data may be partial, and app, db and worker stay down") {
+	if m := s.mark(); code == 0 || !m.IsImport() || m.From != "db" || !strings.Contains(out, "the import of db did not complete: db's data may be partial\ndevopsy: | app, db and worker stay down\n") {
 		t.Fatalf("a failing import (%d), mark %+v:\n%s", code, m, out)
 	}
 	// Each stop line names the import's own record, its stopper.
@@ -347,7 +347,7 @@ exit 0
 		args                          []string
 	}{
 		{"an export's run", "* --door request * run * --name devopsy-export-*", "devopsy: export app: ", "", []string{cli.ExportFlag, "app"}},
-		{"an export's compose stop", "* --door compose * stop *", "devopsy: docker compose stop: ", "", []string{cli.ExportFlag, "app"}},
+		{"an export's compose stop", "* --door compose * stop *", "devopsy: export app: stopping app: ", "", []string{cli.ExportFlag, "app"}},
 		{"an import's run", "* --door request * run * --name devopsy-import-*", "devopsy: import app: ", tar, []string{cli.ImportFlag, "app", "--yes"}},
 	} {
 		write(t, refuse, c.refused+"\n", 0o644)
@@ -431,7 +431,7 @@ func TestImportLandingAndEndFail(t *testing.T) {
 	s.logs()
 	_, errs, code = s.runIO(append(gone, "FAKE_EXTRACT_BREAK="+flag, "FAIL_STOP_IF="+flag), out, "@prod", "--import", "app", "--yes")
 	docker, _ := s.logs()
-	if code == 0 || readMark(base) == nil || !strings.Contains(errs, "the import of app completed, but") || !strings.Contains(errs, "docker compose stop") {
+	if code == 0 || readMark(base) == nil || !strings.Contains(errs, "the import of app completed, but") || !strings.Contains(errs, "stopping app: exit status 1") {
 		t.Errorf("a landing and a stop both failing (%d), mark %+v:\n%s\n%s", code, readMark(base), errs, docker)
 	}
 	if rec := readString(filepath.Join(base, syncState)); !strings.Contains(rec, "stop app ") {
@@ -451,7 +451,7 @@ func TestImportBeforeWriteStartFails(t *testing.T) {
 	if code == 0 || s.mark() != nil || fileExists(s.imported) {
 		t.Fatalf("(%d), mark %+v, imported %v:\n%s\n%s", code, s.mark(), fileExists(s.imported), errs, docker)
 	}
-	if !strings.Contains(errs, "docker compose stop: exit status 1: nothing imported") || !strings.Contains(errs, "devopsy: error: app stays down\ndevopsy: | the next release or import here starts it\n") || !strings.Contains(errs, "$ devopsy @prod up -d\n") {
+	if !strings.Contains(errs, "stopping app: exit status 1: nothing imported") || !strings.Contains(errs, "devopsy: error: app stays down\ndevopsy: | the next release or import here starts it\n") || !strings.Contains(errs, "$ devopsy @prod up -d\n") {
 		t.Errorf("what it says:\n%s", errs)
 	}
 	down := s.stopped()

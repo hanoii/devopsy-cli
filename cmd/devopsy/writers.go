@@ -148,7 +148,7 @@ func stopRecording(cwd string, stop []string, was map[string]string) error {
 		}
 	}
 	if err := compose(cwd, errOut, append([]string{"stop"}, stop...)...); err != nil {
-		errs = append(errs, fmt.Errorf("docker compose stop: %w", err))
+		errs = append(errs, stopFailed(stop, err))
 	}
 	return errors.Join(errs...)
 }
@@ -354,7 +354,7 @@ func endImport(cwd, name string, services []cli.SyncService, record, wasRunning 
 		}
 	}
 	if len(stop) > 0 {
-		report.Info("stopping " + report.Names(stop).String() + ": the import may still write, and its data may be partial")
+		report.Info("stopping " + report.Names(stop).String() + ": the import may still write")
 		var was map[string]string
 		if record {
 			was = map[string]string{}

@@ -163,7 +163,7 @@ func TestSyncStreamDatabase(t *testing.T) {
 	srv(t, "touch fail-export-db")
 	out, code = op(t, dir, "{ devopsy @prod --export db; echo $? >/tmp/sqldb-export.code; } | devopsy @dev --import db --yes")
 	exported, _ := op(t, "/", "cat /tmp/sqldb-export.code")
-	if strings.TrimSpace(exported) == "0" || !strings.Contains(out, "what was written is incomplete") {
+	if strings.TrimSpace(exported) == "0" || !strings.Contains(out, "what went to stdout is incomplete") {
 		t.Errorf("the export's failure not visible (export %s, import %d):\n%s", exported, code, out)
 	}
 	if code != 0 || rows(t, name, "dev", "db") != "" {

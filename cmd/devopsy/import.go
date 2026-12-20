@@ -694,15 +694,16 @@ func (r importRun) failed(cause error) int {
 		what = report.Names(down).String() + " " + report.Names(down).Pick("stays down", "stay down")
 	}
 	lv := report.Outcome(report.ErrorLevel, cause)
+	msg := "the import of " + r.name + " did not complete: " + r.name + "'s data may be partial"
 	if !r.onTarget {
 		fixes := []report.Remedy{report.Fix("import it again, a complete file on its stdin:", "devopsy "+cli.ImportFlag+" "+r.name)}
 		if len(down) > 0 {
 			fixes = append(fixes, report.Fix("start "+report.Names(down).Pick("it", "them")+" on the data as it is:", "devopsy start "+strings.Join(down, " ")))
 		}
-		report.SayErr(lv, &report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
+		report.SayErr(lv, &report.Failure{Msg: msg, Details: []string{what}, Remedies: fixes})
 		return exit
 	}
-	report.Say(lv, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until "+r.completer()+" completes", nil, report.Offer(report.Hint, "see the ways out:", sessionHint(r.cwd).On("--status")))
+	report.Say(lv, msg, []string{what, "nothing runs on " + r.name + "'s data until " + r.completer() + " completes"}, report.Offer(report.Hint, "to see the ways out:", sessionHint(r.cwd).On("--status")))
 	return exit
 }
 
@@ -710,7 +711,7 @@ func (r importRun) failed(cause error) int {
 // else an import of its service.
 func (r importRun) completer() string {
 	if r.inSync {
-		return "the sync it is part of"
+		return "the sync the import is part of"
 	}
 	return "an import of " + r.name
 }

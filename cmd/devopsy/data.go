@@ -146,9 +146,15 @@ func stopSetFor(cwd string, set []cli.Stopped, record bool, snapshot string) (st
 	}
 	report.Info(cli.StoppingLine(set, stopped))
 	if err := compose(cwd, errOut, append([]string{"stop"}, stopped...)...); err != nil {
-		return stopped, restore, fmt.Errorf("docker compose stop: %w", err)
+		return stopped, restore, stopFailed(stopped, err)
 	}
 	return stopped, restore, nil
+}
+
+// stopFailed is err, a stop of names that failed, named as the line before it said that stop
+// ("stopping app"), whichever of devopsy's stops it was.
+func stopFailed(names []string, err error) error {
+	return fmt.Errorf("stopping %s: %w", report.Names(names).String(), err)
 }
 
 // dependentNotices names the running services that depend on name and

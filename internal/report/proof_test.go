@@ -444,8 +444,8 @@ func TestPassingSaysAFailureOnce(t *testing.T) {
 	}
 	exit := errors.New("exit status 1")
 	p := stream("pulling\n", framed(':', "devopsy: error: refused for now"), framed(':', "devopsy: | try again"))
-	l.Fail(fmt.Errorf("export app: %w: what was written is incomplete", p.Failed(exit)))
-	if want := "pulling\ndevopsy: error: refused for now\ndevopsy: | try again\ndevopsy: export app: as said above: what was written is incomplete\n"; out.String() != want {
+	l.Fail(fmt.Errorf("export app: %w: what went to stdout is incomplete", p.Failed(exit)))
+	if want := "pulling\ndevopsy: error: refused for now\ndevopsy: | try again\ndevopsy: export app: as said above: what went to stdout is incomplete\n"; out.String() != want {
 		t.Errorf("a refusal said, then its failure:\n%s\nwant:\n%s", out.String(), want)
 	}
 	if !errors.Is(p.Failed(exit), exit) {

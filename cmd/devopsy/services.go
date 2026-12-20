@@ -42,7 +42,7 @@ func upFor(ctx context.Context, cwd, name string, keep, noDeps bool) (down func(
 		down = func() error {
 			report.Info("stopping " + name + " again: it was down before")
 			if err := compose(cwd, errOut, "stop", name); err != nil {
-				return fmt.Errorf("docker compose stop: %w", err)
+				return stopFailed([]string{name}, err)
 			}
 			return nil
 		}
@@ -501,7 +501,7 @@ func stopServices(cwd string, set []cli.Stopped) (stopped []string, err error) {
 	}
 	report.Info(cli.StoppingLine(set, stop))
 	if err := compose(cwd, errOut, append([]string{"stop"}, stop...)...); err != nil {
-		return stop, fmt.Errorf("docker compose stop: %w", err)
+		return stop, stopFailed(stop, err)
 	}
 	return stop, nil
 }
