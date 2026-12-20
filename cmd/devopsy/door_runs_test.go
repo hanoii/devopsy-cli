@@ -255,6 +255,10 @@ func TestARunUnrecordedRefusesItsStarts(t *testing.T) {
 	if !strings.Contains(out, report.DoorRecordsUnwritten.ID) {
 		t.Errorf("a start whose run is unrecorded does not say W0015:\n%s", out)
 	}
+	// The refusal is one for now, as the user is told, never a wait that ran out: none did.
+	if len(ls) == 1 && (ls[0].Exit == nil || *ls[0].Exit != doorForNow) {
+		t.Errorf("a start whose run is unrecorded: its line %+v, want its exit %d, for now", ls[0], doorForNow)
+	}
 	for _, env := range [][]string{{"DEVOPSY_TEST_DOOR_DOWN=-v", "DEVOPSY_TEST_DOOR_ASKED=down"}, {"DEVOPSY_TEST_DOOR_VERB=ps -a"}} {
 		if out, _ := run(env...); !strings.Contains(out, "ARGS: compose ") {
 			t.Errorf("%s, its run unrecorded, did not go on:\n%s", env[0], out)

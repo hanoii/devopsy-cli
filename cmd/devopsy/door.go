@@ -299,7 +299,12 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 		}
 	}
 	// A wait for the project's turn that ran out writes no line, which would wait for it again.
-	doorRefuse(refusalLine{kind: doorKindOf(err), code: adminCode, none: errors.As(err, new(turnRanOut))}, what, func() {
+	// What the door could not keep is refused for now, as its words say, though said as a wait.
+	kind := doorKindOf(err)
+	if errors.As(err, new(unkept)) {
+		kind = refusedForNow
+	}
+	doorRefuse(refusalLine{kind: kind, code: adminCode, none: errors.As(err, new(turnRanOut))}, what, func() {
 		sayVetWords(l, words)
 		if doorKindOf(err) == waitRanOut {
 			var ended waitEnded
