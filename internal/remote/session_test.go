@@ -66,7 +66,7 @@ func TestSessionFromTakesOnlyWhatParses(t *testing.T) {
 			Session{Op: "1764597611.3fa2c1", By: "ci@runner", Run: "https://ci.example.com/runs/1"}},
 		{map[string]string{OpEnv: "1764597611", ByEnv: "ci@runner", RunEnv: "https://ci.example.com/runs/1"}, Session{}},
 		{map[string]string{OpEnv: "1764597611.3fa2c1", ByEnv: "ci\x1b[31m", RunEnv: "http://ci.example.com/runs/1"}, Session{Op: "1764597611.3fa2c1"}},
-		{map[string]string{OpEnv: "1764597611.3fa2c1", ByEnv: strings.Repeat("b", byMax+1), RunEnv: "https://ci.example.com/" + strings.Repeat("r", runMax)}, Session{Op: "1764597611.3fa2c1"}},
+		{map[string]string{OpEnv: "1764597611.3fa2c1", ByEnv: strings.Repeat("b", 257), RunEnv: "https://ci.example.com/" + strings.Repeat("r", 300)}, Session{Op: "1764597611.3fa2c1"}},
 	} {
 		if got := SessionFrom(getenv(c.env)); got != c.want {
 			t.Errorf("%v: %+v, want %+v", c.env, got, c.want)

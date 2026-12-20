@@ -1,6 +1,10 @@
 package report
 
-import "github.com/hanoii/devopsy-cli/internal/vocab"
+import (
+	"slices"
+
+	"github.com/hanoii/devopsy-cli/internal/vocab"
+)
 
 // Code names a condition a message is said with, so whoever can only pass the message on (a
 // project user) and whoever acts on it (the server's admin) name it the same: W and four
@@ -111,9 +115,9 @@ func (l *Logger) codeSaid(c Code) {
 	}
 }
 
-// SayForAdmin says c at lv to a reader who can only pass it on: Msg, then ForAdmin, and no
-// remedy (a warning of what goes on, an error of what the reader's command could not do).
-func (l *Logger) SayForAdmin(lv Level, c Code) {
+// SayForAdmin says c at lv to a reader who can only pass it on: Msg, its details, then ForAdmin,
+// and no remedy (a warning of what goes on, an error of what the reader's command could not do).
+func (l *Logger) SayForAdmin(lv Level, c Code, details ...string) {
 	l.codeSaid(c)
-	l.Say(lv, c.Msg(), []string{c.ForAdmin()})
+	l.Say(lv, c.Msg(), append(slices.Clip(details), c.ForAdmin()))
 }

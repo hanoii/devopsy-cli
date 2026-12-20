@@ -64,7 +64,7 @@ func (g Log) AppendCounted(l Line) { g.appendCounted(l, time.Now()) }
 
 // appendCounted is AppendCounted at now.
 func (g Log) appendCounted(l Line, now time.Time) {
-	if g.Path == "" {
+	if !g.On() {
 		return
 	}
 	key, counted := countedKey(l)

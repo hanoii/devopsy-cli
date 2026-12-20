@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 
 	"github.com/hanoii/devopsy-cli/internal/door"
@@ -119,7 +118,7 @@ func (s *doorSide) activeServices(file map[string]any, profiles, dir string) ([]
 	c.Stdin, c.Stderr = bytes.NewReader(checked), &said
 	out, err := c.Output()
 	if err != nil {
-		os.Stderr.Write(said.Bytes())
+		s.stderr().Write(said.Bytes())
 		return nil, fmt.Errorf("refused: compose could not read the file: %w", err)
 	}
 	var read struct {

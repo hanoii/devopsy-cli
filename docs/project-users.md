@@ -191,6 +191,13 @@ project as claiming, and the fetch waits for a removal, naming it as
 the scripts do (for example `waiting for the server's images, held by
 shop-prod (removing, 12s), up to 10 minutes`).
 
+The door shows nothing while it holds a lock that another request or
+the deploy user also takes, such as the server's images during a
+fetch. It keeps what it says meanwhile and shows it, in order, once it
+lets go of the last such lock. So the `done waiting for` line of a
+lock the door waited for shows only then, and so do both lines of a
+wait for another lock that started meanwhile.
+
 Docker skips layers it already holds. A registry could use that to
 serve a manifest naming another project's private layers without their
 content, or an image whose config names another project's layers over
@@ -839,9 +846,11 @@ under way, and cuts it. The start after a shutdown leaves a project
 user's project down where `--status` shows an operation cut
 ([Shutdown](servers.md#shutdown)).
 
-`activity-lines` is how many lines an hour the activity log takes of
+`activity-lines` is how many lines an hour the activity log takes for
 what the door does for the project user, 200 by default
-([Behind the door](activity.md#behind-the-door)). Reaching that number
+([Behind the door](activity.md#behind-the-door)), and as many again
+for the lines the project user's devopsy asks the door to write
+([A project user's devopsy](activity.md#a-project-users-devopsy)). Reaching that number
 never refuses a request. The door refuses for now a request that
 starts something or gives access when the log does not take the
 request's line, as that section says. A `stop` or a `down` given a time

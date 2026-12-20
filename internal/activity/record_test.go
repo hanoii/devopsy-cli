@@ -158,6 +158,8 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultOK, Changed: []string{"r1", "r2"}}, "releases r1, r2 removed"},
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultRefused}, "removing releases refused, nothing removed"},
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultOK}, "no releases removed: those asked were gone already"},
+		// Its ids all dropped (a claim's off their form): counted, never said gone already.
+		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultOK, More: 3}, "3 releases removed"},
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultFailed, Step: "images", Exit: &one, Changed: []string{"r1"}}, "removing releases failed (its images step, exit 1), after it removed r1"},
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultCut}, "removing releases was cut off, nothing removed"},
 		{Line{Kind: KindReleasesRemove, Phase: PhaseEnd, Result: ResultCut, Changed: []string{"r1"}}, "removing releases was cut off, after it removed r1"},

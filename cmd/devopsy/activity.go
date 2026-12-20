@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -25,14 +27,42 @@ import (
 // activityLog is the server's activity log as this devopsy writes it: the host's (activity.Path)
 // in a release build, under remote.HostRootEnv in a development one only (deployUserHost), the
 // lines it did not take counted beside the deploy user's server.yaml, and its counted lines there
-// too (activityCounts). None for a project user, whose lines the door writes, none inside a
-// door's request (inDoor), and none on a server --server-setup never set up (no record, the one
-// sign of one), which has no log to miss.
+// too (activityCounts). A project user's asks the door for each line (askActivity), which writes
+// it as a claim; none inside a door's request (inDoor), and none on a server --server-setup
+// never set up (no record, the one sign of one), which has no log to miss.
 func activityLog() activity.Log {
-	if asProjectUser() || inDoor {
+	switch {
+	case inDoor:
 		return activity.Log{}
+	case asProjectUser():
+		return activity.Log{Ask: askActivity}
 	}
 	return serverActivityLog()
+}
+
+// activityAskWait bounds a project user's ask for a line (askActivity): the door's side ends
+// itself a second before (activityAskEnd), and sudo is ended past it.
+const activityAskWait = 5 * time.Second
+
+// activityAnswerMax is what a project user's devopsy reads at most of the door's answer to an
+// ask for a line, which prints none.
+const activityAnswerMax = 64
+
+// askActivity asks the door to write line, a project user's (--door activity, the line on its
+// stdin), as one wait for the server's activity log, said once it goes on and bounded
+// (doorAsked, activityAskWait), none of the door's words passed on: activity.ErrNoLog where there is no
+// door to ask (sudo's own failure, or none to run) or the server writes no log (doorNoLog),
+// else the ask's error, which every caller but an operation's start drops.
+func askActivity(line []byte) error {
+	_, err := doorAsked(bytes.NewReader(line), activityAnswerMax, activityAskWait, "the server's activity log", doorActivityRequest)
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return nil
+	case !errors.As(err, &ee), ee.ExitCode() == doorNotHere, ee.ExitCode() == doorNoLog:
+		return activity.ErrNoLog
+	}
+	return err
 }
 
 // serverActivityLog is the server's log as its deploy user writes it, the door's lines included
@@ -72,21 +102,21 @@ func activityLine(kind, phase string) activity.Line {
 }
 
 // setSides fills l's parent and child, the other side of a sync by its resolved address, each
-// only where it reads as one (remote.IsAddress): a value a session or another server sent that
-// does not is dropped, the line still written.
+// only where it is of its form (activity.Forms): a value a session or another server sent that
+// is not is dropped, the line still written.
 func setSides(l *activity.Line, parent, child string) {
-	if remote.IsAddress(parent) {
+	if activity.Fits("parent", parent) {
 		l.Parent = parent
 	}
-	if remote.IsAddress(child) {
+	if activity.Fits("child", child) {
 		l.Child = child
 	}
 }
 
-// setService fills l's service only where name reads as a compose service's (serviceName): a
-// word an operator typed for one that is none is dropped, the line still written.
+// setService fills l's service only where name is of its form, a compose service's: a word an
+// operator typed for one that is none is dropped, the line still written.
 func setService(l *activity.Line, name string) {
-	if serviceName.MatchString(name) {
+	if activity.Fits("service", name) {
 		l.Service = name
 	}
 }
@@ -94,8 +124,9 @@ func setService(l *activity.Line, name string) {
 // noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
 // lock-gave-up note: lock by its name, held the wait's words, its environment env where the
 // wait's site knows it, else the release this devopsy runs in (waitEnv), what asked (goAsked).
-// None where this server writes no log, a project user's among them (activityLog); inside a
-// door's request, its writer's from begin on (doorWriter).
+// A project user's is asked of the door as a claim (activityLog), which takes only a lock that
+// user's devopsy waits on itself (activity.Claimed); none where this server writes no log;
+// inside a door's request, its writer's from begin on (doorWriter).
 func noteGaveUp(lock, held, env string) {
 	// The door's, through its request's writer, on the request's environment unless the wait's
 	// site named one.
@@ -104,7 +135,7 @@ func noteGaveUp(lock, held, env string) {
 		return
 	}
 	g := activityLog()
-	if g.Path == "" {
+	if !g.On() {
 		return
 	}
 	if env == "" {
@@ -164,15 +195,16 @@ func innermostOp() *goOp {
 // codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin goes
 // on the innermost operation open with a record, its end's code, its first one kept; with
 // none, it is a note of its own (admin-code, counted), on the release this devopsy runs in
-// (waitEnv). The code alone, never a value said with it. Nothing where this server writes no
-// log (a project user's devopsy, the door).
+// (waitEnv). The code alone, never a value said with it. A project user's devopsy asks the door
+// for that note (activityLog), a claim; nothing inside the door, nor where the server writes no
+// log.
 func codeSaid(c report.Code) {
 	if op := innermostOp(); op != nil && op.f != nil {
 		op.set(func(l *activity.Line) { l.Code = cmp.Or(l.Code, c.ID) })
 		return
 	}
 	g := activityLog()
-	if g.Path == "" {
+	if !g.On() {
 		return
 	}
 	l := activityLine(activity.KindAdminCode, activity.PhaseNote)
@@ -214,16 +246,16 @@ func invocationOp() string {
 }
 
 // sshFrom is the client's address and port in SSH_CONNECTION's value (client address, client
-// port, server address, server port), "" for none.
+// port, server address, server port), as a line's from takes it, "" for none.
 func sshFrom(conn string) string {
 	f := strings.Fields(conn)
-	if len(f) != 4 || net.ParseIP(f[0]) == nil {
+	if len(f) != 4 {
 		return ""
 	}
-	if _, err := strconv.ParseUint(f[1], 10, 16); err != nil {
-		return ""
+	if from := net.JoinHostPort(f[0], f[1]); activity.Fits("from", from) {
+		return from
 	}
-	return net.JoinHostPort(f[0], f[1])
+	return ""
 }
 
 // bootIDOf is h's kernel's boot id, "" where it cannot be read.

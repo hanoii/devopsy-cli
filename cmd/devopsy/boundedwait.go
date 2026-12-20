@@ -41,6 +41,10 @@ type boundedWait struct {
 	what, held, lock, env string
 	bound, every, quiet   time.Duration
 	done                  <-chan struct{}
+	// dropped says its caller drops the wait's failure, said nowhere else, and goes on (an ask):
+	// a wait said that then fails or reaches its bound says it went on without what it waited
+	// for, with no time, so its start is not the last word.
+	dropped bool
 }
 
 // wait goes through try, which says whether what is waited for is done (a lock taken): at
@@ -90,6 +94,9 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 		}
 		ok, err := try()
 		if err != nil {
+			if said && w.dropped {
+				log.Info("went on without " + w.what)
+			}
 			return err
 		}
 		if ok {
@@ -106,6 +113,9 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 				noteGaveUp(w.lock, cmp.Or(w.held, w.what), w.env)
 			}
 			say()
+			if w.dropped {
+				log.Info("went on without " + w.what)
+			}
 			return w.ended(bound)
 		}
 		if time.Now().After(speak) {
@@ -123,10 +133,18 @@ func newSharedBound(total time.Duration) *sharedBound {
 	return &sharedBound{deadline: time.Now().Add(total)}
 }
 
-// wait is w's wait, bounded by what is left of b, or w's own bound when it is less (within).
+// wait is w's wait, bounded by what is left of b, or w's own bound when it is less (under).
 func (b *sharedBound) wait(w boundedWait, ctx context.Context, log *report.Logger, try func() (bool, error)) error {
-	w.bound = b.within(cmp.Or(w.bound, waitBound))
-	return w.wait(ctx, log, try)
+	return b.under(w).wait(ctx, log, try)
+}
+
+// under is w bounded by what is left of b, or by its own bound when it is less (within); w as it
+// is for a nil b.
+func (b *sharedBound) under(w boundedWait) boundedWait {
+	if b != nil {
+		w.bound = b.within(cmp.Or(w.bound, waitBound))
+	}
+	return w
 }
 
 // within is the bound of a wait or a run whose own is own (0 for none) under b: the lesser of

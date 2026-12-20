@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -95,6 +96,10 @@ type doorSide struct {
 	// nil where the server writes no log.
 	lines  func(id string) *doorLines
 	writer *doorLines
+	// ask is an ask for a line as read from the caller (readAsk), askErr what kept it from
+	// reading as one.
+	ask    activity.Line
+	askErr error
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the
@@ -759,7 +764,7 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		r := s.bound.cut("reading the manifest of "+ref, cmp.Or(s.registryWait, doorReadWait))
 		r = r.stalls(registryFailure{waitEnded("the registry of " + ref + " did not answer within " + boundWords(r.bound))})
 		if err := g.runUnder(c, r); err != nil {
-			os.Stderr.Write(said.Bytes())
+			s.stderr().Write(said.Bytes())
 			if out.over {
 				// Past a registry's own limit: what it served, whatever buildx then said.
 				return nil, waitOr(err, report.Refused(fmt.Errorf("its registry served a manifest past the %d MiB a registry's own limit allows", maxManifest>>20)))

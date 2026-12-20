@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -67,6 +68,13 @@ func runDoorRead(args []string) int {
 		envs, err := projectEnvironments(filepath.Dir(path), path)
 		if err != nil || json.NewEncoder(os.Stdout).Encode(envs) != nil {
 			return 1
+		}
+		return 0
+	case "records":
+		// --activity's, as the deploy user lists its own open operations (openRecords): those
+		// of this user's environments and its destroys, by this user's rights.
+		for _, line := range ownOpenRecords(path) {
+			fmt.Println(line)
 		}
 		return 0
 	case "cut":

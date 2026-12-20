@@ -1280,3 +1280,21 @@ func gateWaitEnds(t *testing.T, host, gate, user string) {
 		t.Errorf("the wait did not end once the gate opened:\n%s", out.String())
 	}
 }
+
+// The gate's wait given up says W0017 as a code, a project user's too, the admin's detail in its
+// place of the fix: its line goes through OnCode as every code's, asked of the door for a
+// project user.
+func TestGateLeftIsSaidAsACode(t *testing.T) {
+	t.Parallel()
+	for _, projectUser := range []bool{false, true} {
+		var out strings.Builder
+		var told []string
+		l := report.New(&out, false, 0)
+		l.OnCode = func(c report.Code) { told = append(told, c.ID) }
+		sayGateLeft(l, projectUser, errors.New("waited a minute"))
+		if !slices.Equal(told, []string{report.ShutdownLeft.ID}) || !strings.Contains(out.String(), report.ShutdownLeft.Msg()) ||
+			strings.Contains(out.String(), report.ShutdownLeft.ForAdmin()) != projectUser {
+			t.Errorf("a project user's %v: told %v:\n%s", projectUser, told, out.String())
+		}
+	}
+}

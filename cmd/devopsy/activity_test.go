@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -292,7 +293,7 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 
 // An environment's address lists its lines alone; a line that does not parse shows as it is,
 // quoted; every cell goes through report.Copyable. A project user's line is its user's, what it
-// claims after it, never in its place.
+// claims after it, never in its place, and a claim's words say it is one.
 func TestActivityViewLines(t *testing.T) {
 	t.Parallel()
 	es := activityEntries(`{"t":"2026-12-01T14:02:11.412Z","op":"1.aaaaaa","kind":"server-setup","phase":"end","result":"ok","user":"devopsy","msg":"the server's setup applied, nothing to change"}
@@ -300,6 +301,8 @@ func TestActivityViewLines(t *testing.T) {
 not json` + "\x1b" + `
 {"t":"2026-12-01T14:04:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop","by":"admin"}
 {"t":"2026-12-01T14:05:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop"}
+{"t":"2026-12-01T14:06:00.000Z","as":"devopsy-shop","claim":true,"kind":"switch","phase":"note","env":"shop/dev","release":"20261201140023","user":"devopsy","msg":"current is now 20261201140023"}
+{"t":"2026-12-01T14:07:00.000Z","as":"devopsy-shop","claim":true,"kind":"not-written","phase":"note","capped":"snapshot","for":"shop","user":"devopsy","msg":"claims past their total in shop's environments not written: snapshot"}
 `)
 	if got := envLines(es, "shop/prod"); len(got) != 1 || got[0].Line.Kind != "release" {
 		t.Errorf("an environment's lines: %+v", got)
@@ -307,6 +310,14 @@ not json` + "\x1b" + `
 	g := activityGrid(es, time.UTC, false).String()
 	if who := []string{lineCells(es[3], time.UTC)[5], lineCells(es[4], time.UTC)[5]}; who[0] != "devopsy-shop (claims admin)" || who[1] != "devopsy-shop" {
 		t.Errorf("a project user's lines are of %q", who)
+	}
+	// A claim's words say it is one; a door's fact's do not, nor its line about claims past
+	// their total, which is its project's, at its level.
+	if what := []string{lineCells(es[4], time.UTC)[6], lineCells(es[5], time.UTC)[6], lineCells(es[6], time.UTC)[6]}; strings.HasPrefix(what[0], claimedWords) || what[1] != claimedWords+"current is now 20261201140023" || strings.HasPrefix(what[2], claimedWords) {
+		t.Errorf("a fact's, a claim's and the door's line of claims' words: %q", what)
+	}
+	if place := lineCells(es[6], time.UTC)[1]; place != "shop/" {
+		t.Errorf("the door's line of claims past their total is of %q, want its project's level", place)
 	}
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)
@@ -1123,5 +1134,81 @@ func TestActivityOneLineEndOwnsItsProcessNotes(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// The admin's --activity of the whole server offers why the last release that failed did by the
+// deploy user's own lines: a project user's claim of a failed release never takes the place of
+// the admin's own failure, and is never said in devopsy's own words as what happened.
+func TestAClaimTakesNoHintOfTheAdmins(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("--activity without a server reads the log of the Linux server it runs on")
+	}
+	env, host := activityHost(t)
+	now := time.Now().Add(-time.Minute)
+	line := func(l activity.Line, at time.Duration) string {
+		b, err := activity.Encode(l, now.Add(at), activity.MaxLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	own, claimed := "20261201120000", "20261201130000"
+	log := line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, 0) +
+		line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, time.Second) +
+		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 2*time.Second) +
+		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 3*time.Second)
+	write(t, filepath.Join(host, activity.Path), log, 0o640)
+	c := exec.Command(binary, "--activity")
+	c.Env, c.Dir = env, t.TempDir()
+	b, _ := c.CombinedOutput()
+	out := string(b)
+	if c.ProcessState.ExitCode() != 0 || !strings.Contains(out, "--log "+own) || strings.Contains(out, "devopsy: release "+claimed) {
+		t.Errorf("--activity (%d):\n%s", c.ProcessState.ExitCode(), out)
+	}
+}
+
+// A claim is a row of its own or a note of its user's own claimed operation, never a note under
+// another's line, whatever op, environment and pid it claims: a start and its end pair only
+// within one user (keyOf, its as), and so does a note with its operation, a server's
+// (serverOwner), an environment's (noteOwner) or a one-line end's (sameWhose): under the
+// deploy user's --gc, and under a fact the door wrote of the same user.
+func TestAClaimIsANoteOfItsOwnClaimsAlone(t *testing.T) {
+	t.Parallel()
+	gc := "1764597611.0000aa"
+	underGC := activityOps([]activity.Entry{
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseStart, User: "devopsy", Pid: 100}},
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindSnapshotPruned, Phase: activity.PhaseNote, Env: "shop/prod", Snapshot: "20261201120000",
+			As: "devopsy-shop", Project: "00000000000000aa", Claim: true, User: "devopsy", Pid: 200}},
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseEnd, Result: activity.ResultOK, User: "devopsy", Pid: 100}},
+	})
+	for _, op := range underGC {
+		if op.start != nil && op.start.Line.Kind == activity.KindGC && len(op.notes) > 0 {
+			t.Errorf("the admin's --gc holds a claim as its note: %s of %s", op.notes[0].Line.Kind, op.notes[0].Line.As)
+		}
+	}
+	underFact := activityOps(activityEntries(strings.Join([]string{
+		`{"t":"2026-12-01T14:00:00.000Z","as":"devopsy-shop","project":"00000000000000aa","op":"1764597611.3fa2c1","kind":"sync-key-added","phase":"end","result":"ok","env":"shop/dev","user":"deploy","pid":80}`,
+		`{"t":"2026-12-01T14:00:05.000Z","as":"devopsy-shop","project":"00000000000000aa","claim":true,"op":"1764597611.3fa2c1","kind":"switch","phase":"note","env":"shop/dev","release":"20261201120000","user":"deploy","pid":80}`,
+	}, "\n")))
+	if len(underFact) != 2 || len(underFact[0].notes) != 0 {
+		t.Errorf("a claimed note beside the door's fact of its op, environment and pid: %d row(s), %d note(s) under the fact, want 2 rows and no note",
+			len(underFact), len(underFact[0].notes))
+	}
+}
+
+// A project user's first add gives its project an id while it runs, which its end carries and
+// its start, written before, does not (projectusers.go's op.set): the two are one operation of
+// the deploy user's, paired in one row, never a start with no end written beside its end. A
+// project is whose a line is only on a project user's line (whoseOf).
+func TestAProjectUsersAddPairsWithTheIdItGave(t *testing.T) {
+	t.Parallel()
+	ops := activityOps(activityEntries(strings.Join([]string{
+		`{"t":"2026-12-20T04:36:11.213Z","op":"1797741369.c029fe","kind":"project-user-add","phase":"start","v":"v1.0.0","for":"shop","user":"devopsy","by":"ops@laptop","msg":"adding project shop's user started","pid":6691,"boot":"1eab4643-bede-42b1-88cc-07f76e25c942"}`,
+		`{"t":"2026-12-20T04:36:13.918Z","project":"19d25231ddae46f5","op":"1797741369.c029fe","kind":"project-user-add","phase":"end","result":"ok","took":2705,"for":"shop","user":"devopsy","by":"ops@laptop","msg":"project shop's user added","pid":6691,"boot":"1eab4643-bede-42b1-88cc-07f76e25c942"}`,
+	}, "\n")))
+	if len(ops) != 1 || ops[0].start == nil || ops[0].end == nil {
+		t.Errorf("a project user's add whose end carries the id it gave: %d row(s), want one with its start and its end", len(ops))
 	}
 }

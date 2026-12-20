@@ -1095,8 +1095,9 @@ esac
 					t.Errorf("a --gc interrupted in its last prune ends ok: %q", l.Msg)
 				}
 			}
-			// What went before the interrupt is in its end, failed in the build cache's step.
-			if name == activity.ResultFailed && (len(ls) != 2 || ls[1].Result != activity.ResultFailed || !slices.Equal(ls[1].Changed, []string{"1 one-off"})) {
+			// What went before the interrupt is in its end, failed in the build cache's step: a Go
+			// operation's own end, unformed, so its step is gc's word though no Steps lists it.
+			if name == activity.ResultFailed && (len(ls) != 2 || ls[1].Result != activity.ResultFailed || !slices.Equal(ls[1].Changed, []string{"1 one-off"}) || ls[1].Step != "build-cache") {
 				t.Errorf("its lines, want a start and an end failed after 1 one-off: %+v", ls)
 			}
 		})

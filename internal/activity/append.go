@@ -21,6 +21,10 @@ type Log struct {
 	// Max is a line's cap, its newline included: MaxLine when 0, MaxDoorLine for the door's
 	// lines, which always encode at it.
 	Max int
+	// Ask, a project user's, hands each line encoded to the door to write (--door activity), in
+	// Path's place and never with it: its error ErrNoLog where the server has no door or writes
+	// no log.
+	Ask func(line []byte) error
 	// test is a test's hooks into DoorTurn, nil for none.
 	test *turnHooks
 }
@@ -49,9 +53,36 @@ const reopenWait = 100 * time.Millisecond
 // line that does not encode never will, and is no reason to try again).
 func (g Log) Append(ls ...Line) bool { return g.appendOwed(ls, 0) }
 
+// ErrNoLog is an ask's error (Log.Ask) where the server has no door or writes no log.
+var ErrNoLog = errors.New("this server writes no activity log for this user")
+
+// On says whether g writes lines: to the log's file (Path) or through the door (Ask).
+func (g Log) On() bool { return g.Path != "" || g.Ask != nil }
+
+// Asked hands l, encoded at MaxLine, to g's door (Ask), its error the ask's, or Encode's for a
+// line that does not encode; ErrNoLog for a g that asks nothing.
+func (g Log) Asked(l Line) error {
+	if g.Ask == nil {
+		return ErrNoLog
+	}
+	line, err := Encode(l, time.Now(), MaxLine)
+	if err != nil {
+		return err
+	}
+	return g.Ask(line)
+}
+
 // appendOwed is Append, the first owed of ls lines counted unwritten already (a counter's owed
 // counts, flushPast): a line not taken counts once, however often it is tried again.
 func (g Log) appendOwed(ls []Line, owed int) bool {
+	if g.Ask != nil {
+		// Each asked alone: the door takes one line an ask, and counts nothing it owes.
+		taken := len(ls) > 0
+		for _, l := range ls {
+			taken = g.Asked(l) == nil && taken
+		}
+		return taken
+	}
 	if g.Path == "" || len(ls) == 0 {
 		return false
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 // activityHost is a server set up (its setup record) with an empty activity log under a host
@@ -69,8 +71,8 @@ func sweepOf(t *testing.T, env []string, base string) (string, int) {
 
 // An operation's lines through the writer: its start fills the record opened under its new
 // name and renames it, then writes the start, the script's pid its pid; a set changes what its
-// end carries; the end is written once, silent, from the record; and with no log, the start
-// exits ActivityOffExit with no record made.
+// end carries; the end is written once, silent, from the record, a field off its form dropped
+// (activity.Forms); and with no log, the start exits ActivityOffExit with no record made.
 func TestActivityWriteAnOperation(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -80,8 +82,10 @@ func TestActivityWriteAnOperation(t *testing.T) {
 	steps := [][]string{
 		{"start", activity.KindRollback, "--record", record, "--pid", "4242", "--env", "shop/prod"},
 		{"set", "release", "20261201140023", "--record", record},
-		{"end", "--record", record, "--result", activity.ResultFailed, "--step", "prepare", "--exit", "3"},
+		{"end", "--record", record, "--result", activity.ResultFailed, "--step", "prepare", "--exit", "3", "--prev", "yesterday", "--down", "web db;rm"},
 		{"end", "--record", record, "--result", activity.ResultCut},
+		// A field off its form is dropped, the line still written (activity.Forms).
+		{"note", activity.KindLockGaveUp, "--env", "shop/prod", "--pid", "4242", "--lock", activity.Locks[0], "--asked", "--" + strings.Repeat("a", 70)},
 	}
 	for _, args := range steps {
 		if out, code := activityWrite(t, env, args...); code != 0 || out != "" {
@@ -89,9 +93,10 @@ func TestActivityWriteAnOperation(t *testing.T) {
 		}
 	}
 	ls := activityLines(t, host)
-	if len(ls) != 2 || ls[0].Phase != activity.PhaseStart || ls[0].Pid != 4242 || ls[0].Op != "1764597611.3fa2c1" || ls[0].V != binaryVersion(t) ||
+	if len(ls) != 3 || ls[0].Phase != activity.PhaseStart || ls[0].Pid != 4242 || ls[0].Op != "1764597611.3fa2c1" || ls[0].V != binaryVersion(t) ||
 		ls[1].Phase != activity.PhaseEnd || ls[1].Result != activity.ResultFailed || ls[1].Release != "20261201140023" || ls[1].Step != "prepare" ||
-		ls[1].Exit == nil || *ls[1].Exit != 3 || ls[1].Pid != 4242 || ls[1].Took == nil {
+		ls[1].Exit == nil || *ls[1].Exit != 3 || ls[1].Pid != 4242 || ls[1].Took == nil || ls[1].Prev != "" || !slices.Equal(ls[1].Down, []string{"web"}) ||
+		ls[2].Kind != activity.KindLockGaveUp || ls[2].Asked != "" {
 		t.Errorf("%+v", ls)
 	}
 	if entries, _ := os.ReadDir(base); len(entries) != 0 {
@@ -813,5 +818,72 @@ func TestActivityWriteRecords(t *testing.T) {
 	}
 	if _, code := activityWrite(t, env, "end", "--record", record, "--result", activity.ResultOK, "--at", activity.AtRemoved); code != 2 {
 		t.Errorf("end at %s (%d)", activity.AtRemoved, code)
+	}
+}
+
+// A project user's start is asked of the door once its record is made (startOn, through
+// Log.Ask): where there is no door or no log (activity.ErrNoLog) the record goes and the
+// writer exits ActivityOffExit, its script then ending nothing; any other failure keeps the
+// record for its end to ask, and an answer writes nothing more here.
+func TestProjectUsersStartAsksTheDoor(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		answer error
+		code   int
+		kept   bool
+	}{
+		{nil, 0, true},
+		{activity.ErrNoLog, remote.ActivityOffExit, false},
+		{errors.New("the door's turn ran out"), 0, true},
+	} {
+		record := filepath.Join(t.TempDir(), activity.RecordName(activity.KindRelease, 4242))
+		write(t, record+activity.NewSuffix, "", 0o600)
+		var asked []activity.Line
+		g := activity.Log{Ask: func(b []byte) error {
+			var l activity.Line
+			if err := json.Unmarshal(b, &l); err != nil {
+				t.Error(err)
+			}
+			asked = append(asked, l)
+			return c.answer
+		}}
+		code := startOn(g, activity.KindRelease, map[string]string{"record": record, "pid": "4242", "env": "shop/prod"})
+		if code != c.code || fileExists(record) != c.kept || len(asked) != 1 || asked[0].Phase != activity.PhaseStart || asked[0].Env != "shop/prod" || asked[0].Pid != 4242 {
+			t.Errorf("answered %v: exit %d, record kept %v, asked %+v", c.answer, code, fileExists(record), asked)
+		}
+	}
+}
+
+// A line names the login that wrote it, whatever login the server's deploy user has: the deploy
+// user's record takes any login an address takes (setup.ParseDeployUser, remote.LoginName), and a
+// script's lines are that user's.
+func TestALineKeepsItsWritersLogin(t *testing.T) {
+	t.Parallel()
+	for _, login := range []string{"deploy", "Deploy", "deploy.User", "1deploy", "déploy", strings.Repeat("d", 40)} {
+		if name, err := setup.ParseDeployUser(setup.DeployUserText(login), remote.LoginName); err != nil || name != login {
+			t.Fatalf("the deploy user's record refuses %q: %v", login, err)
+		}
+		l := activity.Formed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", User: login})
+		if l.User != login {
+			t.Errorf("a line the deploy user %q wrote has user %q", login, l.User)
+		}
+	}
+}
+
+// A line keeps the environment it is of, whatever names its owners take: a project's, an
+// instance's and an environment's name have no cap of their own (remote.ValidName,
+// remote.ValidEnvName), only their whole, a claim's file name (uids.EnvOwner, 255 bytes).
+func TestALineKeepsALongNamesEnvironment(t *testing.T) {
+	t.Parallel()
+	long := "feature-" + strings.Repeat("a", 60)
+	if _, err := uids.EnvOwner("shop", "", long); err != nil || !remote.ValidEnvName(long) {
+		t.Fatalf("an environment's name of %d bytes is refused by its owners: %v", len(long), err)
+	}
+	env := "shop/" + long
+	if l := activity.Formed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env}); l.Env != env {
+		t.Errorf("a deploy user's line of an environment whose name has %d bytes has env %q", len(long), l.Env)
+	}
+	if _, err := activity.Claimed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env}, "shop"); err != nil {
+		t.Errorf("a project user's line of an environment whose name has %d bytes: %v", len(long), err)
 	}
 }

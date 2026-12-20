@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -55,7 +54,7 @@ func execLine(plan *cli.Plan) {
 	}
 	d := plan.Did
 	g, l, ok := placedLine(plan.Dir, d.Kind)
-	if !ok {
+	if !ok || !execWrites(g, d.Kind) {
 		return
 	}
 	switch d.Kind {
@@ -72,7 +71,7 @@ func execLine(plan *cli.Plan) {
 			l.SetChanged(services)
 		}
 	case activity.KindCommand, activity.KindCapability:
-		if commandName.MatchString(d.Command) {
+		if activity.Fits("command", d.Command) {
 			l.Command = d.Command
 		}
 	case activity.KindShell:
@@ -88,6 +87,13 @@ func execLine(plan *cli.Plan) {
 		l.TTY = term.IsTerminal(int(os.Stdin.Fd()))
 	}
 	g.AppendCounted(l)
+}
+
+// execWrites says whether g takes a line of what devopsy execs of kind: all but a project
+// user's compose word and shell (g asks the door, Log.Ask), which reach Docker through the door,
+// whose facts are their lines.
+func execWrites(g activity.Log, kind string) bool {
+	return g.Ask == nil || kind != activity.KindCompose && kind != activity.KindShell
 }
 
 // goRead writes a read devopsy makes in Go (--env-trace, --debug env) as execLine writes its
@@ -114,7 +120,7 @@ func placedLine(projectDir, kind string) (activity.Log, activity.Line, bool) {
 		return activity.Log{}, activity.Line{}, false
 	}
 	g := activityLog()
-	if g.Path == "" {
+	if !g.On() {
 		return g, activity.Line{}, false
 	}
 	env, release := releasePlace(projectDir)
@@ -152,10 +158,6 @@ const releasesDir = "releases"
 // oneServiceVerbs are compose's words on one service: the first word past their flags is it,
 // what follows its command or a path, never read for a service.
 var oneServiceVerbs = []string{"exec", "run", "attach", "export", "commit", "cp"}
-
-// commandName is a project command's name, or a capability's name and action, as a line keeps
-// it: a name off it is dropped, the line still written.
-var commandName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}( [A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$`)
 
 // composeServicesOf are the services of the release at projectDir that a compose word d names
 // among its words past its flags and their values (cli.ReadCompose, Did.Operands): for exec,

@@ -44,14 +44,15 @@ type generations struct {
 // dir is where the projects' generations are, for the vets (DEVOPSY_DOOR_GENERATIONS).
 func (g generations) dir() string { return door.GenerationsDirOf(g.doorDir) }
 
-// mutex takes project's mutex, exclusive, its wait said and bounded, its directory made: a vet
-// takes it too for a probe, never making it.
-func (g generations) mutex(project string) (*pathlock.Lock, error) {
+// mutex takes project's mutex, exclusive, its wait said and bounded, its words held while it is
+// held (takeHeldLock: a vet's bump takes another project's), its directory made: a vet takes it
+// too for a probe, never making it.
+func (g generations) mutex(project string) (*heldLock, error) {
 	if err := os.MkdirAll(door.GenerationsOf(g.doorDir, project), 0o700); err != nil {
 		return nil, err
 	}
 	w := boundedWait{what: "the record of " + project + "'s starts", held: "another request", bound: g.bound.within(cmp.Or(g.wait, generationsWait))}
-	return takeLock(context.Background(), door.GenerationMutexOf(g.doorDir, project), syscall.LOCK_EX, w, cmp.Or(g.log, report.Default()))
+	return takeHeldLock(context.Background(), door.GenerationMutexOf(g.doorDir, project), syscall.LOCK_EX, w, cmp.Or(g.log, report.Default()))
 }
 
 // take holds project's current generation for a start: under the project's mutex, its counter
