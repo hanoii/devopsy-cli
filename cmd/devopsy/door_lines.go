@@ -454,7 +454,7 @@ func lineUnwritten(err error) unkept {
 // runUnrecorded is the request's run the door could not record (recordThisRun), which its user's
 // end would not end.
 func runUnrecorded(err error) unkept {
-	return unkept{"the server could not record this request's process", report.DoorRecordsUnwritten, err}
+	return unkept{"the server could not record this request", report.DoorRecordsUnwritten, err}
 }
 
 // doorServerCodes are the codes the door says for a condition of the server's, not a user's:

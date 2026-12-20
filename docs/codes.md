@@ -154,14 +154,15 @@ Its sessions on the server alone (`--shell-host`, `--server-info`,
 
 ## W0015
 
-The door writes, at a request's start, the list of the live project
+At a request's start, the door writes the list of the live project
 users, the record of each project's starts and the record of the
-request's own process, by which removing the project user ends it. When
-a write fails for another reason than a wait (a disk full, a file's
-owner or mode changed under `~/.config/devopsy/door/`), it refuses the
-request with `W0015`, the error in `<space>/refused.log`. When only the
-process's record fails, it refuses for now only a request that starts
-something or gives access, and a stop or a read goes on.
+request's own process, which is how removing the project user ends
+that process. When a write fails for a reason other than a wait (a
+disk full, a file's owner or mode changed under the deploy user's
+`~/.config/devopsy/door/`), the door refuses the request with `W0015`
+and writes the error in `<space>/refused.log`. When only the process's
+record fails, the door refuses for now only a request that starts
+something or gives access: a stop or a read goes on.
 
 ## W0016
 

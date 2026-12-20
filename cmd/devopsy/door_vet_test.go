@@ -917,20 +917,35 @@ func TestAFirstRunsWordsAreSaidWhenItsRerunIsRefused(t *testing.T) {
 }
 
 // A vet's words with no last newline get one before the door's line (sayVetWords), which starts
-// a line of its own and so reads as the door's.
+// a line of its own and so reads as the door's; words past vetMaxOut, cut mid-line, are said cut
+// by a line of the door's after them, and the refusal's record says so too.
 func TestAVetsWordsWithNoNewlineLeaveTheDoorsLineItsOwn(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	vet := filepath.Join(dir, "vet")
-	write(t, vet, "#!/bin/sh\ncat >/dev/null\nprintf 'vetted.x: not on this server' >&2\nexit 1\n", 0o755)
-	var said bytes.Buffer
-	side := vetSide(t, &said)
-	if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil); code == 0 {
-		t.Fatalf("the vet's refusal allowed: said:\n%s", said.String())
+	for _, c := range []struct {
+		what, words string
+		cut         bool
+	}{
+		{"no last newline", "printf 'vetted.x: not on this server' >&2", false},
+		{"past the cap", "head -c 70000 /dev/zero | tr '\\0' x >&2", true},
+	} {
+		dir := t.TempDir()
+		vet := filepath.Join(dir, "vet")
+		write(t, vet, "#!/bin/sh\ncat >/dev/null\n"+c.words+"\nexit 1\n", 0o755)
+		var said bytes.Buffer
+		side := vetSide(t, &said)
+		if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil); code == 0 {
+			t.Fatalf("%s: the vet's refusal allowed: said:\n%s", c.what, said.String())
+		}
+		lines := strings.Split(strings.TrimSuffix(said.String(), "\n"), "\n")
+		if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "devopsy: error: refused by ") }) {
+			t.Errorf("%s: the door's verdict starts no line of its own:\n%s", c.what, said.String())
+		}
+		if cutSaid := slices.Contains(lines, "devopsy: the vet's words past the first 64 KiB were left out"); cutSaid != c.cut {
+			t.Errorf("%s: the cut said %v, want %v:\n%.300s", c.what, cutSaid, c.cut, said.String())
+		}
 	}
-	lines := strings.Split(strings.TrimSuffix(said.String(), "\n"), "\n")
-	if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "devopsy: error: refused by ") }) {
-		t.Errorf("the door's verdict starts no line of its own:\n%s", said.String())
+	if what, _ := withVetWords("refused", vetSaid{errors.New("refused"), vetWords{"x", true}}); !strings.HasSuffix(what, "the vet said, its words "+vetCutWords+": x") {
+		t.Errorf("a refusal's record of words cut: %q", what)
 	}
 }
 

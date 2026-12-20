@@ -132,7 +132,7 @@ Its keys come in this order, each where it has a value:
 | `flags` | on a compose line the door wrote, compose's flags after its command, by name, never their values |
 | `image`, `digest` | on an `image-fetch`, the image as the compose file names it and the digest fetched |
 | `capped` | on a `not-written` line, the kind of the lines not written |
-| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone; `last` alone, on a project's `lock-gave-up` for its `activity` lock or the `not-written` line written in its place, is the time its first wait ran out ([Behind the door](#behind-the-door)) |
+| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone; on a project's `lock-gave-up` line for its `activity` lock, or the `not-written` line written in its place, `last` is instead the time the line's first wait ran out ([Behind the door](#behind-the-door)) |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
 | `from` | the client's address and port, as the session's SSH connection says |
@@ -395,7 +395,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `door-request` | `exec`, a request of a project user's other than compose that the door let through and that changes something, before it runs, its `what` the request's class, counted ([Behind the door](#behind-the-door)) | `a container removed`, or its class's words, or `a util container ran: <form>` |
 | `image-fetch` | a note, as the door starts to fetch an image from its registry for a project user, its `image` and `digest` | `fetching <image> from its registry (<digest>)` |
 | `sync-key-added` | one line, as the door authorizes a sync's key for a project user's login, before the key is in place, its `env` the child's, its `op` the sync's | `a sync's key <fingerprint> authorized for <env>` |
-| `door-refused` | a note, a request the door refused a project user, counted | `the door refused <asked>`, with `, by a vet's verdict`, and its kind: `(to fix)`, `(for now)`, `(a wait ran out)` or `(the door could not tell)` |
+| `door-refused` | a note, a request the door refused a project user, counted | `the door refused <asked>`, `<asked>` a compose verb (`up`) or the request in words (`reading the firewall`), then `, by a vet's verdict` on a vet's refusal, and its kind: `(to fix)`, `(for now)`, `(a wait ran out)` or `(the door could not tell)` |
 | `not-written` | a note, as a project user's lines of one kind first go past their cap on an environment in an hour (its `env`) or past the project user's total, its `activity-lines` (no `env`, its `for` the project), its `capped` their kind, its `claim` `true` where they are claims, counted | `lines past their cap on <env> not written: <kind> <verb>`, or `<kind> (<class's words>)`; past the total, `lines past their total in <project>'s environments not written:` and the same; for claims, `claims` in place of `lines` and the kind alone |
 
 `changed` names the setup's items as `--server-setup` shows them (for
@@ -501,17 +501,20 @@ written, `--activity` shows them as it shows any count not yet written
 
 A project's requests take turns to write to the log. A request that
 waits more than 10 seconds for its turn is refused as a wait that ran
-out, with nothing changed, and writes no `door-refused` line. The
-project's next request, or the deploy user's next command that writes
-the project's counts (above), then writes a `lock-gave-up` line naming
-the project's `activity` lock for the waits that ran out before it,
-however many; those that run out while it is written get a line of
-their own. The line's `last` is the time the first of its waits ran
-out, not the last, and past the cap of its kind the `not-written` line
-written in its place carries the same `last`. Until the line is
-written, `--activity` shows it as a count not yet written ([Reading
-it](#reading-it)). `refused.log` has each refusal, and none counts as a
-line the log did not take (`W0016`).
+out, with nothing changed. It writes no `door-refused` line:
+`refused.log` has each of these refusals, and none counts as a line
+the log did not take (`W0016`).
+
+The project's next request, or the deploy user's next command that
+writes the project's counts (above), writes one `lock-gave-up` line
+for every wait that ran out before it, naming the project's `activity`
+lock. A wait that runs out while that line is written gets a line of
+its own. Until the line is written, `--activity` shows it as a count
+not yet written ([Reading it](#reading-it)).
+
+The line's `last` is the time its first wait ran out, not its last.
+Once `lock-gave-up` lines are past their cap, the `not-written` line
+written in its place carries the same `last`.
 
 When the door cannot write a line for a request (the disk is full, a
 write fails, or the project's state beside the deploy user's

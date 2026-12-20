@@ -10,10 +10,12 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -402,8 +404,11 @@ func readActivity(age string) (activity.Read, int) {
 		return activity.Read{}, failErr(err)
 	}
 	if len(r.Unread) > 0 {
-		report.Warn("the activity log's rotated files that could not be read, their lines left out: "+strings.Join(r.Unread, ", "),
-			"the deploy user reads them as a member of the "+setup.AdmGroup+" group, which --server-setup adds it to, from its next login")
+		detail := "move a damaged file out of " + filepath.Dir(activity.Path) + "/; the next rotation puts back an owner or mode changed by hand"
+		if admMayBeWhy(filepath.Dir(deployUserHost().path(activity.Path)), r.Unread) {
+			detail = "this session is not in the " + setup.AdmGroup + " group, which reads them: --server-setup adds the deploy user to " + setup.AdmGroup + ", and its next login is in it"
+		}
+		report.Warn("these rotated files of the activity log could not be read, their lines left out: "+strings.Join(r.Unread, ", "), detail)
 	}
 	if r.Unlisted != "" {
 		report.Default().Say(report.WarnLevel, "the activity log's directory could not be listed, the lines of its rotated files left out: "+r.Unlisted,
@@ -411,6 +416,40 @@ func readActivity(age string) (activity.Read, int) {
 			setupFix(report.Fix, sessionServer(), "run the server's setup, which puts back the directory's owner, group and mode:"))
 	}
 	return r, -1
+}
+
+// admMayBeWhy says whether the adm group can be why this process could not read one of the
+// rotated files unread, in dir: it is not in adm, and one of them is adm's to read (unreadBy). A
+// file damaged, or whose owner or mode was changed by hand, is no matter of adm's.
+func admMayBeWhy(dir string, unread []string) bool {
+	g, err := user.LookupGroup(setup.AdmGroup)
+	if err != nil {
+		return false
+	}
+	adm, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return false
+	}
+	groups, _ := os.Getgroups()
+	return unreadBy(adm, append(groups, os.Getegid()), dir, unread)
+}
+
+// unreadBy says whether one of the files unread in dir is one group adm reads (its group, its
+// group's read bit) and groups, a process's, do not hold adm.
+func unreadBy(adm int, groups []int, dir string, unread []string) bool {
+	if slices.Contains(groups, adm) {
+		return false
+	}
+	for _, name := range unread {
+		info, err := os.Stat(filepath.Join(dir, filepath.Base(name)))
+		if err != nil {
+			continue
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Gid) == adm && info.Mode().Perm()&0o040 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // activityEntries are the lines the server printed (--activity-read), each as --activity
@@ -827,7 +866,7 @@ func releaseFailed(result string) bool {
 // follow would be a process of the deploy user's that never ends, behind the door's bounded
 // reads.
 func followRefused() int {
-	report.Default().Say(report.ErrorLevel, "following the activity log is the server's deploy user's, never a project user's: nothing read", nil,
+	report.Default().Say(report.ErrorLevel, "only the server's deploy user follows the activity log: nothing read", nil,
 		report.Hint("to see the newest lines, run --activity without --follow, with --since to set how far back it reads"))
 	return 1
 }

@@ -292,7 +292,7 @@ func uidsOfOwners(claims []uids.Claim, owners []uids.Owner) []uint32 {
 func freeUIDs(s uids.Store, env uids.Owner, gone func() error, down func(name string) error) error {
 	lock, err := s.LockStart(env, syscall.LOCK_EX)
 	if err != nil {
-		return err
+		return startHeld(err)
 	}
 	defer lock.Close()
 	// Again under the lock: a release of it while the free waited for a start made it anew.
@@ -317,11 +317,22 @@ func freeUIDs(s uids.Store, env uids.Owner, gone func() error, down func(name st
 	}
 	plock, err := s.LockStart(project, syscall.LOCK_EX)
 	if err != nil {
-		return err
+		return startHeld(err)
 	}
 	defer plock.Close()
 	_, err = s.FreeIfUnused(project, plock)
 	return err
+}
+
+// startHeld is err, a wait for a start lock taken exclusive, with what holds it said where the
+// wait gave up (waitEnded): a start there still running, which the free waits out.
+func startHeld(err error) error {
+	if !errors.As(err, new(waitEnded)) {
+		return err
+	}
+	f := report.Wrapf(nil, "%w", err)
+	f.Details = []string{"a start still holds it: a release, or a compose command a project user ran through the door"}
+	return f
 }
 
 // downArgs take a compose project down by its name alone, whatever is left of it.

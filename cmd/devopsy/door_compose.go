@@ -330,7 +330,8 @@ func doorLimits() error {
 		if err := raiseLimit(u.resource); err != nil {
 			return err
 		} else if l := limitOf(u.resource); l.Max != unix.RLIM_INFINITY {
-			return fmt.Errorf("refused: the door runs with no %s limit, and its caller's cannot be lifted", u.what)
+			return &report.Failure{Msg: fmt.Sprintf("refused: the door runs with no %s limit, and cannot lift the hard limit it was called with", u.what),
+				Remedies: []report.Remedy{report.Fix("run it from a login with no hard " + u.what + " limit; where the server sets that limit, ask the server's admin")}}
 		}
 	}
 	// A raise the kernel refuses (macOS takes no soft limit past its own maximum) is judged by

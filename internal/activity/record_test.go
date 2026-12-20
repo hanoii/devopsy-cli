@@ -96,6 +96,7 @@ func TestOperationWords(t *testing.T) {
 		{Line{Kind: KindSSHKeyRemoved, Phase: PhaseEnd, Result: ResultOK, Key: "SHA256:abc", For: "shop"}, "key SHA256:abc removed for project shop's user"},
 		{Line{Kind: KindProjectUserEnded, Phase: PhaseNote, For: "shop"}, "the processes of project shop's user ended"},
 		{Line{Kind: KindLockGaveUp, Phase: PhaseNote, Lock: LockRelease, Held: "the release running on @prod", Asked: KindVarsSet}, "vars-set gave up waiting for the release lock (the release running on @prod)"},
+		{Line{Kind: KindLockGaveUp, Phase: PhaseNote, Lock: LockStart, Held: "the start lock of env:shop:prod", Asked: "up"}, "up gave up waiting for the start lock of env:shop:prod"},
 		{Line{Kind: KindLockGaveUp, Phase: PhaseNote, Lock: LockStart}, "gave up waiting for the start lock"},
 		{Line{Kind: KindLockGaveUp, Phase: PhaseNote, Lock: LockActivity, As: "devopsy-shop"}, "gave up waiting for the project's turn to write to the activity log"},
 		{Line{Kind: KindMarked, Phase: PhaseNote, Mark: MarkCopy, Parent: "vm1:prod"}, "marked: the copy from vm1:prod did not complete"},

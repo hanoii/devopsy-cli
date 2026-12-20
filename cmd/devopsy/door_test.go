@@ -3513,3 +3513,14 @@ func TestADoorRefusalIsRecordedWhateverItsStderr(t *testing.T) {
 		})
 	}
 }
+
+// Every request word of the door's but down, a compose verb, has its words on a door-refused
+// line (activity.DoorAskedWords): the line says what was asked, never a word only the door uses.
+func TestEveryDoorRequestHasRefusalWords(t *testing.T) {
+	t.Parallel()
+	for _, r := range doorRequests {
+		if _, ok := activity.DoorAskedWords[r]; !ok && r != "down" {
+			t.Errorf("the door's request %q has no words for its refusal's line", r)
+		}
+	}
+}

@@ -735,7 +735,7 @@ func (x *userDestroy) projectClaims(*destroyMark) error {
 		}
 		lock, err := x.store.LockStart(c.Owner, syscall.LOCK_EX)
 		if err != nil {
-			return err
+			return startHeld(err)
 		}
 		_, err = x.store.FreeIfUnused(c.Owner, lock)
 		lock.Close()

@@ -748,11 +748,11 @@ server's admin adds, logged in as the deploy user:
 The deploy user's key is only for whoever runs the whole server: that
 user is Docker, so root.
 
-A colleague's key is removed by its fingerprint, when no release runs:
-removing any of a project user's keys ends every process of that user,
+Removing any of a project user's keys ends every process of that user,
 another colleague's release included, every process the deploy user
-runs for it (a `compose` devopsy handed over), and its builder with its
-caches:
+runs for that user (a `compose` that devopsy handed over), and the
+project user's builder, with the builder's caches. So remove a
+colleague's key when no release runs, by the key's fingerprint:
 
 ```sh
 devopsy @devopsy@vm1.example.com: --ssh-keys --for shop
@@ -961,8 +961,9 @@ a read-only bind of the release has its own path, where a start has
 the door's copy. The door then checks the images' own labels too, once
 a release has fetched them. A start runs the program again.
 
-What the program says goes on stderr. The project user sees it once
-the program ends, above the door's verdict. The program's exit says
+What the program says goes on stderr. The project user sees its first
+64 KiB once the program ends, above the door's verdict, and a line
+after it says when the rest was left out. The program's exit says
 the verdict:
 
 - 0 allows the file;

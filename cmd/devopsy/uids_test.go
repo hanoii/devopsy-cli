@@ -134,6 +134,21 @@ func TestFreeUIDs(t *testing.T) {
 	if _, ok, _ := s.Read(prod); !ok {
 		t.Error("the claim of an environment there again went")
 	}
+	// A start lock held past the wait: the free says what holds it.
+	held, err := s.LockStart(prod, syscall.LOCK_SH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gaveUp := uids.Store{Dir: s.Dir, Wait: func(_, what string, try func() (bool, error)) (func(), error) {
+		if ok, err := try(); ok || err != nil {
+			return nil, err
+		}
+		return nil, waitEnded(what + " did not end in 1 second")
+	}}
+	if err := freeUIDs(gaveUp, prod, noneThere, down); !errors.As(err, new(waitEnded)) || !slices.ContainsFunc(report.Details(err), func(d string) bool { return strings.HasPrefix(d, "a start still holds it") }) {
+		t.Errorf("a free whose start lock stayed held: %v, its details %q", err, report.Details(err))
+	}
+	held.Close()
 	// A failed down frees nothing.
 	if _, _, err := s.LookupPair(prod); err != nil {
 		t.Fatal(err)

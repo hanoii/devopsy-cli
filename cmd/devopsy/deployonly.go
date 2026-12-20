@@ -9,13 +9,13 @@ import (
 // deployUserSteps are the hidden steps that act on the whole server, its deploy user's alone,
 // each with the words of its refusal of a project user: whose it is, and what was not done.
 var deployUserSteps = map[string][2]string{
-	remote.GCStepFlag:         {"what --gc removes is the server's deploy user's", "nothing removed"},
-	remote.RebootStepFlag:     {"a reboot is the server's deploy user's", "nothing rebooted"},
-	remote.ShutdownStepFlag:   {"the server's shutdown is its deploy user's", "nothing stopped or started"},
-	remote.ServerSetupFlag:    {"the server's setup is its deploy user's", "nothing changed"},
-	remote.ProjectUsersFlag:   {"project users are the server's deploy user's", "nothing changed"},
-	remote.EndProjectUserFlag: {"ending a project user is the server's deploy user's", "nothing ended"},
-	builderIdleFlag:           {"stopping a project user's builder is the server's deploy user's", "nothing stopped"},
+	remote.GCStepFlag:         {"only the server's deploy user runs --gc", "nothing removed"},
+	remote.RebootStepFlag:     {"only the server's deploy user reboots the server", "nothing rebooted"},
+	remote.ShutdownStepFlag:   {"only the server's deploy user shuts the server down", "nothing stopped or started"},
+	remote.ServerSetupFlag:    {"only the server's deploy user runs the server's setup", "nothing changed"},
+	remote.ProjectUsersFlag:   {"only the server's deploy user manages project users", "nothing changed"},
+	remote.EndProjectUserFlag: {"only the server's deploy user ends a project user", "nothing ended"},
+	builderIdleFlag:           {"only the server's deploy user stops a project user's builder", "nothing stopped"},
 }
 
 // deployUserStep refuses flag's step to a project user (projectUser, asked only for one of
@@ -28,7 +28,7 @@ func deployUserStep(flag string, projectUser func() bool) error {
 	if !ok || !projectUser() {
 		return nil
 	}
-	return errors.New(w[0] + ", never a project user's: " + w[1])
+	return errors.New(w[0] + ": " + w[1])
 }
 
 // stepAsProjectUser says whether a step of the whole server runs as a project user: a login in

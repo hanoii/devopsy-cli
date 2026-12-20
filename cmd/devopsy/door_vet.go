@@ -63,7 +63,19 @@ type vetRun struct {
 	bound    time.Duration
 	startErr error
 	said     string
-	words    string
+	words    vetWords
+}
+
+// vetWords are a vet's held words (its stderr, vetRun.words): text, its first vetMaxOut bytes,
+// and cut, whether it wrote more, which is said after them (sayVetWords).
+type vetWords struct {
+	text string
+	cut  bool
+}
+
+// and is w with then's words after them, a first run's before its rerun's.
+func (w vetWords) and(then vetWords) vetWords {
+	return vetWords{w.text + then.text, w.cut || then.cut}
 }
 
 // vetOut is what a vet's stdout said: broken says why it is no vet's (past vetMaxOut, a part
@@ -94,7 +106,7 @@ func vetWhat(label string) string {
 // long before the bump. An again in the rerun runs nothing more, so the rerun says its refusal
 // itself, nor one of a broken vet's or one killed at its bound, whose whole wait the bound is.
 func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
-	words := ""
+	var words vetWords
 	for rerun := false; ; rerun = true {
 		if err := s.stillAsked(); err != nil {
 			return doorRefusedOn(s.logger(), s.exitOf(err), vetSaid{fmt.Errorf("refused: %w", err), words})
@@ -102,8 +114,9 @@ func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 		run := s.runVet(v, checked, rerun)
 		// A first run's words are said with the rerun's verdict, before the rerun's own, and kept
 		// with them.
-		run.words, words = words+run.words, words+run.words
-		run.said = strings.TrimSpace(run.words)
+		run.words = words.and(run.words)
+		words = run.words
+		run.said = strings.TrimSpace(run.words.text)
 		if err := s.gens.bump(run.bumps); err != nil {
 			return s.startFailed(vetSaid{err, run.words})
 		}
@@ -145,7 +158,7 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	cut := s.bound.cut(vetWhat(v.Label), cmp.Or(s.vetWait, vetWait))
 	w := boundedWait{what: cut.what, bound: cut.bound, quiet: vetQuiet}
 	killed, err := g.runSaid(c, w, s.logger())
-	run := vetRun{status: -1, killed: killed, short: cut.short, bound: w.bound, said: strings.TrimSpace(said.String()), words: said.String()}
+	run := vetRun{status: -1, killed: killed, short: cut.short, bound: w.bound, said: strings.TrimSpace(said.String()), words: vetWords{said.String(), said.cut}}
 	run.vetOut = parseVetOut(out.Bytes(), out.over)
 	switch {
 	case killed:
@@ -307,45 +320,58 @@ func (s *doorSide) logger() *report.Logger { return cmp.Or(s.log, report.Default
 // (doorRefusedSaying, startFailed, through withVetWords), as a verdict's are (vetVerdict).
 type vetSaid struct {
 	error
-	words string
+	words vetWords
 }
 
 func (v vetSaid) Unwrap() error { return v.error }
 
 // withVetWords is what, a refusal's record, with the vet's words err carries (vetSaid) kept
-// after it, and those words, "" for none, to be said (sayVetWords).
-func withVetWords(what string, err error) (string, string) {
+// after it, a cut said, and those words, none for none, to be said (sayVetWords).
+func withVetWords(what string, err error) (string, vetWords) {
 	var v vetSaid
-	if !errors.As(err, &v) || v.words == "" {
-		return what, ""
+	if !errors.As(err, &v) || v.words.text == "" {
+		return what, vetWords{}
 	}
-	return what + ": the vet said: " + strings.TrimSpace(v.words), v.words
+	said := ": the vet said: "
+	if v.words.cut {
+		said = ": the vet said, its words " + vetCutWords + ": "
+	}
+	return what + said + strings.TrimSpace(v.words.text), v.words
 }
 
-// sayVetWords says words, a vet's held words, on l's writer as the vet said them, a last line
-// with no newline ended so the door's next line starts a line of its own: the one way a vet's
-// words reach its caller.
-func sayVetWords(l *report.Logger, words string) {
-	if words == "" {
+// sayVetWords says w, a vet's held words, on l's writer as the vet said them, a last line with
+// no newline ended so the door's next line starts a line of its own, then the door's line saying
+// they were cut where they were: the one way a vet's words reach its caller.
+func sayVetWords(l *report.Logger, w vetWords) {
+	if w.text == "" {
 		return
 	}
+	words := w.text
 	if !strings.HasSuffix(words, "\n") {
 		words += "\n"
 	}
 	_, _ = io.WriteString(l.Writer(), words)
+	if w.cut {
+		l.Info("the vet's words " + strings.Replace(vetCutWords, " left out", " were left out", 1))
+	}
 }
+
+// vetCutWords say a vet's words were cut at vetMaxOut.
+var vetCutWords = fmt.Sprintf("past the first %d KiB left out", vetMaxOut>>10)
 
 // headBuffer keeps the first max bytes written to it and takes the rest without keeping it: a
 // vet's stderr, held to be said (vetRun.words), never past what the door reads of its stdout.
 type headBuffer struct {
 	buf bytes.Buffer
 	max int
+	// cut says more was written than it kept.
+	cut bool
 }
 
 func (b *headBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.buf.Len(); room > 0 {
-		b.buf.Write(p[:min(len(p), room)])
-	}
+	room := max(b.max-b.buf.Len(), 0)
+	b.buf.Write(p[:min(len(p), room)])
+	b.cut = b.cut || len(p) > room
 	return len(p), nil
 }
 
