@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -132,5 +134,213 @@ func TestActivityReadsUsersOpenRecordsAtOnce(t *testing.T) {
 	}
 	if took >= 2*within {
 		t.Errorf("two stalled reads and one more took %s, past one bound (%s): read one after another", took, within)
+	}
+}
+
+// A project user's wait given up says what held its lock, as the deploy user's does: held is a
+// field a lock-gave-up has (docs/activity.md), which every script's act_gave_up writes, and the
+// door writes each field a claim's kind has.
+func TestAClaimedGiveUpSaysWhatHeldItsLock(t *testing.T) {
+	t.Parallel()
+	l, ok := gaveUpLine("shop/prod", activity.LockRelease, "another release of shop/prod, running for 2m", "rollback")
+	if !ok {
+		t.Fatal("no line for a wait given up on the release lock")
+	}
+	l = activity.Formed(l)
+	got, err := activity.Claimed(l, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Lock != l.Lock || got.Asked != l.Asked || got.Held != l.Held {
+		t.Errorf("the claim of a wait given up: lock %q, asked %q, held %q, want held %q", got.Lock, got.Asked, got.Held, l.Held)
+	}
+}
+
+// A project user's read of its open operations answers starts and nothing else: what is no open
+// record is dropped (userRecords), since the view takes each as an operation running or cut.
+func TestAUsersOpenRecordIsAStartAlone(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	for _, l := range []activity.Line{
+		{Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultOK, Env: "shop/prod", Release: "20261201120000"},
+		{Kind: activity.KindVarsSet, Phase: activity.PhaseEnd, Result: activity.ResultOK, Env: "shop/prod"},
+		{Kind: activity.KindSwitch, Phase: activity.PhaseNote, Env: "shop/prod", Release: "20261201120000"},
+		{Kind: activity.KindCommand, Phase: activity.PhaseExec, Env: "shop/prod", Command: "deploy"},
+	} {
+		l.T, l.Op = "2026-12-01T14:02:11.412Z", testOp
+		fmt.Fprintln(&out, activity.OpenLine(activity.OpenRunning, l))
+	}
+	for _, e := range userRecords([]byte(out.String()), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid())) {
+		t.Errorf("taken as an operation open (%s): a %s's %s, result %q", e.Open, e.Line.Kind, e.Line.Phase, e.Line.Result)
+	}
+}
+
+// A project added again is a new tenant under its former user's login, told from it by its id
+// (project): the view pairs no line of one with a line of the other, and the open operations it
+// reads as that user are the live tenant's.
+func TestAFormerTenantsLinesAreNotTheLiveOnes(t *testing.T) {
+	t.Parallel()
+	const former, live = "00000000000000aa", "00000000000000bb"
+	line := func(t0, project, op, phase, more string) string {
+		return fmt.Sprintf(`{"t":%q,"as":"devopsy-shop","project":%q,"claim":true,"op":%q,"kind":"release","phase":%q,"env":"shop/prod","pid":4000000%s}`,
+			t0, project, op, phase, more)
+	}
+	ops := activityOps(activityEntries(strings.Join([]string{
+		line("2026-11-01T14:00:00.000Z", former, testOp, "start", ""),
+		line("2026-12-01T14:00:00.000Z", live, testOp, "end", `,"result":"ok"`),
+	}, "\n")))
+	if len(ops) != 2 {
+		t.Errorf("a former tenant's start and the live tenant's end are %d row(s), want one each", len(ops))
+	}
+	es := activityEntries(strings.Join([]string{
+		line("2026-11-01T14:00:00.000Z", former, "1764597611.000001", "start", ""),
+		line("2026-12-01T14:00:00.000Z", live, "1764597611.000002", "start", ""),
+	}, "\n"))
+	owners := []recordsOwner{{who: "devopsy-shop", tree: "/t/shop", project: "shop", id: live}}
+	read := func(who, tree string, within time.Duration) ([]byte, error) {
+		return []byte(activity.OpenLine(activity.OpenRunning, activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Project: former}) + "\n"), nil
+	}
+	for range 64 {
+		got := readClaimedRecords(openClaims(es), owners, read, time.Second, report.New(io.Discard, false, 0))
+		if len(got) != 1 || got[0].Line.Project != live {
+			t.Fatalf("the user's open operations are read as %+v, want the live tenant's, %s", got, live)
+		}
+	}
+}
+
+// --activity's wait for the project users' reads is its own bound, whatever a read does: one that
+// outlives its within (its kill not reaching a process the user holds) leaves the others' records
+// taken, the wait said once it goes on and given up as a warning at within and recordsGrace, never
+// later.
+func TestUsersRecordsReadPastTheirBoundHoldNoView(t *testing.T) {
+	t.Parallel()
+	const within = 100 * time.Millisecond
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	owners := []recordsOwner{
+		{who: "devopsy-blog", tree: "/t/blog", project: "blog", id: "00000000000000b1"},
+		{who: "devopsy-shop", tree: "/t/shop", project: "shop", id: testProjectID},
+	}
+	open := map[whose]bool{
+		{as: "devopsy-blog", project: "00000000000000b1", claim: true}: true,
+		{as: "devopsy-shop", project: testProjectID, claim: true}:      true,
+	}
+	read := func(who, tree string, _ time.Duration) ([]byte, error) {
+		if who == "devopsy-blog" {
+			<-held
+			return nil, nil
+		}
+		return []byte(activity.OpenLine(activity.OpenRunning, activity.Line{Op: testOp, Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod"}) + "\n"), nil
+	}
+	var said strings.Builder
+	start := time.Now()
+	es := readClaimedRecords(open, owners, read, within, report.New(&said, false, 0))
+	took := time.Since(start)
+	if len(es) != 1 || es[0].Line.As != "devopsy-shop" {
+		t.Errorf("the records taken: %+v", es)
+	}
+	if took < within+recordsGrace-50*time.Millisecond || took > within+recordsGrace+time.Second {
+		t.Errorf("the wait took %s, want its bound, %s", took, within+recordsGrace)
+	}
+	if !strings.Contains(said.String(), "waiting for") || !strings.Contains(said.String(), "warning: ") {
+		t.Errorf("the wait not said, or its end no warning:\n%s", said.String())
+	}
+}
+
+// A project user's operation on an environment whose name is past activity.MaxDoorEnv (one a
+// claim's name still takes, uids.EnvOwner) is one row in the admin's --activity while it runs:
+// the claimed start the door wrote (doorLines.claim, its env the project's level by
+// activity.DoorEnv) and the open record read as that user (userRecords) pair by their key.
+func TestALongEnvsOpenRecordIsItsStartsRow(t *testing.T) {
+	t.Parallel()
+	env := "shop/" + strings.Repeat("a", activity.MaxDoorEnv)
+	if !activity.EnvForm(env) {
+		t.Fatalf("%d bytes: no environment's form", len(env))
+	}
+	log := filepath.Join(t.TempDir(), "activity.log")
+	write(t, log, "", 0o600)
+	w := newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, doorActivityRequest, doorTurns{})
+	// What the user's devopsy asks at its start, and what its record holds (startOn).
+	start := activity.Formed(activity.Line{T: "2026-12-01T14:02:11.412Z", Op: testOp, Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env, Pid: 4000000})
+	claim, err := activity.Claimed(start, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.claim(claim); err != nil {
+		t.Fatal(err)
+	}
+	logged := readString(log)
+	read := activity.OpenLine(activity.OpenRunning, start) + "\n"
+	es := append(activityEntries(logged), userRecords([]byte(read), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid()))...)
+	if len(es) != 2 {
+		t.Fatalf("%d lines, want the start and its open record:\n%s%s", len(es), logged, read)
+	}
+	ops := activityOps(es)
+	if len(ops) != 1 || ops[0].open != activity.OpenRunning {
+		for _, op := range ops {
+			t.Logf("row: start env %q, open %q", op.start.Line.Env, op.open)
+		}
+		t.Errorf("one operation is %d row(s), want one running: the door wrote its start on %q, the read named %q",
+			len(ops), es[0].Line.Env, es[1].Line.Env)
+	}
+}
+
+// A project user's open record as the admin's --activity takes it (userRecords) holds nothing of
+// the door's from what the user's read answered: its as, project and claim are the live user's by
+// the list, its user the reader's login, its words its kind's, and no key of its own is carried,
+// whatever the record says of them, inside its start or beside it. What it claims (by) stays
+// what it claimed, shown as a claim: activity.DoorClaim sets the door's fields after
+// activity.Claimed built the line anew, for the door's claims and the view's records alike.
+func TestAUsersRecordHoldsNoFieldOfTheDoors(t *testing.T) {
+	t.Parallel()
+	const t0 = "2026-12-01T14:02:11.412Z"
+	hostile := `{"open":{"t":"` + t0 + `","as":"root","project":"00000000000000bb","claim":false,"op":"` + testOp +
+		`","kind":"release","phase":"start","env":"shop/prod","release":"20261201120000","user":"root","by":"the admin",` +
+		`"msg":"the server was set up","for":"blog","count":7,"capped":"release","boot":"no boot","evil":1},` +
+		`"state":"running","as":"root","project":"00000000000000bb","claim":false,"user":"root"}`
+	es := userRecords([]byte(hostile+"\n"), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid()))
+	if len(es) != 1 {
+		t.Fatalf("%d records taken, want the one start: %+v", len(es), es)
+	}
+	l := es[0].Line
+	// Its boot is another test's (TestAUsersRecordTellsNoBootButItsOwn).
+	want := activity.Line{T: t0, Op: testOp, Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Release: "20261201120000",
+		By: "the admin", User: currentLogin().name, As: "devopsy-shop", Project: testProjectID, Claim: true, Boot: l.Boot}
+	k, _ := activity.KindOf(activity.KindRelease)
+	want.Msg = k.Words(want)
+	if !reflect.DeepEqual(l, want) {
+		t.Errorf("the record taken\n%+v\nwant\n%+v", l, want)
+	}
+	if es[0].Open != activity.OpenRunning || strings.Contains(es[0].Raw, "evil") || strings.Contains(es[0].Raw, "the server was set up") || strings.Contains(es[0].Raw, "00000000000000bb") {
+		t.Errorf("the record carries words or keys of its own: %s", es[0].Raw)
+	}
+	if who := whoOf(l); who != "devopsy-shop (claims the admin)" {
+		t.Errorf("whose the record reads as: %q", who)
+	}
+}
+
+// A project user's open record is its operation's start, written when it started: the view
+// shows it with the boot it was written at, as it keeps its time, or with none, never with the
+// boot of whoever reads it later, which says the operation started since the last boot.
+func TestAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
+	t.Parallel()
+	// The boot the operation started at, a reboot ago.
+	const started = "5f1c2e9a-0d1e-4c4e-9a43-1b2c3d4e5f60"
+	if !activity.Fits("boot", started) {
+		t.Fatalf("%s is no boot id by its form", started)
+	}
+	record := activity.OpenLine(activity.OpenCut, activity.Line{T: "2026-12-01T14:02:11.412Z", Op: testOp, Kind: activity.KindRelease, Phase: activity.PhaseStart,
+		Env: "shop/prod", Release: "20261201120000", Pid: 99999999, Boot: started})
+	es := userRecords([]byte(record+"\n"), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid()))
+	if len(es) != 1 || es[0].Open != activity.OpenCut {
+		t.Fatalf("the record taken: %+v", es)
+	}
+	if boot := es[0].Line.Boot; boot != started {
+		t.Errorf("a record written at boot %s is shown at boot %q:\n%s", started, boot, es[0].Raw)
+	}
+	// A boot not of its form is none, never the reader's.
+	bad := strings.Replace(record, started, "not-a-boot", 1)
+	if es := userRecords([]byte(bad+"\n"), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid())); len(es) != 1 || es[0].Line.Boot != "" {
+		t.Errorf("a record whose boot is no boot's form: %+v", es)
 	}
 }

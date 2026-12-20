@@ -3,8 +3,10 @@ package activity
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -175,4 +177,103 @@ func TestClaimedHoldsOnlyWhatItsKindMayCarry(t *testing.T) {
 func shellHostWords(l Line) string {
 	k, _ := KindOf(KindShellHost)
 	return k.Words(l)
+}
+
+// Claims spend no place of the facts': a project user's devopsy that asks for more lines than its
+// claims' total, on more environments than its over keys, has its total of claims written and no
+// more, one not-written line a kind for the rest, and the door's own line after them is written as
+// the hour's first fact; the claims over their total are counted, written as a count's line a
+// kind, the user's own claim, once the hour is past, and nothing is counted unwritten for the
+// server.
+func TestClaimsSpendNoPlaceOfTheFacts(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	state := filepath.Join(root, who.Project, "state")
+	caps := DoorCapsOf(0)
+	var claims []Line
+	for i := range caps.Total + 2*doorOverKeys {
+		ask := Line{Kind: KindSwitch, Phase: PhaseNote, Env: "shop/e" + strconv.Itoa(i) + "/prod", Release: "20261201120000"}
+		if i%2 == 1 {
+			ask = Line{Kind: KindRelease, Phase: PhaseStart, Env: "shop/e" + strconv.Itoa(i) + "/prod", Release: "20261201120000"}
+		}
+		claim, err := Claimed(ask, "shop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim.As, claim.Project, claim.User = who.As, who.Project, "deploy"
+		claims = append(claims, claim)
+	}
+	doorTurns(t, g, state, who, caps, claims...)
+	fact := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project, User: "deploy"}
+	if got := fateNames(doorTurns(t, g, state, who, caps, fact)); !slices.Equal(got, []string{"written"}) {
+		t.Errorf("the door's own line after %d claims: %v", len(claims), got)
+	}
+	written, over, facts := 0, 0, 0
+	for _, l := range logLinesAt(t, g.Path) {
+		switch {
+		case l.As != who.As || l.Project != who.Project:
+			t.Errorf("a line of no project user's: %+v", l)
+		case !l.Claim:
+			facts++
+		case l.Kind == KindNotWritten:
+			over++
+		default:
+			written++
+		}
+	}
+	if written != caps.Total || over != 2 || facts != 1 {
+		t.Errorf("%d claims written, %d not-written lines, %d facts, want %d, 2 (a kind each) and 1", written, over, facts, caps.Total)
+	}
+	// The hour over: the counts of the claims past their total, the user's own.
+	st := ReadDoorState(state)
+	st.Hour = "2000-01-01T00:00:00Z"
+	for _, e := range st.Counts {
+		e.Hour = st.Hour
+	}
+	if err := st.write(state); err != nil {
+		t.Fatal(err)
+	}
+	if err := flushTurn(t, g, state, who); err != nil {
+		t.Fatal(err)
+	}
+	counted := 0
+	for _, l := range countLines(t, g.Path) {
+		if !l.Claim || l.As != who.As || l.Kind != KindNotWritten {
+			t.Errorf("a count's line of the claims past their total: %+v", l)
+		}
+		counted += l.Count
+	}
+	if want := len(claims) - caps.Total - 2; counted != want {
+		t.Errorf("%d claims counted past the total, want %d", counted, want)
+	}
+	if n := UnwrittenCount(g.Unwritten); n != 0 {
+		t.Errorf("%d line(s) counted unwritten for the server", n)
+	}
+}
+
+// A claimed lock-gave-up names the lock it gave up on: one a project user's devopsy never waits
+// on itself (not in claimLocks) is no line of the claim's to write, as Go's own writer writes
+// none for a lock that is none (gaveUpLine), never a line whose words name no lock.
+func TestAClaimedGiveUpNamesItsLock(t *testing.T) {
+	t.Parallel()
+	for _, lock := range []string{LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers, LockActivity, ""} {
+		ask := Line{Kind: KindLockGaveUp, Phase: PhaseNote, Env: "shop/prod", Lock: lock, Asked: "release", Held: "another release"}
+		l, err := Claimed(ask, "shop")
+		if err != nil {
+			continue
+		}
+		b, err := Encode(l, time.Now(), MaxDoorLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var back Line
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		if back.Lock == "" || strings.Contains(back.Msg, "the  lock") {
+			t.Errorf("a wait given up on lock %q, claimed: written with lock %q, its words %q", lock, back.Lock, back.Msg)
+		}
+	}
 }

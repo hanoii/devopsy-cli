@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -368,5 +369,71 @@ func TestEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
 				t.Errorf("a %s's %s: its waits given up name %q", job, name, got)
 			}
 		}
+	}
+}
+
+// What a session claims of who runs it and of its CI run is what a line's by and run take: one
+// form each (activity.Forms), whoever checks it.
+func TestASessionsClaimsAreALinesForms(t *testing.T) {
+	t.Parallel()
+	for _, by := range []string{"ci@example.com", "two words", strings.Repeat("a", 256), strings.Repeat("a", 257), "line\nbreak", "a‮b", "a\xffb"} {
+		if claimedBy(by) != activity.Fits("by", by) {
+			t.Errorf("by %q: a session's claim %v, a line's form %v", by, claimedBy(by), activity.Fits("by", by))
+		}
+	}
+	for _, run := range []string{"https://ci.example.com/runs/1", "http://ci.example.com/runs/1", "https://ci.example.com/a b",
+		"https://ci.example.com/" + strings.Repeat("a", 300), "https://ci.example.com/‮", "https://ci.example.com/\xff"} {
+		if claimedRun(run) != activity.Fits("run", run) {
+			t.Errorf("run %q: a session's claim %v, a line's form %v", run, claimedRun(run), activity.Fits("run", run))
+		}
+	}
+}
+
+// A line a server script asks for (an operation's start, notes and end, through act_start,
+// act_note and act_end) waits for the door in silence: the script's call of the writer sends its
+// stderr to /dev/null with no token (activityWrite), so a gone session's full buffers never hold
+// it, and whatever the writer says of its wait reaches no session. Its wait is bounded by the
+// writer's ask itself (cmd/devopsy's doorAsked, TestAnAskEndsWithinItsBound), about 7 seconds;
+// the lines devopsy writes itself announce theirs.
+func TestAScriptsClaimWaitsInSilence(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("no flock: the record's lock")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const notice = "devopsy: waiting for the server's activity log, up to 7 seconds"
+	// The server's devopsy: its writer says its wait on its stderr, as a project user's
+	// devopsy's says it past its quiet time.
+	fake := "#!/bin/sh\ncase \"$1\" in\n" + ActivityWriteFlag + ") echo " + Quote(notice) + " >&2 ;;\nesac\nexit 0\n"
+	if err := testfile.Write(filepath.Join(bin, "devopsy"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, calls := range map[string]string{
+		"start": "act_start --release 20261201120000\n",
+		"note":  "act_note " + activity.KindSwitch + " --release 20261201120000\n",
+		"end":   "act_started=1\nact_result " + activity.ResultOK + "\nact_end 0\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			base := filepath.Join(dir, name)
+			if err := os.Mkdir(base, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			script := "set -eu\nbase=" + Quote(base) + "\n" + activityHelpers(activity.KindRelease, "shop/prod") + calls
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+			var said bytes.Buffer
+			cmd.Stderr = &said
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("the script: %v\n%s", err, said.String())
+			}
+			if said.Len() != 0 {
+				t.Errorf("a script's %s whose door waits said in its session: %q", name, said.String())
+			}
+		})
 	}
 }

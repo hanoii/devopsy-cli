@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1128,5 +1129,66 @@ func TestActivityOneLineEndOwnsItsProcessNotes(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// The admin's --activity of the whole server offers why the last release that failed did by the
+// deploy user's own lines: a project user's claim of a failed release never takes the place of
+// the admin's own failure, and is never said in devopsy's own words as what happened.
+func TestAClaimTakesNoHintOfTheAdmins(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("--activity without a server reads the log of the Linux server it runs on")
+	}
+	env, host := activityHost(t)
+	now := time.Now().Add(-time.Minute)
+	line := func(l activity.Line, at time.Duration) string {
+		b, err := activity.Encode(l, now.Add(at), activity.MaxLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	own, claimed := "20261201120000", "20261201130000"
+	log := line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, 0) +
+		line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, time.Second) +
+		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 2*time.Second) +
+		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 3*time.Second)
+	write(t, filepath.Join(host, activity.Path), log, 0o640)
+	c := exec.Command(binary, "--activity")
+	c.Env, c.Dir = env, t.TempDir()
+	b, _ := c.CombinedOutput()
+	out := string(b)
+	if c.ProcessState.ExitCode() != 0 || !strings.Contains(out, "--log "+own) || strings.Contains(out, "devopsy: release "+claimed) {
+		t.Errorf("--activity (%d):\n%s", c.ProcessState.ExitCode(), out)
+	}
+}
+
+// A claim is a row of its own or a note of its user's own claimed operation, never a note under
+// another's line, whatever op, environment and pid it claims: a start and its end pair only
+// within one user (keyOf, its as), and so does a note with its operation, a server's
+// (serverOwner), an environment's (noteOwner) or a one-line end's (sameWhose): under the
+// deploy user's --gc, and under a fact the door wrote of the same user.
+func TestAClaimIsANoteOfItsOwnClaimsAlone(t *testing.T) {
+	t.Parallel()
+	gc := "1764597611.0000aa"
+	underGC := activityOps([]activity.Entry{
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseStart, User: "devopsy", Pid: 100}},
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindSnapshotPruned, Phase: activity.PhaseNote, Env: "shop/prod", Snapshot: "20261201120000",
+			As: "devopsy-shop", Project: "00000000000000aa", Claim: true, User: "devopsy", Pid: 200}},
+		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseEnd, Result: activity.ResultOK, User: "devopsy", Pid: 100}},
+	})
+	for _, op := range underGC {
+		if op.start != nil && op.start.Line.Kind == activity.KindGC && len(op.notes) > 0 {
+			t.Errorf("the admin's --gc holds a claim as its note: %s of %s", op.notes[0].Line.Kind, op.notes[0].Line.As)
+		}
+	}
+	underFact := activityOps(activityEntries(strings.Join([]string{
+		`{"t":"2026-12-01T14:00:00.000Z","as":"devopsy-shop","project":"00000000000000aa","op":"1764597611.3fa2c1","kind":"sync-key-added","phase":"end","result":"ok","env":"shop/dev","user":"deploy","pid":80}`,
+		`{"t":"2026-12-01T14:00:05.000Z","as":"devopsy-shop","project":"00000000000000aa","claim":true,"op":"1764597611.3fa2c1","kind":"switch","phase":"note","env":"shop/dev","release":"20261201120000","user":"deploy","pid":80}`,
+	}, "\n")))
+	if len(underFact) != 2 || len(underFact[0].notes) != 0 {
+		t.Errorf("a claimed note beside the door's fact of its op, environment and pid: %d row(s), %d note(s) under the fact, want 2 rows and no note",
+			len(underFact), len(underFact[0].notes))
 	}
 }

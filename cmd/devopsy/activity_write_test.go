@@ -19,6 +19,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 // activityHost is a server set up (its setup record) with an empty activity log under a host
@@ -850,5 +851,39 @@ func TestProjectUsersStartAsksTheDoor(t *testing.T) {
 		if code != c.code || fileExists(record) != c.kept || len(asked) != 1 || asked[0].Phase != activity.PhaseStart || asked[0].Env != "shop/prod" || asked[0].Pid != 4242 {
 			t.Errorf("answered %v: exit %d, record kept %v, asked %+v", c.answer, code, fileExists(record), asked)
 		}
+	}
+}
+
+// A line names the login that wrote it, whatever login the server's deploy user has: the deploy
+// user's record takes any login an address takes (setup.ParseDeployUser, remote.LoginName), and a
+// script's lines are that user's.
+func TestALineKeepsItsWritersLogin(t *testing.T) {
+	t.Parallel()
+	for _, login := range []string{"deploy", "Deploy", "deploy.User", "1deploy", "déploy", strings.Repeat("d", 40)} {
+		if name, err := setup.ParseDeployUser(setup.DeployUserText(login), remote.LoginName); err != nil || name != login {
+			t.Fatalf("the deploy user's record refuses %q: %v", login, err)
+		}
+		l := activity.Formed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", User: login})
+		if l.User != login {
+			t.Errorf("a line the deploy user %q wrote has user %q", login, l.User)
+		}
+	}
+}
+
+// A line keeps the environment it is of, whatever names its owners take: a project's, an
+// instance's and an environment's name have no cap of their own (remote.ValidName,
+// remote.ValidEnvName), only their whole, a claim's file name (uids.EnvOwner, 255 bytes).
+func TestALineKeepsALongNamesEnvironment(t *testing.T) {
+	t.Parallel()
+	long := "feature-" + strings.Repeat("a", 60)
+	if _, err := uids.EnvOwner("shop", "", long); err != nil || !remote.ValidEnvName(long) {
+		t.Fatalf("an environment's name of %d bytes is refused by its owners: %v", len(long), err)
+	}
+	env := "shop/" + long
+	if l := activity.Formed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env}); l.Env != env {
+		t.Errorf("a deploy user's line of an environment whose name has %d bytes has env %q", len(long), l.Env)
+	}
+	if _, err := activity.Claimed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env}, "shop"); err != nil {
+		t.Errorf("a project user's line of an environment whose name has %d bytes: %v", len(long), err)
 	}
 }
