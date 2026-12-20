@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -217,5 +218,61 @@ func TestDoorReadShowsAMarkWrittenMidScanOnce(t *testing.T) {
 	}
 	if n := gaveUp(shown); code != 0 || n != 1 {
 		t.Errorf("a mark written mid-scan: exit %d, shown %d times (want 1), said %q, shown:\n%s", code, n, said, out)
+	}
+}
+
+// A vet's refusal is said before it is recorded: the vet's own words go to the door's stderr as
+// they come (runVet), before its verdict, which the door records then says (doorRefuse, in
+// vetVerdict). A caller that closed its reading end of the door's stderr ends the door at the
+// vet's first word (Go's SIGPIPE on a write to fd 2), and neither the refusals' log nor the
+// activity log keeps the refusal; one that reads the vet's words can end its sudo, and the door
+// with it, before the vet exits and its refusal is recorded, having read why it was refused.
+// The control: the same refusal with its stderr read is recorded, the vet's words said first.
+//
+// Review round 2 (Opus): fails until a vet's words are held until its refusal is recorded (as
+// the door's own words are while it holds a lock, heldOut), or the door takes SIGPIPE.
+func TestADoorVetsRefusalIsRecordedWhateverItsStderr(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorImageFake(t, dir)
+	write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+	private := "registry.example.com/blog/private"
+	fakeManifest(t, dir, plainManifest("private"), private+":1")
+	vet := filepath.Join(dir, "vet")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\necho 'vetted.x: not on this server' >&2\nexit 1\n", 0o755)
+	file := `{"name":"shop-prod","services":{"web":{"image":"` + private + `:1","user":"10001:10001","security_opt":["no-new-privileges"],"labels":{"vetted.x":"1"}}}}`
+	log, kept := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
+	run := func(closed bool) (string, string, []activity.Line) {
+		write(t, log, "", 0o600)
+		write(t, kept, "", 0o600)
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+kept,
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "DEVOPSY_TEST_DOOR_VERB=up -d", "DEVOPSY_TEST_DOOR_ASKED=up",
+			"DEVOPSY_TEST_DOOR_FILE="+file, "DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"))
+		var said bytes.Buffer
+		if closed {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			defer w.Close()
+			c.Stderr = w
+		} else {
+			c.Stderr = &said
+		}
+		_ = c.Run()
+		return c.ProcessState.String(), said.String(), activityLinesAt(t, log)
+	}
+	refused := func(ls []activity.Line) bool {
+		return slices.ContainsFunc(ls, func(l activity.Line) bool {
+			return l.Kind == activity.KindDoorRefused && l.What == activity.DoorRefusedVet
+		})
+	}
+	if state, said, ls := run(false); !refused(ls) || readString(kept) == "" || !strings.HasPrefix(said, "vetted.x: not on this server") {
+		t.Fatalf("the control (%s): lines %+v, refusals' log %q, said:\n%s", state, ls, readString(kept), said)
+	}
+	if state, _, ls := run(true); !refused(ls) || readString(kept) == "" {
+		t.Errorf("a vet's refusal with the door's stderr closed (the door: %s): lines %+v, refusals' log %q", state, ls, readString(kept))
 	}
 }
