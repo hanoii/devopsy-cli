@@ -1,20 +1,32 @@
 package activity
 
 import (
-	"compress/gzip"
 	"io"
-	"os"
 	"slices"
-	"strings"
 	"time"
 )
 
-// Scanned is what Scan kept: the lines, oldest first, and whether older lines were left out (a
-// budget filled, a deadline reached, a file that could not be read).
+// Scanned is what Scan kept: the lines, oldest first, and why older lines were left out, if
+// they were (Cut), Unread naming the file that did not read for CutUnread.
 type Scanned struct {
-	Lines []string
-	Short bool
+	Lines  []string
+	Cut    Cut
+	Unread string
 }
+
+// Cut is why a scan left older lines out.
+type Cut int
+
+const (
+	// Whole: nothing within the age left out.
+	Whole Cut = iota
+	// CutBudget: the budget filled.
+	CutBudget
+	// CutDeadline: the deadline came.
+	CutDeadline
+	// CutUnread: a rotated file within the age, or the log's directory, did not read.
+	CutUnread
+)
 
 // Scan reads the log at path and its rotated files back to since, the newest first, for what
 // keep takes of each line read (a line's bytes as shown), streaming: within budget bytes in
@@ -22,8 +34,9 @@ type Scanned struct {
 // keeps in a ring of the budget left, so it gives its newest; a file the budget fills, or one
 // that cannot be read, is the last read; a file the deadline cuts gives none, what was read of
 // it being its oldest. What is kept is then every line keep takes newer than one point, never
-// lines on both sides of a gap. The files are held as ReadSince holds them (holdLog), a
-// rotation meanwhile moving names, never the files read. The log missing is an error.
+// lines on both sides of a gap. The files are held and chosen as ReadSince holds and chooses
+// them (holdLog, heldLog.within), a rotation meanwhile moving names, never the files read. The
+// log missing is an error.
 func Scan(path string, since time.Time, budget int, deadline time.Time, keep func(Entry) (string, bool)) (Scanned, error) {
 	return scan(path, since, budget, deadline, keep, nil, time.Now)
 }
@@ -37,41 +50,44 @@ func scan(path string, since time.Time, budget int, deadline time.Time, keep fun
 		return s, err
 	}
 	defer h.close()
-	files := []held{{name: path, f: h.live}}
-	for _, f := range slices.Backward(h.rotated) {
-		files = append(files, f)
-	}
+	past := func() bool { return now().After(deadline) }
 	// newest are the files' kept lines, the newest file's first.
 	var newest [][]string
-	for i, f := range files {
-		if i > 0 {
-			if f.f == nil {
-				// One not opened: a file reaching the age is a gap, read no further.
-				if fi, err := os.Stat(f.name); err != nil || !fi.ModTime().Before(since) {
-					s.Short = true
-					break
-				}
-				continue
-			}
-			if fi, err := f.f.Stat(); err == nil && fi.ModTime().Before(since) {
-				continue
-			}
-		}
-		lines, size, full, ended, err := scanFile(f, i > 0, since, budget, deadline, keep, now)
-		if ended {
-			s.Short = true
-			break
-		}
+	r := ring{budget: budget}
+	_, stopped, err := eachLine(h.live, since, false, past, r.add(keep))
+	if stopped || err != nil {
+		s.Cut = CutDeadline
 		if err != nil {
-			s.Short = true
+			s.Cut, s.Unread = CutUnread, path
+		}
+		return s, nil
+	}
+	newest, budget = append(newest, r.lines()), budget-r.size
+	for _, f := range slices.Backward(h.within(since)) {
+		if r.full {
 			break
 		}
-		newest = append(newest, lines)
-		budget -= size
-		if full {
-			s.Short = true
+		if f.f == nil {
+			s.Cut, s.Unread = CutUnread, f.name
 			break
 		}
+		r = ring{budget: budget}
+		err := readRotated(f, func(in io.Reader) error {
+			_, stopped, err = eachLine(in, since, true, past, r.add(keep))
+			return err
+		})
+		if err != nil {
+			s.Cut, s.Unread = CutUnread, f.name
+			break
+		}
+		if stopped {
+			s.Cut = CutDeadline
+			break
+		}
+		newest, budget = append(newest, r.lines()), budget-r.size
+	}
+	if r.full && s.Cut == Whole {
+		s.Cut = CutBudget
 	}
 	for _, lines := range slices.Backward(newest) {
 		s.Lines = append(s.Lines, lines...)
@@ -79,63 +95,34 @@ func scan(path string, since time.Time, budget int, deadline time.Time, keep fun
 	return s, nil
 }
 
-// scanFile is what keep takes of f's lines since since, oldest first, within budget bytes (its
-// newline counted), its size, and whether the budget was full (older lines of it left out);
-// ended where now passed deadline before f's end, nothing kept of it then. last keeps a last
-// line with no newline (a rotated file, written no more); a .gz file is read decompressed.
-func scanFile(f held, last bool, since time.Time, budget int, deadline time.Time, keep func(Entry) (string, bool), now func() time.Time) (lines []string, size int, full, ended bool, err error) {
-	var in io.Reader = f.f
-	if strings.HasSuffix(f.name, ".gz") {
-		z, err := gzip.NewReader(f.f)
-		if err != nil {
-			return nil, 0, false, false, err
-		}
-		defer z.Close()
-		in = z
-	}
-	// The ring: lines kept from start on, size their bytes.
-	var kept []string
-	start := 0
-	add := func(raw string) {
-		if strings.TrimSpace(raw) == "" {
+// ring keeps the newest of what a file's read takes within budget bytes (each line's newline
+// counted): size its bytes, full once it dropped one.
+type ring struct {
+	kept        []string
+	start, size int
+	budget      int
+	full        bool
+}
+
+// add is the ring's taker of entries through keep.
+func (r *ring) add(keep func(Entry) (string, bool)) func(Entry) {
+	return func(e Entry) {
+		line, ok := keep(e)
+		if !ok {
 			return
 		}
-		for _, e := range parseLogLine(raw) {
-			if t, ok := e.Line.When(); e.Parsed && ok && t.Before(since) {
-				continue
-			}
-			line, ok := keep(e)
-			if !ok {
-				continue
-			}
-			kept, size = append(kept, line), size+len(line)+1
-			for size > budget && start < len(kept) {
-				size -= len(kept[start]) + 1
-				kept[start] = ""
-				start, full = start+1, true
-			}
-			// What the ring dropped goes once it is half of what it holds.
-			if start > len(kept)/2 {
-				kept, start = slices.Clone(kept[start:]), 0
-			}
+		r.kept, r.size = append(r.kept, line), r.size+len(line)+1
+		for r.size > r.budget && r.start < len(r.kept) {
+			r.size -= len(r.kept[r.start]) + 1
+			r.kept[r.start] = ""
+			r.start, r.full = r.start+1, true
+		}
+		// What the ring dropped goes once it is half of what it holds.
+		if r.start > len(r.kept)/2 {
+			r.kept, r.start = slices.Clone(r.kept[r.start:]), 0
 		}
 	}
-	lr := newLineReader(in)
-	for {
-		if now().After(deadline) {
-			return nil, 0, false, true, nil
-		}
-		raw, _, whole, err := lr.next()
-		if err != nil {
-			return nil, 0, false, false, err
-		}
-		if !whole {
-			if last {
-				add(lr.rest())
-			}
-			break
-		}
-		add(raw)
-	}
-	return kept[start:], size, full, false, nil
 }
+
+// lines are what the ring kept, oldest first.
+func (r *ring) lines() []string { return r.kept[r.start:] }

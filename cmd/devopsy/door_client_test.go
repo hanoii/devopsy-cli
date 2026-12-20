@@ -1446,16 +1446,17 @@ func TestAnAskEndsWithinItsBound(t *testing.T) {
 	}
 }
 
-// A project user's read of the activity log is the door's (readOwnActivity): its answer's lines
-// read as --activity reads the log; a refusal the door said is the read's exit, 1, nothing
-// more said; no door to answer (sudo's own failure) said as the read's failure.
+// A project user's read of the activity log is the door's (readOwnActivity): its answer's first
+// line the project's id, the rest read as --activity reads the log; a refusal the door said is
+// the read's exit, 1, nothing more said; a door its timer ended said as a read that ran out of
+// time; no door to answer (sudo's own failure) said as the read's failure.
 //
 // Not parallel: it sets PATH and the default logger.
 func TestAProjectUsersReadIsTheDoors(t *testing.T) {
 	bin := t.TempDir()
 	got, exit := filepath.Join(bin, "got"), filepath.Join(bin, "exit")
 	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >\""+got+"\"\n"+
-		`printf '%s\n' '{"t":"2026-12-01T14:02:11.412Z","kind":"switch","phase":"note","env":"shop/prod","msg":"switched"}'`+"\nexit \"$(cat \""+exit+"\")\"\n", 0o755)
+		`printf '%s\n' `+testProjectID+` '{"t":"2026-12-01T14:02:11.412Z","kind":"switch","phase":"note","env":"shop/prod","msg":"switched"}'`+"\nexit \"$(cat \""+exit+"\")\"\n", 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	old := report.Default()
 	defer report.SetDefault(old)
@@ -1465,12 +1466,12 @@ func TestAProjectUsersReadIsTheDoors(t *testing.T) {
 		exit, code int
 		lines      int
 		says       bool
-	}{{0, -1, 1, false}, {doorAskRefused, 1, 0, false}, {1, 1, 0, true}} {
+	}{{0, -1, 1, false}, {doorAskRefused, 1, 0, false}, {doorWaitRanOut, 1, 0, true}, {1, 1, 0, true}} {
 		write(t, exit, strconv.Itoa(c.exit), 0o644)
 		before := said.String()
-		es, code := readOwnActivity("2h")
+		id, es, code := readOwnActivity("2h")
 		asked := strings.Fields(readString(got))
-		if code != c.code || len(es) != c.lines || (said.String() != before) != c.says || !slices.Contains(asked, doorActivityReadRequest) || asked[len(asked)-1] != "2h" {
+		if code != c.code || len(es) != c.lines || c.code < 0 && id != testProjectID || (said.String() != before) != c.says || !slices.Contains(asked, doorActivityReadRequest) || asked[len(asked)-1] != "2h" {
 			t.Errorf("the door exits %d: exit %d, %d lines, asked %q, said:\n%s", c.exit, code, len(es), asked, strings.TrimPrefix(said.String(), before))
 		}
 	}

@@ -178,8 +178,9 @@ func TestDoorTurnOwesAnHoursCounts(t *testing.T) {
 }
 
 // A flush writes what each project's state owes, the lock tried once and a held one skipped,
-// and removes the directory of a user no longer live once it owes nothing, a live one kept;
-// the pending counts read from the states with nothing written, one a turn wrote left out.
+// and removes the directory of a user no longer live once it owes nothing, a live one kept,
+// and the read lock of a user no longer live (DoorReadSuffix), a live one's kept; the pending
+// counts read from the states with nothing written, one a turn wrote left out.
 func TestFlushDoorTurns(t *testing.T) {
 	t.Parallel()
 	g, _ := doorTestLog(t)
@@ -216,8 +217,18 @@ func TestFlushDoorTurns(t *testing.T) {
 	if ok, err := pathlock.TryFlock(held, syscall.LOCK_EX); !ok || err != nil {
 		t.Fatal("the held lock", err)
 	}
+	for _, id := range []string{"live", "gone", "former"} {
+		if err := os.WriteFile(filepath.Join(root, id+DoorReadSuffix), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	live := liveOwners(DoorWho{As: "devopsy-live", Project: "live"}, DoorWho{As: "devopsy-quiet", Project: "quiet"}, DoorWho{As: "devopsy-held", Project: "held"})
 	g.FlushDoorTurns(root, live, stampTest, "", time.Time{})
+	for id, kept := range map[string]bool{"live": true, "gone": false, "former": false} {
+		if _, err := os.Stat(filepath.Join(root, id+DoorReadSuffix)); (err == nil) != kept {
+			t.Errorf("%s's read lock kept %v, want %v", id, err == nil, kept)
+		}
+	}
 	var counts []string
 	for _, l := range logLinesAt(t, g.Path) {
 		if l.Count > 0 {

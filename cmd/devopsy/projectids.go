@@ -139,18 +139,16 @@ func (u doorUsers) idAtStart(project string) (string, error) {
 	return writeProjectID(file, false)
 }
 
-// drop removes project's user's id, and then each of also (its entry) and its reads' lock
-// (doorReadLockOf), then rewrites the live
-// users' list without them, then removes the project's generations whole, which no bump makes
-// again for a project no longer live: a destroy's last step, whose start locks' free has waited
-// out its starts.
+// drop removes project's user's id, and then each of also (its entry), then rewrites the live
+// users' list without them, then removes the read locks of no live user's by that list
+// (activity.CollectReadLocks: its own, whatever an earlier drop cut past its id left), then
+// the project's generations whole, which no bump makes again for a project no longer live: a
+// destroy's last step, whose start locks' free has waited out its starts.
 func (u doorUsers) drop(project string, also ...string) error {
 	// The user's counts, written once its id is gone, as its own and as a user gone, its owner
 	// read before (the list without it no longer names it): its turns' directory and its sign go
 	// in that flush once it owes nothing (a door in a turn keeps them, for a later flush).
 	if id, ok, err := readProjectID(door.ProjectIDFileOf(u.dir, project)); err == nil && ok {
-		// Its reads' lock, which the flush leaves, goes with its id.
-		also = append(also, doorReadLockOf(turnsUnder(u.dir, id)))
 		if d, err := remote.ServerDoor(); err == nil {
 			if owners, err := doorOwners(d, u.dir); err == nil {
 				if o, ok := owners[id]; ok {
@@ -168,6 +166,11 @@ func (u doorUsers) drop(project string, also ...string) error {
 	}
 	if err := u.rewrite(); err != nil {
 		return err
+	}
+	if d, err := remote.ServerDoor(); err == nil {
+		if owners, err := doorOwners(d, u.dir); err == nil {
+			activity.CollectReadLocks(filepath.Join(u.dir, "activity"), ownersOf(owners), "")
+		}
 	}
 	return os.RemoveAll(door.GenerationsOf(u.dir, project))
 }

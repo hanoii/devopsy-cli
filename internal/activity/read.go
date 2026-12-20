@@ -99,17 +99,12 @@ func readSince(path string, since time.Time, moved func()) (Read, error) {
 		return r, err
 	}
 	defer h.close()
-	for _, f := range h.rotated {
+	for _, f := range h.within(since) {
 		if f.f == nil {
-			if fi, err := os.Stat(f.name); err != nil || !fi.ModTime().Before(since) {
-				r.Unread = append(r.Unread, f.name)
-			}
+			r.Unread = append(r.Unread, f.name)
 			continue
 		}
-		if fi, err := f.f.Stat(); err == nil && fi.ModTime().Before(since) {
-			continue
-		}
-		if err := r.readFile(f.f, f.name, since); err != nil {
+		if err := r.readFile(f, since); err != nil {
 			r.Unread = append(r.Unread, f.name)
 		}
 	}
@@ -127,6 +122,33 @@ func readSince(path string, since time.Time, moved func()) (Read, error) {
 type heldLog struct {
 	live    *os.File
 	rotated []held
+	// unlisted is the log's directory where it could not be listed: its rotated files unknown.
+	unlisted string
+}
+
+// within are h's rotated files that may hold lines since since, the oldest first: each opened
+// one last written since, and each that could not be opened (its f nil) unless it was last
+// written before (a file no reader knows the age of reaching it); the log's directory, where it
+// could not be listed, after them, as a file not opened: every rotated file is newer than none.
+func (h heldLog) within(since time.Time) []held {
+	var out []held
+	for _, f := range h.rotated {
+		var fi os.FileInfo
+		var err error
+		if f.f == nil {
+			fi, err = os.Stat(f.name)
+		} else {
+			fi, err = f.f.Stat()
+		}
+		if err == nil && fi.ModTime().Before(since) {
+			continue
+		}
+		out = append(out, f)
+	}
+	if h.unlisted != "" {
+		out = append(out, held{name: h.unlisted})
+	}
+	return out
 }
 
 // close lets every file held go.
@@ -162,10 +184,10 @@ func holdLogOnce(path string, moved func(), more bool) (h heldLog, again bool, e
 	if err != nil {
 		return h, false, err
 	}
+	// A directory that cannot be listed hides its rotated files: a gap, never none.
 	rotated, err := rotatedFiles(path)
 	if err != nil {
-		live.Close()
-		return h, false, err
+		h.unlisted = filepath.Dir(path)
 	}
 	if moved != nil {
 		moved()
@@ -175,7 +197,7 @@ func holdLogOnce(path string, moved func(), more bool) (h heldLog, again bool, e
 		f, _ := openRegular(name, os.O_RDONLY)
 		h.rotated = append(h.rotated, held{name, f})
 	}
-	if fi, err := os.Lstat(path); more && (err != nil || !sameFile(fi, live) || rotatedMoved(path, h.rotated)) {
+	if fi, err := os.Lstat(path); more && (err != nil || !sameFile(fi, live) || h.unlisted == "" && rotatedMoved(path, h.rotated)) {
 		h.close()
 		return heldLog{}, true, nil
 	}
@@ -223,14 +245,22 @@ func inoOf(f *os.File) uint64 {
 // rotatedFiles are path's rotated files, one per number, the oldest (the highest number)
 // first: path.N over path.N.gz, which gzip writes beside it, cut short until it ends, path.N
 // removed only then.
+// The directory is listed with its error (os.ReadDir), never through a glob, which takes one
+// it cannot list for one that holds no rotated file.
 func rotatedFiles(path string) ([]string, error) {
-	names, err := filepath.Glob(path + ".*")
+	des, err := os.ReadDir(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
+	base := filepath.Base(path) + "."
 	byNum := map[int]string{}
-	for _, name := range names {
-		num, gz := strings.CutSuffix(strings.TrimPrefix(name, path+"."), ".gz")
+	for _, de := range des {
+		rest, ok := strings.CutPrefix(de.Name(), base)
+		if !ok {
+			continue
+		}
+		name := path + "." + rest
+		num, gz := strings.CutSuffix(rest, ".gz")
 		n, err := strconv.Atoi(num)
 		if err != nil || n <= 0 {
 			continue
@@ -251,34 +281,46 @@ func rotatedFiles(path string) ([]string, error) {
 	return out, nil
 }
 
-// readFile adds the lines of f, the rotated file name, since since, a .gz one decompressed, its
-// last line kept with no newline (a rotated file is written no more). Only a regular file is
-// read, opened without waiting (openRegular): a pipe at its path would hold the reader.
-func (r *Read) readFile(f *os.File, name string, since time.Time) error {
-	var in io.Reader = f
-	if strings.HasSuffix(name, ".gz") {
-		z, err := gzip.NewReader(f)
+// readFile adds the lines of f, a rotated file, since since (readRotated).
+func (r *Read) readFile(f held, since time.Time) error {
+	return readRotated(f, func(in io.Reader) error {
+		entries, _, err := readLines(in, since, true)
+		r.Entries = append(r.Entries, entries...)
+		return err
+	})
+}
+
+// readRotated reads f, a rotated file held, through read: a .gz one decompressed. Only a regular
+// file is held, opened without waiting (openRegular): a pipe at its path would hold the reader.
+func readRotated(f held, read func(io.Reader) error) error {
+	var in io.Reader = f.f
+	if strings.HasSuffix(f.name, ".gz") {
+		z, err := gzip.NewReader(f.f)
 		if err != nil {
 			return err
 		}
 		defer z.Close()
 		in = z
 	}
-	entries, _, err := readLines(in, since, true)
-	if err != nil {
-		return err
-	}
-	r.Entries = append(r.Entries, entries...)
-	return nil
+	return read(in)
 }
 
-// readLines are in's lines since since, and the bytes of the whole lines read: a last line with
-// no newline is kept with last, else left for the next read (being written).
+// readLines are in's lines since since, and the bytes of the whole lines read (eachLine).
 func readLines(in io.Reader, since time.Time, last bool) ([]Entry, int64, error) {
-	lr := newLineReader(in)
 	var entries []Entry
-	var n int64
-	add := func(raw string) {
+	n, _, err := eachLine(in, since, last, nil, func(e Entry) { entries = append(entries, e) })
+	if err != nil {
+		return nil, n, err
+	}
+	return entries, n, nil
+}
+
+// eachLine calls add with each entry of in's lines since since, a last line with no newline
+// kept with last, else left for the next read (being written); stop, where set, is asked before
+// each line, and true ends the read there (stopped). n is the bytes of the whole lines read.
+func eachLine(in io.Reader, since time.Time, last bool, stop func() bool, add func(Entry)) (n int64, stopped bool, err error) {
+	lr := newLineReader(in)
+	each := func(raw string) {
 		if strings.TrimSpace(raw) == "" {
 			return
 		}
@@ -286,22 +328,25 @@ func readLines(in io.Reader, since time.Time, last bool) ([]Entry, int64, error)
 			if t, ok := e.Line.When(); e.Parsed && ok && t.Before(since) {
 				continue
 			}
-			entries = append(entries, e)
+			add(e)
 		}
 	}
 	for {
+		if stop != nil && stop() {
+			return n, true, nil
+		}
 		raw, read, whole, err := lr.next()
 		if err != nil {
-			return nil, n, err
+			return n, false, err
 		}
 		if !whole {
 			if last {
-				add(lr.rest())
+				each(lr.rest())
 			}
-			return entries, n, nil
+			return n, false, nil
 		}
 		n += read
-		add(raw)
+		each(raw)
 	}
 }
 

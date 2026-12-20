@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -351,11 +352,22 @@ func openRecords() []activity.Entry {
 		return nil
 	}
 	bases, _ := deployEnvBases(settings.Root)
+	var es []activity.Entry
+	for _, line := range recordsOf(bases, 0) {
+		es = append(es, activity.Parse(line))
+	}
+	return es
+}
+
+// recordsOf are the operations open under bases (environments' bases) and in this user's
+// destroys' records (destroyRecordsRoot), each as the reader prints it (activity.OpenLine), max
+// at most (none for 0): openRecords' and a project user's read for the admin (ownOpenRecords).
+func recordsOf(bases []string, max int) []string {
 	if root := destroyRecordsRoot(); root != "" {
 		dirs, _ := filepath.Glob(filepath.Join(root, "*"))
-		bases = append(bases, dirs...)
+		bases = append(slices.Clip(bases), dirs...)
 	}
-	var es []activity.Entry
+	var lines []string
 	for _, base := range bases {
 		recs := activity.Records(base)
 		for _, path := range slices.Sorted(maps.Keys(recs)) {
@@ -364,11 +376,14 @@ func openRecords() []activity.Entry {
 				continue
 			}
 			if start, state, ok := activity.OpenRecord(path); ok {
-				es = append(es, activity.Parse(activity.OpenLine(state, start)))
+				lines = append(lines, activity.OpenLine(state, start))
+				if len(lines) == max {
+					return lines
+				}
 			}
 		}
 	}
-	return es
+	return lines
 }
 
 // readActivity reads this server's activity log since age (ParseAge's form, read already),
@@ -813,42 +828,32 @@ func followRefused() int {
 }
 
 // ownActivitySnapshot is a project user's --activity since age: the door's answer
-// (readOwnActivity, its project's lines and its counts not yet written), with its own open
-// operations listed before and after it (openRecords, read as itself; ownShown); an exit code
-// (>= 0) where it reads none.
+// (readOwnActivity, its project's id, its lines and its counts not yet written), with its own
+// open operations listed before and after it (openRecords, read as itself; ownShown); an exit
+// code (>= 0) where it reads none.
 func ownActivitySnapshot(age string) ([]activity.Entry, int) {
 	before := openRecords()
-	es, code := readOwnActivity(age)
+	id, es, code := readOwnActivity(age)
 	if code >= 0 {
 		return nil, code
 	}
 	me := currentLogin()
-	return ownShown(es, before, openRecords(), me.name, strconv.Itoa(me.uid)), -1
+	return ownShown(es, before, openRecords(), me.name, id, strconv.Itoa(me.uid)), -1
 }
 
 // ownShown is what a project user's --activity shows: the door's answer es, its lines, then the
-// open operations of who (its login, its uid uid) listed before and after it, each taken as the
-// door takes a claim (userRecords) under the id the answer's lines hold, the later listing's
-// state kept and one whose end the answer holds dropped, then its counts not yet written.
-func ownShown(es, before, after []activity.Entry, who, uid string) []activity.Entry {
-	// The id the door read the lines by, which each holds: the records' whose.
-	id := ""
-	for _, e := range es {
-		if e.Parsed && e.Line.Project != "" {
-			id = e.Line.Project
-			break
-		}
-	}
-	claimed := func(es []activity.Entry) []activity.Entry {
-		var raws []string
-		for _, e := range es {
-			raws = append(raws, e.Raw)
-		}
-		return userRecords([]byte(strings.Join(raws, "\n")), who, door.ProjectOfUser(who), id, uid)
-	}
+// open operations of who (its login, its uid uid) listed before and after it, all of them, each
+// taken as the door takes a claim (claimedRecord) under id, its project's id as the door read
+// it, the later listing's state kept and one whose end the answer holds dropped, then its
+// counts not yet written.
+func ownShown(es, before, after []activity.Entry, who, id, uid string) []activity.Entry {
 	at := map[opKey]int{}
 	var recs []activity.Entry
-	for _, e := range slices.Concat(claimed(before), claimed(after)) {
+	for _, e := range slices.Concat(before, after) {
+		e, ok := claimedRecord(e, who, door.ProjectOfUser(who), id, uid)
+		if !ok {
+			continue
+		}
 		if i, ok := at[keyOf(e.Line)]; ok {
 			recs[i] = e
 			continue
@@ -873,15 +878,27 @@ func ownShown(es, before, after []activity.Entry, who, uid string) []activity.En
 }
 
 // readOwnActivity is a project user's read of the activity log since age, the door's
-// (--door activity-read): its answer as --activity reads it, the door's notices said as the door
-// says them; an exit code (>= 0) where it reads none, the door's refusal said by the door.
-func readOwnActivity(age string) ([]activity.Entry, int) {
-	out, err := doorAnswered(true, activityReadCap, activityReadAsk, doorActivityReadRequest, age)
-	if err != nil {
-		if doorRefusedIt(err) {
-			return nil, 1
-		}
-		return nil, failErr(fmt.Errorf("the door gave no lines of the activity log: %w", err))
+// (--door activity-read), one wait said as an ask's is (waitedFor): its project's id, the
+// answer's first line, and its lines as --activity reads the log, the door's notices said as the
+// door says them; an exit code (>= 0) where it reads none, the door's refusal said by the door,
+// its time run out said here.
+func readOwnActivity(age string) (string, []activity.Entry, int) {
+	out, err := waitedFor("the server's activity log", activityReadAsk, false, func() ([]byte, error) {
+		return doorAnswered(true, activityReadCap, activityReadAsk, doorActivityReadRequest, age)
+	})
+	var ee *exec.ExitError
+	switch {
+	case doorRefusedIt(err):
+		return "", nil, 1
+	case errors.As(err, &ee) && ee.ExitCode() == doorWaitRanOut:
+		return "", nil, failErr(errors.New("the door's read of the activity log ran out of time: the door ends it after " + boundWords(activityReadStop)))
+	case err != nil:
+		return "", nil, failErr(fmt.Errorf("the door gave no lines of the activity log: %w", err))
 	}
-	return activityEntries(string(out)), -1
+	first, rest, _ := strings.Cut(string(out), "\n")
+	id := ""
+	if activity.Fits("project", first) {
+		id = first
+	}
+	return id, activityEntries(rest), -1
 }

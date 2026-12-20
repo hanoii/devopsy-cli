@@ -351,7 +351,9 @@ func doorFewFiles() error {
 }
 
 // doorOpenFiles is the fewest open files the door runs with (doorLimits): a request holds its
-// locks, its rendered file, the logs and what it runs, a few dozen at most.
+// locks, its rendered file, the logs and what it runs, a few dozen at most; a read of the
+// activity log holds every rotated file at once (activity.Scan), up to 366 with the default
+// retention, one it cannot open past its limit a file that did not read (report.ActivityUnread).
 const doorOpenFiles = 256
 
 // raiseLimit raises resource's soft limit to its hard one.

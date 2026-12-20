@@ -1430,3 +1430,39 @@ func TestFinishingRemovalOffersNoRunThatRefuses(t *testing.T) {
 		t.Errorf("the removal run again (%d):\n%s", code, out)
 	}
 }
+
+// A destroy whose last step fails once the project's id went (its entry's removal refused, the
+// second of that step's removals) is finished by the same command run again, and nothing of
+// the user's is left then, its reads' lock included: the lock goes with no live user, never by
+// the id, which the run again no longer finds.
+//
+// Not parallel: it sets DEVOPSY_HOME and PATH (newRemovalCut, t.Setenv), which the destroy's
+// in-process run reads.
+func TestDestroyFailedPastItsIdLeavesNothingRunAgain(t *testing.T) {
+	c := newRemovalCut(t)
+	s := c.destroyServer()
+	t.Setenv("PATH", c.bin+":/usr/bin:/bin")
+	// The entries' directory takes no change: the entry's removal fails, in the last step.
+	users := filepath.Dir(c.entry)
+	if err := os.Chmod(users, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(users, 0o755) })
+	code := c.destroy(s, 0)
+	if err := os.Chmod(users, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code == 0 {
+		t.Log("root removes a file from a directory of any mode: the case is not checked")
+		return
+	}
+	if ends := c.ends(activity.KindProjectUserDestroy); len(ends) != 1 || ends[0].Step != userDestroyStepIDs[len(userDestroyStepIDs)-1] {
+		t.Fatalf("the destroy did not fail in its last step: %+v", ends)
+	}
+	if code := c.destroy(s, 0); code != 0 {
+		t.Errorf("run again: exit %d", code)
+	}
+	if left := c.destroyedLeft(s); len(left) > 0 {
+		t.Errorf("left %v", left)
+	}
+}

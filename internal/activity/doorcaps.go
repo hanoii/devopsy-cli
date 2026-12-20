@@ -895,6 +895,47 @@ func DoorPendingOf(dir, name string, owners DoorOwners, read []Entry, since time
 	return doorPendingOf(dir, name, owners, paidKeys(read), since)
 }
 
+// Unpaid are ps, counts not yet written read before the lines that may hold some of them (a
+// read's one look at its project's state), less those a line of read pays (paidKey): owed and
+// written both, its door ended between its write and its state's second.
+func Unpaid(ps []Pending, read []Entry) []Pending {
+	paid := paidKeys(read)
+	return slices.DeleteFunc(slices.Clone(ps), func(p Pending) bool { return p.Line.Count > 0 && paid[paidKey(p.Line)] })
+}
+
+// Pays says whether l, a line read, pays one of ps's counts (paidKey).
+func Pays(ps []Pending, l Line) bool {
+	return l.Count > 0 && slices.ContainsFunc(ps, func(p Pending) bool { return p.Line.Count > 0 && paidKey(p.Line) == paidKey(l) })
+}
+
+// DoorReadSuffix names a project's read lock beside its turns' directory, by its id
+// (<id>.read): a file the turns' removal leaves, collected once its user is no live one
+// (CollectReadLocks).
+const DoorReadSuffix = ".read"
+
+// CollectReadLocks removes each read lock under dir (DoorReadSuffix) of no live user's
+// (DoorOwnerOf), only's alone where set, none with no owners: one left by a destroy cut or failed past its id, or made
+// again by a read that took it after its user went.
+func CollectReadLocks(dir string, owners DoorOwners, only string) {
+	// With no owners known, no user reads as live: collect nothing.
+	if owners == nil {
+		return
+	}
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, de := range des {
+		name, ok := strings.CutSuffix(de.Name(), DoorReadSuffix)
+		if !ok || !de.Type().IsRegular() || only != "" && name != only {
+			continue
+		}
+		if _, live, _ := DoorOwnerOf(dir, name, owners); !live {
+			_ = os.Remove(filepath.Join(dir, de.Name()))
+		}
+	}
+}
+
 // paidKeys are the keys the count lines of read pay by (paidKey).
 func paidKeys(read []Entry) map[string]bool {
 	logged := map[string]bool{}
@@ -998,11 +1039,12 @@ var errFlushHeld = errors.New("held")
 // A directory of no live user's is removed under its lock, with its sign, once its state owes
 // and counts nothing and holds no mark, in the flush whose turn's write was checked, and at once
 // where nobody owns it, never turned; a sign that no live user and no directory holds is
-// removed. only, where set, flushes that name alone.
+// removed, and so is a read lock (CollectReadLocks). only, where set, flushes that name alone.
 func (g Log) FlushDoorTurns(dir string, owners DoorOwners, stamp func(*Line), only string, until time.Time) {
 	if g.Path == "" || dir == "" {
 		return
 	}
+	CollectReadLocks(dir, owners, only)
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -1060,12 +1102,7 @@ func (g Log) FlushDoorTurns(dir string, owners DoorOwners, stamp func(*Line), on
 				continue
 			}
 		}
-		lock, err := pathlock.Take(filepath.Join(d, "lock"), "", syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
-			if ok, err := try(); err != nil || !ok {
-				return cmp.Or(err, errFlushHeld)
-			}
-			return nil
-		})
+		lock, err := pathlock.TakeOnce(filepath.Join(d, "lock"), syscall.LOCK_EX, errFlushHeld)
 		if err != nil {
 			continue
 		}

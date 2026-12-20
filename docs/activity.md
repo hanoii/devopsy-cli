@@ -597,7 +597,8 @@ It shows:
 - the project user's `not-written` lines;
 - the admin's lines about the project user: an SSH key added or
   removed, its processes ended, its removal (`--project-users remove`,
-  and with `--destroy`), and the end of its `--project-users add`.
+  and with `--destroy`), and its `--project-users add`: the end, and
+  the start too when the project user was already there.
 
 It never shows:
 
@@ -613,9 +614,13 @@ they name none of these either.
 
 The door shows the newest lines within `--since`, 1 MiB at most, and
 stops reading after 30 seconds. When that leaves older lines out,
-devopsy says so. After the lines come the project user's counts not yet
-written, for the hours within `--since`, and its operations with no end
-yet, read from the project user's own files.
+devopsy says so. After the lines come the project user's operations
+with no end yet, read from the project user's own files, then its
+counts not yet written, for the hours within `--since`.
+
+When a rotated file of the log does not read, the door shows only the
+lines newer than it, and devopsy gives the project user code `W0018`
+to pass on to the server's admin.
 
 A project user runs one `--activity` at a time: a second one, while the
 first is still running, is refused for now. A project user with no

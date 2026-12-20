@@ -3382,3 +3382,84 @@ func openFilesHelper() {
 	}
 	os.Exit(0)
 }
+
+// A refusal is recorded (its line in the refusals' log, its door-refused line) before it is
+// said, whatever its caller does with the door's stderr: a caller that closed its reading end
+// ends the door at its first word, one that leaves it full and unread holds the door there,
+// and the admin still reads the refusal. A read refused for now is the example: its one line
+// written is its refusal's.
+func TestADoorRefusalIsRecordedWhateverItsStderr(t *testing.T) {
+	t.Parallel()
+	for name, fill := range map[string]bool{"its reading end closed": false, "full and unread": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			log, kept := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
+			writeActivity(t, log, shopLine(time.Now(), "1.own"))
+			// Another read under way: this one is refused for now.
+			if err := os.MkdirAll(filepath.Join(dir, "turns"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			lock, err := pathlock.Take(doorReadLockOf(filepath.Join(dir, "turns", testProjectID)), "", syscall.LOCK_EX, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			// The door's stderr, a pipe its caller never reads: closed at its reading end, or full.
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+			if fill {
+				// One look at the descriptor: each Fd sets it to block again.
+				fd := int(w.Fd())
+				if err := syscall.SetNonblock(fd, true); err != nil {
+					t.Fatal(err)
+				}
+				for buf := make([]byte, 4096); ; {
+					if _, err := syscall.Write(fd, buf); err != nil {
+						break
+					}
+				}
+				if err := syscall.SetNonblock(fd, false); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.Close()
+			}
+			c := exec.Command(os.Args[0], "-test.run", "^$")
+			c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_LOG="+kept, "DEVOPSY_TEST_DOOR_ASKED="+doorActivityReadRequest,
+				"DEVOPSY_TEST_DOOR_READ=1d", "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_READ_STOP=2s")
+			c.Stderr = w
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				_ = c.Wait()
+				close(done)
+			}()
+			// Recorded, or the door ended: whichever comes first.
+			recorded := func() bool {
+				return readString(kept) != "" && strings.Contains(readString(log), `"kind":"`+activity.KindDoorRefused+`"`)
+			}
+			ended := false
+			for until := time.Now().Add(startWait); !recorded() && !ended && time.Now().Before(until); {
+				select {
+				case <-done:
+					ended = true
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if !ended {
+				_ = c.Process.Kill()
+				<-done
+			}
+			if !recorded() {
+				t.Errorf("a read refused left no record (the door: %s): the refusals' log %q, the activity log:\n%s", c.ProcessState, readString(kept), readString(log))
+			}
+		})
+	}
+}

@@ -368,10 +368,10 @@ func TestAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
 	}
 }
 
-// A project user's own --activity (ownShown) shows the door's answer, its lines, then its own
-// open operations listed before and after the answer, each taken as the door takes a claim
-// under the id the answer's lines hold, the later listing's state kept and one whose end the
-// answer holds dropped, then its counts not yet written.
+// A project user's own --activity (ownShown) shows the door's answer, its lines, then all its
+// own open operations listed before and after the answer, never capped, each taken as the door
+// takes a claim under the id the door gave, an answer of no lines included, the later listing's
+// state kept and one whose end the answer holds dropped, then its counts not yet written.
 func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
 	t.Parallel()
 	const id = "00000000000000aa"
@@ -394,7 +394,7 @@ func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
 	answer := []activity.Entry{line("1764597611.00000a", activity.PhaseStart), line("1764597611.00000a", activity.PhaseEnd), line("1764597611.00000b", activity.PhaseStart), pending}
 	before := []activity.Entry{open(activity.OpenRunning, "1764597611.00000a"), open(activity.OpenRunning, "1764597611.00000b")}
 	after := []activity.Entry{open(activity.OpenCut, "1764597611.00000b"), open(activity.OpenRunning, "1764597611.00000c")}
-	got := ownShown(answer, before, after, "devopsy-shop", strconv.Itoa(os.Getuid()))
+	got := ownShown(answer, before, after, "devopsy-shop", id, strconv.Itoa(os.Getuid()))
 	var rows []string
 	for _, e := range got {
 		rows = append(rows, strings.TrimLeft(strings.TrimPrefix(e.Line.Op, "1764597611."), "0")+":"+e.Line.Phase+":"+cmp.Or(e.Open, e.Pending, "logged"))
@@ -405,5 +405,14 @@ func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
 	want := "a:start:logged a:end:logged b:start:logged b:start:cut c:start:running :exec:" + activity.PendingSoFar
 	if strings.Join(rows, " ") != want {
 		t.Errorf("shown:\n%s\nwant:\n%s", strings.Join(rows, " "), want)
+	}
+	// More open operations than the admin's listing of a user's takes, with no line read.
+	var many []activity.Entry
+	for i := range maxUserRecords + 5 {
+		many = append(many, open(activity.OpenRunning, "1764597611."+strconv.FormatInt(int64(0x100000+i), 16)))
+	}
+	got = ownShown(nil, many, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()))
+	if len(got) != len(many) || slices.ContainsFunc(got, func(e activity.Entry) bool { return e.Open == "" || e.Line.Project != id }) {
+		t.Errorf("%d open operations of %d shown, under the door's id: %+v", len(got), len(many), got)
 	}
 }

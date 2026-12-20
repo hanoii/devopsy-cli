@@ -44,8 +44,12 @@ func isActivityAsk(args []string) bool { return len(args) == 1 && args[0] == doo
 // whatever it does then, a turn ended anywhere leaving no line half-written (Log.DoorTurn).
 func serveActivityAsk() {
 	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
-	time.AfterFunc(activityAskEnd, func() { os.Exit(doorWaitRanOut) })
+	endDoorAt(activityAskEnd, doorWaitRanOut)
 }
+
+// endDoorAt ends the door after d with code, wherever it is then: a request bounded by its own
+// time (an ask for a line, a read of the log), whose end anywhere leaves nothing half done.
+func endDoorAt(d time.Duration, code int) { time.AfterFunc(d, func() { os.Exit(code) }) }
 
 // readAsk reads the line asked on r within bound: maxAsk bytes at most, one JSON object of a
 // line's keys alone (no other key, nothing after it), else a refusal (report.Refused); a read
