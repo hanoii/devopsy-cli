@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -208,5 +209,53 @@ func TestReview1MythosALineKeepsALongNamesEnvironment(t *testing.T) {
 	}
 	if _, err := activity.Claimed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env}, "shop"); err != nil {
 		t.Errorf("a project user's line of an environment whose name has %d bytes: %v", len(long), err)
+	}
+}
+
+// Asks at once take their turns one by one: forty of one read's claim, each a door of its own,
+// all answer 0, the log holds the key's one line, the project's state counts the rest, and
+// nothing is counted unwritten or left as a sign for the server. Sound as reviewed; in helper
+// processes (doorComposeHelper), as the door's other requests.
+func TestReview1MythosAsksAtOnceWriteOneLineAKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log, refused := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
+	write(t, log, "", 0o600)
+	const asks = 40
+	codes := make([]int, asks)
+	var wg sync.WaitGroup
+	for i := range asks {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := exec.Command(os.Args[0], "-test.run", "^$")
+			c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_LOG="+refused, "DEVOPSY_TEST_DOOR_ASKED="+doorActivityRequest,
+				"DEVOPSY_TEST_DOOR_ASK="+`{"kind":"read","phase":"note","env":"shop/prod","what":"vars","by":"ci@example.com"}`, "DEVOPSY_TEST_DOOR_ACTIVITY="+log)
+			_ = c.Run()
+			codes[i] = c.ProcessState.ExitCode()
+		}()
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != 0 {
+			t.Errorf("ask %d exited %d", i, code)
+		}
+	}
+	ls := activityLinesAt(t, log)
+	if len(ls) != 1 || ls[0].Kind != activity.KindRead || !ls[0].Claim || ls[0].As != "devopsy-shop" {
+		t.Errorf("the log after %d asks of one claim at once: %+v", asks, ls)
+	}
+	counted := 0
+	for _, e := range activity.ReadDoorState(filepath.Join(dir, "turns", testProjectID, "state")).Counts {
+		counted += e.Count
+	}
+	if counted != asks-1 {
+		t.Errorf("%d asks counted, want %d", counted, asks-1)
+	}
+	if n := activity.UnwrittenCount(log + ".unwritten"); n != 0 {
+		t.Errorf("%d line(s) counted unwritten for the server", n)
+	}
+	if signs := activity.DoorSigns(filepath.Join(dir, "turns")); len(signs) != 0 {
+		t.Errorf("a sign left for the server: %v", signs)
 	}
 }
