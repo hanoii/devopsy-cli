@@ -9,13 +9,18 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -71,6 +76,9 @@ func runActivity(t *remote.Target, args []string) int {
 	if t == nil {
 		if refusedOffLinux("--activity", "the log of the Linux server it runs on") {
 			return 1
+		}
+		if follow && asProjectUser() {
+			return followRefused()
 		}
 		shown, rest, pos, code := activitySnapshot(since)
 		if code >= 0 {
@@ -238,6 +246,9 @@ func runActivityRead(args []string) int {
 	if _, err := remote.ParseAge(args[0]); err != nil {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityReadFlag, Word: args[0], Usage: use})
 	}
+	if follow && asProjectUser() {
+		return followRefused()
+	}
 	shown, rest, pos, code := activitySnapshot(args[0])
 	if code >= 0 {
 		return code
@@ -272,6 +283,10 @@ func runActivityRead(args []string) int {
 // record listed or its end in the rest. The rest's other lines, and where it ended, are Follow's;
 // a read with no follow leaves them to the next. An exit code (>= 0) where it reads none.
 func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Position, code int) {
+	if asProjectUser() {
+		shown, code := ownActivitySnapshot(age)
+		return shown, nil, pos, code
+	}
 	r, code := readActivity(age)
 	if code >= 0 {
 		return nil, nil, pos, code
@@ -339,11 +354,22 @@ func openRecords() []activity.Entry {
 		return nil
 	}
 	bases, _ := deployEnvBases(settings.Root)
+	var es []activity.Entry
+	for _, line := range recordsOf(bases, 0) {
+		es = append(es, activity.Parse(line))
+	}
+	return es
+}
+
+// recordsOf are the operations open under bases (environments' bases) and in this user's
+// destroys' records (destroyRecordsRoot), each as the reader prints it (activity.OpenLine), max
+// at most (none for 0): openRecords' and a project user's read for the admin (ownOpenRecords).
+func recordsOf(bases []string, max int) []string {
 	if root := destroyRecordsRoot(); root != "" {
 		dirs, _ := filepath.Glob(filepath.Join(root, "*"))
-		bases = append(bases, dirs...)
+		bases = append(slices.Clip(bases), dirs...)
 	}
-	var es []activity.Entry
+	var lines []string
 	for _, base := range bases {
 		recs := activity.Records(base)
 		for _, path := range slices.Sorted(maps.Keys(recs)) {
@@ -352,21 +378,21 @@ func openRecords() []activity.Entry {
 				continue
 			}
 			if start, state, ok := activity.OpenRecord(path); ok {
-				es = append(es, activity.Parse(activity.OpenLine(state, start)))
+				lines = append(lines, activity.OpenLine(state, start))
+				if len(lines) == max {
+					return lines
+				}
 			}
 		}
 	}
-	return es
+	return lines
 }
 
 // readActivity reads this server's activity log since age (ParseAge's form, read already),
-// saying the rotated files it could not read, where its live file's read ended with them; an exit code (>= 0) where it reads none: for a
-// project user, whose reads are not open yet, and on a server with no log.
+// saying the rotated files it could not read, where its live file's read ended with them; an exit
+// code (>= 0) where it reads none: on a server with no log. A project user's read is the door's
+// (ownActivitySnapshot).
 func readActivity(age string) (activity.Read, int) {
-	if asProjectUser() {
-		report.Error("the activity log is not open to project users: it is for the server's admin to read")
-		return activity.Read{}, 1
-	}
 	d, _ := remote.ParseAge(age)
 	r, err := activity.ReadSince(deployUserHost().path(activity.Path), time.Now().Add(-d))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -378,10 +404,52 @@ func readActivity(age string) (activity.Read, int) {
 		return activity.Read{}, failErr(err)
 	}
 	if len(r.Unread) > 0 {
-		report.Warn("the activity log's rotated files that could not be read, their lines left out: "+strings.Join(r.Unread, ", "),
-			"the deploy user reads them as a member of the "+setup.AdmGroup+" group, which --server-setup adds it to, from its next login")
+		detail := "move a damaged file out of " + filepath.Dir(activity.Path) + "/; the next rotation puts back an owner or mode changed by hand"
+		if admMayBeWhy(filepath.Dir(deployUserHost().path(activity.Path)), r.Unread) {
+			detail = "this session is not in the " + setup.AdmGroup + " group, which reads them: --server-setup adds the deploy user to " + setup.AdmGroup + ", and its next login is in it"
+		}
+		report.Warn("these rotated files of the activity log could not be read, their lines left out: "+strings.Join(r.Unread, ", "), detail)
+	}
+	if r.Unlisted != "" {
+		report.Default().Say(report.WarnLevel, "the activity log's directory could not be listed, the lines of its rotated files left out: "+r.Unlisted,
+			[]string{"the deploy user lists the directory through the directory's group, which is the deploy user's own"},
+			setupFix(report.Fix, sessionServer(), "run the server's setup, which puts back the directory's owner, group and mode:"))
 	}
 	return r, -1
+}
+
+// admMayBeWhy says whether the adm group can be why this process could not read one of the
+// rotated files unread, in dir: it is not in adm, and one of them is adm's to read (unreadBy). A
+// file damaged, or whose owner or mode was changed by hand, is no matter of adm's.
+func admMayBeWhy(dir string, unread []string) bool {
+	g, err := user.LookupGroup(setup.AdmGroup)
+	if err != nil {
+		return false
+	}
+	adm, err := strconv.Atoi(g.Gid)
+	if err != nil {
+		return false
+	}
+	groups, _ := os.Getgroups()
+	return unreadBy(adm, append(groups, os.Getegid()), dir, unread)
+}
+
+// unreadBy says whether one of the files unread in dir is one group adm reads (its group, its
+// group's read bit) and groups, a process's, do not hold adm.
+func unreadBy(adm int, groups []int, dir string, unread []string) bool {
+	if slices.Contains(groups, adm) {
+		return false
+	}
+	for _, name := range unread {
+		info, err := os.Stat(filepath.Join(dir, filepath.Base(name)))
+		if err != nil {
+			continue
+		}
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Gid) == adm && info.Mode().Perm()&0o040 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // activityEntries are the lines the server printed (--activity-read), each as --activity
@@ -792,4 +860,91 @@ func releaseFailed(result string) bool {
 		return true
 	}
 	return false
+}
+
+// followRefused refuses --activity --follow for a project user, before anything is asked: each
+// follow would be a process of the deploy user's that never ends, behind the door's bounded
+// reads.
+func followRefused() int {
+	report.Default().Say(report.ErrorLevel, "only the server's deploy user follows the activity log: nothing read", nil,
+		report.Hint("to see the newest lines, run --activity without --follow, with --since to set how far back it reads"))
+	return 1
+}
+
+// ownActivitySnapshot is a project user's --activity since age: the door's answer
+// (readOwnActivity, its project's id, its lines and its counts not yet written), with its own
+// open operations listed before and after it (openRecords, read as itself; ownShown); an exit
+// code (>= 0) where it reads none.
+func ownActivitySnapshot(age string) ([]activity.Entry, int) {
+	before := openRecords()
+	id, es, code := readOwnActivity(age)
+	if code >= 0 {
+		return nil, code
+	}
+	me := currentLogin()
+	// The door's login, as the door's lines name it: the deploy user its sudo ran as.
+	login, _ := deployUser()
+	return ownShown(es, before, openRecords(), me.name, id, strconv.Itoa(me.uid), login), -1
+}
+
+// ownShown is what a project user's --activity shows: the door's answer es, its lines, then the
+// open operations of who (its login, its uid uid) listed before and after it, all of them, each
+// taken as the door takes a claim (claimedRecord) under id and login, the door's, its project's id as the door read
+// it, the later listing's state kept and one whose end the answer holds dropped, then its
+// counts not yet written.
+func ownShown(es, before, after []activity.Entry, who, id, uid, login string) []activity.Entry {
+	at := map[opKey]int{}
+	var recs []activity.Entry
+	for _, e := range slices.Concat(before, after) {
+		e, ok := claimedRecord(e, who, door.ProjectOfUser(who), id, uid, login)
+		if !ok {
+			continue
+		}
+		if i, ok := at[keyOf(e.Line)]; ok {
+			recs[i] = e
+			continue
+		}
+		at[keyOf(e.Line)] = len(recs)
+		recs = append(recs, e)
+	}
+	ended := map[opKey]bool{}
+	var lines, pending []activity.Entry
+	for _, e := range es {
+		switch {
+		case e.Pending != "":
+			pending = append(pending, e)
+			continue
+		case e.Parsed && e.Line.Phase == activity.PhaseEnd:
+			ended[keyOf(e.Line)] = true
+		}
+		lines = append(lines, e)
+	}
+	recs = slices.DeleteFunc(recs, func(e activity.Entry) bool { return ended[keyOf(e.Line)] })
+	return slices.Concat(lines, recs, pending)
+}
+
+// readOwnActivity is a project user's read of the activity log since age, the door's
+// (--door activity-read), one wait said as an ask's is (waitedFor): its project's id, the
+// answer's first line, and its lines as --activity reads the log, the door's notices said as the
+// door says them; an exit code (>= 0) where it reads none, the door's refusal said by the door,
+// its time run out said here.
+func readOwnActivity(age string) (string, []activity.Entry, int) {
+	out, err := waitedFor("the server's activity log", activityReadAsk, false, func() ([]byte, error) {
+		return doorAnswered(true, activityReadCap, activityReadAsk, doorActivityReadRequest, age)
+	})
+	var ee *exec.ExitError
+	switch {
+	case doorRefusedIt(err):
+		return "", nil, 1
+	case errors.As(err, &ee) && ee.ExitCode() == doorWaitRanOut:
+		return "", nil, failErr(errors.New("the door ended its read of the activity log after " + boundWords(activityReadStop)))
+	case err != nil:
+		return "", nil, failErr(fmt.Errorf("the door gave no lines of the activity log: %w", err))
+	}
+	first, rest, _ := strings.Cut(string(out), "\n")
+	id := ""
+	if activity.Fits("project", first) {
+		id = first
+	}
+	return id, activityEntries(rest), -1
 }

@@ -166,13 +166,22 @@ func doorAsked(stdin io.Reader, max int, within time.Duration, what string, args
 	}
 	c.SysProcAttr = &syscall.SysProcAttr{}
 	c.Stdin, c.Env = stdin, withOp(os.Environ())
+	return waitedFor(what, within, true, func() ([]byte, error) { return doorAnswer(c, max, runAlone(within)) })
+}
+
+// waitedFor runs ask, an ask of the door's bounded by within (doorAnswer), as one wait, said on
+// the default logger as every wait is (boundedWait, what, past askQuiet): its turn, the door's
+// locks and sudo itself, all of which it covers, waited for as one, dropped where its caller
+// drops the ask's failure (boundedWait.dropped). The ask's end ends the wait, a failed one as
+// its error: no time is said for an answer lost.
+func waitedFor(what string, within time.Duration, dropped bool, ask func() ([]byte, error)) ([]byte, error) {
 	var out []byte
+	var err error
 	done := make(chan struct{})
 	go func() {
-		out, err = doorAnswer(c, max, runAlone(within))
+		out, err = ask()
 		close(done)
 	}()
-	// The ask's end ends the wait, a failed one as its error: no time is said for a line lost.
 	ended := func() (bool, error) {
 		select {
 		case <-done:
@@ -181,8 +190,8 @@ func doorAsked(stdin io.Reader, max int, within time.Duration, what string, args
 			return false, nil
 		}
 	}
-	// doorAnswer ends within its bound, so the wait ends with it; its own error is the ask's.
-	_ = boundedWait{what: what, bound: doorAskedBound(within), quiet: askQuiet, done: done, dropped: true}.wait(context.Background(), report.Default(), ended)
+	// The ask ends within its bound, so the wait ends with it; its own error is the ask's.
+	_ = boundedWait{what: what, bound: doorAskedBound(within), quiet: askQuiet, done: done, dropped: dropped}.wait(context.Background(), report.Default(), ended)
 	<-done
 	return out, err
 }

@@ -100,6 +100,9 @@ type DoorState struct {
 	Sorts  map[string]*doorSort   `json:"sorts,omitempty"`
 	Counts map[string]*countEntry `json:"counts,omitempty"`
 	Owed   map[string]*countEntry `json:"owed,omitempty"`
+	// marks are the times of the marks whose lines a turn read in the log (isMarkLine's last),
+	// never saved: a taken mark among them is written already (holdsMark).
+	marks map[string]bool
 }
 
 // doorSort is a sort's section of the hour: its total, each cap key's lines, the count keys
@@ -263,6 +266,12 @@ func (st *DoorState) Fate(l Line, caps DoorCaps, who DoorWho) (Fate, Line) {
 // for it; one landed in st's hour spends its sort's total and its cap key's and makes its count
 // key, a not-written one making its over key and spending neither.
 func (st *DoorState) read(l Line) {
+	if isMarkLine(l) && l.Last != "" {
+		if st.marks == nil {
+			st.marks = map[string]bool{}
+		}
+		st.marks[l.Last] = true
+	}
 	if l.Count > 0 || l.Hour != "" {
 		if name, ok := st.paidBy(l); ok {
 			delete(st.Owed, name)
@@ -596,11 +605,13 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		f, turn := st.Fate(cut, caps, who)
 		switch f {
 		case FateCounted:
-			st.count(turn, cut.T)
+			// A mark's count keeps the mark's time as its last (its line's Last).
+			st.count(turn, cmp.Or(cut.Last, cut.T))
 		case FateOver:
 			// The request's own line, the first past its cap, names the request as its line
-			// does; its count's line, standing for every one after it, names none.
-			turn.T, turn.User, turn.Pid, turn.Boot, turn.Op = cut.T, cut.User, cut.Pid, cut.Boot, cut.Op
+			// does; its count's line, standing for every one after it, names none. A mark's keeps
+			// the mark's time.
+			turn.T, turn.User, turn.Pid, turn.Boot, turn.Op, turn.Last = cut.T, cut.User, cut.Pid, cut.Boot, cut.Op, cut.Last
 			write = append(write, turn)
 			st.spend(turn)
 		default:
@@ -610,15 +621,26 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		return f, nil
 	}
 	// A mark is taken by a rename to the turn's own name, under the lock: a wait that runs out
-	// while this turn holds the lock makes a new mark, which this turn leaves for the next.
+	// while this turn holds the lock makes a new mark, which this turn leaves for the next. A
+	// taken mark a turn ended before removing goes first where its line is written already (read
+	// in the log, or counted in the state), else it is this turn's to write, and a new mark is
+	// taken only where none is left: a rename onto it would lose its time, its row then paid by
+	// no line.
 	mark := filepath.Join(filepath.Dir(file), DoorGaveUpTaken)
-	_ = os.Rename(filepath.Join(filepath.Dir(file), DoorGaveUp), mark)
-	_, merr := os.Lstat(mark)
+	if fi, err := os.Lstat(mark); err == nil && st.holdsMark(Time(fi.ModTime())) {
+		_ = os.Remove(mark)
+	}
+	if _, err := os.Lstat(mark); errors.Is(err, fs.ErrNotExist) {
+		_ = os.Rename(filepath.Join(filepath.Dir(file), DoorGaveUp), mark)
+	}
+	mfi, merr := os.Lstat(mark)
 	marked := merr == nil
 	if marked {
 		// The mark stands for however many waits ran out, none of them this turn's: its line
-		// names no process or invocation, as a count's line names none.
+		// names no process or invocation, as a count's line names none. Its last is the mark's
+		// own time, which a read's row of that mark pays by (pays), whatever line stands for it.
 		gaveUp.T, gaveUp.Op, gaveUp.Pid, gaveUp.Boot = "", "", 0, ""
+		gaveUp.Last = Time(mfi.ModTime())
 		if _, err := place(gaveUp); err != nil {
 			return failed(FateWritten, err)
 		}
@@ -879,44 +901,164 @@ func DoorPendingLines(dir string, owners DoorOwners, read []Entry) []Pending {
 	if err != nil {
 		return nil
 	}
+	logged := paidKeys(read)
+	var ps []Pending
+	for _, de := range des {
+		if de.IsDir() {
+			ps = append(ps, doorPendingOf(dir, de.Name(), owners, logged, time.Time{})...)
+		}
+	}
+	return ps
+}
+
+// DoorPendingOf are DoorPendingLines' of the turns' directory name under dir alone, of the hours
+// since reaches (none before it for the zero time), and its mark's where its time is since.
+func DoorPendingOf(dir, name string, owners DoorOwners, read []Entry, since time.Time) []Pending {
+	return doorPendingOf(dir, name, owners, paidKeys(read), since)
+}
+
+// Unpaid are ps, a read's one look at its project's state (counts not yet written and a mark),
+// less the rows a line of read pays (Pays): written meanwhile, they show as those lines.
+func Unpaid(ps []Pending, read []Entry) []Pending {
+	return slices.DeleteFunc(slices.Clone(ps), func(p Pending) bool {
+		return slices.ContainsFunc(read, func(e Entry) bool { return e.Parsed && pays(p, e.Line) })
+	})
+}
+
+// Pays says whether l, a line a read's scan read, pays one of ps's rows (pays).
+func Pays(ps []Pending, l Line) bool {
+	return slices.ContainsFunc(ps, func(p Pending) bool { return pays(p, l) })
+}
+
+// pays says whether l, a line read, pays p, a row looked at: a count's line the row of its own
+// name (owedName: its key and its hour), whatever either's count, the line being what was
+// written; a mark's row (one per mark file) by identity, the mark's own time in the line's last
+// (DoorTurn): its project's lock-gave-up on its turns' lock that is no claim, or the not-written
+// line or count standing for it past its cap.
+func pays(p Pending, l Line) bool {
+	if p.Line.Count > 0 {
+		return l.Count > 0 && owedName(p.Line) == owedName(l)
+	}
+	return p.Line.Kind == KindLockGaveUp && p.Line.Last != "" && l.Last == p.Line.Last && isMarkLine(l) && l.Project == p.Line.Project && l.As == p.Line.As
+}
+
+// isMarkLine says whether l stands for a mark of a project's (DoorTurn), its time in its last:
+// a lock-gave-up on the project's activity lock that is no claim, or the not-written line or
+// count capping one.
+func isMarkLine(l Line) bool {
+	switch {
+	case l.Claim:
+		return false
+	case l.Kind == KindLockGaveUp:
+		return l.Lock == LockActivity
+	case l.Kind == KindNotWritten:
+		return l.Capped == KindLockGaveUp
+	}
+	return false
+}
+
+// holdsMark says whether the line of the mark made at last is written already: read in the log
+// by this turn (read), or counted in st, a count's last being its mark's.
+func (st *DoorState) holdsMark(last string) bool {
+	if st.marks[last] {
+		return true
+	}
+	for _, m := range []map[string]*countEntry{st.Counts, st.Owed} {
+		for _, e := range m {
+			if e != nil && e.Last == last && isMarkLine(e.Line) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// DoorReadSuffix names a project's read lock beside its turns' directory, by its id
+// (<id>.read): a file the turns' removal leaves, collected once its user is no live one
+// (CollectReadLocks).
+const DoorReadSuffix = ".read"
+
+// CollectReadLocks removes each read lock under dir (DoorReadSuffix) of no live user's
+// (DoorOwnerOf), only's alone where set, none with no owners, under the lock itself, tried once
+// and a held one left: one left by a destroy cut or failed past its id, or made again by a read
+// that took it after its user went.
+func CollectReadLocks(dir string, owners DoorOwners, only string) {
+	// With no owners known, no user reads as live: collect nothing.
+	if owners == nil {
+		return
+	}
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, de := range des {
+		name, ok := strings.CutSuffix(de.Name(), DoorReadSuffix)
+		if !ok || !de.Type().IsRegular() || only != "" && name != only {
+			continue
+		}
+		if _, live, _ := DoorOwnerOf(dir, name, owners); live {
+			continue
+		}
+		// Held, it is a read under way (its user added since owners was read): left for a later
+		// collect, never removed under a read, which would let a second run beside it.
+		lock, err := pathlock.TakeOnce(filepath.Join(dir, de.Name()), syscall.LOCK_EX, errFlushHeld)
+		if err != nil {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, de.Name()))
+		lock.Close()
+	}
+}
+
+// paidKeys are the keys the count lines of read pay by (paidKey).
+func paidKeys(read []Entry) map[string]bool {
 	logged := map[string]bool{}
 	for _, e := range read {
 		if e.Parsed && e.Line.Count > 0 {
 			logged[paidKey(e.Line)] = true
 		}
 	}
+	return logged
+}
+
+// doorPendingOf is DoorPendingOf, logged the keys the read's count lines pay by.
+func doorPendingOf(dir, name string, owners DoorOwners, logged map[string]bool, since time.Time) []Pending {
 	now := time.Now().UTC().Format(HourFormat)
 	var ps []Pending
-	for _, de := range des {
-		if !de.IsDir() {
+	st := ReadDoorState(filepath.Join(dir, name, "state"))
+	// A wait that ran out, its lock-gave-up not written yet: a row per mark file, by its time,
+	// which its line carries as its last (DoorTurn) and pays it by (pays).
+	for _, mark := range []string{DoorGaveUpTaken, DoorGaveUp} {
+		fi, err := os.Lstat(filepath.Join(dir, name, mark))
+		if err != nil || fi.ModTime().Before(since) {
 			continue
 		}
-		st := ReadDoorState(filepath.Join(dir, de.Name(), "state"))
-		// A wait that ran out, its lock-gave-up not written yet, by the mark's time.
-		if fi, ok := markOf(filepath.Join(dir, de.Name())); ok {
-			if o, _, known := DoorOwnerOf(dir, de.Name(), owners); known {
-				l := DoorGaveUpLine(o.Who)
-				l.Env, l.T = o.Level, Time(fi.ModTime())
-				ps = append(ps, Pending{State: PendingDue, Line: l})
-			}
+		if o, _, known := DoorOwnerOf(dir, name, owners); known {
+			l := DoorGaveUpLine(o.Who)
+			l.Env, l.T, l.Last = o.Level, Time(fi.ModTime()), Time(fi.ModTime())
+			ps = append(ps, Pending{State: PendingDue, Line: l})
 		}
-		for _, m := range []map[string]*countEntry{st.Owed, st.Counts} {
-			for _, name := range slices.Sorted(maps.Keys(m)) {
-				e := m[name]
-				if e == nil || e.Count == 0 {
-					continue
-				}
-				l := e.countLine()
-				if logged[paidKey(l)] {
-					continue
-				}
-				l.T = l.Last
-				state := PendingDue
-				if e.Hour == now {
-					state = PendingSoFar
-				}
-				ps = append(ps, Pending{State: state, Line: l})
+	}
+	for _, m := range []map[string]*countEntry{st.Owed, st.Counts} {
+		for _, key := range slices.Sorted(maps.Keys(m)) {
+			e := m[key]
+			if e == nil || e.Count == 0 {
+				continue
 			}
+			// An hour whose end is before since is none of the read's.
+			if h, err := time.Parse(HourFormat, e.Hour); err == nil && h.Add(time.Hour).Before(since) {
+				continue
+			}
+			l := e.countLine()
+			if logged[paidKey(l)] {
+				continue
+			}
+			l.T = l.Last
+			state := PendingDue
+			if e.Hour == now {
+				state = PendingSoFar
+			}
+			ps = append(ps, Pending{State: state, Line: l})
 		}
 	}
 	return ps
@@ -976,11 +1118,12 @@ var errFlushHeld = errors.New("held")
 // A directory of no live user's is removed under its lock, with its sign, once its state owes
 // and counts nothing and holds no mark, in the flush whose turn's write was checked, and at once
 // where nobody owns it, never turned; a sign that no live user and no directory holds is
-// removed. only, where set, flushes that name alone.
+// removed, and so is a read lock (CollectReadLocks). only, where set, flushes that name alone.
 func (g Log) FlushDoorTurns(dir string, owners DoorOwners, stamp func(*Line), only string, until time.Time) {
 	if g.Path == "" || dir == "" {
 		return
 	}
+	CollectReadLocks(dir, owners, only)
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -1038,12 +1181,7 @@ func (g Log) FlushDoorTurns(dir string, owners DoorOwners, stamp func(*Line), on
 				continue
 			}
 		}
-		lock, err := pathlock.Take(filepath.Join(d, "lock"), "", syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
-			if ok, err := try(); err != nil || !ok {
-				return cmp.Or(err, errFlushHeld)
-			}
-			return nil
-		})
+		lock, err := pathlock.TakeOnce(filepath.Join(d, "lock"), syscall.LOCK_EX, errFlushHeld)
 		if err != nil {
 			continue
 		}
@@ -1074,22 +1212,15 @@ func mergeKeys(a, b map[string]bool) map[string]bool {
 	return m
 }
 
-// hasMark says whether a wait for the turns in dir ran out since their last turn (markOf).
+// hasMark says whether a wait for the turns in dir ran out since their last turn: a mark taken
+// by a turn not yet written (DoorGaveUpTaken), or one left since (DoorGaveUp).
 func hasMark(dir string) bool {
-	_, ok := markOf(dir)
-	return ok
-}
-
-// markOf is the mark of a wait that ran out in dir, as a mark taken by a turn not yet written
-// (DoorGaveUpTaken) or one left since (DoorGaveUp), the oldest; false for none.
-func markOf(dir string) (os.FileInfo, bool) {
-	var oldest os.FileInfo
 	for _, name := range []string{DoorGaveUpTaken, DoorGaveUp} {
-		if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil && (oldest == nil || fi.ModTime().Before(oldest.ModTime())) {
-			oldest = fi
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return true
 		}
 	}
-	return oldest, oldest != nil
+	return false
 }
 
 // DoorGaveUpLine is the lock-gave-up a mark of who's stands for (DoorGaveUp): its project's

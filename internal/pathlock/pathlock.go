@@ -55,6 +55,16 @@ func Take(path, what string, how int, wait func(what string, try func() (bool, e
 	}
 }
 
+// TakeOnce is Take tried once and never waited for: held, the error, where another holds it.
+func TakeOnce(path string, how int, held error) (*Lock, error) {
+	return Take(path, "", how, func(_ string, try func() (bool, error)) error {
+		if ok, err := try(); err != nil || ok {
+			return err
+		}
+		return held
+	})
+}
+
 // Open opens path's lock without making it or taking it, for a holder that tries it again and
 // again (Try): os.ErrNotExist when the file is not there.
 func Open(path string) (*Lock, error) {

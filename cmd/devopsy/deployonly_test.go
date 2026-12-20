@@ -14,12 +14,12 @@ import (
 func TestDeployUserStepsRefuseAProjectUser(t *testing.T) {
 	t.Parallel()
 	for flag, want := range map[string]string{
-		remote.GCStepFlag:         "what --gc removes is the server's deploy user's, never a project user's: nothing removed",
-		remote.RebootStepFlag:     "a reboot is the server's deploy user's, never a project user's: nothing rebooted",
-		remote.ServerSetupFlag:    "the server's setup is its deploy user's, never a project user's: nothing changed",
-		remote.ProjectUsersFlag:   "project users are the server's deploy user's, never a project user's: nothing changed",
-		remote.EndProjectUserFlag: "ending a project user is the server's deploy user's, never a project user's: nothing ended",
-		remote.ShutdownStepFlag:   "the server's shutdown is its deploy user's, never a project user's: nothing stopped or started",
+		remote.GCStepFlag:         "only the server's deploy user runs --gc: nothing removed",
+		remote.RebootStepFlag:     "only the server's deploy user reboots the server: nothing rebooted",
+		remote.ServerSetupFlag:    "only the server's deploy user runs the server's setup: nothing changed",
+		remote.ProjectUsersFlag:   "only the server's deploy user manages project users: nothing changed",
+		remote.EndProjectUserFlag: "only the server's deploy user ends a project user: nothing ended",
+		remote.ShutdownStepFlag:   "only the server's deploy user shuts the server down: nothing stopped or started",
 	} {
 		if err := deployUserStep(flag, func() bool { return true }); err == nil || err.Error() != want {
 			t.Errorf("%s as a project user: %v", flag, err)

@@ -93,6 +93,7 @@ func TestDoorKindsWords(t *testing.T) {
 		{Line{Kind: KindSyncKeyAdded, Key: "SHA256:abc", Env: "shop/dev"}, "a sync's key SHA256:abc authorized for shop/dev"},
 		{Line{Kind: KindDoorRefused, Asked: "up", Exit: &two}, "the door refused up (to fix)"},
 		{Line{Kind: KindDoorRefused, Asked: "up", What: DoorRefusedVet, Exit: &four}, "the door refused up, by a vet's verdict (for now)"},
+		{Line{Kind: KindDoorRefused, Asked: "activity-read", Exit: &four}, "the door refused reading the activity log (for now)"},
 		{Line{Kind: KindDoorRefused}, "the door refused a request"},
 		{Line{Kind: KindNotWritten, Capped: KindCompose, Verb: "up", Env: "shop/prod"}, "lines past their cap on shop/prod not written: compose up"},
 		{Line{Kind: KindNotWritten, Capped: KindDoorRequest, What: DoorRemoved, For: "shop"}, "lines past their total in shop's environments not written: door-request (a container removed)"},

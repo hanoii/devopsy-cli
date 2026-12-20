@@ -178,8 +178,9 @@ func TestDoorTurnOwesAnHoursCounts(t *testing.T) {
 }
 
 // A flush writes what each project's state owes, the lock tried once and a held one skipped,
-// and removes the directory of a user no longer live once it owes nothing, a live one kept;
-// the pending counts read from the states with nothing written, one a turn wrote left out.
+// and removes the directory of a user no longer live once it owes nothing, a live one kept,
+// and the read lock of a user no longer live (DoorReadSuffix), a live one's kept; the pending
+// counts read from the states with nothing written, one a turn wrote left out.
 func TestFlushDoorTurns(t *testing.T) {
 	t.Parallel()
 	g, _ := doorTestLog(t)
@@ -216,8 +217,18 @@ func TestFlushDoorTurns(t *testing.T) {
 	if ok, err := pathlock.TryFlock(held, syscall.LOCK_EX); !ok || err != nil {
 		t.Fatal("the held lock", err)
 	}
+	for _, id := range []string{"live", "gone", "former"} {
+		if err := os.WriteFile(filepath.Join(root, id+DoorReadSuffix), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	live := liveOwners(DoorWho{As: "devopsy-live", Project: "live"}, DoorWho{As: "devopsy-quiet", Project: "quiet"}, DoorWho{As: "devopsy-held", Project: "held"})
 	g.FlushDoorTurns(root, live, stampTest, "", time.Time{})
+	for id, kept := range map[string]bool{"live": true, "gone": false, "former": false} {
+		if _, err := os.Stat(filepath.Join(root, id+DoorReadSuffix)); (err == nil) != kept {
+			t.Errorf("%s's read lock kept %v, want %v", id, err == nil, kept)
+		}
+	}
 	var counts []string
 	for _, l := range logLinesAt(t, g.Path) {
 		if l.Count > 0 {
@@ -2059,5 +2070,426 @@ func TestDoorTurnsNameAWriterOnlyOnARequestsOwnLines(t *testing.T) {
 		if !seen[k] {
 			t.Errorf("the %s line missing, or naming a writer where it should not or not where it should: %v", k, seen)
 		}
+	}
+}
+
+// A project's counts not yet written, for its read, are its own directory's alone and of the
+// hours its age reaches; its mark's by the mark's time.
+func TestDoorPendingOfTheReadsHours(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	hour := now.Truncate(time.Hour)
+	who := DoorWho{As: "devopsy-shop", Project: "0123456789abcdef"}
+	for _, name := range []string{who.Project, "fedcba9876543210"} {
+		st := &DoorState{Counts: map[string]*countEntry{
+			"new": {Line: Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", As: who.As, Project: name}, Hour: hour.Format(HourFormat), Count: 2, Last: Time(now)},
+		}, Owed: map[string]*countEntry{
+			"old": {Line: Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "run", As: who.As, Project: name}, Hour: hour.Add(-5 * time.Hour).Format(HourFormat), Count: 4, Last: Time(hour.Add(-5 * time.Hour))},
+		}}
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.write(filepath.Join(dir, name, "state")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owners := func(name string) (DoorOwner, bool) { return DoorOwner{Who: who, Level: "shop/"}, name == who.Project }
+	verbs := func(ps []Pending) string {
+		var v []string
+		for _, p := range ps {
+			v = append(v, p.Line.Verb)
+		}
+		slices.Sort(v)
+		return strings.Join(v, " ")
+	}
+	if got := verbs(DoorPendingOf(dir, who.Project, owners, nil, now.Add(-time.Hour))); got != "exec" {
+		t.Errorf("the last hour's: %q, want exec", got)
+	}
+	if got := verbs(DoorPendingOf(dir, who.Project, owners, nil, now.Add(-24*time.Hour))); got != "exec run" {
+		t.Errorf("the last day's: %q, want exec run", got)
+	}
+}
+
+// A read lock held is a read of its project's under way, and CollectReadLocks leaves it even
+// where the owners it was given do not name its user (a flush whose owners were read before a
+// new user's add, that user's first read taking the lock meanwhile): it removes a lock only while
+// holding it, tried once, so a second read of the project never runs beside the first.
+func TestCollectReadLocksLeavesAReadUnderWay(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "0123456789abcdef"+DoorReadSuffix)
+	held := errors.New("held")
+	first, err := pathlock.TakeOnce(file, syscall.LOCK_EX, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	// Owners read before the user was added: none of them names it.
+	stale := func(string) (DoorOwner, bool) { return DoorOwner{}, false }
+	CollectReadLocks(dir, stale, "")
+	second, err := pathlock.TakeOnce(file, syscall.LOCK_EX, held)
+	if err == nil {
+		second.Close()
+		t.Errorf("a second read took the project's read lock while the first held it: the collect removed a held lock")
+	} else if !errors.Is(err, held) {
+		t.Errorf("the second take: %v", err)
+	}
+}
+
+// readAsTheDoor reads what a project user's read shows of the project whose id is id, as
+// the door's activityRead does: look, its one look at the project's state, taken before; the
+// scan of the log at path, each line of the project's paying a row of look (Pays), and the rows
+// left (Unpaid). It is the rows shown and the lines shown.
+func readAsTheDoor(t *testing.T, path, id string, look []Pending) ([]Pending, []Line) {
+	t.Helper()
+	var paid []Entry
+	var lines []Line
+	_, err := Scan(path, time.Now().Add(-24*time.Hour), 1<<20, time.Now().Add(time.Minute), func(e Entry) (string, bool) {
+		if !e.Parsed || e.Open != "" || e.Pending != "" || e.Line.Project != id {
+			return "", false
+		}
+		if Pays(look, e.Line) {
+			paid = append(paid, e)
+		}
+		lines = append(lines, e.Line)
+		return e.Raw, true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Unpaid(look, paid), lines
+}
+
+// gaveUpShown counts the waits given up on the project's turn a read shows, its rows of a mark
+// and its lock-gave-up lines, and gives their times.
+func gaveUpShown(rows []Pending, lines []Line) (int, []string) {
+	var at []string
+	for _, p := range rows {
+		if p.Line.Kind == KindLockGaveUp {
+			at = append(at, "row "+p.Line.T)
+		}
+	}
+	for _, l := range lines {
+		if l.Kind == KindLockGaveUp {
+			at = append(at, "line "+l.T)
+		}
+	}
+	return len(at), at
+}
+
+// A mark made after a turn read its clock and before it took the mark (a wait for the project's
+// turn that ran out while the turn read the log) is shown once by a read that looked at it before
+// the turn wrote its line: the line carries the mark's own time (its last), whatever the turn's
+// clock, and pays the mark's row by it (pays).
+func TestAMarkTakenAfterItsTurnsClockIsShownOnce(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	dir := filepath.Join(root, who.Project)
+	state := filepath.Join(dir, "state")
+	owners := liveOwners(who)
+	gaveUp := DoorGaveUpLine(who)
+	gaveUp.Env = who.Project + "/"
+	up := Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up", As: who.As, Project: who.Project}
+	// The project's state and directory, by a first fact.
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), &up, gaveUp, DoorFlushMax, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	var look []Pending
+	g.test = &turnHooks{noSync: true, clock: func() time.Time {
+		// The turn's clock, read as the turn begins; its read of the log takes it a second.
+		at := time.Now().Add(-time.Second)
+		// Meanwhile another door's wait for the project's turn runs out, leaving the mark as
+		// doorLines.take does, and a read looks at the project's state.
+		markIn(t, dir)
+		look = DoorPendingOf(root, who.Project, owners, nil, time.Now().Add(-time.Hour))
+		return at
+	}}
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, gaveUp, 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if hasMark(dir) {
+		t.Fatal("the turn left the mark: it did not take it")
+	}
+	if n, _ := gaveUpShown(look, nil); n != 1 {
+		t.Fatalf("the read's look: %+v, want the mark's row", look)
+	}
+	rows, lines := readAsTheDoor(t, g.Path, who.Project, look)
+	if n, at := gaveUpShown(rows, lines); n != 1 {
+		t.Errorf("one wait given up, shown %d times: %v", n, at)
+	}
+}
+
+// Each mark file is a row of its own (DoorPendingOf): a turn that took a mark and wrote its line,
+// then ended before removing it, leaves the taken mark beside one made since by another wait,
+// and the taken mark's line pays its own row alone, the later wait still shown.
+func TestATakenMarksLineLeavesALaterMarkShown(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	dir := filepath.Join(root, who.Project)
+	state := filepath.Join(dir, "state")
+	owners := liveOwners(who)
+	gaveUp := DoorGaveUpLine(who)
+	gaveUp.Env = who.Project + "/"
+	// The first wait that ran out, two minutes ago.
+	markIn(t, dir)
+	first := time.Now().Add(-2 * time.Minute)
+	if err := os.Chtimes(filepath.Join(dir, DoorGaveUp), first, first); err != nil {
+		t.Fatal(err)
+	}
+	// A turn a minute ago takes it and writes its line, then ends before removing it.
+	at := time.Now().Add(-time.Minute)
+	g.test = &turnHooks{noSync: true, clock: func() time.Time { return at }, endAt: func(step string) bool { return step == "written" }}
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, gaveUp, 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, DoorGaveUpTaken)); err != nil {
+		t.Fatalf("the turn ended past its write left no taken mark: %v", err)
+	}
+	// A second wait runs out now: its mark, its line not written.
+	markIn(t, dir)
+	look := DoorPendingOf(root, who.Project, owners, nil, time.Now().Add(-time.Hour))
+	rows, lines := readAsTheDoor(t, g.Path, who.Project, look)
+	shown, times := gaveUpShown(rows, lines)
+	// The next turn writes the second wait's line: the log's own count of the waits.
+	g.test = &turnHooks{noSync: true}
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, gaveUp, 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	written := 0
+	for _, l := range logLinesAt(t, g.Path) {
+		if l.Kind == KindLockGaveUp {
+			written++
+		}
+	}
+	if written != 2 {
+		t.Fatalf("the log holds %d lock-gave-up lines once the next turn ran, want the two waits'", written)
+	}
+	if shown != written {
+		t.Errorf("two waits given up, the read showed %d: %v", shown, times)
+	}
+}
+
+// A mark's line past its kind's cap on its level is written as a not-written line in its place
+// (FateOver), which carries the mark's time as its line would and pays the mark's row: a read
+// that looked at the mark before that turn shows the wait once.
+func TestAMarksLinePastItsCapPaysItsRow(t *testing.T) {
+	t.Parallel()
+	g, _ := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	dir := filepath.Join(root, who.Project)
+	state := filepath.Join(dir, "state")
+	owners := liveOwners(who)
+	gaveUp := DoorGaveUpLine(who)
+	gaveUp.Env = who.Project + "/"
+	caps := DoorCaps{Total: 100, Cap: 1, Keys: 10}
+	// One hour for the two turns and the second mark between them, whenever the test runs.
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+	turnAt := func(at time.Time) {
+		t.Helper()
+		g.test = &turnHooks{noSync: true, clock: func() time.Time { return at }}
+		if _, err := g.DoorTurn(state, who, caps, nil, gaveUp, 0, func() {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A first wait that ran out, its line written: the cap of its kind on its level reached.
+	markIn(t, dir)
+	turnAt(hour.Add(10 * time.Minute))
+	// A second wait runs out, and a read looks at the project's state.
+	markIn(t, dir)
+	second := hour.Add(15 * time.Minute)
+	if err := os.Chtimes(filepath.Join(dir, DoorGaveUp), second, second); err != nil {
+		t.Fatal(err)
+	}
+	look := DoorPendingOf(root, who.Project, owners, nil, time.Now().Add(-24*time.Hour))
+	// The next turn takes it: its line past the cap, a not-written line written in its place.
+	turnAt(hour.Add(20 * time.Minute))
+	rows, lines := readAsTheDoor(t, g.Path, who.Project, look)
+	n, times := gaveUpShown(rows, lines)
+	over := 0
+	for _, l := range lines {
+		if l.Kind == KindNotWritten && l.Capped == KindLockGaveUp {
+			over++
+		}
+	}
+	if over != 1 {
+		t.Fatalf("the second mark's line: %d not-written lines in its place, want 1: %+v", over, lines)
+	}
+	if n+over != 2 {
+		t.Errorf("two waits given up, the read showed %d (%v, and %d not-written line)", n+over, times, over)
+	}
+}
+
+// A line a turn wrote before a wait gave up pays no row of that wait's mark: the mark is made
+// while the turn holds the lock, after the turn took what there was to take, so its own
+// lock-gave-up comes with a later turn, and until then a read's look shows it as a row. A mark's
+// row is paid by identity, its own time in the line's last, never by times compared, so neither
+// the line of a mark the turn took nor a claimed wait on another lock pays it, a second apart or
+// in the one millisecond.
+func TestALineWrittenBeforeAMarkNeverPaysIt(t *testing.T) {
+	t.Parallel()
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	owners := func(string) (DoorOwner, bool) {
+		return DoorOwner{Who: who, Caps: DoorCapsOf(0), Level: "shop/"}, true
+	}
+	for _, c := range []struct {
+		name string
+		// later is how long after the turn's clock the wait gave up.
+		later time.Duration
+		// claim: the turn's line is a claimed wait on the images lock, with no mark to take.
+		claim bool
+	}{
+		{"the line of a mark the turn took, the wait a second after its clock", time.Second, false},
+		{"the line of a mark the turn took, the wait in its clock's millisecond", 400 * time.Microsecond, false},
+		{"a claimed wait on the images lock, the wait in its clock's millisecond", 400 * time.Microsecond, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			g, state := doorTestLog(t)
+			dir := filepath.Dir(state)
+			// The turn's clock, a fifth into its millisecond.
+			clock := time.Now().Truncate(time.Millisecond).Add(200 * time.Microsecond)
+			var own *Line
+			if c.claim {
+				l, err := Claimed(Line{Kind: KindLockGaveUp, Phase: PhaseNote, Lock: LockImages, Env: "shop/prod"}, "shop")
+				if err != nil {
+					t.Fatal(err)
+				}
+				l = DoorClaim(l, who, "deploy", "")
+				own = &l
+			} else {
+				// An earlier wait's mark, which the turn takes and writes.
+				markIn(t, dir)
+				if err := os.Chtimes(filepath.Join(dir, DoorGaveUp), clock.Add(-5*time.Second), clock.Add(-5*time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g.test = &turnHooks{clock: func() time.Time { return clock }, noSync: true, endAt: func(step string) bool {
+				if step != "state" {
+					return false
+				}
+				// Past its take, the turn still holding the lock: another request's wait for it
+				// runs out and leaves its mark, as doorLines.take does.
+				mark := filepath.Join(dir, DoorGaveUp)
+				f, err := os.OpenFile(mark, os.O_CREATE|os.O_WRONLY, 0o600)
+				if err != nil {
+					t.Error(err)
+					return false
+				}
+				f.Close()
+				if err := os.Chtimes(mark, clock.Add(c.later), clock.Add(c.later)); err != nil {
+					t.Error(err)
+				}
+				return false
+			}}
+			gaveUp := DoorGaveUpLine(who)
+			gaveUp.Env = "shop/"
+			if _, err := g.DoorTurn(state, who, DoorCapsOf(0), own, gaveUp, DoorFlushMax, func() {}); err != nil {
+				t.Fatal(err)
+			}
+			// What the turn wrote: the one lock-gave-up, its own or its mark's.
+			read, err := ReadSince(g.Path, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(read.Entries) != 1 || read.Entries[0].Line.Kind != KindLockGaveUp || read.Entries[0].Line.Claim != c.claim {
+				t.Fatalf("the turn wrote %+v, want its one lock-gave-up", read.Entries)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, DoorGaveUp)); err != nil {
+				t.Fatalf("the later wait's mark is not there for the next turn: %v", err)
+			}
+			// A read's one look, after the turn: the later wait's mark, its line not written yet.
+			look := DoorPendingOf(filepath.Dir(dir), filepath.Base(dir), owners, nil, time.Time{})
+			if len(look) != 1 || look[0].Line.Kind != KindLockGaveUp || look[0].Line.Lock != LockActivity {
+				t.Fatalf("the look gave %+v, want the mark's one row", look)
+			}
+			if left := Unpaid(look, read.Entries); len(left) != 1 {
+				t.Errorf("the line written before the wait gave up (t %s, lock %s, claim %v) paid the row of its mark (t %s): the wait is shown as no row and no line",
+					read.Entries[0].Line.T, read.Entries[0].Line.Lock, read.Entries[0].Line.Claim, look[0].Line.T)
+			}
+		})
+	}
+}
+
+// A turn that took a mark and ended before removing it (its door ended anywhere in the turn, an
+// ask's end included) leaves the taken mark, and a wait that runs out meanwhile leaves a mark
+// beside it, each a row of a read's look (DoorPendingOf). The next turn removes the taken mark
+// whose line the log holds, else writes its line, and takes a new mark only where none is left
+// (DoorTurn): once the turns that follow took every mark, each wait has one line, its own time
+// in its last, and every row of the look is paid.
+func TestATakenMarksWaitsKeepTheirRow(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"state", "open", "cut", "written", "append"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			takenMarkKeepsItsRow(t, step)
+		})
+	}
+}
+
+// takenMarkKeepsItsRow is TestATakenMarksWaitsKeepTheirRow with the first turn ended at step.
+func takenMarkKeepsItsRow(t *testing.T, step string) {
+	g, _ := doorTestLog(t)
+	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}
+	root := filepath.Join(filepath.Dir(g.Path), "turns")
+	dir := filepath.Join(root, who.Project)
+	state := filepath.Join(dir, "state")
+	owners := liveOwners(who)
+	gaveUp := DoorGaveUpLine(who)
+	gaveUp.Env = who.Project + "/"
+	// The first wait that ran out, two minutes ago.
+	first := time.Now().Add(-2 * time.Minute)
+	markIn(t, dir)
+	if err := os.Chtimes(filepath.Join(dir, DoorGaveUp), first, first); err != nil {
+		t.Fatal(err)
+	}
+	// A turn takes it and ends at step: its line not written yet, cut, or written and its mark
+	// not removed.
+	g.test = &turnHooks{noSync: true, endAt: func(at string) bool { return at == step }}
+	if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, gaveUp, 0, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, DoorGaveUpTaken)); err != nil && step != "append" {
+		t.Fatalf("the turn ended at %s left no taken mark: %v", step, err)
+	}
+	// A second wait runs out a minute ago: its mark beside the taken one. A read looks.
+	second := time.Now().Add(-time.Minute)
+	markIn(t, dir)
+	if err := os.Chtimes(filepath.Join(dir, DoorGaveUp), second, second); err != nil {
+		t.Fatal(err)
+	}
+	look := DoorPendingOf(root, who.Project, owners, nil, time.Now().Add(-time.Hour))
+	if n, at := gaveUpShown(look, nil); n < 1 {
+		t.Fatalf("the read's look: %d rows (%v), want the marks'", n, at)
+	}
+	// The turns that follow, as the read's scan goes on, until no mark is left.
+	g.test = &turnHooks{noSync: true}
+	for i := 0; i < 3 && hasMark(dir); i++ {
+		if _, err := g.DoorTurn(state, who, DoorCapsOf(0), nil, gaveUp, 0, func() {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hasMark(dir) {
+		t.Fatal("three turns left a mark")
+	}
+	rows, lines := readAsTheDoor(t, g.Path, who.Project, look)
+	if len(rows) != 0 {
+		_, at := gaveUpShown(rows, lines)
+		t.Errorf("rows of the look no line pays once the turns took every mark: %+v (shown: %v)", rows, at)
+	}
+	// Each mark's line once, by its own time.
+	at := map[string]int{}
+	for _, l := range lines {
+		if l.Kind == KindLockGaveUp {
+			at[l.Last]++
+		}
+	}
+	if at[Time(first)] != 1 || at[Time(second)] != 1 || len(at) != 2 {
+		t.Errorf("the lock-gave-up lines by their last: %v, want one for each wait, %s and %s", at, Time(first), Time(second))
 	}
 }

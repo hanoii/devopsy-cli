@@ -77,6 +77,8 @@ func newRemovalCutIn(t *testing.T, home string) *removalCut {
 	write(t, c.entry, "project: shop\n", 0o600)
 	c.id = door.ProjectIDFileOf(doorDir, "shop")
 	write(t, c.id, "00000000000000aa\n", 0o600)
+	// Its reads' lock, which the flush of its turns leaves.
+	write(t, doorReadLockOf(turnsUnder(doorDir, "00000000000000aa")), "", 0o600)
 	write(t, door.LiveUsersOf(doorDir), who+" shop 00000000000000aa\n", 0o600)
 	write(t, door.GenerationCounterOf(doorDir, "shop"), "2\n", 0o600)
 	write(t, door.GenerationLockOf(doorDir, "shop", 2), "", 0o600)
@@ -458,7 +460,8 @@ func (c *removalCut) destroyedLeft(s *destroyServer) []string {
 	}
 	for name, f := range map[string]string{"its entry": c.entry, "its id": c.id, "its sync keys": c.syncKeys, "its logins": c.logins, "its record": c.record,
 		"its end's mark": c.ending, "its removal's mark": c.removing, "its destroy's mark": c.destroying,
-		"its keys' lock": filepath.Join(filepath.Dir(c.keys), ".devopsy-shop.lock"), "its sync keys' lock": filepath.Join(filepath.Dir(c.syncKeys), ".devopsy-shop.lock"),
+		"its reads' lock": doorReadLockOf(turnsUnder(filepath.Dir(filepath.Dir(c.id)), "00000000000000aa")),
+		"its keys' lock":  filepath.Join(filepath.Dir(c.keys), ".devopsy-shop.lock"), "its sync keys' lock": filepath.Join(filepath.Dir(c.syncKeys), ".devopsy-shop.lock"),
 		"its tree": s.tree, "its home": s.home, "its Unix user": filepath.Join(s.state, "users", "devopsy-shop"),
 		"its mnt": filepath.Join(c.space, "mnt", "shop-prod"), "its mnt with no claim": filepath.Join(c.space, "mnt", "shop-stage"),
 		"its sealed copies": filepath.Join(c.space, "sealed", "shop"), "its clones": filepath.Join(c.space, "clones", "shop"), "its work": filepath.Join(c.space, "work", "shop-1")} {
@@ -1425,5 +1428,41 @@ func TestFinishingRemovalOffersNoRunThatRefuses(t *testing.T) {
 	// Run again, it refuses: nothing is left for it to finish.
 	if out, code := runDevopsy(t, t.TempDir(), c.env(), remote.ProjectUsersFlag, "remove", "shop"); code == 0 || !strings.Contains(out, "no project user for shop here") {
 		t.Errorf("the removal run again (%d):\n%s", code, out)
+	}
+}
+
+// A destroy whose last step fails once the project's id went (its entry's removal refused, the
+// second of that step's removals) is finished by the same command run again, and nothing of
+// the user's is left then, its reads' lock included: the lock goes with no live user, never by
+// the id, which the run again no longer finds.
+//
+// Not parallel: it sets DEVOPSY_HOME and PATH (newRemovalCut, t.Setenv), which the destroy's
+// in-process run reads.
+func TestDestroyFailedPastItsIdLeavesNothingRunAgain(t *testing.T) {
+	c := newRemovalCut(t)
+	s := c.destroyServer()
+	t.Setenv("PATH", c.bin+":/usr/bin:/bin")
+	// The entries' directory takes no change: the entry's removal fails, in the last step.
+	users := filepath.Dir(c.entry)
+	if err := os.Chmod(users, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(users, 0o755) })
+	code := c.destroy(s, 0)
+	if err := os.Chmod(users, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code == 0 {
+		t.Log("root removes a file from a directory of any mode: the case is not checked")
+		return
+	}
+	if ends := c.ends(activity.KindProjectUserDestroy); len(ends) != 1 || ends[0].Step != userDestroyStepIDs[len(userDestroyStepIDs)-1] {
+		t.Fatalf("the destroy did not fail in its last step: %+v", ends)
+	}
+	if code := c.destroy(s, 0); code != 0 {
+		t.Errorf("run again: exit %d", code)
+	}
+	if left := c.destroyedLeft(s); len(left) > 0 {
+		t.Errorf("left %v", left)
 	}
 }

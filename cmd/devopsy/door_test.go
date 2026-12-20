@@ -2550,6 +2550,13 @@ func doorHome(dir string) string {
 }
 
 func doorComposeHelper(dir string) {
+	// The door's output as runDoor has it: on errOut, queued, SIGPIPE taken, flushed at its end.
+	report.SetDefault(report.New(errOut, false, 0))
+	queueDoorOut()
+	exit := func(code int) {
+		flushDoorOut()
+		os.Exit(code)
+	}
 	// The side of an ask for a line, readied, then held (TestDoorServesAnAskToItsEnd).
 	if os.Getenv("DEVOPSY_TEST_DOOR_SERVE") != "" {
 		serveActivityAsk()
@@ -2585,6 +2592,23 @@ func doorComposeHelper(dir string) {
 		report.Default().OnCode = doorCodeSaid
 	}
 	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
+	// Its run recorded in the directory a test gives, as runDoor records it (recordThisRun), one
+	// that takes no record where the test makes it so (TestARunUnrecordedRefusesItsStarts).
+	if runs := os.Getenv("DEVOPSY_TEST_DOOR_RUNS"); runs != "" {
+		_, side.unrecorded = recordRunIn(runs)
+	}
+	// A read of the activity log since the age given, as runDoor answers it, by a user with no
+	// id where a test says, its end and its scan's deadline a test's where it gives them
+	// (TestDoorReadShowsItsProjectsLinesAlone).
+	if age, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_READ"); ok {
+		side.handedOver = false
+		if side.writer != nil && os.Getenv("DEVOPSY_TEST_DOOR_READ_NO_ID") != "" {
+			side.writer.project = ""
+		}
+		stop, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_STOP"))
+		wait, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_WAIT"))
+		exit(side.activityRead(age, serveActivityRead(cmp.Or(stop, activityReadStop), cmp.Or(wait, activityReadWait))))
+	}
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {
 		if _, err := side.workDir(""); err != nil {
@@ -2592,17 +2616,17 @@ func doorComposeHelper(dir string) {
 		}
 	}
 	if req := os.Getenv("DEVOPSY_TEST_DOOR_REQUEST"); req != "" {
-		os.Exit(side.request(filepath.Join(dir, "none.json"), strings.Fields(req)))
+		exit(side.request(filepath.Join(dir, "none.json"), strings.Fields(req)))
 	}
 	// An ask for a line, the line asked as given (TestDoorWritesWhatAProjectUserAsks), by the
 	// test's own user, as runDoor answers it.
 	if ask, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_ASK"); ok {
 		side.handedOver, side.byKind, side.policy.UID = false, true, strconv.Itoa(os.Getuid())
 		side.ask, side.askErr = readAsk(strings.NewReader(ask), newSharedBound(activityAskBound))
-		os.Exit(side.activity())
+		exit(side.activity())
 	}
 	if flags, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_DOWN"); ok {
-		os.Exit(side.downProject("shop-prod", strings.Fields(flags)))
+		exit(side.downProject("shop-prod", strings.Fields(flags)))
 	}
 	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
 		"image": "registry.example.com/blog/private:1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"},
@@ -2627,9 +2651,9 @@ func doorComposeHelper(dir string) {
 		if d, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_BOUND")); err == nil {
 			side.bound = newSharedBound(d)
 		}
-		os.Exit(side.judge(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, judge == "images"))
+		exit(side.judge(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, judge == "images"))
 	}
-	os.Exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
+	exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
 }
 
 // The door's clone and mark take only a clone's directory or a take's in it (door.CloneDir):
@@ -2730,6 +2754,37 @@ func TestDoorRaisesItsOpenFiles(t *testing.T) {
 		if logged, _ := os.ReadFile(log); c.refused && !strings.Contains(string(logged), "at least 256 open files") {
 			t.Errorf("hard limit %s: the refusal not logged: %q", c.hard, logged)
 		}
+	}
+}
+
+// The door runs with no CPU time limit, its caller's soft one lifted, and refuses under a hard
+// one, as under a file size limit (doorLimits), in a helper process whose limits are set for
+// good (openFilesHelper): sudo hands the door its caller's limits, and the kernel would kill
+// the door's recorded process, the compose it execs, once it used that time, never its child,
+// whose time counts anew: a compose stalled on its caller's pipe would hold its start locks with
+// no run recorded for it, which its user's end then misses (endDoorRuns).
+func TestDoorRunsWithNoCPULimit(t *testing.T) {
+	t.Parallel()
+	var now unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CPU, &now); err != nil {
+		t.Fatal(err)
+	}
+	if now.Max != unix.RLIM_INFINITY {
+		t.Skip("this process runs under a hard CPU limit")
+	}
+	run := func(script string) ([]byte, error) {
+		cmd := exec.Command("/bin/sh", "-c", script, "sh", os.Args[0])
+		cmd.Env = append(os.Environ(), "DEVOPSY_TEST_OPEN_FILES="+filepath.Join(t.TempDir(), "refused.log"))
+		return cmd.CombinedOutput()
+	}
+	if out, err := run(`exec "$1"`); err != nil {
+		t.Fatalf("the door's limits with no CPU limit (%v):\n%s", err, out)
+	}
+	if out, err := run(`ulimit -St 3600 && exec "$1"`); err != nil {
+		t.Errorf("a soft CPU limit of its caller's not lifted (%v):\n%s", err, out)
+	}
+	if out, err := run(`ulimit -t 3600 && exec "$1"`); err == nil || !strings.Contains(string(out), "CPU time limit") {
+		t.Errorf("the door runs under a hard CPU limit of its caller's, an hour here (%v):\n%s", err, out)
 	}
 }
 
@@ -3351,9 +3406,10 @@ func TestDoorUIDsAnswersByKind(t *testing.T) {
 	}
 }
 
-// openFilesHelper runs doorLimits and doorFewFiles for TestDoorRaisesItsOpenFiles, under the
-// limits that test set, refusing as the door does into the refusals' log the test names
-// (DEVOPSY_TEST_OPEN_FILES), else failing where the soft limit stayed under the floor.
+// openFilesHelper runs doorLimits and doorFewFiles for TestDoorRaisesItsOpenFiles and
+// TestDoorRunsWithNoCPULimit, under the limits that test set, refusing as the door does into
+// the refusals' log the test names (DEVOPSY_TEST_OPEN_FILES), else failing where the open
+// files' soft limit stayed under the floor or a limit the door runs without stayed.
 func openFilesHelper() {
 	err := doorLimits()
 	if err == nil {
@@ -3368,5 +3424,103 @@ func openFilesHelper() {
 		fmt.Printf("the open files' limit: %+v (%v)\n", l, err)
 		os.Exit(1)
 	}
+	for _, u := range doorUnlimited {
+		if err := unix.Getrlimit(u.resource, &l); err != nil || l.Cur != unix.RLIM_INFINITY {
+			fmt.Printf("the %s limit: %+v (%v)\n", u.what, l, err)
+			os.Exit(1)
+		}
+	}
 	os.Exit(0)
+}
+
+// A refusal is recorded (its line in the refusals' log, its door-refused line) before it is
+// said, whatever its caller does with the door's stderr: a caller that closed its reading end
+// ends the door at its first word, one that leaves it full and unread holds the door there,
+// and the admin still reads the refusal. A read refused for now is the example: its one line
+// written is its refusal's.
+func TestADoorRefusalIsRecordedWhateverItsStderr(t *testing.T) {
+	t.Parallel()
+	for name, fill := range map[string]bool{"its reading end closed": false, "full and unread": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			log, kept := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
+			writeActivity(t, log, shopLine(time.Now(), "1.own"))
+			// Another read under way: this one is refused for now.
+			if err := os.MkdirAll(filepath.Join(dir, "turns"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			lock, err := pathlock.Take(doorReadLockOf(filepath.Join(dir, "turns", testProjectID)), "", syscall.LOCK_EX, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lock.Close()
+			// The door's stderr, a pipe its caller never reads: closed at its reading end, or full.
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			defer w.Close()
+			if fill {
+				// One look at the descriptor: each Fd sets it to block again.
+				fd := int(w.Fd())
+				if err := syscall.SetNonblock(fd, true); err != nil {
+					t.Fatal(err)
+				}
+				for buf := make([]byte, 4096); ; {
+					if _, err := syscall.Write(fd, buf); err != nil {
+						break
+					}
+				}
+				if err := syscall.SetNonblock(fd, false); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.Close()
+			}
+			c := exec.Command(os.Args[0], "-test.run", "^$")
+			c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_LOG="+kept, "DEVOPSY_TEST_DOOR_ASKED="+doorActivityReadRequest,
+				"DEVOPSY_TEST_DOOR_READ=1d", "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_READ_STOP=2s")
+			c.Stderr = w
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				_ = c.Wait()
+				close(done)
+			}()
+			// Recorded, or the door ended: whichever comes first.
+			recorded := func() bool {
+				return readString(kept) != "" && strings.Contains(readString(log), `"kind":"`+activity.KindDoorRefused+`"`)
+			}
+			ended := false
+			for until := time.Now().Add(startWait); !recorded() && !ended && time.Now().Before(until); {
+				select {
+				case <-done:
+					ended = true
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if !ended {
+				_ = c.Process.Kill()
+				<-done
+			}
+			if !recorded() {
+				t.Errorf("a read refused left no record (the door: %s): the refusals' log %q, the activity log:\n%s", c.ProcessState, readString(kept), readString(log))
+			}
+		})
+	}
+}
+
+// Every request word of the door's but down, a compose verb, has its words on a door-refused
+// line (activity.DoorAskedWords): the line says what was asked, never a word only the door uses.
+func TestEveryDoorRequestHasRefusalWords(t *testing.T) {
+	t.Parallel()
+	for _, r := range doorRequests {
+		if _, ok := activity.DoorAskedWords[r]; !ok && r != "down" {
+			t.Errorf("the door's request %q has no words for its refusal's line", r)
+		}
+	}
 }

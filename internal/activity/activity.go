@@ -624,16 +624,23 @@ var Kinds = []Kind{
 		return "the processes of " + forWords(l) + " ended"
 	}},
 	{Name: KindLockGaveUp, Phase: PhaseNote, OpenOnly: true, Words: func(l Line) string {
-		w := "gave up waiting for the " + l.Lock + " lock"
+		lock := "the " + l.Lock + " lock"
+		w := "gave up waiting for " + lock
 		// A project's activity lock is its turn: the door's lock of no one's operation.
 		if l.Lock == LockActivity {
 			w = "gave up waiting for the project's turn to write to the activity log"
 		}
+		held := l.Held
+		// The wait's words that name the lock themselves (the start lock of env:shop:prod) say
+		// it in its place, never after it.
+		if rest, ok := strings.CutPrefix(held, lock); ok && l.Lock != LockActivity {
+			w, held = "gave up waiting for "+lock+rest, ""
+		}
 		if l.Asked != "" {
 			w = l.Asked + " " + w
 		}
-		if l.Held != "" {
-			w += " (" + l.Held + ")"
+		if held != "" {
+			w += " (" + held + ")"
 		}
 		return w
 	}},

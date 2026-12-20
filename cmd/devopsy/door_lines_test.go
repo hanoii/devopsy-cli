@@ -96,14 +96,15 @@ func TestDoorWritesAFactBeforeItsChange(t *testing.T) {
 	if len(ls) != 1 || !doorLineIs(ls[0], activity.KindDoorRefused, "shop/prod") || ls[0].Asked != "up" || ls[0].Exit == nil || *ls[0].Exit != doorAskRefused || strings.Contains(out, "ARGS: compose ") {
 		t.Errorf("a refusal wrote %+v:\n%s", ls, out)
 	}
-	// A vet that failed: its code said for the admin, a line of its own, and the refusal's by
-	// the vet, of the kind that kept the door from telling, with that code.
+	// A vet that failed: the refusal's line by the vet, of the kind that kept the door from
+	// telling, with its code, then the code said for the admin, a line of its own: a refusal is
+	// recorded before it is said.
 	vet := filepath.Join(dir, "vet")
 	write(t, vet, "#!/bin/sh\ncat >/dev/null\nexit 9\n", 0o755)
 	file := `{"name":"shop-prod","services":{"web":{"image":"` + private + `:1","user":"10001:10001","security_opt":["no-new-privileges"],"labels":{"vetted.x":"1"}}}}`
 	out, ls = run("DEVOPSY_TEST_DOOR_VERB=up -d", "DEVOPSY_TEST_DOOR_ASKED=up", "DEVOPSY_TEST_DOOR_FILE="+file, "DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"))
-	if len(ls) != 2 || !doorLineIs(ls[0], activity.KindAdminCode, "shop/prod") || ls[0].Code != report.VetFailed.ID ||
-		!doorLineIs(ls[1], activity.KindDoorRefused, "shop/prod") || ls[1].What != activity.DoorRefusedVet || ls[1].Code != report.VetFailed.ID || ls[1].Exit == nil || *ls[1].Exit != doorCouldNotTell {
+	if len(ls) != 2 || !doorLineIs(ls[1], activity.KindAdminCode, "shop/prod") || ls[1].Code != report.VetFailed.ID ||
+		!doorLineIs(ls[0], activity.KindDoorRefused, "shop/prod") || ls[0].What != activity.DoorRefusedVet || ls[0].Code != report.VetFailed.ID || ls[0].Exit == nil || *ls[0].Exit != doorCouldNotTell {
 		t.Errorf("a vet that failed wrote %+v:\n%s", ls, out)
 	}
 }
@@ -573,7 +574,7 @@ func TestDoorTurnsReadSaysW0016BeforeAnyTurn(t *testing.T) {
 	w := newDoorLines(activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
 		doorTurns{dir: filepath.Join(doorDir, "activity", testProjectID), caps: activity.DoorCapsOf(0)})
 	_, err := w.fact(activity.Line{Kind: activity.KindCompose, Phase: activity.PhaseExec, Env: "shop/prod", Verb: "up"})
-	if !errors.As(err, new(lineUnwritten)) {
+	if u := (unkept{}); !errors.As(err, &u) || u.code != report.ActivityUnwritten {
 		t.Fatalf("the door's fact with no turns' directory to make: %v, want a line unwritten", err)
 	}
 	if got, _, refused := doorTurnsRead(nil, doorDir); got != doorDir || refused == "" {

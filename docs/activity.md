@@ -79,7 +79,8 @@ project with instances needs its instance in the address.
 
 Without a server, `--activity` reads the log of the Linux server it runs
 on (in `--shell-host`). The log is the deploy user's to read; a project
-user's `--activity` is refused.
+user's `--activity` shows its own project's lines alone ([A project
+user's `--activity`](#a-project-users---activity)).
 
 ## A line
 
@@ -131,7 +132,7 @@ Its keys come in this order, each where it has a value:
 | `flags` | on a compose line the door wrote, compose's flags after its command, by name, never their values |
 | `image`, `digest` | on an `image-fetch`, the image as the compose file names it and the digest fetched |
 | `capped` | on a `not-written` line, the kind of the lines not written |
-| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone |
+| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone; on a project's `lock-gave-up` line for its `activity` lock, or the `not-written` line written in its place, `last` is instead the time the line's first wait ran out ([Behind the door](#behind-the-door)) |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
 | `from` | the client's address and port, as the session's SSH connection says |
@@ -394,7 +395,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `door-request` | `exec`, a request of a project user's other than compose that the door let through and that changes something, before it runs, its `what` the request's class, counted ([Behind the door](#behind-the-door)) | `a container removed`, or its class's words, or `a util container ran: <form>` |
 | `image-fetch` | a note, as the door starts to fetch an image from its registry for a project user, its `image` and `digest` | `fetching <image> from its registry (<digest>)` |
 | `sync-key-added` | one line, as the door authorizes a sync's key for a project user's login, before the key is in place, its `env` the child's, its `op` the sync's | `a sync's key <fingerprint> authorized for <env>` |
-| `door-refused` | a note, a request the door refused a project user, counted | `the door refused <asked>`, with `, by a vet's verdict`, and its kind: `(to fix)`, `(for now)`, `(a wait ran out)` or `(the door could not tell)` |
+| `door-refused` | a note, a request the door refused a project user, counted | `the door refused <asked>`, `<asked>` a compose verb (`up`) or the request in words (`reading the firewall`), then `, by a vet's verdict` on a vet's refusal, and its kind: `(to fix)`, `(for now)`, `(a wait ran out)` or `(the door could not tell)` |
 | `not-written` | a note, as a project user's lines of one kind first go past their cap on an environment in an hour (its `env`) or past the project user's total, its `activity-lines` (no `env`, its `for` the project), its `capped` their kind, its `claim` `true` where they are claims, counted | `lines past their cap on <env> not written: <kind> <verb>`, or `<kind> (<class's words>)`; past the total, `lines past their total in <project>'s environments not written:` and the same; for claims, `claims` in place of `lines` and the kind alone |
 
 `changed` names the setup's items as `--server-setup` shows them (for
@@ -500,13 +501,20 @@ written, `--activity` shows them as it shows any count not yet written
 
 A project's requests take turns to write to the log. A request that
 waits more than 10 seconds for its turn is refused as a wait that ran
-out, with nothing changed, and writes no `door-refused` line. The
-project's next request, or the deploy user's next command that writes
-its counts (above), then writes one `lock-gave-up` line naming the
-project's `activity` lock, however many waits ran out; until then
-`--activity` shows it as a count not yet written ([Reading
-it](#reading-it)). `refused.log` has each refusal, and none counts as a
-line the log did not take (`W0016`).
+out, with nothing changed. It writes no `door-refused` line:
+`refused.log` has each of these refusals, and none counts as a line
+the log did not take (`W0016`).
+
+The project's next request, or the deploy user's next command that
+writes the project's counts (above), writes one `lock-gave-up` line
+for every wait that ran out before it, naming the project's `activity`
+lock. A wait that runs out while that line is written gets a line of
+its own. Until the line is written, `--activity` shows it as a count
+not yet written ([Reading it](#reading-it)).
+
+The line's `last` is the time its first wait ran out, not its last.
+Once `lock-gave-up` lines are past their cap, the `not-written` line
+written in its place carries the same `last`.
 
 When the door cannot write a line for a request (the disk is full, a
 write fails, or the project's state beside the deploy user's
@@ -582,6 +590,51 @@ start, its notes and its end, the claims its script asks for. A
 claim the door has not written in those 7 seconds, or will not write,
 is lost, and the command goes on. If devopsy said it was waiting, it
 then says `went on without the server's activity log`.
+
+### A project user's `--activity`
+
+A project user's `--activity` shows only its own project's lines. The
+door reads them for the project user, and finds them by the project's
+id.
+
+It shows:
+
+- the door's lines about the project user's requests;
+- the project user's own claims;
+- the project user's `not-written` lines;
+- the admin's lines about the project user: an SSH key added or
+  removed, the project user's processes ended, the project user's
+  removal (`--project-users remove` and `remove --destroy`), and the
+  end of a `--project-users add`, with its start when the project user
+  was already there.
+
+It never shows:
+
+- a line of the server's own, of another project, or of a project user
+  that had the same name before;
+- a line of a kind the server's devopsy does not know;
+- what held a lock (`held`) or an SSH key's comment (`comment`);
+- on the admin's lines, who ran the admin's command or from where
+  (`by`, `from`, `run`), or its `pid`.
+
+The words of each line are written again from the fields it shows, so
+they name none of these either.
+
+The door shows the newest lines within `--since`, 1 MiB at most, and
+stops reading after 30 seconds. When either limit leaves lines out,
+devopsy says so. After the lines come the project user's
+operations with no end yet, read from that user's own files, then that
+user's counts not yet written, for the hours within `--since`.
+
+When a file of the log cannot be read, the door shows only the lines
+newer than that file (none, for the live log), and devopsy gives the
+project user the code `W0018` to pass on to the server's admin
+([Codes](codes.md#w0018)).
+
+A project user runs one `--activity` at a time: a second one, while the
+first is still running, is refused for now. A project user with no
+project id yet ([Project users](project-users.md#setting-up-a-server))
+is shown no line. `--follow` is refused before anything is read.
 
 ### Counted lines
 

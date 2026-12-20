@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -364,5 +365,86 @@ func TestAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
 	bad := strings.Replace(record, started, "not-a-boot", 1)
 	if es := userRecords([]byte(bad+"\n"), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid())); len(es) != 1 || es[0].Line.Boot != "" {
 		t.Errorf("a record whose boot is no boot's form: %+v", es)
+	}
+}
+
+// A project user's own --activity (ownShown) shows the door's answer, its lines, then all its
+// own open operations listed before and after the answer, never capped, each taken as the door
+// takes a claim under the id the door gave, an answer of no lines included, the later listing's
+// state kept and one whose end the answer holds dropped, then its counts not yet written.
+func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
+	t.Parallel()
+	const id = "00000000000000aa"
+	pid := os.Getpid()
+	open := func(state, op string) activity.Entry {
+		return activity.Parse(activity.OpenLine(state, activity.Line{T: "2026-12-01T14:02:11.412Z", Op: op, Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid}))
+	}
+	line := func(op, phase string) activity.Entry {
+		l := activity.Line{T: "2026-12-01T14:02:11.412Z", As: "devopsy-shop", Project: id, Claim: true, Op: op, Kind: activity.KindRelease, Phase: phase, Env: "shop/prod", Pid: pid}
+		if phase == activity.PhaseEnd {
+			l.Result = activity.ResultOK
+		}
+		b, err := activity.Encode(l, time.Time{}, activity.MaxLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return activity.Parse(strings.TrimSuffix(string(b), "\n"))
+	}
+	pending := activity.Parse(activity.PendingLine(activity.Pending{State: activity.PendingSoFar, Line: activity.Line{As: "devopsy-shop", Project: id, Kind: activity.KindCompose, Phase: activity.PhaseExec, Env: "shop/prod", Verb: "exec", Count: 2}}))
+	answer := []activity.Entry{line("1764597611.00000a", activity.PhaseStart), line("1764597611.00000a", activity.PhaseEnd), line("1764597611.00000b", activity.PhaseStart), pending}
+	before := []activity.Entry{open(activity.OpenRunning, "1764597611.00000a"), open(activity.OpenRunning, "1764597611.00000b")}
+	after := []activity.Entry{open(activity.OpenCut, "1764597611.00000b"), open(activity.OpenRunning, "1764597611.00000c")}
+	got := ownShown(answer, before, after, "devopsy-shop", id, strconv.Itoa(os.Getuid()), "devopsy")
+	var rows []string
+	for _, e := range got {
+		rows = append(rows, strings.TrimLeft(strings.TrimPrefix(e.Line.Op, "1764597611."), "0")+":"+e.Line.Phase+":"+cmp.Or(e.Open, e.Pending, "logged"))
+		if e.Open != "" && (e.Line.As != "devopsy-shop" || e.Line.Project != id || !e.Line.Claim) {
+			t.Errorf("a record not taken as the user's claim: %+v", e.Line)
+		}
+	}
+	want := "a:start:logged a:end:logged b:start:logged b:start:cut c:start:running :exec:" + activity.PendingSoFar
+	if strings.Join(rows, " ") != want {
+		t.Errorf("shown:\n%s\nwant:\n%s", strings.Join(rows, " "), want)
+	}
+	// More open operations than the admin's listing of a user's takes, with no line read.
+	var many []activity.Entry
+	for i := range maxUserRecords + 5 {
+		many = append(many, open(activity.OpenRunning, "1764597611."+strconv.FormatInt(int64(0x100000+i), 16)))
+	}
+	got = ownShown(nil, many, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()), "devopsy")
+	if len(got) != len(many) || slices.ContainsFunc(got, func(e activity.Entry) bool { return e.Open == "" || e.Line.Project != id }) {
+		t.Errorf("%d open operations of %d shown, under the door's id: %+v", len(got), len(many), got)
+	}
+}
+
+// A project user's own view (ownShown) takes each open operation with the user the door writes
+// its start with, the deploy user, as the door's lines in the answer name it and as the admin's
+// view takes the same record: --json shows an open operation as its start, and the start the
+// door writes later reads the same, never under the reader's own login.
+func TestAProjectUsersOpenOperationsNameTheDoorsUser(t *testing.T) {
+	t.Parallel()
+	const id = "00000000000000aa"
+	pid := os.Getpid()
+	b, err := activity.Encode(activity.Line{T: "2026-12-01T14:02:11.412Z", As: "devopsy-shop", Project: id, Claim: true, Op: "1764597611.00000a",
+		Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid, User: "devopsy"}, time.Time{}, activity.MaxLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := activity.Parse(strings.TrimSuffix(string(b), "\n"))
+	open := activity.Parse(activity.OpenLine(activity.OpenRunning, activity.Line{T: "2026-12-01T14:03:11.412Z", Op: "1764597611.00000b",
+		Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid, User: "devopsy-shop"}))
+	got := ownShown([]activity.Entry{written}, []activity.Entry{open}, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()), "devopsy")
+	records := 0
+	for _, e := range got {
+		if e.Open == "" {
+			continue
+		}
+		records++
+		if e.Line.User != written.Line.User {
+			t.Errorf("an open operation shown with user %q, where the door writes its lines with %q:\n%s", e.Line.User, written.Line.User, e.Raw)
+		}
+	}
+	if records != 1 {
+		t.Errorf("%d open operations shown, want 1: %+v", records, got)
 	}
 }

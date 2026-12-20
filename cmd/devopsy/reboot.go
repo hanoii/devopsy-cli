@@ -343,9 +343,9 @@ func runRebootStep(args []string) int {
 			}
 		}
 	})
-	// A write to a session gone fails, never ends the act: SIGPIPE taken, not ignored, which its
-	// root run would inherit.
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	// A write to a session gone fails, never ends the act; its root run has SIGPIPE at its
+	// default.
+	catchSignals(syscall.SIGPIPE)
 	// The shutdown's gate holds every new operation off from here to the start after the boot,
 	// so the environments' locks let go: the shutdown's stop would wait for them. The setup's
 	// stays held, which the gate does not hold off. Where no start follows (the boot unit not

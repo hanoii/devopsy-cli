@@ -73,12 +73,7 @@ func (g generations) take(project string) (*pathlock.Lock, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pathlock.Take(door.GenerationLockOf(g.doorDir, project, n), "", syscall.LOCK_SH, func(_ string, try func() (bool, error)) error {
-		if ok, err := try(); err != nil || ok {
-			return err
-		}
-		return fmt.Errorf("%s is held exclusive", door.GenerationLockOf(g.doorDir, project, n))
-	})
+	return pathlock.TakeOnce(door.GenerationLockOf(g.doorDir, project, n), syscall.LOCK_SH, fmt.Errorf("%s is held exclusive", door.GenerationLockOf(g.doorDir, project, n)))
 }
 
 // bump honours a vet's bump lines: each live project's counter made greater than the line's

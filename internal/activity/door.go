@@ -188,10 +188,33 @@ const DoorRefusedVet = "vet"
 // A door-refused line's Exit is one of them, whatever its request exited.
 var DoorRefusalExits = map[int]string{2: "to fix", 4: "for now", 5: "a wait ran out", 3: "the door could not tell"}
 
+// DoorAskedWords are what a door-refused line says of the door's own requests it names in asked
+// (cmd/devopsy's doorRequests), each its own words: its word is the door's, never the project
+// user's. A compose verb is said as it is.
+var DoorAskedWords = map[string]string{
+	"entries":       "making the directories of a compose file's bind mounts",
+	"mnt":           "making an environment's mnt directory",
+	"entry":         "making a bind mount's directory",
+	"clone":         "making the directory for a sync's copy",
+	"mark":          "marking a sync's copy complete",
+	"compose":       "a compose command",
+	"judge":         "checking a compose file before a start",
+	"request":       "a Docker request",
+	"sync-key":      "authorizing a sync's key",
+	"firewall":      "reading the firewall",
+	"uids":          "claiming an environment's uids",
+	"free":          "freeing a removed environment's uids",
+	"uid-claims":    "reading the project's uid claims",
+	"activity":      "writing a line to the activity log",
+	"activity-read": "reading the activity log",
+}
+
 // doorRefusedWords are a door-refused line's: what was asked, by the vet or not, and its kind.
 func doorRefusedWords(l Line) string {
 	w := "the door refused"
-	if l.Asked != "" {
+	if a, ok := DoorAskedWords[l.Asked]; ok {
+		w += " " + a
+	} else if l.Asked != "" {
 		w += " " + l.Asked
 	} else {
 		w += " a request"

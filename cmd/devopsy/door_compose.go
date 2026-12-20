@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -311,33 +310,44 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 var doorStops = []os.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
 
 // holdStops keeps its caller's terminal from stopping the door between a check and its use,
-// which would stretch every window between them: the signals are caught, never ignored, so
-// what the door execs has them at their default again (an exec resets a caught signal, and
-// keeps an ignored one ignored), compose's Ctrl-Z being compose's (devopsy replaces itself).
+// which would stretch every window between them, caught (catchSignals), so compose's Ctrl-Z is
+// compose's once the door execs it (devopsy replaces itself).
 func holdStops() {
-	signal.Notify(make(chan os.Signal, 1), doorStops...)
+	catchSignals(doorStops...)
 }
 
 // execDecided execs what the door decided.
 func execDecided(path string, argv, env []string) error {
+	flushDoorOut()
 	return syscall.Exec(path, argv, env)
 }
 
 // doorLimits lifts the limits the door's caller hands it through sudo, or refuses to run under
-// one it cannot lift: under a file size limit the door's append to its refusals' log or the
-// activity log would fail without a word (SIGXFSZ ignored or not). Each soft limit is raised to
-// its hard one, the open files' too, whose floor doorFewFiles checks once a refusal is logged.
+// one it cannot lift (doorUnlimited). Each soft limit is raised to its hard one, the open files'
+// too, whose floor doorFewFiles checks once a refusal is logged.
 func doorLimits() error {
-	if err := raiseLimit(unix.RLIMIT_FSIZE); err != nil {
-		return err
-	} else if l := limitOf(unix.RLIMIT_FSIZE); l.Max != unix.RLIM_INFINITY {
-		return errors.New("refused: the door runs with no file size limit, and its caller's cannot be lifted")
+	for _, u := range doorUnlimited {
+		if err := raiseLimit(u.resource); err != nil {
+			return err
+		} else if l := limitOf(u.resource); l.Max != unix.RLIM_INFINITY {
+			return &report.Failure{Msg: fmt.Sprintf("refused: the door runs with no %s limit, and cannot lift the hard limit it was called with", u.what),
+				Remedies: []report.Remedy{report.Fix("run it from a login with no hard " + u.what + " limit; where the server sets that limit, ask the server's admin")}}
+		}
 	}
 	// A raise the kernel refuses (macOS takes no soft limit past its own maximum) is judged by
 	// the soft limit it leaves.
 	_ = raiseLimit(unix.RLIMIT_NOFILE)
 	return nil
 }
+
+// doorUnlimited are the limits the door runs without, by their words: under a file size limit
+// its append to its refusals' log or the activity log would fail without a word (SIGXFSZ
+// ignored or not); under a CPU time limit the kernel kills the process it recorded, the compose
+// it execs, while that compose's child, its time counted anew, holds its locks.
+var doorUnlimited = []struct {
+	resource int
+	what     string
+}{{unix.RLIMIT_FSIZE, "file size"}, {unix.RLIMIT_CPU, "CPU time"}}
 
 // doorFewFiles refuses a request whose open files, raised to its caller's hard limit
 // (doorLimits), are fewer than doorOpenFiles: its activity lines' opens would fail and nothing
@@ -351,7 +361,9 @@ func doorFewFiles() error {
 }
 
 // doorOpenFiles is the fewest open files the door runs with (doorLimits): a request holds its
-// locks, its rendered file, the logs and what it runs, a few dozen at most.
+// locks, its rendered file, the logs and what it runs, a few dozen at most; a read of the
+// activity log holds every rotated file at once (activity.Scan), up to 366 with the default
+// retention, one it cannot open past its limit a file that did not read (report.ActivityUnread).
 const doorOpenFiles = 256
 
 // raiseLimit raises resource's soft limit to its hard one.
@@ -684,7 +696,7 @@ func (s *doorSide) regrant(entries []string) error {
 	args = append(append(append(args, remote.UtilImage, "find"), targets...),
 		"-xdev", "(", "-type", "d", "-o", "-type", "f", ")", "!", "-perm", "-g=w", "-exec", "setfacl", "-m", "u:"+s.policy.UID+":rwX", "{}", "+")
 	c := s.docker(args...)
-	c.Stderr = os.Stderr
+	c.Stderr = doorErrs()
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("what %s may write in its entries could not be given back: %w", s.policy.User, err)
 	}

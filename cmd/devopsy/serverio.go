@@ -356,6 +356,13 @@ func interruptSignals() []os.Signal {
 	return slices.Clone(remote.InterruptSignals)
 }
 
+// catchSignals has sigs caught and dropped, never ignored: devopsy goes on past them, and what
+// it execs or starts has them at their default again (an exec resets a caught signal, and keeps
+// an ignored one ignored).
+func catchSignals(sigs ...os.Signal) {
+	signal.Notify(make(chan os.Signal, 1), sigs...)
+}
+
 // hangupIgnored is whether devopsy started with SIGHUP ignored, read before any Notify.
 var hangupIgnored = signal.Ignored(syscall.SIGHUP)
 

@@ -677,6 +677,10 @@ each on the project's own: `docker images`, `docker exec` or `docker
 logs` are refused, where `docker compose images`, `exec` and `logs` work
 on its own services.
 
+Its `--activity` shows its own project's lines of the server's activity
+log, and nothing of another project's or the server's own ([A project
+user's `--activity`](activity.md#a-project-users---activity)).
+
 In a release, devopsy sets `DEVOPSY_PROJECT_ID` to the project's id
 ([Setting up a server](#setting-up-a-server)), over any value of the
 project's own, and `devopsy --env` shows it. While the project has no
@@ -744,9 +748,11 @@ server's admin adds, logged in as the deploy user:
 The deploy user's key is only for whoever runs the whole server: that
 user is Docker, so root.
 
-A colleague's key is removed by its fingerprint, when no release runs:
-removing any of a project user's keys ends every process of that user,
-another colleague's release included, and its builder with its caches:
+Removing any of a project user's keys ends every process of that user,
+another colleague's release included, every process the deploy user
+runs for that user (a `compose` that devopsy handed over), and the
+project user's builder, with the builder's caches. So remove a
+colleague's key when no release runs, by the key's fingerprint:
 
 ```sh
 devopsy @devopsy@vm1.example.com: --ssh-keys --for shop
@@ -955,8 +961,10 @@ a read-only bind of the release has its own path, where a start has
 the door's copy. The door then checks the images' own labels too, once
 a release has fetched them. A start runs the program again.
 
-What it says goes on stderr, which the project user sees. Its exit
-says the verdict:
+What the program says goes on stderr. The project user sees its first
+64 KiB once the program ends, above the door's verdict, and a line
+after it says when the rest was left out. The program's exit says
+the verdict:
 
 - 0 allows the file;
 - 1 refuses it for the project to fix, and the door ends what the

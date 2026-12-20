@@ -35,26 +35,7 @@ const (
 // at most: --door-read records, run as the project user.
 func ownOpenRecords(tree string) []string {
 	bases, _ := envBases(filepath.Dir(tree), tree)
-	if root := destroyRecordsRoot(); root != "" {
-		dirs, _ := filepath.Glob(filepath.Join(root, "*"))
-		bases = append(bases, dirs...)
-	}
-	var lines []string
-	for _, base := range bases {
-		recs := activity.Records(base)
-		for _, path := range slices.Sorted(maps.Keys(recs)) {
-			if recs[path].New {
-				continue
-			}
-			if start, state, ok := activity.OpenRecord(path); ok {
-				lines = append(lines, activity.OpenLine(state, start))
-				if len(lines) == maxUserRecords {
-					return lines
-				}
-			}
-		}
-	}
-	return lines
+	return recordsOf(bases, maxUserRecords)
 }
 
 // openClaims are whose (whoseOf) the claimed starts es shows with no end are: the project users,
@@ -199,30 +180,42 @@ func readClaimedRecords(open map[whose]bool, owners []recordsOwner, read records
 // (activity.Claimed, then activity.DoorClaim; its pid the user's process or none, callerPid),
 // its time and its boot the record's own where they are of their form, else none: the boot its
 // operation started at, never the reader's; maxUserRecords at most, what is no open record's
-// start dropped.
+// start dropped. Its reader is the deploy user, the door's login, which its user names.
 func userRecords(out []byte, who, project, id, uid string) []activity.Entry {
-	me := currentLogin().name
+	door := currentLogin().name
 	var es []activity.Entry
 	for _, raw := range strings.Split(string(out), "\n") {
-		e := activity.Parse(raw)
-		// A start alone is an operation open: an end, a note or a line of what ran is none.
-		if e.Open == "" || e.Line.Phase != activity.PhaseStart || len(es) == maxUserRecords {
-			continue
+		if len(es) == maxUserRecords {
+			break
 		}
-		l, err := activity.Claimed(e.Line, project)
-		if err != nil {
-			continue
+		if e, ok := claimedRecord(activity.Parse(raw), who, project, id, uid, door); ok {
+			es = append(es, e)
 		}
-		if activity.Fits("t", e.Line.T) {
-			l.T = e.Line.T
-		}
-		boot := ""
-		if activity.Fits("boot", e.Line.Boot) {
-			boot = e.Line.Boot
-		}
-		l = activity.DoorClaim(l, activity.DoorWho{As: who, Project: id}, me, boot)
-		l.Pid = callerPid(l.Pid, uid)
-		es = append(es, activity.Parse(activity.OpenLine(e.Open, l)))
 	}
 	return es
+}
+
+// claimedRecord is e, an open record as a project user's read prints it (activity.OpenLine),
+// built as the door builds a claim of who, of project and id, uid its uid (userRecords), its
+// user door, the door's login (the deploy user), as the door writes its lines whoever reads;
+// false for what is no open operation's start, or no claim the door would take.
+func claimedRecord(e activity.Entry, who, project, id, uid, door string) (activity.Entry, bool) {
+	// A start alone is an operation open: an end, a note or a line of what ran is none.
+	if e.Open == "" || e.Line.Phase != activity.PhaseStart {
+		return activity.Entry{}, false
+	}
+	l, err := activity.Claimed(e.Line, project)
+	if err != nil {
+		return activity.Entry{}, false
+	}
+	if activity.Fits("t", e.Line.T) {
+		l.T = e.Line.T
+	}
+	boot := ""
+	if activity.Fits("boot", e.Line.Boot) {
+		boot = e.Line.Boot
+	}
+	l = activity.DoorClaim(l, activity.DoorWho{As: who, Project: id}, door, boot)
+	l.Pid = callerPid(l.Pid, uid)
+	return activity.Parse(activity.OpenLine(e.Open, l)), true
 }

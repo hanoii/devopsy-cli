@@ -39,12 +39,23 @@ const maxAsk = activity.MaxLine
 func isActivityAsk(args []string) bool { return len(args) == 1 && args[0] == doorActivityRequest }
 
 // serveActivityAsk readies the door's side of an ask for a line: the signals that end a door
-// (INT, TERM, HUP, PIPE) ignored, so its caller's end (a Ctrl-C, a session's watcher, its own
-// bound ending sudo) never cuts the turn that writes its line, and its end at activityAskEnd
-// whatever it does then, a turn ended anywhere leaving no line half-written (Log.DoorTurn).
+// (INT, TERM, HUP) ignored, PIPE caught already (takeSIGPIPE), so its caller's end (a Ctrl-C, a
+// session's watcher, its own bound ending sudo) never cuts the turn that writes its line, and
+// its end at activityAskEnd, past a flush of its output (flushDoorOut), whatever it does then,
+// a turn ended anywhere leaving no line half-written (Log.DoorTurn).
 func serveActivityAsk() {
-	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
-	time.AfterFunc(activityAskEnd, func() { os.Exit(doorWaitRanOut) })
+	// SIGPIPE is caught already (takeSIGPIPE).
+	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	endDoorAt(activityAskEnd, doorWaitRanOut)
+}
+
+// endDoorAt ends the door after d with code, wherever it is then: a request bounded by its own
+// time (an ask for a line, a read of the log), whose end anywhere leaves nothing half done.
+func endDoorAt(d time.Duration, code int) {
+	time.AfterFunc(d, func() {
+		flushDoorOut()
+		os.Exit(code)
+	})
 }
 
 // readAsk reads the line asked on r within bound: maxAsk bytes at most, one JSON object of a

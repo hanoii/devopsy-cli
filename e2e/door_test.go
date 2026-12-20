@@ -18,6 +18,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -320,7 +321,10 @@ func doorUserOn(t *testing.T, alias, project string) string {
 // A project user added and removed on a real server writes the server's own lines, by its
 // project: the add's start and end, ok, and the removal's, ok, on no environment. A project
 // user's requests write the door's own lines, capped by the hour, and its devopsy's release
-// asks the door for its own lines, written as claims.
+// asks the door for its own lines, written as claims. A project user reads its own project's
+// lines alone, the rotated files' included, read through real sudo as the deploy user in adm,
+// another project user none of them, and a user made anew under the same name none of its
+// former tenant's; its --follow is refused.
 func TestDoorActivityE2E(t *testing.T) {
 	const project = "dooract"
 	name := doorServer(t)
@@ -421,6 +425,114 @@ func TestDoorActivityE2E(t *testing.T) {
 		if !slices.Contains(claimed, want) {
 			t.Errorf("the release's claims %q, want %q among them", claimed, want)
 		}
+	}
+
+	// A project user's own --activity, which the door reads for it: its project's lines alone,
+	// by its id, never the server's, another project's or the admin's session; the control, the
+	// admin's read above, holds all of them.
+	capID := ""
+	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
+		if e.Line.As == user && e.Line.Project != "" {
+			capID = e.Line.Project
+		}
+	}
+	// ownRead is who's read, every line of it its one project's.
+	ownRead := func(who string) []activity.Entry {
+		t.Helper()
+		// Its stdout alone: the door's notices are on stderr.
+		out, code := op(t, "/", "devopsy @"+who+"@doorsrv: --activity --json 2>/dev/null")
+		if code != 0 {
+			t.Fatalf("%s's --activity --json (%d):\n%s", who, code, out)
+		}
+		var es []activity.Entry
+		for _, raw := range strings.Split(strings.TrimSpace(out), "\n") {
+			if e := activity.Parse(raw); raw != "" {
+				if !e.Parsed || e.Line.Project == "" || len(es) > 0 && e.Line.Project != es[0].Line.Project {
+					t.Errorf("%s's read: a line of no project or of another: %q", who, raw)
+				}
+				es = append(es, e)
+			}
+		}
+		return es
+	}
+	mine := 0
+	for _, e := range ownRead(user) {
+		l := e.Line
+		if l.Project != capID || l.Held != "" || l.Comment != "" || l.As == "" && (l.By != "" || l.From != "" || l.Run != "" || l.Pid != 0) {
+			t.Errorf("%s's read shows what it never shows: %+v", user, l)
+		}
+		if e.Pending == "" && e.Open == "" && l.As == user && l.Kind == activity.KindCompose && l.Count == 0 {
+			mine++
+		}
+	}
+	if capID == "" || mine != 3 {
+		t.Errorf("%s's read shows %d of its 3 compose lines (its id %q)", user, mine, capID)
+	}
+	// The log rotated as --server-setup rotates it, by logrotate through real sudo: the rotated
+	// files root's, group adm, 0640, which the door reads as the deploy user in adm. Its lines go
+	// to .1, then to .2.gz once another user's add fills the log again and it rotates again.
+	conf := setup.LogrotateText("devopsy", setup.AdmGroup, 10<<20, 366)
+	rotate := func() {
+		t.Helper()
+		if out, code := asRoot(t, name, "logrotate -f -s /tmp/devopsy-e2e-logrotate.state /tmp/devopsy-e2e-logrotate 2>&1"); code != 0 {
+			t.Fatalf("logrotate (%d): %s", code, out)
+		}
+	}
+	if out, code := asRoot(t, name, "usermod -aG "+setup.AdmGroup+" devopsy && printf '%s' "+quote(conf)+" >/tmp/devopsy-e2e-logrotate"); code != 0 {
+		t.Fatalf("the rotation's setup (%d): %s", code, out)
+	}
+	t.Cleanup(func() { asRoot(t, name, "rm -f /tmp/devopsy-e2e-logrotate /tmp/devopsy-e2e-logrotate.state") })
+	rotate()
+	// Another project user reads none of it.
+	other := doorUser(t, "dooractother")
+	t.Cleanup(func() { op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove dooractother") })
+	rotate()
+	if out, code := asRoot(t, name, "stat -c '%n %U:%G %a' "+activity.Path+".1 "+activity.Path+".2.gz 2>&1"); code != 0 ||
+		strings.TrimSpace(out) != activity.Path+".1 root:adm 640\n"+activity.Path+".2.gz root:adm 640" {
+		t.Fatalf("the rotated files (%d): %s", code, out)
+	}
+	otherShown := false
+	for _, e := range ownRead(other) {
+		if l := e.Line; l.Project == capID || l.As == user || l.For == project {
+			t.Errorf("%s's read shows another project's line: %+v", other, l)
+		}
+		otherShown = otherShown || e.Line.Kind == activity.KindProjectUserAdd
+	}
+	// Its add, in .1 now, and the compose lines in .2.gz: a door that does not read them (sudo
+	// with no adm in its groups) shows neither, and says W0018.
+	rotated := 0
+	for _, e := range ownRead(user) {
+		if e.Pending == "" && e.Open == "" && e.Line.As == user && e.Line.Kind == activity.KindCompose && e.Line.Count == 0 {
+			rotated++
+		}
+	}
+	if !otherShown || rotated != 3 {
+		said, _ := op(t, "/", "devopsy @"+user+"@doorsrv: --activity 2>&1 >/dev/null")
+		t.Errorf("the reads of the rotated files: %s's add shown %v, %s's compose lines %d of 3; the door said:\n%s", other, otherShown, user, rotated, said)
+	}
+	// --follow is refused before anything is read, never a read with no end.
+	if out, code := op(t, "/", "timeout 60 devopsy @"+user+"@doorsrv: --activity --follow 2>&1"); code != 1 {
+		t.Errorf("%s's --activity --follow (%d):\n%s", user, code, out)
+	}
+	// A user made anew under the same name reads nothing of the one before it, whose lines the
+	// log keeps.
+	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove "+capped+" --destroy --yes 2>&1"); code != 0 {
+		t.Fatalf("--project-users remove --destroy (%d):\n%s", code, out)
+	}
+	doorUser(t, capped)
+	kept := 0
+	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
+		if e.Line.Project == capID {
+			kept++
+		}
+	}
+	for _, e := range ownRead(user) {
+		if e.Line.Project == capID {
+			t.Errorf("%s made anew reads its former tenant's line: %+v", user, e.Line)
+		}
+	}
+	if kept == 0 {
+		t.Errorf("the log holds no line of the former %s's", user)
 	}
 }
 
@@ -804,6 +916,47 @@ NR=$nr CHAIN='`+chain+`' setsid perl -e '`+reaper+`' </dev/null >/dev/null 2>&1 
 	eventually(t, 10*time.Second, "its process ended with its last key", func() bool { return !running() })
 	if out, _ := doorAs(t, user, "docker ps -q 2>&1"); !strings.Contains(out, "no key left") {
 		t.Errorf("the door answers a keyless user: %s", out)
+	}
+}
+
+// doorStalledCompose matches the deploy user's compose of TestDoorRemovalEndsAComposeItsUserStalled.
+const doorStalledCompose = "compose -p doorstall-prod"
+
+// A compose the door handed over (its exec, as the deploy user) ends with its project user: a
+// user that gives its compose a stderr it filled and holds both ends of (a FIFO opened
+// read-write, so no end of the user's closes it) has the compose block on its first write for
+// good, holding its environment's start locks and its project's generation, and the user's own
+// processes ending (sudo among them) does not end it. The user's end ends the door's runs too
+// (endDoorRuns), so --project-users remove --destroy goes on, and no compose stays.
+func TestDoorRemovalEndsAComposeItsUserStalled(t *testing.T) {
+	const name = "doorstall"
+	dir := doorProject(t, name, `services:
+  web:
+`+doorService+`    command: [sleep, infinity]
+`, nil)
+	user := "devopsy-" + name
+	fifo := "/tmp/" + name + ".fifo"
+	stalled := "pgrep -u devopsy -f '" + doorStalledCompose + "'"
+	t.Cleanup(func() {
+		doorRoot(t, "pkill -9 -u devopsy -f '"+doorStalledCompose+"'; rm -f "+fifo+"; true")
+		op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove "+name+" --destroy --yes >/dev/null 2>&1; true")
+	})
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("a first release (%d):\n%s", code, out)
+	}
+	if out, code := doorAs(t, user, "cd /home/"+user+"/"+name+"/prod/current && rm -f "+fifo+" && mkfifo "+fifo+
+		" && (setsid sh -c 'exec 3<>"+fifo+"; head -c 65536 /dev/zero >&3; exec devopsy up -d --force-recreate >/dev/null 2>&3' </dev/null >/dev/null 2>&1 &)"); code != 0 {
+		t.Fatalf("the user's up (%d): %s", code, out)
+	}
+	eventually(t, time.Minute, "the deploy user's compose of the user's up", func() bool {
+		_, code := doorRoot(t, stalled)
+		return code == 0
+	})
+	if out, code := op(t, "/", "timeout 180 devopsy @devopsy@doorsrv: --project-users remove "+name+" --destroy --yes 2>&1"); code != 0 {
+		t.Errorf("a removal with --destroy beside a compose its user stalled (%d):\n%s", code, out)
+	}
+	if out, code := doorRoot(t, stalled); code == 0 {
+		t.Errorf("the compose its user stalled outlives the user's removal: pids %s", strings.Fields(out))
 	}
 }
 
