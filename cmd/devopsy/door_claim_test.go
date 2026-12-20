@@ -1341,7 +1341,8 @@ func TestBuildxSaysARegistrysWords(t *testing.T) {
 // is the registry's refusal of the project's logins, doorAskRefused, whose words and fix are the
 // project's; one no request reached (its name not found, its connection refused) or that failed
 // (a 5xx, a 429) is the registry's failure, what kept the judge from telling, doorCouldNotTell:
-// no login or name passes a registry that did not answer.
+// no login or name passes a registry that did not answer. buildx's words go before devopsy's
+// on the door's output.
 func TestDoorJudgeClaimReadsItsRegistrysFailureByKind(t *testing.T) {
 	t.Parallel()
 	image := "registry.example.com/shop/web"
@@ -1388,7 +1389,10 @@ func TestDoorJudgeClaimReadsItsRegistrysFailureByKind(t *testing.T) {
 			if err == nil {
 				t.Fatal("a claim its registry did not serve passed")
 			}
-			if code := side.refusedLabels(err, err); code != c.code || said.String() != c.want {
+			// buildx's own words come first, on the door's output as devopsy's (doorSide.stderr).
+			code := side.refusedLabels(err, err)
+			buildx, own, _ := strings.Cut(said.String(), "devopsy: ")
+			if code != c.code || own == "" || "devopsy: "+own != c.want || strings.Contains(buildx, "devopsy:") {
 				t.Errorf("exit %d, want %d, said:\n%s\nwant:\n%s", code, c.code, said.String(), c.want)
 			}
 		})

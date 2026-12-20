@@ -400,6 +400,8 @@ func runDoor(args []string) int {
 	inDoor = true
 	// A code the door says for the admin is a line of the activity log.
 	report.Default().OnCode = doorCodeSaid
+	// What the door says, held while it holds a lock another's request or the deploy user takes.
+	report.SetDefault(report.Default().To(newHeldOut(report.Default().Writer(), report.Default().Color())))
 	asking := isActivityAsk(args)
 	if asking {
 		serveActivityAsk()

@@ -191,6 +191,13 @@ project as claiming, and the fetch waits for a removal, naming it as
 the scripts do (for example `waiting for the server's images, held by
 shop-prod (removing, 12s), up to 10 minutes`).
 
+The door shows nothing while it holds a lock that another request or
+the deploy user also takes, such as the server's images during a
+fetch. It keeps what it says meanwhile and shows it, in order, once it
+lets go of the last such lock. So the `done waiting for` line of a
+lock the door waited for shows only then, and so do both lines of a
+wait for another lock that started meanwhile.
+
 Docker skips layers it already holds. A registry could use that to
 serve a manifest naming another project's private layers without their
 content, or an image whose config names another project's layers over

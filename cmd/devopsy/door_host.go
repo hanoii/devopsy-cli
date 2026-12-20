@@ -764,7 +764,7 @@ func (s *doorSide) registryRead(g *claimCut, logins string) (func(ref string) ([
 		r := s.bound.cut("reading the manifest of "+ref, cmp.Or(s.registryWait, doorReadWait))
 		r = r.stalls(registryFailure{waitEnded("the registry of " + ref + " did not answer within " + boundWords(r.bound))})
 		if err := g.runUnder(c, r); err != nil {
-			os.Stderr.Write(said.Bytes())
+			s.stderr().Write(said.Bytes())
 			if out.over {
 				// Past a registry's own limit: what it served, whatever buildx then said.
 				return nil, waitOr(err, report.Refused(fmt.Errorf("its registry served a manifest past the %d MiB a registry's own limit allows", maxManifest>>20)))

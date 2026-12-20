@@ -134,6 +134,10 @@ func (s *doorSide) claim(ref, config string) (string, images.Image, error) {
 	return m, img, nil
 }
 
+// stderr is where the door writes what it ran said (a load's, a copy's output): its logger's
+// writer, the door's output (heldOut), held while the door holds a lock another's request takes.
+func (s *doorSide) stderr() io.Writer { return cmp.Or(s.log, report.Default()).Writer() }
+
 // claimLock holds the server's image lock (the deploy user's, in root) shared for a claim's
 // stretch on the store, from its skip's read or its load to its hold: a removal of anyone's,
 // which takes the lock exclusively, then never runs between the image landing and the hold
@@ -376,7 +380,7 @@ func (s *doorSide) copyImage(run func(*exec.Cmd, string) error, pinned, dir, log
 	c.Env = append(append(slices.Clone(s.env), b...), "DOCKER_CONFIG="+logins)
 	c.Stdout, c.Stderr = &said, &said
 	if err := run(c, "copying the image from its registry"); err != nil {
-		os.Stderr.Write(said.Bytes())
+		s.stderr().Write(said.Bytes())
 		return waitOr(err, registryError(said.Bytes(), registryFailed(copyRefused())))
 	}
 	return nil
@@ -644,8 +648,8 @@ func (s *doorSide) loadImage(run func(*exec.Cmd, string) error, pinned, m, media
 	r.Close()
 	want := "Loaded image: " + images.Familiar(pinned)
 	if err != nil || strings.TrimSpace(out.String()) != want {
-		os.Stderr.Write(said.Bytes())
-		os.Stderr.Write(out.Bytes())
+		s.stderr().Write(said.Bytes())
+		s.stderr().Write(out.Bytes())
 		return waitOr(err, errors.New("its image did not load"))
 	}
 	return nil

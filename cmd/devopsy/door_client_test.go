@@ -1370,7 +1370,8 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 // read by exit alone: written (0), no door or no log to write it (sudo's own failure, 1, and
 // the door's doorNoLog) activity.ErrNoLog, anything else the ask's error. None of the door's
 // words or sudo's are said, proven or not; an ask that goes on past askQuiet is said as one wait
-// for the server's activity log, and its end.
+// for the server's activity log, and its end with its time only where the line went in: a
+// stretch says its time once it went through, never on a failure.
 //
 // Not parallel: it sets PATH and the default logger.
 func TestProjectUserAsksTheDoorForALine(t *testing.T) {
@@ -1402,23 +1403,26 @@ func TestProjectUserAsksTheDoorForALine(t *testing.T) {
 			t.Errorf("the door exits %d: %v, it read %q, said:\n%s", c.exit, err, readString(got), strings.TrimPrefix(said.String(), before))
 		}
 	}
-	// A door that answers past askQuiet: the ask's wait said, then its end.
-	write(t, exit, "0", 0o644)
-	write(t, hold, "", 0o644)
-	done := make(chan error, 1)
-	go func() { done <- askActivity(line) }()
-	const waiting = "devopsy: waiting for the server's activity log, up to "
-	for start := time.Now(); !strings.Contains(said.String(), waiting); time.Sleep(50 * time.Millisecond) {
-		if time.Since(start) > startWait {
-			t.Fatalf("an ask past its quiet time said:\n%s", said.String())
+	// A door that answers past askQuiet: the ask's wait said, then its end with its time where
+	// the line went in, and none where it failed (lost).
+	const waiting, end = "devopsy: waiting for the server's activity log, up to ", "devopsy: done waiting for the server's activity log"
+	for _, code := range []int{0, doorWaitRanOut} {
+		write(t, exit, strconv.Itoa(code), 0o644)
+		write(t, hold, "", 0o644)
+		before := said.String()
+		done := make(chan error, 1)
+		go func() { done <- askActivity(line) }()
+		for start := time.Now(); !strings.Contains(strings.TrimPrefix(said.String(), before), waiting); time.Sleep(50 * time.Millisecond) {
+			if time.Since(start) > startWait {
+				t.Fatalf("an ask past its quiet time said:\n%s", said.String())
+			}
 		}
-	}
-	os.Remove(hold)
-	if err := <-done; err != nil {
-		t.Errorf("the ask held: %v", err)
-	}
-	if out := said.String(); !strings.Contains(out, "devopsy: done waiting for the server's activity log") || strings.Contains(out, "another request") || strings.Contains(out, "sudo:") || strings.Contains(out, "unproven") {
-		t.Errorf("an ask past its quiet time said:\n%s", out)
+		os.Remove(hold)
+		err := <-done
+		out := strings.TrimPrefix(said.String(), before)
+		if (err == nil) != (code == 0) || strings.Contains(out, end) != (code == 0) || strings.Contains(out, "another request") || strings.Contains(out, "sudo:") || strings.Contains(out, "unproven") {
+			t.Errorf("an ask past its quiet time the door exits %d: %v, said:\n%s", code, err, out)
+		}
 	}
 }
 

@@ -354,7 +354,7 @@ func (w *doorLines) note(l activity.Line) {
 
 // take has l's turn (activity.Log.DoorTurn) under the project's lock, its wait announced once it
 // goes on (doorTurnQuiet) and bounded (doorTurnWait, within the request's bound, its own bound
-// shared by its tries): what the wait says once the lock is taken is held (heldSay) and said
+// shared by its tries): the door's output is held while the lock is (lockHold, heldOut) and said
 // after it is let go, since a caller that does not read its pipe would hold the door there. A
 // wait that ran out leaves the project's mark (activity.DoorGaveUp), which its next turn writes
 // as a lock-gave-up, and is l's error (turnRanOut); counted in no file of the server's, where a
@@ -370,7 +370,8 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 		return false, nil
 	}
 	state := filepath.Join(t.dir, "state")
-	held := newHeldSay(cmp.Or(t.say, report.Default()))
+	say := cmp.Or(t.say, report.Default())
+	held := holdOn(say)
 	tries := 0
 	turn := newSharedBound(t.bound.within(doorTurnWait))
 	var lock *pathlock.Lock
@@ -391,7 +392,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 				}
 				return errTurnHeld
 			}
-			return held.wait(context.Background(), wait, counted)
+			return held.wait(context.Background(), wait, say, counted)
 		})
 		// Its directory removed under it by the flush: made again, while the bound lasts.
 		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(turn.deadline) {
@@ -400,7 +401,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 	}
 	waited = tries > 1
 	if err != nil {
-		held.release()
+		held.let()
 		var ended waitEnded
 		switch {
 		case errors.Is(err, errTurnHeld):
@@ -419,7 +420,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 	w.fill(&gaveUp)
 	if _, err := w.log.DoorTurn(state, t.who, t.caps, l, gaveUp, activity.DoorFlushMax, func() {
 		lock.Close()
-		held.release()
+		held.let()
 	}); err != nil {
 		return waited, lineUnwritten{err}
 	}

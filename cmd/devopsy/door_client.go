@@ -172,10 +172,11 @@ func doorAsked(stdin io.Reader, max int, within time.Duration, what string, args
 		out, err = doorAnswer(c, max, runAlone(within))
 		close(done)
 	}()
+	// The ask's end ends the wait, a failed one as its error: no time is said for a line lost.
 	ended := func() (bool, error) {
 		select {
 		case <-done:
-			return true, nil
+			return true, err
 		default:
 			return false, nil
 		}

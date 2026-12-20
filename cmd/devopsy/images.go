@@ -517,8 +517,10 @@ type imagesLock struct {
 // errImagesBusy is a take that never waits (imagesLock.now) finding the lock held.
 var errImagesBusy = errors.New("the server's images are in use")
 
-// take takes l, saying its wait through log.
+// take takes l, saying its wait through log, the door's output held while it is held (lockHold:
+// a claim's, which the deploy user's removals wait for), unlock letting both go.
 func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func(), err error) {
+	h := holdOn(log)
 	try := func() (bool, error) {
 		u, ok, err := imagesLockAt(l.root, l.how, l.who, l.doing)
 		unlock = u
@@ -532,8 +534,14 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 		case !ok:
 			return nil, errImagesBusy
 		}
-	} else if err := (boundedWait{what: "the server's images", heldBy: func() string { return imageHolders(l.root, time.Now()) }, lock: activity.LockImages, bound: l.bound}).wait(ctx, log, try); err != nil {
+		h.taken()
+	} else if err := h.wait(ctx, boundedWait{what: "the server's images", heldBy: func() string { return imageHolders(l.root, time.Now()) }, lock: activity.LockImages, bound: l.bound}, log, try); err != nil {
 		return nil, err
+	}
+	locked := unlock
+	unlock = func() {
+		locked()
+		h.let()
 	}
 	if l.how == syscall.LOCK_EX && exec.CommandContext(ctx, cmp.Or(l.docker, "docker"), "version").Run() != nil {
 		unlock()

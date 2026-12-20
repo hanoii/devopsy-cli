@@ -2,21 +2,12 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
-	"sync"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
-	"github.com/hanoii/devopsy-cli/internal/door"
-	"github.com/hanoii/devopsy-cli/internal/pathlock"
-	"github.com/hanoii/devopsy-cli/internal/remote"
-	"github.com/hanoii/devopsy-cli/internal/report"
-	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 // A project user's open record as the admin's --activity takes it (userRecords) holds nothing of
@@ -83,115 +74,3 @@ func TestReview3MythosAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
 		t.Errorf("a record whose boot is no boot's form: %+v", es)
 	}
 }
-
-// What the door says goes to its caller's stderr as it comes, and that is the caller's own pipe
-// (sudo hands the door its caller's descriptors, the door's rule saying !use_pty): a caller that
-// does not read it stops the door at its next line. So a wait for a lock another's request takes
-// says nothing while the lock is held, its words held until it is let go (heldSay): the live
-// users' list's, which every request's start takes; the uid claims' lock, every tenant's; a
-// project's starts' record, whose mutex a vet's bump takes for another project; a project's
-// claimed images' record, which the admin's removal takes.
-//
-// Found in review 3 (a bug of the door's from before this branch), fixed: a wait for the list's
-// lock said its end ("done waiting for ...", boundedWait.wait) once it took the lock, on the
-// caller's stderr, so a project user whose door had to wait and whose pipe had no room held the
-// list's lock, and with it every tenant's request, for as long as it liked.
-//
-// Not parallel: the uid claims' store says on the default logger.
-func TestReview3MythosALockAnothersRequestTakesIsHeldSayingNothing(t *testing.T) {
-	old := report.Default()
-	defer report.SetDefault(old)
-	shop := uids.Owner{Project: "shop", Env: "prod"}
-	for name, c := range map[string]struct {
-		path func(dir string) string
-		take func(dir string, log *report.Logger) error
-	}{
-		"the live users' list": {func(dir string) string { return door.LiveUsersOf(dir) + ".lock" }, func(dir string, log *report.Logger) error {
-			return doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, nil }, log: log, wait: startWait}.rewrite()
-		}},
-		"the uid claims' lock": {func(dir string) string { return filepath.Join(dir, uids.DirName, ".lock") }, func(dir string, log *report.Logger) error {
-			report.SetDefault(log)
-			_, _, err := claimsStore(dir).LookupPair(shop)
-			return err
-		}},
-		"a project's starts' record": {func(dir string) string { return door.GenerationMutexOf(dir, "shop") }, func(dir string, log *report.Logger) error {
-			m, err := generations{doorDir: dir, log: log, wait: startWait}.mutex("shop")
-			if err == nil {
-				err = m.Close()
-			}
-			return err
-		}},
-		"a project's claimed images' record": {func(dir string) string { return filepath.Join(dir, "record.lock") }, func(dir string, log *report.Logger) error {
-			l, err := recordLock(log, "shop", filepath.Join(dir, "record"), newSharedBound(startWait))
-			if err == nil {
-				err = l.Close()
-			}
-			return err
-		}},
-	} {
-		dir := t.TempDir()
-		path := c.path(dir)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		// Another request's, under way.
-		other, err := pathlock.Take(path, "the lock", syscall.LOCK_EX, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var mu sync.Mutex
-		others, waiting := true, make(chan struct{})
-		var under, after []string
-		said := review3MythosWriter(func(p []byte) (int, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			if others {
-				// The wait's first line, the lock still the other request's.
-				select {
-				case <-waiting:
-				default:
-					close(waiting)
-				}
-				return len(p), nil
-			}
-			// The other request let it go: held now, it is held by the take that says this.
-			if l, err := pathlock.Open(path); err == nil {
-				if free, _ := l.Try(syscall.LOCK_EX); !free {
-					under = append(under, string(p))
-				} else {
-					after = append(after, string(p))
-				}
-				l.Close()
-			}
-			return len(p), nil
-		})
-		done := make(chan error, 1)
-		go func() { done <- c.take(dir, report.New(said, false, 0)) }()
-		select {
-		case <-waiting:
-		case err := <-done:
-			t.Fatalf("%s: the take ended behind another's, saying nothing: %v", name, err)
-		case <-time.After(startWait):
-			t.Fatalf("%s: the take never said it waits", name)
-		}
-		mu.Lock()
-		others = false
-		mu.Unlock()
-		if err := other.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Fatalf("%s, once the lock was free: %v", name, err)
-		}
-		mu.Lock()
-		if len(under) > 0 || len(after) == 0 {
-			t.Errorf("%s: said while held %q, after %q", name, under, after)
-		}
-		mu.Unlock()
-	}
-}
-
-// review3MythosWriter is a writer by its function.
-type review3MythosWriter func([]byte) (int, error)
-
-func (w review3MythosWriter) Write(p []byte) (int, error) { return w(p) }

@@ -58,11 +58,11 @@ func claimsWait(lock string, env uids.Owner) boundedWait {
 }
 
 // heldWait is a claims store's wait, w through try under b (a request's shared bound, nil for
-// none), said on the default logger, its words held once the lock is taken until the store runs
-// release (heldSay): the claims' lock is every tenant's.
+// none), said on the default logger, the door's output held once the lock is taken until the
+// store runs release (lockHold): the claims' lock is every tenant's.
 func heldWait(w boundedWait, what string, try func() (bool, error), b *sharedBound) (release func(), err error) {
-	h := newHeldSay(report.Default())
-	return h.release, h.waiter(context.Background(), b.under(w))(what, try)
+	h := holdOn(report.Default())
+	return h.let, h.waiter(context.Background(), b.under(w), report.Default())(what, try)
 }
 
 // ownerEnv is an environment's owner as an activity line's env (<project>/[<instance>/]<env>),

@@ -414,7 +414,7 @@ func TestDoorRefusesAKeyAndAnUnclassedAction(t *testing.T) {
 }
 
 // What a wait for a project's turn says is devopsy's own on the session, proven with its token
-// as every line the door says (held while the lock is, heldSay), its bound in whole seconds; and
+// as every line the door says (held while the lock is, heldOut), its bound in whole seconds; and
 // a wait that ends within doorTurnQuiet says nothing.
 func TestDoorTurnsWaitIsSaidProvenInSeconds(t *testing.T) {
 	t.Parallel()
@@ -429,7 +429,7 @@ func TestDoorTurnsWaitIsSaidProvenInSeconds(t *testing.T) {
 	session := &lockedBuffer{}
 	said := func() string { return readProven([]byte(session.String()), proofToken) }
 	w := newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
-		doorTurns{dir: turns, caps: activity.DoorCapsOf(0), say: report.New(report.Proving(session, proofToken), false, 0)})
+		doorTurns{dir: turns, caps: activity.DoorCapsOf(0), say: report.New(newHeldOut(report.Proving(session, proofToken), false), false, 0)})
 	turn := func(until func() bool) {
 		hold, err := pathlock.Take(filepath.Join(turns, "lock"), "test", syscall.LOCK_EX, nil)
 		if err != nil {
