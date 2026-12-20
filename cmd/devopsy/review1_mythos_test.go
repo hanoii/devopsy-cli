@@ -89,28 +89,38 @@ func TestReview1MythosAReadCutByAFileItCouldNotReadSaysSo(t *testing.T) {
 	}
 }
 
-// A destroy cut in its last step right after the project's id went (the first of that step's
-// removals) is finished by the same command run again, and nothing of the user's is left then,
-// its reads' lock included.
+// A destroy whose last step fails once the project's id went (its entry's removal refused, the
+// second of that step's removals) is finished by the same command run again, and nothing of
+// the user's is left then, its reads' lock included.
 //
 // BUG (review 1, Mythos): doorUsers.drop removes the id first and names the reads' lock by the
-// id it reads, so a run again, which finds no id, no longer knows the lock's name and leaves
+// id it reads, so the run again, which finds no id, no longer knows the lock's name and leaves
 // <id>.read for good: the flush of the door's turns leaves that file too, and nothing else
 // removes it. The same file is left by a read past its start that takes its lock (made anew,
 // pathlock.Take) once drop removed it.
 //
 // Not parallel: it sets DEVOPSY_HOME and PATH (newRemovalCut, t.Setenv), which the destroy's
 // in-process run reads.
-func TestReview1MythosADestroyCutPastItsIdLeavesNoReadLock(t *testing.T) {
+func TestReview1MythosADestroyFailedPastItsIdLeavesNoReadLock(t *testing.T) {
 	c := newRemovalCut(t)
 	s := c.destroyServer()
 	t.Setenv("PATH", c.bin+":/usr/bin:/bin")
-	if code := c.destroy(s, len(userDestroySteps)-1); code == 0 {
-		t.Fatal("a cut destroy passed")
-	}
-	// The last step's first removal, the cut right after it.
-	if err := os.Remove(c.id); err != nil {
+	// The entries' directory takes no change: the entry's removal fails, in the last step.
+	users := filepath.Dir(c.entry)
+	if err := os.Chmod(users, 0o555); err != nil {
 		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(users, 0o755) })
+	code := c.destroy(s, 0)
+	if err := os.Chmod(users, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code == 0 {
+		t.Log("root removes a file from a directory of any mode: the case is not checked")
+		return
+	}
+	if ends := c.ends(activity.KindProjectUserDestroy); len(ends) != 1 || ends[0].Step != userDestroyStepIDs[len(userDestroyStepIDs)-1] {
+		t.Fatalf("the destroy did not fail in its last step: %+v", ends)
 	}
 	if code := c.destroy(s, 0); code != 0 {
 		t.Errorf("run again: exit %d", code)
