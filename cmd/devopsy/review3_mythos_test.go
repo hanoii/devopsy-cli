@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -146,3 +147,80 @@ func TestReview3MythosAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
 		t.Errorf("a record written at boot %s is shown at boot %s, its reader's:\n%s", started, boot, es[0].Raw)
 	}
 }
+
+// What the door says goes to its caller's stderr as it comes, and that is the caller's own pipe
+// (sudo hands the door its caller's descriptors, the door's rule saying !use_pty): a caller that
+// does not read it stops the door at its next line. So the door says nothing while it holds a
+// lock that every tenant's request takes, as it says nothing in a project's turn (turnSay): the
+// live users' list's lock (doorUsers.writeUnderLock), which every request's start takes.
+//
+// Found in review 3 (a bug of the door's from before this branch, kept failing until fixed): a
+// wait for the list's lock says its end ("done waiting for ...", boundedWait.wait) once it took
+// the lock, on the caller's stderr. A project user whose door had to wait (two requests of its
+// own at once) and whose pipe has no room for that line holds the list's lock for as long as it
+// likes: every tenant's request then waits liveUsersWait and is refused, and so is the admin's
+// --project-users. An ask for a line says nothing there only since its default logger writes
+// nowhere (askSaying).
+func TestReview3MythosTheUsersListsLockIsHeldSayingNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := door.LiveUsersOf(dir) + ".lock"
+	// Another request's rewrite of the list, under way.
+	other, err := pathlock.Take(path, "the list", syscall.LOCK_EX, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	others, waiting := true, make(chan struct{})
+	var under []string
+	said := review3MythosWriter(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if others {
+			// The wait's first line, the lock still the other request's.
+			select {
+			case <-waiting:
+			default:
+				close(waiting)
+			}
+			return len(p), nil
+		}
+		// The other request let it go: held now, it is held by the rewrite that says this.
+		if l, err := pathlock.Open(path); err == nil {
+			if free, _ := l.Try(syscall.LOCK_EX); !free {
+				under = append(under, string(p))
+			}
+			l.Close()
+		}
+		return len(p), nil
+	})
+	users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, nil }, log: report.New(said, false, 0), wait: startWait}
+	done := make(chan error, 1)
+	go func() { done <- users.rewrite() }()
+	select {
+	case <-waiting:
+	case err := <-done:
+		t.Fatalf("the rewrite ended behind another's, saying nothing: %v", err)
+	case <-time.After(startWait):
+		t.Fatal("the rewrite never said it waits")
+	}
+	mu.Lock()
+	others = false
+	mu.Unlock()
+	if err := other.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the rewrite, once the list's lock was free: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(under) > 0 {
+		t.Errorf("the door said this on its caller's stderr while it held the live users' list's lock: %q", under)
+	}
+}
+
+// review3MythosWriter is a writer by its function.
+type review3MythosWriter func([]byte) (int, error)
+
+func (w review3MythosWriter) Write(p []byte) (int, error) { return w(p) }
