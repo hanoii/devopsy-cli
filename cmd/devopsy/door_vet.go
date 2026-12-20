@@ -159,36 +159,29 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	log := s.logger()
 	switch {
 	case run.startErr != nil:
-		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
-		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, "refused: the vet "+v.Command+" did not start: "+report.OneLine(run.startErr))
+		doorRefuse(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, "refused: the vet "+v.Command+" did not start: "+report.OneLine(run.startErr), func() { log.SayForAdmin(report.ErrorLevel, report.VetFailed) })
 	case run.killed && run.short:
 		// The request's time ran out, spent mostly on the waits before the vet: its own two
 		// minutes never came, so no W0012, and the next try waits less.
 		line := vetCutShort(v.Label, s.judging)
-		log.Error(line)
-		doorRecord(refusalLine{kind: waitRanOut, vet: true}, fmt.Sprintf("%s: the vet %s had %s left: %s", line, v.Command, boundWords(run.bound), run.said))
+		doorRefuse(refusalLine{kind: waitRanOut, vet: true}, fmt.Sprintf("%s: the vet %s had %s left: %s", line, v.Command, boundWords(run.bound), run.said), func() { log.Error(line) })
 		return s.exit(waitRanOut)
 	case run.killed:
-		log.SayForAdmin(report.ErrorLevel, report.VetTimedOut)
-		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetTimedOut.ID}, fmt.Sprintf("refused: the vet %s did not end in %s: %s", v.Command, boundWords(cmp.Or(s.vetWait, vetWait)), run.said))
+		doorRefuse(refusalLine{kind: couldNotTell, vet: true, code: report.VetTimedOut.ID}, fmt.Sprintf("refused: the vet %s did not end in %s: %s", v.Command, boundWords(cmp.Or(s.vetWait, vetWait)), run.said), func() { log.SayForAdmin(report.ErrorLevel, report.VetTimedOut) })
 	case run.broken != "":
-		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
-		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, fmt.Sprintf("refused: the vet %s is broken, %s: %s", v.Command, run.broken, run.said))
+		doorRefuse(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, fmt.Sprintf("refused: the vet %s is broken, %s: %s", v.Command, run.broken, run.said), func() { log.SayForAdmin(report.ErrorLevel, report.VetFailed) })
 	case run.status == 0:
 		return 0
 	case run.status == vetRefusedNow:
 		line := vetForNow(v.Label, s.judging)
-		log.Error(line)
-		doorRecord(refusalLine{kind: refusedForNow, vet: true}, line+": "+run.said)
+		doorRefuse(refusalLine{kind: refusedForNow, vet: true}, line+": "+run.said, func() { log.Error(line) })
 		return s.exit(refusedForNow)
 	case run.status == vetRefused:
 		line := vetRefusal(v.Label, run.problems, s.judging)
-		log.Error(line)
-		doorRecord(refusalLine{kind: refusedToFix, vet: true}, line+": "+run.said)
+		doorRefuse(refusalLine{kind: refusedToFix, vet: true}, line+": "+run.said, func() { log.Error(line) })
 		return s.exit(refusedToFix)
 	default:
-		log.SayForAdmin(report.ErrorLevel, report.VetFailed)
-		doorRecord(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, fmt.Sprintf("refused: the vet %s exited %d: %s", v.Command, run.status, run.said))
+		doorRefuse(refusalLine{kind: couldNotTell, vet: true, code: report.VetFailed.ID}, fmt.Sprintf("refused: the vet %s exited %d: %s", v.Command, run.status, run.said), func() { log.SayForAdmin(report.ErrorLevel, report.VetFailed) })
 	}
 	return s.exit(couldNotTell)
 }

@@ -280,16 +280,9 @@ func doorRefusedOn(l *report.Logger, code int, err error) int {
 // doorRefusedSaying is doorRefusedOn, adminCode the id of a code said for the admin with the
 // refusal (its door-refused line's code), "" for none.
 func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) int {
-	if doorKindOf(err) == waitRanOut {
-		var ended waitEnded
-		errors.As(err, &ended)
-		l.Error(waitLine(string(ended)))
-	} else {
-		l.Fail(err)
-	}
 	// A line the log did not take: the admin's to free room for, said with its code.
-	if errors.As(err, new(lineUnwritten)) && adminCode == "" {
-		l.SayForAdmin(report.WarnLevel, report.ActivityUnwritten)
+	unwritten := errors.As(err, new(lineUnwritten)) && adminCode == ""
+	if unwritten {
 		adminCode = report.ActivityUnwritten.ID
 	}
 	what := err.Error()
@@ -304,7 +297,18 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 		}
 	}
 	// A wait for the project's turn that ran out writes no line, which would wait for it again.
-	doorRecord(refusalLine{kind: doorKindOf(err), code: adminCode, none: errors.As(err, new(turnRanOut))}, what)
+	doorRefuse(refusalLine{kind: doorKindOf(err), code: adminCode, none: errors.As(err, new(turnRanOut))}, what, func() {
+		if doorKindOf(err) == waitRanOut {
+			var ended waitEnded
+			errors.As(err, &ended)
+			l.Error(waitLine(string(ended)))
+		} else {
+			l.Fail(err)
+		}
+		if unwritten {
+			l.SayForAdmin(report.WarnLevel, report.ActivityUnwritten)
+		}
+	})
 	return code
 }
 
@@ -325,6 +329,14 @@ func refusals(refused []error) error {
 		f.Details = append(f.Details, strings.TrimPrefix(r.Error(), "refused: "))
 	}
 	return report.Refused(f)
+}
+
+// doorRefuse keeps a refusal (doorRecord, by r, what its words), then says it (say): a caller
+// that closed the door's stderr ends the door at its first word, and one that leaves it full
+// holds the door there until its end, so a refusal said first would go unrecorded.
+func doorRefuse(r refusalLine, what string, say func()) {
+	doorRecord(r, what)
+	say()
 }
 
 // refused is s's doorRefused, with its request's code for err's kind (exitOf).
@@ -475,13 +487,11 @@ func runDoor(args []string) int {
 		return doorRefused(refusal, err)
 	}
 	if err := refuseUnguarded(report.Default(), policy.Space); err != nil {
-		doorRecord(refusalLine{kind: couldNotTell}, err.Error())
 		return refusal
 	}
 	// The firewall request answers whatever the load left, for a release to pass W0001 on.
 	if len(args) != 1 || args[0] != "firewall" {
 		if err := refuseUnloaded(report.Default(), remote.FirewallMark); err != nil {
-			doorRecord(refusalLine{kind: couldNotTell}, err.Error())
 			return refusal
 		}
 	}
@@ -568,8 +578,7 @@ func (s *doorSide) startFailed(err error) int {
 	case errors.As(err, &unread):
 		said = report.DoorConfigUnread
 	}
-	l.SayForAdmin(report.ErrorLevel, said)
-	doorRecord(refusalLine{kind: doorKindOf(err), code: said.ID}, fmt.Sprintf("refused: %v", err))
+	doorRefuse(refusalLine{kind: doorKindOf(err), code: said.ID}, fmt.Sprintf("refused: %v", err), func() { l.SayForAdmin(report.ErrorLevel, said) })
 	return s.exitOf(err)
 }
 
@@ -739,18 +748,19 @@ func (s *doorSide) stillAsked() error {
 func guards(nosuid, nodev bool) bool { return nosuid && nodev }
 
 // refuseUnguarded refuses, through l, a request on a door whose space is not guarded
-// (spaceGuarded), giving what the refusals' log records, nil when it is: the project user
+// (spaceGuarded), recorded (doorRefuse) and its error returned, nil when it is: the project user
 // asking can only pass it on, so it is told the code for the server's admin and no way out
 // (report.SpaceUnguarded), which the admin finds with its fix in --server-info.
 func refuseUnguarded(l *report.Logger, space string) error {
 	err := spaceGuarded(space)
 	if err != nil {
-		l.SayForAdmin(report.ErrorLevel, report.SpaceUnguarded)
+		doorRefuse(refusalLine{kind: couldNotTell, code: report.SpaceUnguarded.ID}, err.Error(), func() { l.SayForAdmin(report.ErrorLevel, report.SpaceUnguarded) })
 	}
 	return err
 }
 
-// refuseUnloaded refuses a door while the project users' firewall is not loaded, by the mark its
+// refuseUnloaded refuses a door while the project users' firewall is not loaded, recorded
+// (doorRefuse), by the mark its
 // last load that went in left (mark, remote.FirewallMark): missing (a load that failed, at boot
 // too) or another kind's. The project user is told W0001 for the admin, no way out of its own.
 // A flush by root leaves the mark, and logins stay open: --server-info and a release's check
@@ -758,7 +768,7 @@ func refuseUnguarded(l *report.Logger, space string) error {
 func refuseUnloaded(l *report.Logger, mark string) error {
 	err := firewallMarked(mark)
 	if err != nil {
-		l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded)
+		doorRefuse(refusalLine{kind: couldNotTell, code: report.FirewallNotLoaded.ID}, err.Error(), func() { l.SayForAdmin(report.ErrorLevel, report.FirewallNotLoaded) })
 	}
 	return err
 }
