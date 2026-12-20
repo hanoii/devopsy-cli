@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,5 +86,36 @@ func TestReview1MythosAReadCutByAFileItCouldNotReadSaysSo(t *testing.T) {
 	}
 	if unread == budget {
 		t.Errorf("a read cut by a file it could not read says what a read past its budget says:\n%s", unread)
+	}
+}
+
+// A destroy cut in its last step right after the project's id went (the first of that step's
+// removals) is finished by the same command run again, and nothing of the user's is left then,
+// its reads' lock included.
+//
+// BUG (review 1, Mythos): doorUsers.drop removes the id first and names the reads' lock by the
+// id it reads, so a run again, which finds no id, no longer knows the lock's name and leaves
+// <id>.read for good: the flush of the door's turns leaves that file too, and nothing else
+// removes it. The same file is left by a read past its start that takes its lock (made anew,
+// pathlock.Take) once drop removed it.
+//
+// Not parallel: it sets DEVOPSY_HOME and PATH (newRemovalCut, t.Setenv), which the destroy's
+// in-process run reads.
+func TestReview1MythosADestroyCutPastItsIdLeavesNoReadLock(t *testing.T) {
+	c := newRemovalCut(t)
+	s := c.destroyServer()
+	t.Setenv("PATH", c.bin+":/usr/bin:/bin")
+	if code := c.destroy(s, len(userDestroySteps)-1); code == 0 {
+		t.Fatal("a cut destroy passed")
+	}
+	// The last step's first removal, the cut right after it.
+	if err := os.Remove(c.id); err != nil {
+		t.Fatal(err)
+	}
+	if code := c.destroy(s, 0); code != 0 {
+		t.Errorf("run again: exit %d", code)
+	}
+	if left := c.destroyedLeft(s); len(left) > 0 {
+		t.Errorf("left %v", left)
 	}
 }
