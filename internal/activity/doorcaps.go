@@ -100,6 +100,9 @@ type DoorState struct {
 	Sorts  map[string]*doorSort   `json:"sorts,omitempty"`
 	Counts map[string]*countEntry `json:"counts,omitempty"`
 	Owed   map[string]*countEntry `json:"owed,omitempty"`
+	// marks are the times of the marks whose lines a turn read in the log (isMarkLine's last),
+	// never saved: a taken mark among them is written already (holdsMark).
+	marks map[string]bool
 }
 
 // doorSort is a sort's section of the hour: its total, each cap key's lines, the count keys
@@ -263,6 +266,12 @@ func (st *DoorState) Fate(l Line, caps DoorCaps, who DoorWho) (Fate, Line) {
 // for it; one landed in st's hour spends its sort's total and its cap key's and makes its count
 // key, a not-written one making its over key and spending neither.
 func (st *DoorState) read(l Line) {
+	if isMarkLine(l) && l.Last != "" {
+		if st.marks == nil {
+			st.marks = map[string]bool{}
+		}
+		st.marks[l.Last] = true
+	}
 	if l.Count > 0 || l.Hour != "" {
 		if name, ok := st.paidBy(l); ok {
 			delete(st.Owed, name)
@@ -612,9 +621,18 @@ func (g Log) DoorTurn(file string, who DoorWho, caps DoorCaps, l *Line, gaveUp L
 		return f, nil
 	}
 	// A mark is taken by a rename to the turn's own name, under the lock: a wait that runs out
-	// while this turn holds the lock makes a new mark, which this turn leaves for the next.
+	// while this turn holds the lock makes a new mark, which this turn leaves for the next. A
+	// taken mark a turn ended before removing goes first where its line is written already (read
+	// in the log, or counted in the state), else it is this turn's to write, and a new mark is
+	// taken only where none is left: a rename onto it would lose its time, its row then paid by
+	// no line.
 	mark := filepath.Join(filepath.Dir(file), DoorGaveUpTaken)
-	_ = os.Rename(filepath.Join(filepath.Dir(file), DoorGaveUp), mark)
+	if fi, err := os.Lstat(mark); err == nil && st.holdsMark(Time(fi.ModTime())) {
+		_ = os.Remove(mark)
+	}
+	if _, err := os.Lstat(mark); errors.Is(err, fs.ErrNotExist) {
+		_ = os.Rename(filepath.Join(filepath.Dir(file), DoorGaveUp), mark)
+	}
 	mfi, merr := os.Lstat(mark)
 	marked := merr == nil
 	if marked {
@@ -921,14 +939,36 @@ func pays(p Pending, l Line) bool {
 	if p.Line.Count > 0 {
 		return l.Count > 0 && owedName(p.Line) == owedName(l)
 	}
-	if p.Line.Kind != KindLockGaveUp || p.Line.Last == "" || l.Last != p.Line.Last || l.Claim || l.Project != p.Line.Project || l.As != p.Line.As {
+	return p.Line.Kind == KindLockGaveUp && p.Line.Last != "" && l.Last == p.Line.Last && isMarkLine(l) && l.Project == p.Line.Project && l.As == p.Line.As
+}
+
+// isMarkLine says whether l stands for a mark of a project's (DoorTurn), its time in its last:
+// a lock-gave-up on the project's activity lock that is no claim, or the not-written line or
+// count capping one.
+func isMarkLine(l Line) bool {
+	switch {
+	case l.Claim:
 		return false
-	}
-	switch l.Kind {
-	case KindLockGaveUp:
+	case l.Kind == KindLockGaveUp:
 		return l.Lock == LockActivity
-	case KindNotWritten:
+	case l.Kind == KindNotWritten:
 		return l.Capped == KindLockGaveUp
+	}
+	return false
+}
+
+// holdsMark says whether the line of the mark made at last is written already: read in the log
+// by this turn (read), or counted in st, a count's last being its mark's.
+func (st *DoorState) holdsMark(last string) bool {
+	if st.marks[last] {
+		return true
+	}
+	for _, m := range []map[string]*countEntry{st.Counts, st.Owed} {
+		for _, e := range m {
+			if e != nil && e.Last == last && isMarkLine(e.Line) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -1172,22 +1212,15 @@ func mergeKeys(a, b map[string]bool) map[string]bool {
 	return m
 }
 
-// hasMark says whether a wait for the turns in dir ran out since their last turn (markOf).
+// hasMark says whether a wait for the turns in dir ran out since their last turn: a mark taken
+// by a turn not yet written (DoorGaveUpTaken), or one left since (DoorGaveUp).
 func hasMark(dir string) bool {
-	_, ok := markOf(dir)
-	return ok
-}
-
-// markOf is the mark of a wait that ran out in dir, as a mark taken by a turn not yet written
-// (DoorGaveUpTaken) or one left since (DoorGaveUp), the oldest; false for none.
-func markOf(dir string) (os.FileInfo, bool) {
-	var oldest os.FileInfo
 	for _, name := range []string{DoorGaveUpTaken, DoorGaveUp} {
-		if fi, err := os.Lstat(filepath.Join(dir, name)); err == nil && (oldest == nil || fi.ModTime().Before(oldest.ModTime())) {
-			oldest = fi
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return true
 		}
 	}
-	return oldest, oldest != nil
+	return false
 }
 
 // DoorGaveUpLine is the lock-gave-up a mark of who's stands for (DoorGaveUp): its project's
