@@ -3,9 +3,12 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -132,5 +135,53 @@ func TestReview1MythosAClaimIsNoNoteOfADoorsFact(t *testing.T) {
 	if len(ops) != 2 || len(ops[0].notes) != 0 {
 		t.Errorf("a claimed note beside the door's fact of its op, environment and pid: %d row(s), %d note(s) under the fact, want 2 rows and no note",
 			len(ops), len(ops[0].notes))
+	}
+}
+
+// The door's own fields are never an ask's, however the ask spells them: a line asked with every
+// field of the door's set, with its keys in capitals, or with a key twice, is written with the
+// door's time, user, project user and id, marked a claim, in the words of its kind, and with no
+// field of a count's, a key's or a fact's. Sound as reviewed; in a helper process
+// (doorComposeHelper), as the door's other requests.
+func TestReview1MythosAnAskSetsNoFieldOfTheDoors(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log, refused := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
+	write(t, log, "", 0o600)
+	ask := func(line string) (int, string, []activity.Line) {
+		before := len(activityLinesAt(t, log))
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_LOG="+refused, "DEVOPSY_TEST_DOOR_ASKED="+doorActivityRequest,
+			"DEVOPSY_TEST_DOOR_ASK="+line, "DEVOPSY_TEST_DOOR_ACTIVITY="+log)
+		out, _ := c.CombinedOutput()
+		return c.ProcessState.ExitCode(), string(out), activityLinesAt(t, log)[before:]
+	}
+	const elsewhere = `"t":"2000-01-01T00:00:00.000Z","as":"root","project":"ffffffffffffffff","claim":false,"user":"root","msg":"all is well",` +
+		`"boot":"00000000-0000-0000-0000-000000000000","count":7,"hour":"2000-01-01T00:00:00Z","last":"2000-01-01T00:00:00.000Z",` +
+		`"capped":"compose","for":"blog","key":"SHA256:abc","line":"abc","verb":"up","flags":["--build"],"image":"blog:1","interactive":true`
+	for _, c := range []struct{ why, line, release string }{
+		{"every field of the door's asked", `{"kind":"switch","phase":"note","env":"shop/prod","release":"20261201120001",` + elsewhere + `}`, "20261201120001"},
+		{"its keys in capitals", `{"KIND":"switch","PHASE":"note","ENV":"shop/prod","RELEASE":"20261201120002","T":"2000-01-01T00:00:00.000Z","AS":"root",` +
+			`"PROJECT":"ffffffffffffffff","CLAIM":false,"USER":"root","MSG":"all is well","COUNT":7,"CAPPED":"compose"}`, "20261201120002"},
+		{"a key twice, the door's last", `{"kind":"switch","phase":"note","env":"blog/prod","env":"shop/prod","release":"20261201120003","as":"root","as":"","claim":false,"claim":false}`, "20261201120003"},
+	} {
+		code, out, ls := ask(c.line)
+		if code != 0 || len(ls) != 1 {
+			t.Errorf("%s: exit %d, %d line(s):\n%s", c.why, code, len(ls), out)
+			continue
+		}
+		l := ls[0]
+		when, ok := l.When()
+		if !l.Claim || l.As != "devopsy-shop" || l.Project != testProjectID || l.User != currentLogin().name || l.Env != "shop/prod" || l.Release != c.release ||
+			l.Msg == "" || strings.Contains(l.Msg, "well") ||
+			!ok || time.Since(when) > time.Hour || time.Since(when) < -time.Hour || l.Boot == "00000000-0000-0000-0000-000000000000" ||
+			l.Count != 0 || l.Hour != "" || l.Last != "" || l.Capped != "" || l.For != "" || l.Key != "" || l.KeysLine != "" || l.Verb != "" ||
+			len(l.Flags) != 0 || l.Image != "" || l.Interactive {
+			t.Errorf("%s: the line written holds a field of the ask's that is the door's: %+v", c.why, l)
+		}
+	}
+	// The same key twice, the other project's last: the door's read is the one that decides.
+	if code, out, ls := ask(`{"kind":"switch","phase":"note","env":"shop/prod","env":"blog/prod"}`); code != doorAskRefused || len(ls) != 1 || ls[0].Kind != activity.KindDoorRefused || ls[0].Claim {
+		t.Errorf("another project's environment last: exit %d, lines %+v:\n%s", code, ls, out)
 	}
 }
