@@ -280,10 +280,12 @@ func doorRefusedOn(l *report.Logger, code int, err error) int {
 // doorRefusedSaying is doorRefusedOn, adminCode the id of a code said for the admin with the
 // refusal (its door-refused line's code), "" for none.
 func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) int {
-	// A line the log did not take: the admin's to free room for, said with its code.
-	unwritten := errors.As(err, new(lineUnwritten)) && adminCode == ""
+	// What the door could not keep (a line the log did not take, its run unrecorded): the
+	// admin's to fix, said with its code.
+	var u unkept
+	unwritten := errors.As(err, &u) && adminCode == ""
 	if unwritten {
-		adminCode = report.ActivityUnwritten.ID
+		adminCode = u.code.ID
 	}
 	what, words := withVetWords(err.Error(), err)
 	// A Failure under a mark of its kind (report.Refused) keeps its details in the log too.
@@ -307,7 +309,7 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 			l.Fail(err)
 		}
 		if unwritten {
-			l.SayForAdmin(report.WarnLevel, report.ActivityUnwritten)
+			l.SayForAdmin(report.WarnLevel, u.code)
 		}
 	})
 	return code
@@ -444,13 +446,6 @@ func runDoor(args []string) int {
 		return refusal
 	}
 	doorWho = os.Getenv("SUDO_USER")
-	// This process recorded as one of the door's runs for its user, which the user's end ends
-	// (endDoorRuns), past an exec too: the same process.
-	if projectUserName(doorWho) && remote.DoorDir() != "" {
-		if done, err := recordDoorRun(remote.DoorRunsDir(doorWho), os.Getpid()); err == nil {
-			defer done()
-		}
-	}
 	home, asked, err := doorEnvironment()
 	if err != nil {
 		return doorRefused(refusal, err)
@@ -490,6 +485,10 @@ func runDoor(args []string) int {
 	if err != nil {
 		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
+	// This process recorded as one of the door's runs for its user, once the user is one here, in
+	// the deploy user's own directory, before anything the door runs.
+	done, unrecorded := recordThisRun(doorWho)
+	defer done()
 	if err := doorGroupHeld(); err != nil {
 		return doorRefused(refusal, err)
 	}
@@ -520,7 +519,7 @@ func runDoor(args []string) int {
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
-	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound, ask: ask, askErr: askErr, readUntil: readUntil}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), unrecorded: unrecorded, asked: asked, bound: bound, ask: ask, askErr: askErr, readUntil: readUntil}
 	lines := activity.DoorLines
 	if settings.ActivityLines != nil {
 		lines = *settings.ActivityLines

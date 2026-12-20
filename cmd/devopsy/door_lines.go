@@ -382,7 +382,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 	for {
 		if err = os.MkdirAll(t.dir, 0o700); err != nil {
 			w.log.DoorUnwrote(state, 1)
-			return false, lineUnwritten{err}
+			return false, lineUnwritten(err)
 		}
 		wait := boundedWait{what: "another request's write to the server's activity log", bound: turn.within(doorTurnWait), every: 10 * time.Millisecond, quiet: doorTurnQuiet}
 		lock, err = pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
@@ -417,7 +417,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 			return waited, turnRanOut{ended}
 		}
 		w.log.DoorUnwrote(state, 1)
-		return waited, lineUnwritten{err}
+		return waited, lineUnwritten(err)
 	}
 	gaveUp := activity.DoorGaveUpLine(t.who)
 	gaveUp.Env = w.level
@@ -426,22 +426,36 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 		lock.Close()
 		held.let()
 	}); err != nil {
-		return waited, lineUnwritten{err}
+		return waited, lineUnwritten(err)
 	}
 	return waited, nil
 }
 
-// lineUnwritten is a line of the door's the log or the project's state did not take (a disk
-// full, a write that failed), already counted unwritten: what starts something or gives access
-// is refused for it, as a wait that ran out, its cause in refused.log alone (factFirst).
-type lineUnwritten struct{ cause error }
+// unkept is what the door could not keep of a request, for its cause (a disk full, a write that
+// failed): what starts something or gives access is refused for it, as a wait that ran out, its
+// cause in refused.log alone, and what stops or reads goes on (factFirst), its code said for the
+// admin (doorRefusedSaying). words are what the door says of it, its own, never the cause's,
+// which may name the deploy user's paths.
+type unkept struct {
+	words string
+	code  report.Code
+	cause error
+}
 
-// lineUnwrittenWords are what the door says of it, its own words, never the cause's, which may
-// name the deploy user's paths.
-const lineUnwrittenWords = "the server could not log this request"
+func (e unkept) Error() string   { return e.words + ": " + e.cause.Error() }
+func (e unkept) Unwrap() []error { return []error{waitEnded(e.words), e.cause} }
 
-func (e lineUnwritten) Error() string   { return lineUnwrittenWords + ": " + e.cause.Error() }
-func (e lineUnwritten) Unwrap() []error { return []error{waitEnded(lineUnwrittenWords), e.cause} }
+// lineUnwritten is a line of the door's the log or the project's state did not take, already
+// counted unwritten.
+func lineUnwritten(err error) unkept {
+	return unkept{"the server could not log this request", report.ActivityUnwritten, err}
+}
+
+// runUnrecorded is the request's run the door could not record (recordThisRun), which its user's
+// end would not end.
+func runUnrecorded(err error) unkept {
+	return unkept{"the server could not record this request's process", report.DoorRecordsUnwritten, err}
+}
 
 // doorServerCodes are the codes the door says for a condition of the server's, not a user's:
 // the firewall's load and the space's guard (refuseUnloaded, refuseUnguarded), the door's
@@ -483,10 +497,15 @@ func doorGaveUp(w *doorLines, lock, held, env string) {
 // wait for its turn that ran out is the request's refusal, and one that waited asks stillAsked
 // again, so it stays the last check before the change.
 func (s *doorSide) factFirst(l activity.Line, facts ...string) error {
+	// What the door could not keep, the request's run or its line, refuses what starts something
+	// or gives access, and lets through what stops or removes (activity.DoorGateOf): a full disk
+	// must not keep a project from stopping. A run unrecorded refuses before its line is written.
+	gate := activity.DoorGateOf(l, facts...)
+	if s.unrecorded != nil && gate == activity.DoorStarts {
+		return s.unrecorded
+	}
 	waited, err := s.writer.fact(l)
-	// A line not taken refuses what starts something or gives access, and lets through what
-	// stops or removes (activity.DoorGateOf): a full disk must not keep a project from stopping.
-	if errors.As(err, new(lineUnwritten)) && activity.DoorGateOf(l, facts...) == activity.DoorStops {
+	if errors.As(err, new(unkept)) && gate == activity.DoorStops {
 		err = nil
 	}
 	if err != nil {

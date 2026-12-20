@@ -35,6 +35,9 @@ type doorSide struct {
 	// handedOver says its request is one handed over (handedOver), whose refusal exits 1
 	// (doorRefusal): answer sets it.
 	handedOver bool
+	// unrecorded is the request's run the door could not record (recordThisRun), which refuses
+	// its starts (factFirst).
+	unrecorded error
 	policy     door.Policy
 	// claims are the project's uid claims (projectClaims), read once per request, again under
 	// a start's locks: what its containers may run as (uidsOf) and its data's owners may be

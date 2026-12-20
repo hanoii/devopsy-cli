@@ -64,7 +64,7 @@ func TestMain(m *testing.M) {
 		os.Exit(unzstdHelper(os.Args[1]))
 	}
 	if os.Getenv("DEVOPSY_TEST_OPEN_FILES") != "" {
-		openFilesHelper() // TestDoorRaisesItsOpenFiles
+		openFilesHelper() // TestDoorRaisesItsOpenFiles, TestDoorRunsWithNoCPULimit
 	}
 	if dir := os.Getenv("DEVOPSY_TEST_DOOR_COMPOSE"); dir != "" {
 		doorComposeHelper(dir) // TestDoorComposeHandsThePinnedFile

@@ -574,7 +574,7 @@ func TestDoorTurnsReadSaysW0016BeforeAnyTurn(t *testing.T) {
 	w := newDoorLines(activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
 		doorTurns{dir: filepath.Join(doorDir, "activity", testProjectID), caps: activity.DoorCapsOf(0)})
 	_, err := w.fact(activity.Line{Kind: activity.KindCompose, Phase: activity.PhaseExec, Env: "shop/prod", Verb: "up"})
-	if !errors.As(err, new(lineUnwritten)) {
+	if u := (unkept{}); !errors.As(err, &u) || u.code != report.ActivityUnwritten {
 		t.Fatalf("the door's fact with no turns' directory to make: %v, want a line unwritten", err)
 	}
 	if got, _, refused := doorTurnsRead(nil, doorDir); got != doorDir || refused == "" {

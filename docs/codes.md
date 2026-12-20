@@ -155,10 +155,13 @@ Its sessions on the server alone (`--shell-host`, `--server-info`,
 ## W0015
 
 The door writes, at a request's start, the list of the live project
-users and the record of each project's starts. When a write fails for
-another reason than a wait (a disk full, a file's owner or mode changed
-under `~/.config/devopsy/door/`), it refuses the request with `W0015`,
-the error in `<space>/refused.log`.
+users, the record of each project's starts and the record of the
+request's own process, by which removing the project user ends it. When
+a write fails for another reason than a wait (a disk full, a file's
+owner or mode changed under `~/.config/devopsy/door/`), it refuses the
+request with `W0015`, the error in `<space>/refused.log`. When only the
+process's record fails, it refuses for now only a request that starts
+something or gives access, and a stop or a read goes on.
 
 ## W0016
 

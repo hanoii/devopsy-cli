@@ -66,8 +66,9 @@ var LabelUnchecked = Code{"W0013", "a project's label is one the server neither 
 var DoorConfigUnread = Code{"W0014", "the server's settings for project users cannot be read, so every project user is refused"}
 
 // DoorRecordsUnwritten: the door could not write what it keeps for its project users at a
-// request's start (the live users' list, a project's record of its starts), for another cause
-// than a wait or settings that do not read (a disk full, a mode changed), so it refuses.
+// request's start (the live users' list, a project's record of its starts, the request's run),
+// for another cause than a wait or settings that do not read (a disk full, a mode changed), so
+// it refuses, a run unrecorded only what starts something or gives access.
 var DoorRecordsUnwritten = Code{"W0015", "the server could not update its records of project users"}
 
 // ActivityUnwritten: the server's activity log did not take devopsy's last lines (its file gone

@@ -2592,6 +2592,11 @@ func doorComposeHelper(dir string) {
 		report.Default().OnCode = doorCodeSaid
 	}
 	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
+	// Its run recorded in the directory a test gives, as runDoor records it (recordThisRun), one
+	// that takes no record where the test makes it so (TestARunUnrecordedRefusesItsStarts).
+	if runs := os.Getenv("DEVOPSY_TEST_DOOR_RUNS"); runs != "" {
+		_, side.unrecorded = recordRunIn(runs)
+	}
 	// A read of the activity log since the age given, as runDoor answers it, by a user with no
 	// id where a test says, its end and its scan's deadline a test's where it gives them
 	// (TestDoorReadShowsItsProjectsLinesAlone).
@@ -2749,6 +2754,37 @@ func TestDoorRaisesItsOpenFiles(t *testing.T) {
 		if logged, _ := os.ReadFile(log); c.refused && !strings.Contains(string(logged), "at least 256 open files") {
 			t.Errorf("hard limit %s: the refusal not logged: %q", c.hard, logged)
 		}
+	}
+}
+
+// The door runs with no CPU time limit, its caller's soft one lifted, and refuses under a hard
+// one, as under a file size limit (doorLimits), in a helper process whose limits are set for
+// good (openFilesHelper): sudo hands the door its caller's limits, and the kernel would kill
+// the door's recorded process, the compose it execs, once it used that time, never its child,
+// whose time counts anew: a compose stalled on its caller's pipe would hold its start locks with
+// no run recorded for it, which its user's end then misses (endDoorRuns).
+func TestDoorRunsWithNoCPULimit(t *testing.T) {
+	t.Parallel()
+	var now unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CPU, &now); err != nil {
+		t.Fatal(err)
+	}
+	if now.Max != unix.RLIM_INFINITY {
+		t.Skip("this process runs under a hard CPU limit")
+	}
+	run := func(script string) ([]byte, error) {
+		cmd := exec.Command("/bin/sh", "-c", script, "sh", os.Args[0])
+		cmd.Env = append(os.Environ(), "DEVOPSY_TEST_OPEN_FILES="+filepath.Join(t.TempDir(), "refused.log"))
+		return cmd.CombinedOutput()
+	}
+	if out, err := run(`exec "$1"`); err != nil {
+		t.Fatalf("the door's limits with no CPU limit (%v):\n%s", err, out)
+	}
+	if out, err := run(`ulimit -St 3600 && exec "$1"`); err != nil {
+		t.Errorf("a soft CPU limit of its caller's not lifted (%v):\n%s", err, out)
+	}
+	if out, err := run(`ulimit -t 3600 && exec "$1"`); err == nil || !strings.Contains(string(out), "CPU time limit") {
+		t.Errorf("the door runs under a hard CPU limit of its caller's, an hour here (%v):\n%s", err, out)
 	}
 }
 
@@ -3370,9 +3406,10 @@ func TestDoorUIDsAnswersByKind(t *testing.T) {
 	}
 }
 
-// openFilesHelper runs doorLimits and doorFewFiles for TestDoorRaisesItsOpenFiles, under the
-// limits that test set, refusing as the door does into the refusals' log the test names
-// (DEVOPSY_TEST_OPEN_FILES), else failing where the soft limit stayed under the floor.
+// openFilesHelper runs doorLimits and doorFewFiles for TestDoorRaisesItsOpenFiles and
+// TestDoorRunsWithNoCPULimit, under the limits that test set, refusing as the door does into
+// the refusals' log the test names (DEVOPSY_TEST_OPEN_FILES), else failing where the open
+// files' soft limit stayed under the floor or a limit the door runs without stayed.
 func openFilesHelper() {
 	err := doorLimits()
 	if err == nil {
@@ -3386,6 +3423,12 @@ func openFilesHelper() {
 	if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &l); err != nil || l.Cur < doorOpenFiles {
 		fmt.Printf("the open files' limit: %+v (%v)\n", l, err)
 		os.Exit(1)
+	}
+	for _, u := range doorUnlimited {
+		if err := unix.Getrlimit(u.resource, &l); err != nil || l.Cur != unix.RLIM_INFINITY {
+			fmt.Printf("the %s limit: %+v (%v)\n", u.what, l, err)
+			os.Exit(1)
+		}
 	}
 	os.Exit(0)
 }

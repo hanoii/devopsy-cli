@@ -323,20 +323,30 @@ func execDecided(path string, argv, env []string) error {
 }
 
 // doorLimits lifts the limits the door's caller hands it through sudo, or refuses to run under
-// one it cannot lift: under a file size limit the door's append to its refusals' log or the
-// activity log would fail without a word (SIGXFSZ ignored or not). Each soft limit is raised to
-// its hard one, the open files' too, whose floor doorFewFiles checks once a refusal is logged.
+// one it cannot lift (doorUnlimited). Each soft limit is raised to its hard one, the open files'
+// too, whose floor doorFewFiles checks once a refusal is logged.
 func doorLimits() error {
-	if err := raiseLimit(unix.RLIMIT_FSIZE); err != nil {
-		return err
-	} else if l := limitOf(unix.RLIMIT_FSIZE); l.Max != unix.RLIM_INFINITY {
-		return errors.New("refused: the door runs with no file size limit, and its caller's cannot be lifted")
+	for _, u := range doorUnlimited {
+		if err := raiseLimit(u.resource); err != nil {
+			return err
+		} else if l := limitOf(u.resource); l.Max != unix.RLIM_INFINITY {
+			return fmt.Errorf("refused: the door runs with no %s limit, and its caller's cannot be lifted", u.what)
+		}
 	}
 	// A raise the kernel refuses (macOS takes no soft limit past its own maximum) is judged by
 	// the soft limit it leaves.
 	_ = raiseLimit(unix.RLIMIT_NOFILE)
 	return nil
 }
+
+// doorUnlimited are the limits the door runs without, by their words: under a file size limit
+// its append to its refusals' log or the activity log would fail without a word (SIGXFSZ
+// ignored or not); under a CPU time limit the kernel kills the process it recorded, the compose
+// it execs, while that compose's child, its time counted anew, holds its locks.
+var doorUnlimited = []struct {
+	resource int
+	what     string
+}{{unix.RLIMIT_FSIZE, "file size"}, {unix.RLIMIT_CPU, "CPU time"}}
 
 // doorFewFiles refuses a request whose open files, raised to its caller's hard limit
 // (doorLimits), are fewer than doorOpenFiles: its activity lines' opens would fail and nothing
