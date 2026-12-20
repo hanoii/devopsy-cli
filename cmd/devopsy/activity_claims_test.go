@@ -210,8 +210,8 @@ func TestAFormerTenantsLinesAreNotTheLiveOnes(t *testing.T) {
 
 // --activity's wait for the project users' reads is its own bound, whatever a read does: one that
 // outlives its within (its kill not reaching a process the user holds) leaves the others' records
-// taken, the wait said once it goes on and given up as a warning at within and recordsGrace, never
-// later.
+// taken, the wait said once it goes on and given up as a warning at its bound (recordsBound),
+// never later.
 func TestUsersRecordsReadPastTheirBoundHoldNoView(t *testing.T) {
 	t.Parallel()
 	const within = 100 * time.Millisecond
@@ -239,11 +239,33 @@ func TestUsersRecordsReadPastTheirBoundHoldNoView(t *testing.T) {
 	if len(es) != 1 || es[0].Line.As != "devopsy-shop" {
 		t.Errorf("the records taken: %+v", es)
 	}
-	if took < within+recordsGrace-50*time.Millisecond || took > within+recordsGrace+time.Second {
-		t.Errorf("the wait took %s, want its bound, %s", took, within+recordsGrace)
+	if took < recordsBound(within)-50*time.Millisecond || took > recordsBound(within)+time.Second {
+		t.Errorf("the wait took %s, want its bound, %s", took, recordsBound(within))
 	}
 	if !strings.Contains(said.String(), "waiting for") || !strings.Contains(said.String(), "warning: ") {
 		t.Errorf("the wait not said, or its end no warning:\n%s", said.String())
+	}
+}
+
+// A user's read that takes all of its own bound (doorAskedBound: a process that ignores its
+// SIGTERM, ended at its grace, and its output's wait), and the moment a real read spends besides
+// (its sudo, its start), ends within --activity's wait for the reads: one stalled user costs its
+// operations' open records alone, shown as no end written, and no warning.
+func TestAStalledUsersReadEndsWithinTheWaitForTheReads(t *testing.T) {
+	t.Parallel()
+	const within = 100 * time.Millisecond
+	owners := []recordsOwner{{who: "devopsy-blog", tree: "/t/blog", project: "blog", id: "00000000000000b1"}}
+	open := map[whose]bool{{as: "devopsy-blog", project: "00000000000000b1", claim: true}: true}
+	read := func(_, _ string, within time.Duration) ([]byte, error) {
+		time.Sleep(doorAskedBound(within) + 200*time.Millisecond)
+		return nil, errors.New("signal: killed")
+	}
+	var said strings.Builder
+	if es := readClaimedRecords(open, owners, read, within, report.New(&said, false, 0)); len(es) != 0 {
+		t.Errorf("the records taken: %+v", es)
+	}
+	if strings.Contains(said.String(), "warning: ") {
+		t.Errorf("a stalled user's read, ended at its own bound, ran out the wait for the reads:\n%s", said.String())
 	}
 }
 

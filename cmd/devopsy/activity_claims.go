@@ -137,9 +137,14 @@ func doorRecordsRead(who, tree string, within time.Duration) ([]byte, error) {
 	return doorAnswer(doorRead(who, "records", tree), maxRecordsRead, runAlone(within))
 }
 
-// recordsGrace is how long --activity waits for the reads of open operations past their own
-// bound: a read's child holding its output a second more (doorAnswer).
-const recordsGrace = 2 * time.Second
+// recordsGrace is how long --activity waits for the reads of open operations past the longest a
+// read takes (doorAskedBound: its within, its end's grace for a process that ignores its
+// SIGTERM, and the wait for its output): the moment a real read spends besides (its sudo, its
+// start), so that one stalled user's read ends within the wait, its records lost alone.
+const recordsGrace = time.Second
+
+// recordsBound is how long --activity waits for the reads of open operations, each within.
+func recordsBound(within time.Duration) time.Duration { return doorAskedBound(within) + recordsGrace }
 
 // recordsQuiet is how long that wait goes on saying nothing: most reads answer at once.
 const recordsQuiet = time.Second
@@ -147,7 +152,7 @@ const recordsQuiet = time.Second
 // readClaimedRecords reads, through read, the open operations of each of owners whose claimed
 // starts are open (open, by its login and the live tenant's id): all at once, each within, so
 // one user's stalled read costs the others nothing, and the wait for them all announced and
-// bounded (boundedWait, within and recordsGrace), what came in by then taken (userRecords).
+// bounded (boundedWait, recordsBound), what came in by then taken (userRecords).
 func readClaimedRecords(open map[whose]bool, owners []recordsOwner, read recordsRead, within time.Duration, log *report.Logger) []activity.Entry {
 	var mu sync.Mutex
 	got := make([][]activity.Entry, len(owners))
@@ -180,7 +185,7 @@ func readClaimedRecords(open map[whose]bool, owners []recordsOwner, read records
 			return false, nil
 		}
 	}
-	w := boundedWait{what: "the reads of the project users' open operations", bound: within + recordsGrace, quiet: recordsQuiet, done: all}
+	w := boundedWait{what: "the reads of the project users' open operations", bound: recordsBound(within), quiet: recordsQuiet, done: all}
 	if err := w.wait(context.Background(), log, ended); err != nil {
 		log.SayErr(report.WarnLevel, err)
 	}
