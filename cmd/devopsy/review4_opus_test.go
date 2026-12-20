@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,6 +182,50 @@ func TestReview4OpusAClaimSaysNothingUnderTheServersImages(t *testing.T) {
 	defer mu.Unlock()
 	if len(under) > 0 {
 		t.Errorf("a claim said with the server's image lock held: %q", under)
+	}
+}
+
+// Found in review 4: a heldSay holds what is said from the first take of its lock (hold) until
+// release, and pathlock.Take lets that lock go and waits again, through the same wait, when the
+// file it took was replaced meanwhile (removed, and made again by another request that holds
+// it): that second wait goes on with no lock held, saying nothing, its words held until the lock
+// it takes at last is let go. A first take that got its file at once said nothing before, so the
+// wait after it is never announced.
+func TestReview4OpusAWaitTakenAgainIsSaid(t *testing.T) {
+	t.Parallel()
+	said := &lockedBuffer{}
+	h := newHeldSay(report.New(said, false, 0))
+	wait := h.waiter(context.Background(), boundedWait{what: "the lock", bound: startWait})
+	// Free at once, then found on a file another removed (pathlock's samePath): let go.
+	if err := wait("", func() (bool, error) { return true, nil }); err != nil {
+		t.Fatal(err)
+	}
+	// Taken again where the path is now, a file another request holds until the test lets go.
+	free := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- wait("", func() (bool, error) {
+			select {
+			case <-free:
+				return true, nil
+			default:
+				return false, nil
+			}
+		})
+	}()
+	// The wait's quiet is none: its first line comes at its first try.
+	start := time.Now()
+	for said.String() == "" && time.Since(start) < 5*time.Second {
+		time.Sleep(10 * time.Millisecond)
+	}
+	announced := said.String()
+	close(free)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	h.release()
+	if announced == "" {
+		t.Errorf("a wait taken again said nothing while it waited, then:\n%s", said.String())
 	}
 }
 
