@@ -1,12 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // Review 1, the Mythos reviewer's tests of a project user's read of the activity log
@@ -44,5 +46,44 @@ func TestReview1MythosAReadLockThatFailsNamesNoPathOfTheDeployUsers(t *testing.T
 	}
 	if kept := readString(filepath.Join(dir, "refused.log")); !strings.Contains(kept, filepath.Join(dir, "turns")) {
 		t.Errorf("the refusals' log does not hold the whole error:\n%s", kept)
+	}
+}
+
+// A read cut by a rotated file it could not read (one damaged or still being compressed, one
+// the deploy user may not read) says another thing than a read cut by its budget: nothing
+// brings back what the budget left out, and a file that does not read is the admin's to fix.
+//
+// BUG (review 1, Mythos): activityRead says one line for every cut (read.Short), with the
+// budget and the deadline as its reason ("a read shows the newest 1 MiB at most, and stops
+// after 30 seconds"), also where neither was reached and a file within the age did not read:
+// the project user is told of a limit when its read lost lines to a fault only the admin can
+// fix, and the fault is told to nobody until the admin reads the log itself.
+func TestReview1MythosAReadCutByAFileItCouldNotReadSaysSo(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	// Past its budget: more of the project's own lines than a read shows.
+	full := t.TempDir()
+	var ls []activity.Line
+	for i := range activityReadMax/100 + 1000 {
+		ls = append(ls, mythosOwn(now, fmt.Sprintf("1764597611.%06d", i)))
+	}
+	writeActivity(t, filepath.Join(full, "activity.log"), ls...)
+	code, out, budget := readThroughDoor(t, full, filepath.Join(full, "activity.log"), "1d")
+	if code != 0 || out == "" || budget == "" {
+		t.Fatalf("past the budget: exit %d, %d bytes shown, said %q", code, len(out), budget)
+	}
+	// Well within both bounds, its one rotated file within the age no gzip stream.
+	dir := t.TempDir()
+	log := filepath.Join(dir, "activity.log")
+	writeActivity(t, log, mythosOwn(now, "2.live"))
+	if err := testfile.Write(log+".1.gz", []byte("no gzip stream\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	code, out, unread := readThroughDoor(t, dir, log, "1d")
+	if code != 0 || len(activityEntries(out)) != 1 || unread == "" {
+		t.Fatalf("a rotated file that does not read: exit %d, shown %q, said %q", code, out, unread)
+	}
+	if unread == budget {
+		t.Errorf("a read cut by a file it could not read says what a read past its budget says:\n%s", unread)
 	}
 }
