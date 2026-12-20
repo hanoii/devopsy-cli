@@ -1,22 +1,25 @@
 package main
 
 import (
+	"context"
 	"maps"
 	"os/user"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
 // The operations a project user's devopsy has open, as the admin's --activity lists them beside
 // the deploy user's (openRecords): read as that user (--door-read records), each record's
 // start taken as a claim's (activity.Claimed), since that user writes what the read answers.
 
-// doorRecordsWait bounds the reads of every project user's open operations, shared by them all:
+// doorRecordsWait bounds each read of a project user's open operations, all made at once:
 // --activity waits on no project user's files longer.
 const doorRecordsWait = 5 * time.Second
 
@@ -54,9 +57,9 @@ func ownOpenRecords(tree string) []string {
 	return lines
 }
 
-// openClaims are the project users whose claimed starts es shows with no end, each to its
-// project's id: those whose open operations --activity reads (claimedRecords).
-func openClaims(es []activity.Entry) map[string]string {
+// openClaims are whose (whoseOf) the claimed starts es shows with no end are: the project users,
+// each with its tenant's id, whose open operations --activity reads (claimedRecords).
+func openClaims(es []activity.Entry) map[whose]bool {
 	started := map[opKey]activity.Line{}
 	for _, e := range es {
 		if !e.Parsed || !e.Line.Claim || e.Line.As == "" {
@@ -69,58 +72,134 @@ func openClaims(es []activity.Entry) map[string]string {
 			delete(started, keyOf(e.Line))
 		}
 	}
-	users := map[string]string{}
+	open := map[whose]bool{}
 	for _, l := range started {
-		users[l.As] = l.Project
+		open[whoseOf(l)] = true
 	}
-	return users
+	return open
 }
 
-// claimedRecords are the operations open of the project users whose claimed starts es shows with
-// no end (openClaims), each read as that user within one bound for all (doorRecordsWait), none
-// for a user whose read fails or does not answer in time.
+// claimedRecords are the operations open of the live project users whose claimed starts es shows
+// with no end (openClaims), each read as that user (doorRecordsRead), all at once within one
+// bound (doorRecordsWait); none for a user whose read fails or does not answer in time.
 func claimedRecords(es []activity.Entry) []activity.Entry {
-	users := openClaims(es)
-	if len(users) == 0 {
+	open := openClaims(es)
+	if len(open) == 0 {
 		return nil
 	}
+	return readClaimedRecords(open, liveRecordsOwners(), doorRecordsRead, doorRecordsWait, report.Default())
+}
+
+// recordsOwner is a live project user whose open operations --activity may read: its login, its
+// tree, its project's name, its tenant's id as the live users' list names it (doorOwners), never
+// as a claim does, and its uid.
+type recordsOwner struct{ who, tree, project, id, uid string }
+
+// recordsRead reads the open operations of the project user who, under tree, within a bound.
+type recordsRead func(who, tree string, within time.Duration) ([]byte, error)
+
+// liveRecordsOwners are the live project users with a tenant's id, by their trees' order; none
+// where the server has no door.
+func liveRecordsOwners() []recordsOwner {
 	d, err := remote.ServerDoor()
 	settings, serr := remote.ReleaseSettings()
 	if err != nil || serr != nil || d == nil {
 		return nil
 	}
+	live, err := doorOwners(d, remote.DoorDir())
+	if err != nil {
+		return nil
+	}
+	ids := map[string]string{}
+	for _, o := range live {
+		if o.Who.Project != "" {
+			ids[o.Who.As] = o.Who.Project
+		}
+	}
 	trees := doorTrees(settings.Root)
-	bound := newSharedBound(doorRecordsWait)
-	var open []activity.Entry
+	var owners []recordsOwner
 	for _, tree := range slices.Sorted(maps.Keys(trees)) {
 		who := trees[tree]
-		id, ok := users[who]
+		id, ok := ids[who]
 		if !ok {
 			continue
 		}
-		u, err := user.Lookup(who)
-		if err != nil {
-			continue
+		if u, err := user.Lookup(who); err == nil {
+			owners = append(owners, recordsOwner{who: who, tree: tree, project: d.Users[who].Project, id: id, uid: u.Uid})
 		}
-		out, err := doorAnswer(doorRead(who, "records", tree), maxRecordsRead, runAlone(bound.within(doorRecordsWait)))
-		if err != nil {
-			continue
-		}
-		open = append(open, userRecords(out, who, d.Users[who].Project, id, u.Uid)...)
 	}
-	return open
+	return owners
+}
+
+// doorRecordsRead is a project user's read of its open operations (--door-read records), as that
+// user, within.
+func doorRecordsRead(who, tree string, within time.Duration) ([]byte, error) {
+	return doorAnswer(doorRead(who, "records", tree), maxRecordsRead, runAlone(within))
+}
+
+// recordsGrace is how long --activity waits for the reads of open operations past their own
+// bound: a read's child holding its output a second more (doorAnswer).
+const recordsGrace = 2 * time.Second
+
+// recordsQuiet is how long that wait goes on saying nothing: most reads answer at once.
+const recordsQuiet = time.Second
+
+// readClaimedRecords reads, through read, the open operations of each of owners whose claimed
+// starts are open (open, by its login and the live tenant's id): all at once, each within, so
+// one user's stalled read costs the others nothing, and the wait for them all announced and
+// bounded (boundedWait, within and recordsGrace), what came in by then taken (userRecords).
+func readClaimedRecords(open map[whose]bool, owners []recordsOwner, read recordsRead, within time.Duration, log *report.Logger) []activity.Entry {
+	var mu sync.Mutex
+	got := make([][]activity.Entry, len(owners))
+	var wg sync.WaitGroup
+	for i, o := range owners {
+		if !open[whose{as: o.who, project: o.id, claim: true}] {
+			continue
+		}
+		wg.Go(func() {
+			out, err := read(o.who, o.tree, within)
+			if err != nil {
+				return
+			}
+			es := userRecords(out, o.who, o.project, o.id, o.uid)
+			mu.Lock()
+			got[i] = es
+			mu.Unlock()
+		})
+	}
+	all := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(all)
+	}()
+	ended := func() (bool, error) {
+		select {
+		case <-all:
+			return true, nil
+		default:
+			return false, nil
+		}
+	}
+	w := boundedWait{what: "the reads of the project users' open operations", bound: within + recordsGrace, quiet: recordsQuiet, done: all}
+	if err := w.wait(context.Background(), log, ended); err != nil {
+		log.SayErr(report.WarnLevel, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	return slices.Concat(got...)
 }
 
 // userRecords are the open operations a project user's read answered (out), who the user, of
 // project (its name) and id, uid its uid: each start taken as a claim's (activity.Claimed, its
 // env the project's, its pid the user's process or none, callerPid), its time kept where it is
-// one, marked the user's; maxUserRecords at most, what is no open record dropped.
+// one, marked the user's; maxUserRecords at most, what is no open record's start dropped.
 func userRecords(out []byte, who, project, id, uid string) []activity.Entry {
 	me := currentLogin().name
 	var es []activity.Entry
 	for _, raw := range strings.Split(string(out), "\n") {
 		e := activity.Parse(raw)
-		if e.Open == "" || len(es) == maxUserRecords {
+		// A start alone is an operation open: an end, a note or a line of what ran is none.
+		if e.Open == "" || e.Line.Phase != activity.PhaseStart || len(es) == maxUserRecords {
 			continue
 		}
 		l, err := activity.Claimed(e.Line, project)

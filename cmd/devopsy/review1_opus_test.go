@@ -22,9 +22,8 @@ var startedStepSite = regexp.MustCompile(`\bstartedStep\([^,()]+, [^,]+, "([a-z-
 // live-step-failed end (release-record, start-left, restored) reach the line, through the
 // writer's form (activity.Formed) as through a project user's claim (activity.Claimed).
 //
-// Bug, review 1: activity.Steps lacks every step startedStep names, so the deploy user's real
-// live-step-failed end loses its step, and so does a project user's; TestStepsAreWhatScriptsName
-// reads no startedStep site, so it never saw them.
+// Found in review 1: Steps lacked the steps startedStep names, so Formed dropped them; they are
+// listed, and TestStepsAreWhatScriptsName reads startedStep's third argument.
 func TestReview1OpusEndKeepsAStartedStepsStep(t *testing.T) {
 	t.Parallel()
 	var steps []string
@@ -65,10 +64,7 @@ func TestReview1OpusEndKeepsAStartedStepsStep(t *testing.T) {
 // deploy user's own lines: a project user's claim of a failed release never takes the place of
 // the admin's own failure, and is never said in devopsy's own words as what happened.
 //
-// Bug, review 1: activityHints reads claims as it reads facts, so a project user's devopsy (or a
-// program of its own) asking for a failed release's end after the admin's own failure makes
-// --activity end with "release <claimed> ended failed on shop/prod" as devopsy's info, unmarked,
-// and drops the hint to the admin's own failed release.
+// Found in review 1: activityHints read claims as facts; it skips them.
 func TestReview1OpusAClaimTakesNoHintOfTheAdmins(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -99,10 +95,8 @@ func TestReview1OpusAClaimTakesNoHintOfTheAdmins(t *testing.T) {
 // a start and its end pair only within one user (keyOf, its as), and so does a note with its
 // operation, a server's (serverOwner) or an environment's (noteOwner).
 //
-// Bug, review 1: noteOwner and serverOwner match a note to an operation by op alone, so a project
-// user's claimed snapshot-pruned note carrying the op of the admin's --gc, written while it runs,
-// shows as the gc's own note; the op is a claim's field (claimFields), so the claim picks the row
-// it lands under. Knowing a running op of the deploy user's is what it takes.
+// Found in review 1: noteOwner and serverOwner placed a note by op alone; a note goes only under a
+// line of its own whose (sameWhose).
 func TestReview1OpusAClaimIsNoNoteOfTheAdmins(t *testing.T) {
 	t.Parallel()
 	gc := "1764597611.0000aa"

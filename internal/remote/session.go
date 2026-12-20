@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -67,20 +68,11 @@ func NewOp() string {
 	return fmt.Sprintf("%d.%06x", time.Now().Unix(), rand.IntN(1<<24))
 }
 
-// byMax and runMax cap who runs an operation and its CI run's URL, as carried.
-const (
-	byMax  = 256
-	runMax = 300
-)
+// claimedBy says whether b is a who a session carries: what a line's by takes (activity.Forms).
+func claimedBy(b string) bool { return activity.Fits("by", b) }
 
-// claimedBy says whether b is a who a session carries: within its cap, on one line.
-func claimedBy(b string) bool { return b != "" && len(b) <= byMax && !hasControl(b) }
-
-// claimedRun says whether u is a CI run's URL a session carries: https, within its cap, one
-// word.
-func claimedRun(u string) bool {
-	return strings.HasPrefix(u, "https://") && len(u) <= runMax && !hasControl(u) && !strings.ContainsAny(u, " \t")
-}
+// claimedRun says whether u is a CI run's URL a session carries: what a line's run takes.
+func claimedRun(u string) bool { return activity.Fits("run", u) }
 
 // Claims are who runs this devopsy's operation and its CI run, as its sessions carry them: the
 // session's own where this devopsy runs in one, else the operator's (Whoami, RunURLEnv).

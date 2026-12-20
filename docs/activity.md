@@ -52,10 +52,10 @@ operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. A
 project user's operation with no end yet is read from that project
-user's own files, as that user, only when the log shows a start of
-that project user's with no end; all these reads together take at
-most 5 seconds, and a read that fails or takes longer leaves its
-starts as `no end written`. `claimed:` before a row's words marks a
+user's own files, as that user, and only when the log shows a start of
+that user's with no end. The project users' reads run at the same
+time, each within 5 seconds, and when one fails or takes longer, that
+project user's operations with no end say `no end written`. `claimed:` before a row's words marks a
 line a project user's devopsy asked for
 ([A project user's devopsy](#a-project-users-devopsy)). An
 upload whose release stopped before its start, waiting for another

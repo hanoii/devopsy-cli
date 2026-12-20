@@ -101,21 +101,21 @@ func activityLine(kind, phase string) activity.Line {
 }
 
 // setSides fills l's parent and child, the other side of a sync by its resolved address, each
-// only where it reads as one (remote.IsAddress): a value a session or another server sent that
-// does not is dropped, the line still written.
+// only where it is of its form (activity.Forms): a value a session or another server sent that
+// is not is dropped, the line still written.
 func setSides(l *activity.Line, parent, child string) {
-	if remote.IsAddress(parent) {
+	if activity.Fits("parent", parent) {
 		l.Parent = parent
 	}
-	if remote.IsAddress(child) {
+	if activity.Fits("child", child) {
 		l.Child = child
 	}
 }
 
-// setService fills l's service only where name reads as a compose service's (serviceName): a
-// word an operator typed for one that is none is dropped, the line still written.
+// setService fills l's service only where name is of its form, a compose service's: a word an
+// operator typed for one that is none is dropped, the line still written.
 func setService(l *activity.Line, name string) {
-	if serviceName.MatchString(name) {
+	if activity.Fits("service", name) {
 		l.Service = name
 	}
 }
@@ -193,8 +193,9 @@ func innermostOp() *goOp {
 // codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin goes
 // on the innermost operation open with a record, its end's code, its first one kept; with
 // none, it is a note of its own (admin-code, counted), on the release this devopsy runs in
-// (waitEnv). The code alone, never a value said with it. Nothing where this server writes no
-// log (a project user's devopsy, the door).
+// (waitEnv). The code alone, never a value said with it. A project user's devopsy asks the door
+// for that note (activityLog), a claim; nothing inside the door, nor where the server writes no
+// log.
 func codeSaid(c report.Code) {
 	if op := innermostOp(); op != nil && op.f != nil {
 		op.set(func(l *activity.Line) { l.Code = cmp.Or(l.Code, c.ID) })
@@ -243,16 +244,16 @@ func invocationOp() string {
 }
 
 // sshFrom is the client's address and port in SSH_CONNECTION's value (client address, client
-// port, server address, server port), "" for none.
+// port, server address, server port), as a line's from takes it, "" for none.
 func sshFrom(conn string) string {
 	f := strings.Fields(conn)
-	if len(f) != 4 || net.ParseIP(f[0]) == nil {
+	if len(f) != 4 {
 		return ""
 	}
-	if _, err := strconv.ParseUint(f[1], 10, 16); err != nil {
-		return ""
+	if from := net.JoinHostPort(f[0], f[1]); activity.Fits("from", from) {
+		return from
 	}
-	return net.JoinHostPort(f[0], f[1])
+	return ""
 }
 
 // bootIDOf is h's kernel's boot id, "" where it cannot be read.

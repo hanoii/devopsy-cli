@@ -137,13 +137,16 @@ func (st *DoorState) sort(name string) *doorSort {
 // key's count's line, its count at its longest, encoded alone at MaxDoorLine, reads back as the
 // key still, with its hour and its last (paysFor). A key that does not fit so would make a count
 // no read could pay, appended again at every turn: such a line is counted under none, written
-// each time under its cap key and its sort's total as an uncounted kind's is. Fate, spend and
-// capKey read keys through it alone.
+// each time under its cap key and its sort's total as an uncounted kind's is. Whose the line is
+// (as, project) and whether it is a claim are the key's whatever its kind's key holds: a count
+// the door keeps is its user's, as its first line was. Fate, spend and capKey read keys through
+// it alone.
 func doorKey(l Line) (Line, bool) {
 	key, counted := countedKey(l)
 	if !counted {
 		return Line{}, false
 	}
+	key.As, key.Project, key.Claim = l.As, l.Project, l.Claim
 	longest := &countEntry{Line: key, Hour: doorKeyHour, Count: math.MaxInt64, Last: doorKeyLast}
 	back, ok := encodedBack(longest.countLine(), MaxDoorLine)
 	if !ok || owedName(back) != countKey(key)+" "+doorKeyHour || back.Count != math.MaxInt64 || back.Last != doorKeyLast {

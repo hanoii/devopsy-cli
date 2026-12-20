@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
+	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
@@ -21,12 +23,8 @@ import (
 // user's record takes any login an address takes (setup.ParseDeployUser, remote.LoginName), and a
 // script's lines are that user's.
 //
-// Bug, review 1: the form of user (activity.Forms, loginForm within 32 bytes) is narrower than the
-// logins the record takes (a capital, a first digit, a letter outside ASCII, more than 32 bytes).
-// On a server whose deploy user has such a login, Formed, which the writer runs over every line of
-// a script's (--activity-write), empties user on each start, end, note and edit, while the lines
-// Go writes itself keep it. One thing checked two ways: the form follows no owner
-// (TestFormsTakeWhatTheirOwnersTake holds no login to remote.LoginName).
+// Found in review 1: user's form was narrower than the logins the record takes; it follows
+// remote.LoginName, held to it by TestFormsTakeWhatTheirOwnersTake.
 func TestReview1MythosALineKeepsItsWritersLogin(t *testing.T) {
 	t.Parallel()
 	for _, login := range []string{"deploy", "Deploy", "deploy.User", "1deploy", "déploy", strings.Repeat("d", 40)} {
@@ -44,8 +42,7 @@ func TestReview1MythosALineKeepsItsWritersLogin(t *testing.T) {
 // field a lock-gave-up has (docs/activity.md), which every script's act_gave_up writes, and the
 // door writes each field a claim's kind has.
 //
-// Bug, review 1: askedFields lists lock and asked for a lock-gave-up, never held, so the door drops
-// what held the lock from every project user's note, whose words then end at the lock's name.
+// Found in review 1: a lock-gave-up's asked fields lacked held; they hold it.
 func TestReview1MythosAClaimedGiveUpSaysWhatHeldItsLock(t *testing.T) {
 	t.Parallel()
 	l, ok := gaveUpLine("shop/prod", activity.LockRelease, "another release of shop/prod, running for 2m", "rollback")
@@ -65,10 +62,7 @@ func TestReview1MythosAClaimedGiveUpSaysWhatHeldItsLock(t *testing.T) {
 // A project user's read of its open operations answers starts and nothing else: what is no open
 // record is dropped (userRecords), since the view takes each as an operation running or cut.
 //
-// Bug, review 1: userRecords takes any line Claimed takes that comes with a state: an end with its
-// result, a note, a line of what devopsy ran. A project user's answer then puts up to
-// maxUserRecords rows in the admin's --activity that no ask wrote and no cap counted, each at the
-// time it names, as operations open: a release ended ok that is "running", a note that is "cut".
+// Found in review 1: userRecords took any line with a state; it takes a start alone.
 func TestReview1MythosAUsersOpenRecordIsAStartAlone(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
@@ -90,11 +84,10 @@ func TestReview1MythosAUsersOpenRecordIsAStartAlone(t *testing.T) {
 // (project): the view pairs no line of one with a line of the other, and the open operations it
 // reads as that user are the live tenant's.
 //
-// Bug, review 1: opKey holds as and no project, so a new tenant's claimed end closes a former
-// tenant's start left with no end (the same op, kind, environment and pid, each as it claims
-// them); and openClaims takes a user's id from whichever of its open starts a map gives last, so
-// the live tenant's open records are the former tenant's (userRecords' id, --json's project) on
-// one read and its own on the next.
+// Found in review 1: opKey held as and no project, so a new tenant's claimed end closed a former
+// tenant's start left with no end; and the user's id came from whichever of its open starts a
+// map gave last. opKey holds whose a line is (whoseOf), and the id read is the live users'
+// list's (liveRecordsOwners), never a claim's.
 func TestReview1MythosAFormerTenantsLinesAreNotTheLiveOnes(t *testing.T) {
 	t.Parallel()
 	const former, live = "00000000000000aa", "00000000000000bb"
@@ -113,9 +106,14 @@ func TestReview1MythosAFormerTenantsLinesAreNotTheLiveOnes(t *testing.T) {
 		line("2026-11-01T14:00:00.000Z", former, "1764597611.000001", "start", ""),
 		line("2026-12-01T14:00:00.000Z", live, "1764597611.000002", "start", ""),
 	}, "\n"))
+	owners := []recordsOwner{{who: "devopsy-shop", tree: "/t/shop", project: "shop", id: live}}
+	read := func(who, tree string, within time.Duration) ([]byte, error) {
+		return []byte(activity.OpenLine(activity.OpenRunning, activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Project: former}) + "\n"), nil
+	}
 	for range 64 {
-		if id := openClaims(es)["devopsy-shop"]; id != live {
-			t.Fatalf("the user's open operations are read as project %s's, want the live tenant's, %s", id, live)
+		got := readClaimedRecords(openClaims(es), owners, read, time.Second, report.New(io.Discard, false, 0))
+		if len(got) != 1 || got[0].Line.Project != live {
+			t.Fatalf("the user's open operations are read as %+v, want the live tenant's, %s", got, live)
 		}
 	}
 }
@@ -123,11 +121,8 @@ func TestReview1MythosAFormerTenantsLinesAreNotTheLiveOnes(t *testing.T) {
 // A claim is a row of its own or a note of its user's own claimed operation, never a note under a
 // line the door wrote.
 //
-// Bug, review 1: a one-line end owns the notes of its op, environment and pid (oneLine), whoever
-// wrote them: the door's fact of a sync's key added (its op the sync's id, which its asker chose;
-// its pid the door's, free once the door ended, which callerPid then keeps in a claim) takes a
-// project user's claimed note as its own. The third place of one pattern, with noteOwner and
-// serverOwner: a note placed by its op with no regard to whose line it is.
+// Found in review 1: a one-line end took the notes of its op, environment and pid whoever wrote
+// them; it takes only those of its whose (sameWhose's rule, in its key).
 func TestReview1MythosAClaimIsNoNoteOfADoorsFact(t *testing.T) {
 	t.Parallel()
 	ops := activityOps(activityEntries(strings.Join([]string{
@@ -192,11 +187,8 @@ func TestReview1MythosAnAskSetsNoFieldOfTheDoors(t *testing.T) {
 // instance's and an environment's name have no cap of their own (remote.ValidName,
 // remote.ValidEnvName), only their whole, a claim's file name (uids.EnvOwner, 255 bytes).
 //
-// Bug, review 1: EnvForm caps each part at 63 bytes and the whole at 191, which no owner does. A
-// deploy user's environment with a longer name (a branch's, say) is released as any, and Formed
-// then empties env on every line its scripts write, which the view shows as the server's own
-// and --activity for that environment never finds; a project user's lines of such an environment
-// are refused whole, each with a door-refused line and a line in refused.log.
+// Found in review 1: EnvForm capped each name at 63 bytes, which no owner does; it caps the whole
+// alone, at a claim's name's room (uids.EnvOwner).
 func TestReview1MythosALineKeepsALongNamesEnvironment(t *testing.T) {
 	t.Parallel()
 	long := "feature-" + strings.Repeat("a", 60)

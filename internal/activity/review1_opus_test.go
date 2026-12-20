@@ -6,9 +6,8 @@ import "testing"
 // <project>/ or <project>/<instance>/: a project's name alone is neither, and a claim of it is
 // refused whole, as one off the form is (claimedEnv).
 //
-// Bug, review 1: EnvForm splits after trimming a final slash and takes one part, so "shop" is of
-// the form, and a project user's claim with env "shop" is written, of no environment and no level,
-// for any kind (levelKinds or not).
+// Found in review 1: EnvForm took a project's name alone; it takes two or three names, or a
+// level's trailing slash.
 func TestReview1OpusAProjectsNameAloneIsNoEnv(t *testing.T) {
 	t.Parallel()
 	if EnvForm("shop") {

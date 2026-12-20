@@ -672,7 +672,9 @@ var Kinds = []Kind{
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, TTY: l.TTY, By: l.By}, true
 	}},
 	{Name: KindShellHost, Phase: PhaseExec, Words: func(l Line) string {
-		if l.Env == "" {
+		// A project user's with no environment opens in its release root too, its claim's env its
+		// project's level.
+		if l.Env == "" || strings.HasSuffix(l.Env, "/") {
 			return "a shell opened on the host, in the release root"
 		}
 		return "a shell opened on the host, in the environment"

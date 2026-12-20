@@ -3,7 +3,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -72,7 +71,7 @@ func execLine(plan *cli.Plan) {
 			l.SetChanged(services)
 		}
 	case activity.KindCommand, activity.KindCapability:
-		if commandName.MatchString(d.Command) {
+		if activity.Fits("command", d.Command) {
 			l.Command = d.Command
 		}
 	case activity.KindShell:
@@ -159,10 +158,6 @@ const releasesDir = "releases"
 // oneServiceVerbs are compose's words on one service: the first word past their flags is it,
 // what follows its command or a path, never read for a service.
 var oneServiceVerbs = []string{"exec", "run", "attach", "export", "commit", "cp"}
-
-// commandName is a project command's name, or a capability's name and action, as a line keeps
-// it: a name off it is dropped, the line still written.
-var commandName = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}( [A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$`)
 
 // composeServicesOf are the services of the release at projectDir that a compose word d names
 // among its words past its flags and their values (cli.ReadCompose, Did.Operands): for exec,

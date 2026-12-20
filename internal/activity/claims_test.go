@@ -33,7 +33,7 @@ func TestEveryKindIsAskedOrNever(t *testing.T) {
 // doorOwnFields are the fields never taken from an ask: the door's own, the deploy user's, and
 // what the door writes itself.
 var doorOwnFields = []string{"t", "user", "as", "project", "claim", "msg", "for", "key", "comment", "restricted", "line",
-	"held", "count", "hour", "last", "capped", "image", "digest", "flags", "verb", "redirected", "freed", "left", "was"}
+	"count", "hour", "last", "capped", "image", "digest", "flags", "verb", "redirected", "freed", "left", "was"}
 
 // The door builds an asked line anew: refused whole only where it would be another's or another
 // kind's line (a kind no project user asks, a phase not its kind's, an end's result that is
@@ -92,6 +92,18 @@ func TestClaimedBuildsALineAnew(t *testing.T) {
 		if l, err := Claimed(ask, "shop"); err != nil || l.Env != c.want {
 			t.Errorf("%s on %q: %q, %v (want %q)", c.kind, c.env, l.Env, err, c.want)
 		}
+	}
+	// A wait given up names only a lock a project user's devopsy waits on, and what held it.
+	for lock, want := range map[string]string{LockRelease: LockRelease, LockImages: LockImages, LockSetup: "", LockUIDs: "", LockProjectUsers: ""} {
+		l, err := Claimed(Line{Kind: KindLockGaveUp, Phase: PhaseNote, Env: "shop/prod", Lock: lock, Held: "another release", Asked: "release"}, "shop")
+		if err != nil || l.Lock != want || l.Held != "another release" {
+			t.Errorf("a wait given up on the %s lock: lock %q, held %q, %v (want lock %q)", lock, l.Lock, l.Held, err, want)
+		}
+	}
+	// A project user's host shell with no environment is on its project's level, opened in its
+	// release root, never said to be in an environment.
+	if l, err := Claimed(Line{Kind: KindShellHost, Phase: PhaseExec}, "shop"); err != nil || l.Env != "shop/" || shellHostWords(l) != "a shell opened on the host, in the release root" {
+		t.Errorf("a host shell claimed with no environment: %q, %q, %v", l.Env, shellHostWords(l), err)
 	}
 	// A start carries no end's fields.
 	if l, _ := Claimed(Line{Kind: KindRelease, Phase: PhaseStart, Result: ResultOK, Step: "run", Env: "shop/prod"}, "shop"); l.Result != "" || l.Step != "" {
@@ -157,4 +169,10 @@ func TestClaimedHoldsOnlyWhatItsKindMayCarry(t *testing.T) {
 			t.Fatalf("a claim that does not encode: %v", err)
 		}
 	}
+}
+
+// shellHostWords are a host shell's line's words, its kind's.
+func shellHostWords(l Line) string {
+	k, _ := KindOf(KindShellHost)
+	return k.Words(l)
 }

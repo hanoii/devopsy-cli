@@ -12,14 +12,8 @@ import (
 // pending rows and in its line once the hour is past, as the key's first line was; and a count
 // the door kept is written, never dropped and counted against the server.
 //
-// Bug, review 1: read's and forward's count keys (Kinds' CountKey) hold no as, project or claim,
-// and a door's count is its key's fields alone (countEntry.countLine). So the second claimed read
-// of an hour is pending for the admin's --activity (DoorPendingLines) as a line of no project
-// user's and no claim, its by the one the project user claimed, which reads as that person's own
-// read; and once the hour is past, the turn finds the count's line is not its user's
-// (DoorWho.owns), drops it and counts one line unwritten for the server (W0016), which a flush's
-// turn, having no line of its own, leaves standing: the log never says the count, and a project
-// user raises W0016 with two asks an hour.
+// Found in review 1: read's and forward's count keys held no as, project or claim; doorKey keeps
+// them for every kind.
 func TestReview1MythosAClaimsCountIsTheClaimsStill(t *testing.T) {
 	t.Parallel()
 	who := DoorWho{As: "devopsy-shop", Project: "00000000000000aa"}

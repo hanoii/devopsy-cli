@@ -20,7 +20,8 @@ import (
 // (Steps, Places, Marks). A field off its form is dropped, the line still written.
 
 // Steps are every step an end may name, where an operation failed: a script's phases (act_ph, a
-// snapshot take's steps, act_result's step, a sync's sync_step and act_fs) and a Go operation's
+// snapshot take's steps, act_result's step, a sync's sync_step, act_fs and startedStep's) and a Go
+// operation's
 // (cmd/devopsy's phase* constants), held to this list by a test over the scripts and the Go
 // operations.
 var Steps = []string{
@@ -28,6 +29,8 @@ var Steps = []string{
 	"after", "before", "check", "data", "done", "finish", "images", "imported", "live",
 	"log", "owners", "prepare", "prune", "receive", "remove", "run", "snapshot",
 	"snapshots", "start", "stop", "switch", "sync", "tar", "uid", "copy", "leftovers", "mirror", "stopped",
+	// A step past the switch that starts what the operation stopped (remote's startedStep).
+	"release-record", "start-left", "restored",
 	// A Go operation's.
 	"clone", "streams", "export", "spool", "write", "land",
 }
@@ -76,14 +79,18 @@ var (
 	digestForm = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	// bootForm is the kernel's boot id.
 	bootForm = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	// loginForm is a login's name.
+	// loginForm is a project user's login, which devopsy makes (devopsy-<project>).
 	loginForm = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*\$?$`)
+	// ServiceName is a compose service's name, as compose takes one: what a line's service, down
+	// and role hold, and what devopsy takes for a service (a forward's, a line's).
+	ServiceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 )
 
 // The caps of what a form takes in bytes, and of the numbers.
 const (
 	wordMax    = 128
-	envMax     = 3*63 + 2
+	envMax     = 255 - len("env:")
+	loginMax   = 256
 	branchMax  = 255
 	imageMax   = 255
 	byMax      = 256
@@ -115,7 +122,7 @@ var Forms = map[string]Form{
 	"env":       str(func(l *Line) *string { return &l.Env }, EnvForm),
 	"release":   str(func(l *Line) *string { return &l.Release }, matchCap(idForm, 14)),
 	"snapshot":  str(func(l *Line) *string { return &l.Snapshot }, matchCap(idForm, 14)),
-	"service":   str(func(l *Line) *string { return &l.Service }, matchCap(wordForm, wordMax)),
+	"service":   str(func(l *Line) *string { return &l.Service }, matchCap(ServiceName, wordMax)),
 	"parent":    str(func(l *Line) *string { return &l.Parent }, addressForm),
 	"child":     str(func(l *Line) *string { return &l.Child }, addressForm),
 	"mark":      str(func(l *Line) *string { return &l.Mark }, oneOf(Marks)),
@@ -130,9 +137,9 @@ var Forms = map[string]Form{
 	"branch":      str(func(l *Line) *string { return &l.Branch }, branchForm),
 	"dirty":       none(),
 	"mode":        str(func(l *Line) *string { return &l.Mode }, oneOf(Modes)),
-	"role":        str(func(l *Line) *string { return &l.Role }, matchCap(wordForm, wordMax)),
+	"role":        str(func(l *Line) *string { return &l.Role }, matchCap(ServiceName, wordMax)),
 	"prev":        str(func(l *Line) *string { return &l.Prev }, matchCap(idForm, 14)),
-	"down":        list(func(l *Line) (*[]string, *int) { return &l.Down, &l.DownMore }, matchCap(wordForm, wordMax)),
+	"down":        list(func(l *Line) (*[]string, *int) { return &l.Down, &l.DownMore }, matchCap(ServiceName, wordMax)),
 	"downmore":    count(func(l *Line) *int { return &l.DownMore }),
 	"changed":     list(func(l *Line) (*[]string, *int) { return &l.Changed, &l.More }, matchCap(wordForm, wordMax)),
 	"more":        count(func(l *Line) *int { return &l.More }),
@@ -154,7 +161,7 @@ var Forms = map[string]Form{
 	"comment":    str(func(l *Line) *string { return &l.Comment }, textCap(commentMax)),
 	"restricted": none(),
 	"line":       str(func(l *Line) *string { return &l.KeysLine }, matchCap(keysLineForm, 64)),
-	"for":        str(func(l *Line) *string { return &l.For }, matchCap(nameForm, 63)),
+	"for":        str(func(l *Line) *string { return &l.For }, matchCap(nameForm, envMax)),
 	"lock":       str(func(l *Line) *string { return &l.Lock }, oneOf(Locks)),
 	"held":       str(func(l *Line) *string { return &l.Held }, textCap(MaxHeld)),
 	"asked":      str(func(l *Line) *string { return &l.Asked }, matchCap(askedForm, 64)),
@@ -172,7 +179,7 @@ var Forms = map[string]Form{
 	"image":  str(func(l *Line) *string { return &l.Image }, textCap(imageMax)),
 	"digest": str(func(l *Line) *string { return &l.Digest }, matchCap(digestForm, 71)),
 	"capped": str(func(l *Line) *string { return &l.Capped }, func(s string) bool { _, ok := KindOf(s); return ok }),
-	"user":   str(func(l *Line) *string { return &l.User }, matchCap(loginForm, 32)),
+	"user":   str(func(l *Line) *string { return &l.User }, userForm),
 	"by":     str(func(l *Line) *string { return &l.By }, textCap(byMax)),
 	"from":   str(func(l *Line) *string { return &l.From }, fromForm),
 	"run":    str(func(l *Line) *string { return &l.Run }, runForm),
@@ -302,21 +309,30 @@ func timeForm(layout string) func(string) bool {
 }
 
 // EnvForm takes an environment's directory form, <project>/[<instance>/]<environment>, or a
-// level's, <project>/ or <project>/<instance>/, each part a name.
+// level's, <project>/ or <project>/<instance>/, each part a name, within envMax (a claim's name's
+// cap, uids.EnvOwner, which caps no part): a project's name alone is neither.
 func EnvForm(s string) bool {
 	if len(s) > envMax {
 		return false
 	}
+	level := strings.HasSuffix(s, "/")
 	parts := strings.Split(strings.TrimSuffix(s, "/"), "/")
-	if len(parts) > 3 || strings.HasSuffix(s, "/") && len(parts) > 2 {
+	if level && len(parts) > 2 || !level && (len(parts) < 2 || len(parts) > 3) {
 		return false
 	}
 	for _, p := range parts {
-		if len(p) > 63 || !nameForm.MatchString(p) {
+		if !nameForm.MatchString(p) {
 			return false
 		}
 	}
 	return true
+}
+
+// userForm takes a login as the deploy user's record and an address take one (remote.LoginName),
+// within loginMax, in UTF-8, which a line's JSON keeps.
+func userForm(s string) bool {
+	return s != "" && len(s) <= loginMax && utf8.ValidString(s) && !strings.HasPrefix(s, "-") &&
+		!strings.ContainsAny(s, "@[]/:"+" \t'\"`$\\;&|<>(){}*?!#~,=") && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // addressForm takes a sync's other side as a deploy user's line names it, a resolved address:
@@ -345,7 +361,7 @@ func sideForm(s string) bool {
 		return false
 	}
 	for _, p := range parts {
-		if len(p) > 63 || !nameForm.MatchString(p) {
+		if !nameForm.MatchString(p) {
 			return false
 		}
 	}

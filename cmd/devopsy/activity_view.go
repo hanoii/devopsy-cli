@@ -471,21 +471,37 @@ type activityOp struct {
 	startAt, endAt int
 }
 
-// opKey pairs an operation's lines, a project user's (as) never with another's or the deploy
-// user's, whatever op they carry.
+// opKey pairs an operation's lines, only of one whose (whoseOf): a project user's never with
+// another's, a former tenant's under the same login, or the deploy user's, a claim never with a
+// fact, whatever op they carry.
 type opKey struct {
-	op, kind, env, as string
-	pid               int
+	op, kind, env string
+	whose         whose
+	pid           int
 }
 
-func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, l.As, l.Pid} }
+func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, whoseOf(l), l.Pid} }
+
+// whose is whose a line is: the project user it is of (as), its tenant (project), and whether it
+// is that user's claim or the door's fact; all empty for the deploy user's and the server's.
+type whose struct {
+	as, project string
+	claim       bool
+}
+
+func whoseOf(l activity.Line) whose { return whose{l.As, l.Project, l.Claim} }
+
+// sameWhose says whether a note n may be placed under an operation whose line is l: only one of
+// the same whose, a claim never under a fact or another user's operation, whatever op it names.
+func sameWhose(n, l activity.Line) bool { return whoseOf(n) == whoseOf(l) }
 
 // activityOps are es as --activity's rows, in the order of their first line: a start with
 // its end, or its open record's state (none for a record whose end the log holds, written
 // after the record was listed); a note under the operation of its op (and environment)
 // that has a start (noteOwner), else under a server's operation of its op open where it is
 // (serverOwner), else under the nearest one-line end of its op and environment before it, else
-// a row of its own (an upload whose release stopped before its start).
+// a row of its own (an upload whose release stopped before its start); each only under a line of
+// its own whose (sameWhose).
 func activityOps(es []activity.Entry) []*activityOp {
 	open := map[opKey]*activityOp{} // a start, its end not yet seen
 	started := map[string][]*activityOp{}
@@ -506,8 +522,13 @@ func activityOps(es []activity.Entry) []*activityOp {
 			}
 		}
 	}
-	// The one-line ends read so far, the nearest last, by op and environment.
-	oneLine := map[[2]string]*activityOp{}
+	// The one-line ends read so far, the nearest last, by op, environment and whose (sameWhose's
+	// rule, kept by the key).
+	type oneLineKey struct {
+		op, env string
+		whose   whose
+	}
+	oneLine := map[oneLineKey]*activityOp{}
 	// Each row where its first line is.
 	var rows []*activityOp
 	placed := map[*activityOp]bool{}
@@ -545,7 +566,7 @@ func activityOps(es []activity.Entry) []*activityOp {
 			row := &activityOp{end: e}
 			rows = append(rows, row)
 			if k, ok := activity.KindOf(e.Line.Kind); ok && k.Phase == activity.PhaseEnd {
-				oneLine[[2]string{e.Line.Op, e.Line.Env}] = row
+				oneLine[oneLineKey{e.Line.Op, e.Line.Env, whoseOf(e.Line)}] = row
 			}
 		default:
 			if rowAlone(*e) {
@@ -556,13 +577,13 @@ func activityOps(es []activity.Entry) []*activityOp {
 				op.notes = append(op.notes, *e)
 				continue
 			}
-			if op := serverOwner(started[e.Line.Op], i); op != nil {
+			if op := serverOwner(started[e.Line.Op], *e, i); op != nil {
 				op.notes = append(op.notes, *e)
 				continue
 			}
 			// A one-line end owns only the notes of its own process: an op may be a whole host
 			// shell, each command typed there a process of its own.
-			if op := oneLine[[2]string{e.Line.Op, e.Line.Env}]; op != nil && op.end.Line.Pid == e.Line.Pid && !openOnly(e.Line) {
+			if op := oneLine[oneLineKey{e.Line.Op, e.Line.Env, whoseOf(e.Line)}]; op != nil && op.end.Line.Pid == e.Line.Pid && !openOnly(e.Line) {
 				op.notes = append(op.notes, *e)
 				continue
 			}
@@ -595,11 +616,11 @@ func rowAlone(e activity.Entry) bool {
 // noteOwner is the operation among ops (one invocation's, by its op, each with a start) the note
 // e, the i-th line read, belongs to: the first on its environment, and for an open-only note
 // (openOnly) the first there open where it is, its start before it and its end after it or not
-// read; else none.
+// read; else none. Only one of its whose (sameWhose).
 func noteOwner(ops []*activityOp, e activity.Entry, i int) *activityOp {
 	only := openOnly(e.Line)
 	for _, op := range ops {
-		if op.start.Line.Env != e.Line.Env {
+		if op.start.Line.Env != e.Line.Env || !sameWhose(e.Line, op.start.Line) {
 			continue
 		}
 		if !only || op.startAt < i && (op.endAt < 0 || op.endAt > i) {
@@ -610,12 +631,13 @@ func noteOwner(ops []*activityOp, e activity.Entry, i int) *activityOp {
 }
 
 // serverOwner is the server's operation among ops (one invocation's, by its op, each with a
-// start) open where the note at i is, its start before it and its end after it or not read,
-// the first such: one whose env is empty (--gc) owns the notes of its op on any environment it
-// wrote while it ran (a release snapshot it pruned). Tried after noteOwner, whose rule stands.
-func serverOwner(ops []*activityOp, i int) *activityOp {
+// start) open where the note e at i is, its start before it and its end after it or not read,
+// the first such of e's whose (sameWhose): one whose env is empty (--gc) owns the notes of its op
+// on any environment it wrote while it ran (a release snapshot it pruned). Tried after
+// noteOwner, whose rule stands.
+func serverOwner(ops []*activityOp, e activity.Entry, i int) *activityOp {
 	for _, op := range ops {
-		if op.start.Line.Env == "" && op.startAt < i && (op.endAt < 0 || op.endAt > i) {
+		if op.start.Line.Env == "" && sameWhose(e.Line, op.start.Line) && op.startAt < i && (op.endAt < 0 || op.endAt > i) {
 			return op
 		}
 	}
@@ -704,12 +726,13 @@ func whoOf(l activity.Line) string {
 // where it is its environment's latest activation's end (a release, a rollback, a restore), none
 // once a later one went through: by its log on the environment of t's address, else at the
 // environment's address on the server, from its project's checkout (environmentAt).
+// A claim is never one: it is what a project user's devopsy says, never the admin's failure.
 func activityHints(t *remote.Target, es []activity.Entry) {
 	latest := map[string]*activity.Line{}
 	var order []string
 	for i := range es {
 		l := &es[i].Line
-		if !es[i].Parsed || l.Phase != activity.PhaseEnd || l.Release == "" {
+		if !es[i].Parsed || l.Phase != activity.PhaseEnd || l.Release == "" || l.Claim {
 			continue
 		}
 		switch l.Kind {

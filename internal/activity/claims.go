@@ -53,7 +53,7 @@ var askedFields = map[string][]string{
 	KindInherit:          editFields,
 	KindVarsSet:          editFields,
 	KindVarsUnset:        editFields,
-	KindLockGaveUp:       {"lock", "asked"},
+	KindLockGaveUp:       {"lock", "asked", "held"},
 	KindAdminCode:        {"code"},
 	KindRead:             {"release", "what", "shown", "child"},
 	KindCommand:          append(slices.Clone(execFields), "command"),
@@ -69,6 +69,11 @@ var NeverAsked = []string{KindServerSetup, KindUpgrade, KindShutdown, KindBoot, 
 	KindProjectUserRemove, KindProjectUserDestroy, KindProjectUsersSetup, KindReboot, KindRebooted, KindStillUp,
 	KindSSHKeyAdded, KindSSHKeyRemoved, KindProjectUserEnded, KindCompose, KindShell,
 	KindDoorRequest, KindImageFetch, KindSyncKeyAdded, KindDoorRefused, KindNotWritten}
+
+// claimLocks are the locks a project user's devopsy waits on itself, the only ones a claim names:
+// its environments' release, snapshot and sync locks and its own image lock. The others are the
+// deploy user's or the door's, whose waits the door says.
+var claimLocks = []string{LockRelease, LockSnapshot, LockSync, LockImages}
 
 // levelKinds are the kinds whose env may be a level's (<project>/[<instance>/]): a --vars
 // edit's, a read of a level's variables, a level left with no environment, a wait given up on a
@@ -92,7 +97,7 @@ var ErrNotClaimable = errors.New("not a line a project user's devopsy asks for")
 // dropped, the line still written; refused whole (ErrNotClaimable) where it would be another's
 // or another kind's line. Its env is under project, its project's level where ask names none;
 // its parent and child keep only [<instance>/]<environment>, the other server's log having its
-// side. Claim is set; t, user, as, project and msg are the door's to set, and the pid its to
+// side; a lock only one it waits on itself (claimLocks). Claim is set; t, user, as, project and msg are the door's to set, and the pid its to
 // check against its process (/proc): Claimed touches nothing.
 func Claimed(ask Line, project string) (Line, error) {
 	k, ok := KindOf(ask.Kind)
@@ -120,6 +125,9 @@ func Claimed(ask Line, project string) (Line, error) {
 	}
 	if l.Child != "" {
 		l.Child = claimedSide(l.Child)
+	}
+	if !slices.Contains(claimLocks, l.Lock) {
+		l.Lock = ""
 	}
 	if l.Phase == PhaseStart {
 		l.Result, l.Step, l.Exit, l.StepExit, l.At, l.Took = "", "", nil, nil, "", nil
