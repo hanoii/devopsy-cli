@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -222,6 +223,68 @@ func TestReview4MythosASyncKeysLineSaysNothingOfItsTurnUnderTheirLock(t *testing
 	defer mu.Unlock()
 	if len(under) > 0 {
 		t.Errorf("the sync-key request said, holding its user's sync keys' lock: %q", under)
+	}
+}
+
+// A line a wait held while its lock was held (heldSay) is said, once the lock is let go, as it
+// would have been said as it came: painted where its logger paints, as the wait's first line,
+// which went out as it came.
+//
+// BUG, found in review 4, open (this test fails): what was held is passed on to the logger's
+// writer itself (report.Held.PassOn), which paints nothing, so where that writer proves nothing
+// (a terminal on the server, no session's token) the wait's first line is painted and its end is
+// not.
+func TestReview4MythosAHeldLineKeepsItsColor(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "lock")
+	other, err := pathlock.Take(path, "the lock", syscall.LOCK_EX, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var otherEnds sync.Once
+	otherEnded := func() { otherEnds.Do(func() { other.Close() }) }
+	defer otherEnded()
+	var mu sync.Mutex
+	var lines []string
+	var once sync.Once
+	waits := make(chan struct{})
+	log := report.New(review4MythosWriter(func(p []byte) (int, error) {
+		mu.Lock()
+		for line := range strings.Lines(string(p)) {
+			lines = append(lines, strings.TrimSuffix(line, "\n"))
+		}
+		mu.Unlock()
+		once.Do(func() { close(waits) })
+		return len(p), nil
+	}), true, 0)
+	done := make(chan error, 1)
+	go func() {
+		l, err := takeHeldLock(context.Background(), path, syscall.LOCK_EX, boundedWait{what: "another edit", bound: startWait, every: 10 * time.Millisecond}, log)
+		if err == nil {
+			err = l.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-waits:
+	case err := <-done:
+		t.Fatalf("a take behind another's ended saying nothing: %v", err)
+	case <-time.After(startWait):
+		t.Fatal("a take behind another's never said it waits")
+	}
+	otherEnded()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(lines) < 2 {
+		t.Fatalf("the wait said %q, want its start and its end", lines)
+	}
+	for _, line := range lines {
+		if !strings.Contains(line, "\x1b[") {
+			t.Errorf("a line of the wait's said with no color by a logger that paints: %q, of %q", line, lines)
+		}
 	}
 }
 
