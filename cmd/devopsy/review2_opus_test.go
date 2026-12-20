@@ -6,9 +6,50 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
+	"github.com/hanoii/devopsy-cli/internal/report"
 )
+
+// --activity's wait for the project users' reads is its own bound, whatever a read does: one that
+// outlives its within (its kill not reaching a process the user holds) leaves the others' records
+// taken, the wait said once it goes on and given up as a warning at within and recordsGrace, never
+// later. Sound as reviewed.
+func TestReview2OpusARecordsReadPastItsBoundHoldsNoView(t *testing.T) {
+	t.Parallel()
+	const within = 100 * time.Millisecond
+	held := make(chan struct{})
+	t.Cleanup(func() { close(held) })
+	owners := []recordsOwner{
+		{who: "devopsy-blog", tree: "/t/blog", project: "blog", id: "00000000000000b1"},
+		{who: "devopsy-shop", tree: "/t/shop", project: "shop", id: testProjectID},
+	}
+	open := map[whose]bool{
+		{as: "devopsy-blog", project: "00000000000000b1", claim: true}: true,
+		{as: "devopsy-shop", project: testProjectID, claim: true}:      true,
+	}
+	read := func(who, tree string, _ time.Duration) ([]byte, error) {
+		if who == "devopsy-blog" {
+			<-held
+			return nil, nil
+		}
+		return []byte(activity.OpenLine(activity.OpenRunning, activity.Line{Op: testOp, Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod"}) + "\n"), nil
+	}
+	var said strings.Builder
+	start := time.Now()
+	es := readClaimedRecords(open, owners, read, within, report.New(&said, false, 0))
+	took := time.Since(start)
+	if len(es) != 1 || es[0].Line.As != "devopsy-shop" {
+		t.Errorf("the records taken: %+v", es)
+	}
+	if took < within+recordsGrace-50*time.Millisecond || took > within+recordsGrace+time.Second {
+		t.Errorf("the wait took %s, want its bound, %s", took, within+recordsGrace)
+	}
+	if !strings.Contains(said.String(), "waiting for") || !strings.Contains(said.String(), "warning: ") {
+		t.Errorf("the wait not said, or its end no warning:\n%s", said.String())
+	}
+}
 
 // A project user's operation on an environment whose name is past activity.MaxDoorEnv (one a
 // claim's name still takes, uids.EnvOwner) is one row in the admin's --activity while it runs:
