@@ -78,7 +78,7 @@ var ActivityUnwritten = Code{"W0016", "the server's activity log does not take d
 // ActivityUnread: a rotated file of the server's activity log, or its directory, did not read
 // for a project user's --activity (the deploy user not in adm, a file damaged), whose read then
 // shows only what is newer.
-var ActivityUnread = Code{"W0018", "a file of the server's activity log does not read"}
+var ActivityUnread = Code{"W0018", "a file of the server's activity log cannot be read"}
 
 // ShutdownLeft: the server's last shutdown stopped containers in order, and no start after
 // Docker's took its record (the start's unit failed, was disabled, or Docker did not start), so

@@ -891,7 +891,7 @@ func readOwnActivity(age string) (string, []activity.Entry, int) {
 	case doorRefusedIt(err):
 		return "", nil, 1
 	case errors.As(err, &ee) && ee.ExitCode() == doorWaitRanOut:
-		return "", nil, failErr(errors.New("the door's read of the activity log ran out of time: the door ends it after " + boundWords(activityReadStop)))
+		return "", nil, failErr(errors.New("the door ended its read of the activity log after " + boundWords(activityReadStop)))
 	case err != nil:
 		return "", nil, failErr(fmt.Errorf("the door gave no lines of the activity log: %w", err))
 	}

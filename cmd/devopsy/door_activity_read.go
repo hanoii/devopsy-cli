@@ -115,7 +115,7 @@ func (s *doorSide) activityRead(age string, deadline time.Time) int {
 	}
 	if err != nil {
 		doorRefuse(refusalLine{kind: couldNotTell}, "refused: the activity log did not read: "+err.Error(), func() {
-			l.Fail(errors.New("the activity log did not read"))
+			l.Fail(errors.New("the activity log could not be read"))
 		})
 		return doorRefusal(false)
 	}
@@ -143,14 +143,14 @@ func (s *doorSide) activityRead(age string, deadline time.Time) int {
 // deadline, the read's own limits; a file that did not read, the admin's to fix
 // (report.ActivityUnread), said for the admin.
 func readCutSaid(l *report.Logger, read activity.Scanned) {
-	const left = "older lines of the activity log left out"
+	const left = "older lines of the activity log within --since left out"
 	switch read.Cut {
 	case activity.CutBudget:
-		l.Info(left, fmt.Sprintf("a read shows the newest %d MiB at most", activityReadMax>>20))
+		l.Info(left, fmt.Sprintf("the door shows the newest %d MiB at most", activityReadMax>>20))
 	case activity.CutDeadline:
-		l.Info(left, "a read stops after "+boundWords(activityReadWait))
+		l.Info(left, "the door stops reading after "+boundWords(activityReadWait))
 	case activity.CutUnread:
-		l.SayForAdmin(report.WarnLevel, report.ActivityUnread, left)
+		l.SayForAdmin(report.WarnLevel, report.ActivityUnread, "older lines within --since left out")
 	}
 }
 

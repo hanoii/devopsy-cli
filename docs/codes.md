@@ -37,7 +37,7 @@ are `admin-code` notes too, counted by the hour
 | W0015 | the server could not update its records of project users | Look in `<space>/refused.log` for what failed (a disk full, a file's owner or mode changed) under the deploy user's `~/.config/devopsy/door/`, and fix it there. |
 | W0016 | the server's activity log does not take devopsy's lines | Run `devopsy @<server> --server-setup`, which puts back the log's directory and file, their owners and modes (unless their path is refused, which it says), and writes its own line, which ends the warning once the log takes it; it warns again when the log does not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; else fix what kept it from being put back, said above it. |
 | W0017 | what the server's last shutdown stopped was not started again | Run `devopsy @devopsy@<server>: --server-setup`, which starts `devopsy-boot.service` again (`--upgrade` starts it too). The unit starts the containers listed in `shutdown-stopped`, beside the deploy user's `server.yaml`, keeps in that file only the containers it could not start (for example because compose and Docker both refused one), and removes the file when none are left. It also ends the shutdown's hold on new changes: while the file `/var/lib/devopsy/shutdown/closed` exists, no release or other change begins on the server, and while `closed.<user>` beside it exists, none of that project user's begins. To see why the containers were not started before, run `journalctl -u devopsy-boot.service` as root. For a container meant to stay down, remove the container or `shutdown-stopped`: either clears the code once the shutdown's hold on new changes has ended. |
-| W0018 | a file of the server's activity log does not read | Run `devopsy @<server> --server-setup`, which adds the deploy user to `adm`, the group that reads the log's rotated files. Then run `devopsy @<server> --activity` with the project user's `--since`: it names each rotated file it cannot read. A file that still does not read is damaged; move it out of `/var/lib/devopsy/`. |
+| W0018 | a file of the server's activity log cannot be read | Run `devopsy @<server> --server-setup`, which adds the deploy user to `adm`, the group that reads the log's rotated files, and puts back the log's directory, its owner and mode. Then run `devopsy @<server>: --activity` with the project user's `--since`, which names each rotated file it cannot read: a file it still names is damaged, so move it out of `/var/lib/devopsy/`. |
 
 ## W0001
 
@@ -191,8 +191,9 @@ attribute, an owner or a mode).
 ## W0018
 
 A project user's `--activity` reads the server's activity log through
-the door, as the deploy user. When a rotated file of the log within
-`--since` does not read (the deploy user not in `adm`, or a damaged
-`.gz`), or the log's directory does not list, the door shows only the
-lines newer than it and says `W0018`
+the door, as the deploy user. The door says `W0018` when it cannot read
+a rotated file of the log within `--since` (the deploy user is not in
+`adm`, or the file is a damaged `.gz`), or cannot list the log's
+directory. It then shows only the lines newer than those it could not
+read
 ([A project user's `--activity`](activity.md#a-project-users---activity)).
