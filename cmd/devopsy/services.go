@@ -128,8 +128,8 @@ func envValue(env []string, key string) string {
 func runCompose(ctx context.Context, argv, env []string, dir string, stdout io.Writer, detach bool) error {
 	trace(argv)
 	cmd := exec.CommandContext(ctx, "docker", argv[1:]...)
-	cmd.Env, cmd.Dir = dockerEnv("docker", env), dir
-	cmd.Stdout, cmd.Stderr = stdout, errOut
+	ran := dockerSaying(cmd, "docker", env)
+	cmd.Dir, cmd.Stdout = dir, stdout
 	if composeLock != nil {
 		// As fd 9 (ExtraFiles[i] is fd 3+i; nil ones are closed).
 		cmd.ExtraFiles = []*os.File{nil, nil, nil, nil, nil, nil, composeLock}
@@ -137,7 +137,7 @@ func runCompose(ctx context.Context, argv, env []string, dir string, stdout io.W
 	if detach {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	}
-	return cmd.Run()
+	return ran(cmd.Run())
 }
 
 // composeLock is the release lock (fd 9) once an import made it

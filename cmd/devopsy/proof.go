@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 
@@ -84,16 +85,43 @@ func proofFromFD(fd string) string {
 // is held, parsed or folded into a message gets none: its frames would land in words.
 func proofEnv(env []string) []string { return report.WithProof(env, sessionProof) }
 
-// dockerEnv is env for docker, a docker this devopsy runs or execs whose stderr goes to the session
-// as it came (inherited, errOut): the session's token (proofEnv) when it is the door's client (a
-// project user's, doorClient), whose lines and the door's are devopsy's own and which takes it out
-// before it runs the real docker or compose; none for Docker itself, which passes a variable a
-// compose file or a -e names into a container.
+// dockerEnv is env for docker, a docker this devopsy execs, or runs with its stderr inherited, whose
+// stderr goes to the session as it came (one it runs on errOut goes through dockerSaying): the
+// session's token (proofEnv) when it is the door's client (a project user's, doorClient), whose
+// lines and the door's are devopsy's own and which takes it out before it runs the real docker or
+// compose; none for Docker itself, which passes a variable a compose file or a -e names into a
+// container.
 func dockerEnv(docker string, env []string) []string {
 	if doorClient(docker) {
 		return proofEnv(env)
 	}
 	return report.WithProof(env, "")
+}
+
+// dockerSaying sets cmd, a docker this devopsy runs (docker, a name PATH finds or a path), to say
+// what it says on errOut, with env, and is what makes its error once it ran (ran, after its
+// Wait). Docker itself runs with no token (dockerEnv), its stderr errOut. The door's client
+// (doorClient) gets a token of its own, its stderr read apart (report.Passing), so a line it or
+// the door proved goes on as this devopsy's own, and a failure one of them said in an error line
+// (the door's refusal of a request) is a said one (report.Passed.Failed): whatever this devopsy
+// says of it then is its outcome, info, never a second error.
+func dockerSaying(cmd *exec.Cmd, docker string, env []string) (ran func(error) error) {
+	token := ""
+	if doorClient(docker) {
+		token, _ = report.NewToken()
+	}
+	// Docker itself, or a client no token was made for: dockerEnv's, its lines going on as they came.
+	if token == "" {
+		cmd.Env, cmd.Stderr = dockerEnv(docker, env), errOut
+		return func(err error) error { return err }
+	}
+	p := report.Passing(errOut)
+	r := report.NewProofReader(p).Token(token)
+	cmd.Env, cmd.Stderr = report.WithProof(env, token), r
+	return func(err error) error {
+		r.Flush()
+		return p.Failed(err)
+	}
 }
 
 // syncExecEnv is env for a --sync-exec this devopsy starts, its stderr childErr: on one server

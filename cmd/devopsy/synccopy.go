@@ -364,8 +364,9 @@ func syncRsync(ctx context.Context, src dataSet, parent string, owners map[strin
 		"sh", "-c", rsyncDaemonScript)
 	trace(append([]string{"docker"}, start...))
 	startCmd := exec.CommandContext(ctx, "docker", start...)
-	startCmd.Stderr, startCmd.Env = errOut, dockerEnv("docker", os.Environ())
+	ran := dockerSaying(startCmd, "docker", os.Environ())
 	out, err := startCmd.Output()
+	err = ran(err)
 	id := strings.TrimSpace(string(out))
 	if err != nil {
 		return before(fmt.Errorf("starting the rsync daemon: %w", err))

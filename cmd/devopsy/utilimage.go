@@ -86,9 +86,9 @@ func buildUtilImage(ctx context.Context, refresh bool, docker string) error {
 	}
 	cmd := exec.CommandContext(ctx, docker, remote.BuildUtilImageArgs(refresh)...)
 	cmd.Stdin = f
-	cmd.Stdout, cmd.Stderr = io.Discard, errOut // stdout: the image's id
-	cmd.Env = dockerEnv(docker, os.Environ())
-	return cmd.Run()
+	ran := dockerSaying(cmd, docker, os.Environ())
+	cmd.Stdout = io.Discard // the image's id
+	return ran(cmd.Run())
 }
 
 // runUtilImage is the hidden remote.UtilImageFlag: ensureUtilImage, for

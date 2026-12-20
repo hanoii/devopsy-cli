@@ -211,11 +211,11 @@ func (l *Logger) GoesOn(err error) {
 	}
 }
 
-// outcome is lv for what wraps a held devopsy's error said above (Said, SaidIn): info at the
+// Outcome is lv for what wraps a held devopsy's error said above (Said, SaidIn): info at the
 // error level, its outcome, as a refusal's is, when that line was said as an error, the one
 // error; lv otherwise, an error said once as a warning still failing here. A join of a Said and
 // another failure (no caller makes one) takes that outcome too, the other's words at info.
-func outcome(lv Level, err error) Level {
+func Outcome(lv Level, err error) Level {
 	if s, said := SaidIn(err); said && lv == ErrorLevel && s.saidAs() == ErrorLevel {
 		return InfoLevel
 	}
@@ -262,14 +262,14 @@ const asSaidAbove = "as said above"
 
 // Sayf says, at lv, the message format makes of args, as fmt.Sprintf does, each error among
 // them in its words at lv (wordsAt), the outcome of a held devopsy's error said above
-// (outcome); nothing at a level l does not show but a held devopsy's lines, never hidden.
+// (Outcome); nothing at a level l does not show but a held devopsy's lines, never hidden.
 func (l *Logger) Sayf(lv Level, format string, args ...any) {
 	args = slices.Clone(args)
 	said := lv
 	for i, a := range args {
 		if err, ok := a.(error); ok {
 			args[i] = l.wordsAt(lv, err)
-			said = min(said, outcome(lv, err))
+			said = min(said, Outcome(lv, err))
 		}
 	}
 	if !l.Shows(lv) {
@@ -360,10 +360,10 @@ func (l *Logger) SayErr(lv Level, err error, more ...Remedy) {
 	fixes = append(fixes, more...)
 	// Said lines alone, with nothing else to say under them, are said once they are passed on, at
 	// this level or, below the error level, at any.
-	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(also) == 0 && outcome(lv, err) != ErrorLevel {
+	if _, said := SaidIn(err); said && msg == asSaidAbove && len(details) == 0 && len(fixes) == 0 && len(also) == 0 && Outcome(lv, err) != ErrorLevel {
 		return
 	}
-	l.Say(outcome(lv, err), msg, details, fixes...)
+	l.Say(Outcome(lv, err), msg, details, fixes...)
 	for _, f := range also {
 		l.Say(lv, f.Msg, f.Details, f.Remedies...)
 	}
@@ -384,7 +384,7 @@ func (l *Logger) SayAll(lv Level, about string, err error) {
 	if about == "" {
 		about, lines = lines[0], lines[1:]
 	}
-	l.Say(outcome(lv, err), about, lines)
+	l.Say(Outcome(lv, err), about, lines)
 }
 
 // Debug says what devopsy runs, shown with -v.

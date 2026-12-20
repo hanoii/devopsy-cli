@@ -2,6 +2,7 @@ package report
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math/rand"
 	"strings"
@@ -421,5 +422,41 @@ func TestLoggerProves(t *testing.T) {
 	New(Proving(&buf, ""), false, 0).Info("plain")
 	if buf.String() != "devopsy: plain\n" {
 		t.Errorf("no token: %q", buf.String())
+	}
+}
+
+// A devopsy's stderr passed on as it came (Passing) says its lines once, as it said them: its
+// failure, once it proved an error line, is said by whoever says it as the outcome, info, with
+// "as said above" in place of those lines; a failure with no error line proved, and a success,
+// stay as they are.
+func TestPassingSaysAFailureOnce(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	l := New(&out, false, 0)
+	stream := func(lines ...string) *Passed {
+		p := Passing(Proving(&out, ""))
+		r := NewProofReader(p).Token(testToken)
+		for _, line := range lines {
+			_, _ = r.Write([]byte(line))
+		}
+		r.Flush()
+		return p
+	}
+	exit := errors.New("exit status 1")
+	p := stream("pulling\n", framed(':', "devopsy: error: refused for now"), framed(':', "devopsy: | try again"))
+	l.Fail(fmt.Errorf("export app: %w: what was written is incomplete", p.Failed(exit)))
+	if want := "pulling\ndevopsy: error: refused for now\ndevopsy: | try again\ndevopsy: export app: as said above: what was written is incomplete\n"; out.String() != want {
+		t.Errorf("a refusal said, then its failure:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if !errors.Is(p.Failed(exit), exit) {
+		t.Errorf("the failure lost its error under it: %v", p.Failed(exit))
+	}
+	out.Reset()
+	p = stream(framed(':', "devopsy: warning: PORT is not set"), "compose failed\n")
+	if err := p.Failed(exit); err != exit {
+		t.Errorf("no error line proved, the failure is %v, want it as it is", err)
+	}
+	if err := p.Failed(nil); err != nil {
+		t.Errorf("a success is %v", err)
 	}
 }

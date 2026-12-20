@@ -664,7 +664,9 @@ func resolvedLanding(cwd, base, name string, services []cli.SyncService, since t
 // failed is a failure from the first write: whatever may still
 // write ends (endImport), and what was stopped stays down, the imported
 // service and what depends on it stopped too; on a target recorded and
-// marked, with the ways out. Its exit is 130 for an interrupt, as every interrupt's, else 1.
+// marked, with the ways out, said as its outcome, info, after a cause said above as its own
+// error (the door's refusal: report.Outcome). Its exit is 130 for an interrupt, as every
+// interrupt's, else 1.
 func (r importRun) failed(cause error) int {
 	exit := 1
 	if errors.Is(cause, errInterrupted) {
@@ -691,15 +693,16 @@ func (r importRun) failed(cause error) int {
 	if len(down) > 0 {
 		what = report.Names(down).String() + " " + report.Names(down).Pick("stays down", "stay down")
 	}
+	lv := report.Outcome(report.ErrorLevel, cause)
 	if !r.onTarget {
 		fixes := []report.Remedy{report.Fix("import it again, a complete file on its stdin:", "devopsy "+cli.ImportFlag+" "+r.name)}
 		if len(down) > 0 {
 			fixes = append(fixes, report.Fix("start "+report.Names(down).Pick("it", "them")+" on the data as it is:", "devopsy start "+strings.Join(down, " ")))
 		}
-		report.Fail(&report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
+		report.SayErr(lv, &report.Failure{Msg: "the import of " + r.name + " did not complete: its data may be partial, and " + what, Remedies: fixes})
 		return exit
 	}
-	report.Say(report.ErrorLevel, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until "+r.completer()+" completes", nil, report.Offer(report.Hint, "see the ways out:", sessionHint(r.cwd).On("--status")))
+	report.Say(lv, "the import of "+r.name+" did not complete: its data may be partial, and "+what+": nothing runs on it until "+r.completer()+" completes", nil, report.Offer(report.Hint, "see the ways out:", sessionHint(r.cwd).On("--status")))
 	return exit
 }
 

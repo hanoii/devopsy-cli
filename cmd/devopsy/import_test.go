@@ -256,6 +256,38 @@ func TestImportBeforeFirstWrite(t *testing.T) {
 	}
 }
 
+// behindTheDoor is a run of devopsy on prod's server as a project user, with its stdin and
+// arguments: its docker devopsy itself, the door's client, and sudo the door, a script whose
+// body is sudo.
+func (s *importSetup) behindTheDoor(sudo string) func(stdin string, args ...string) (string, int) {
+	t := s.t
+	t.Helper()
+	door := t.TempDir()
+	if err := os.Symlink(binary, filepath.Join(door, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(door, "sudo"), "#!/bin/sh\n"+sudo, 0o755)
+	prod := filepath.Join(s.base, "current")
+	return func(stdin string, args ...string) (string, int) {
+		t.Helper()
+		server := exec.Command(binary, args...)
+		server.Dir = prod
+		server.Env = append(append(append([]string{}, s.syncSetup.env...), s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod")
+		for i, kv := range server.Env {
+			if p, ok := strings.CutPrefix(kv, "PATH="); ok {
+				server.Env[i] = "PATH=" + door + ":" + p
+			}
+		}
+		server.Stdin = strings.NewReader(stdin)
+		out, err := server.CombinedOutput()
+		var ee *exec.ExitError
+		if err != nil && !errors.As(err, &ee) {
+			t.Fatal(err)
+		}
+		return string(out), server.ProcessState.ExitCode()
+	}
+}
+
 // An import on a target asks the server's door's judge for what it would start again, before
 // its stdin is read (here a tar it would refuse): a refusal there imports nothing and stops
 // nothing, and ends on one error, the judge's, its outcome after it as info.
@@ -266,36 +298,11 @@ func TestImportJudgedBeforeStdin(t *testing.T) {
 	}
 	s := newImportSetup(t)
 	write(t, s.log+".shop-prod", "FAKE_DB=mnt+own\n", 0o644)
-	// Behind the door: its docker is devopsy, and sudo the door, whose judge refuses, with the
-	// exit door/exit holds when there is one.
-	door := filepath.Join(s.tmp, "door")
-	if err := os.MkdirAll(door, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(binary, filepath.Join(door, "docker")); err != nil {
-		t.Fatal(err)
-	}
-	exit := filepath.Join(door, "exit")
-	write(t, filepath.Join(door, "sudo"), "#!/bin/sh\nfor a; do\n  [ \"$a\" != judge ] || { echo 'devopsy: error: refused by the judge' >&2; exit \"$(cat '"+exit+"' 2>/dev/null || echo 2)\"; }\n  [ \"$a\" != uids ] || { echo '2000000001 1900000001'; exit 0; }\ndone\nexit 0\n", 0o755)
-	prod := filepath.Join(s.base, "current")
-	judged := func() (string, int) {
-		t.Helper()
-		server := exec.Command(binary, "--import", "db", "--yes")
-		server.Dir = prod
-		server.Env = append(append(append([]string{}, s.syncSetup.env...), s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod")
-		for i, kv := range server.Env {
-			if p, ok := strings.CutPrefix(kv, "PATH="); ok {
-				server.Env[i] = "PATH=" + door + ":" + p
-			}
-		}
-		server.Stdin = strings.NewReader("not a tar")
-		out, err := server.CombinedOutput()
-		var ee *exec.ExitError
-		if err != nil && !errors.As(err, &ee) {
-			t.Fatal(err)
-		}
-		return string(out), server.ProcessState.ExitCode()
-	}
+	// Behind the door: sudo the door, whose judge refuses, with the exit door/exit holds when
+	// there is one.
+	exit := filepath.Join(s.tmp, "exit")
+	server := s.behindTheDoor("for a; do\n  [ \"$a\" != judge ] || { echo 'devopsy: error: refused by the judge' >&2; exit \"$(cat '" + exit + "' 2>/dev/null || echo 2)\"; }\n  [ \"$a\" != uids ] || { echo '2000000001 1900000001'; exit 0; }\ndone\nexit 0\n")
+	judged := func() (string, int) { return server("not a tar", "--import", "db", "--yes") }
 	out, code := judged()
 	if code == 0 || !strings.Contains(out, "devopsy: error: refused by the judge\ndevopsy: nothing imported\n") || strings.Count(out, "devopsy: error: ") != 1 || strings.Contains(out, "not a complete tar") || len(s.stopped()) > 0 {
 		t.Errorf("refused by the judge (%d), stopped %v:\n%s", code, s.stopped(), out)
@@ -306,6 +313,48 @@ func TestImportJudgedBeforeStdin(t *testing.T) {
 	write(t, exit, "5\n", 0o644)
 	if out, code := judged(); code != remote.LockGaveUpExit || !strings.Contains(out, "devopsy: nothing imported\n") || len(s.stopped()) > 0 {
 		t.Errorf("a judge whose wait ran out: exit %d, want %d, stopped %v:\n%s", code, remote.LockGaveUpExit, s.stopped(), out)
+	}
+}
+
+// A request the door refuses as it is handed over, a docker of devopsy's own (an export's run,
+// its compose stop), is said once, by the door: devopsy reads the door's lines apart
+// (dockerSaying), so what it then says of that failure is its outcome, as info.
+func TestDoorsRefusalOfARequestIsOneError(t *testing.T) {
+	t.Parallel()
+	if syscall.Access(dockerSocket, 2) == nil {
+		t.Skip("this machine's Docker socket is writable: every user here reaches Docker")
+	}
+	s := newImportSetup(t)
+	// app stops for its own export.
+	write(t, s.log+".shop-prod", "FAKE_DB=stream\nFAKE_APP=mnt+own\nFAKE_WORKER=none\n", 0o644)
+	refusal := "devopsy: error: refused for now: another request's write did not end in 10 seconds: try again"
+	said, refuse := filepath.Join(s.tmp, "said"), filepath.Join(s.tmp, "refuse")
+	write(t, said, refusal+"\n", 0o644)
+	// The door refuses the request handed over that refuse matches (a case pattern on sudo's
+	// words), said as the door says it; it answers the uids, has app running, and passes
+	// anything else with nothing said.
+	server := s.behindTheDoor(`case " $* " in *" --door uids "*) echo '2000000001 1900000001'; exit 0 ;; esac
+refused=$(cat ` + remote.Quote(refuse) + `)
+case " $* " in $refused)
+` + doorSays(said) + `  exit 1 ;;
+esac
+case " $* " in *" --door compose "*" ps "*) echo '{"Service":"app","State":"running"}' ;; esac
+exit 0
+`)
+	tar := string(tarOf(t, map[string]string{"storage/file.txt": "imported\n"}))
+	for _, c := range []struct {
+		what, refused, outcome, stdin string
+		args                          []string
+	}{
+		{"an export's run", "* --door request * run * --name devopsy-export-*", "devopsy: export app: ", "", []string{cli.ExportFlag, "app"}},
+		{"an export's compose stop", "* --door compose * stop *", "devopsy: docker compose stop: ", "", []string{cli.ExportFlag, "app"}},
+		{"an import's run", "* --door request * run * --name devopsy-import-*", "devopsy: import app: ", tar, []string{cli.ImportFlag, "app", "--yes"}},
+	} {
+		write(t, refuse, c.refused+"\n", 0o644)
+		out, code := server(c.stdin, c.args...)
+		if code != 1 || strings.Count(out, "devopsy: error: ") != 1 || !strings.Contains(out, refusal+"\n") || !strings.Contains(out, "\n"+c.outcome) {
+			t.Errorf("the door refusing %s (%d), said:\n%s", c.what, code, out)
+		}
 	}
 }
 

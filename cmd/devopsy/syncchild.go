@@ -419,6 +419,7 @@ func syncOpen(base, id string) (from string, ok bool) {
 func receiveSession(ctx context.Context, to, id string, it syncReceive, changing func()) error {
 	ssh := remote.SSHCommandContext(ctx, childSSHArgs(to, syncRequest{Receive: &it}, "ClearAllForwardings=yes")...)
 	serve := daemonServe(ctx, id)
+	served := dockerSaying(serve, "docker", os.Environ())
 	toDaemon, fromSSH, err := os.Pipe()
 	if err != nil {
 		return err
@@ -432,7 +433,7 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive, changing
 	stderr := childErr()
 	defer stderr.Flush()
 	ssh.Stdin, ssh.Stdout, ssh.Stderr = toSSH, fromSSH, stderr
-	serve.Stdin, serve.Stdout, serve.Stderr = &firstByte{r: toDaemon, on: changing}, fromDaemon, errOut
+	serve.Stdin, serve.Stdout = &firstByte{r: toDaemon, on: changing}, fromDaemon
 	startErr := ssh.Start()
 	if startErr == nil {
 		if startErr = serve.Start(); startErr != nil {
@@ -449,7 +450,7 @@ func receiveSession(ctx context.Context, to, id string, it syncReceive, changing
 		return startErr
 	}
 	err = ssh.Wait()
-	if serr := serve.Wait(); err == nil && serr != nil && ctx.Err() == nil {
+	if serr := served(serve.Wait()); err == nil && serr != nil && ctx.Err() == nil {
 		err = fmt.Errorf("the rsync daemon: %w", serr)
 	}
 	if err == nil {

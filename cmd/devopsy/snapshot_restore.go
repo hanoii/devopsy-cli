@@ -332,7 +332,8 @@ func unzstd(ctx context.Context, snap, file string, c container) (r io.ReadClose
 		"sh", "-c", restoreStreamScript, "sh", file)
 	trace(append([]string{"docker"}, args...))
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stdout, cmd.Stderr, cmd.Env = errOut, errOut, dockerEnv("docker", os.Environ())
+	ran := dockerSaying(cmd, "docker", os.Environ())
+	cmd.Stdout = errOut
 	if err := cmd.Start(); err != nil {
 		keep.Close()
 		f.Close()
@@ -340,7 +341,7 @@ func unzstd(ctx context.Context, snap, file string, c container) (r io.ReadClose
 	}
 	done := make(chan error, 1)
 	go func() {
-		err := cmd.Wait()
+		err := ran(cmd.Wait())
 		keep.Close()
 		if ctx.Err() != nil {
 			// The client killed: the container may write on, and the

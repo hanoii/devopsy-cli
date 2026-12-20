@@ -257,6 +257,34 @@ func (s passingOn) Proven(line string) {
 
 func (s passingOn) Relayed(line string) { _, _ = io.WriteString(s.p, line+"\n") }
 
+// Passed is a Sink passing what a reader read on to a Prover as PassingOn does, keeping the
+// lines it proved: a devopsy's stderr said as it came, its failure then one it said (Failed).
+type Passed struct {
+	Sink
+	held Held
+}
+
+// Passing is a Passed passing on to p.
+func Passing(p Prover) *Passed { return &Passed{Sink: PassingOn(p)} }
+
+func (s *Passed) Proven(line string) {
+	s.held.Proven(line)
+	s.Sink.Proven(line)
+}
+
+// Failed is err, the failure of the devopsy whose stderr s passed on, once that stderr ended: a
+// Said already said at the error level when that devopsy proved an error line (Settle's test),
+// so whoever says err says it as its outcome, info, "as said above" in place of those lines; err
+// as it is otherwise.
+func (s *Passed) Failed(err error) error {
+	if err == nil || !s.held.provedError() {
+		return err
+	}
+	said := &Said{Held: &s.held, Err: err}
+	said.said.Store(int32(ErrorLevel) + 1)
+	return said
+}
+
 // Held is what a devopsy said on a stderr its caller holds, as a ProofReader read it apart, in
 // order: its own lines, proven, and every other byte. Only its own lines are devopsy's: a held
 // answer's words become a Said, passed on as its caller's own, by them alone.

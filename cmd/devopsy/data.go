@@ -244,8 +244,8 @@ func dockerRunIO(ctx context.Context, c container, stdin io.Reader, stdout io.Wr
 	full := append(append([]string{"run", "--rm"}, c.runArgs()...), args...)
 	trace(append([]string{"docker"}, full...))
 	cmd := exec.CommandContext(ctx, "docker", full...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, errOut
-	cmd.Env = dockerEnv("docker", os.Environ())
+	ran := dockerSaying(cmd, "docker", os.Environ())
+	cmd.Stdin, cmd.Stdout = stdin, stdout
 	if stdout == nil {
 		cmd.Stdout = errOut
 	}
@@ -261,7 +261,7 @@ func dockerRunIO(ctx context.Context, c container, stdin io.Reader, stdout io.Wr
 		return err
 	}
 	cmd.WaitDelay = 5 * time.Second
-	return cmd.Run()
+	return ran(cmd.Run())
 }
 
 // localServices are the local project's services as compose resolves

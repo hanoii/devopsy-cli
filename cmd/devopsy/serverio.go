@@ -482,9 +482,9 @@ func dockerRun(ctx context.Context, c container, args ...string) error {
 func dockerOut(ctx context.Context, args ...string) (string, error) {
 	trace(append([]string{"docker"}, args...))
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stderr, cmd.Env = errOut, dockerEnv("docker", os.Environ())
+	ran := dockerSaying(cmd, "docker", os.Environ())
 	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	return strings.TrimSpace(string(out)), ran(err)
 }
 
 // removeIfThere removes path, nothing when it is gone.
