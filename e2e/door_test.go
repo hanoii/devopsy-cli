@@ -919,6 +919,49 @@ NR=$nr CHAIN='`+chain+`' setsid perl -e '`+reaper+`' </dev/null >/dev/null 2>&1 
 	}
 }
 
+// doorStalledCompose matches the deploy user's compose of TestDoorRemovalEndsAComposeItsUserStalled.
+const doorStalledCompose = "compose -p doorstall-prod"
+
+// A compose the door handed over (its exec, as the deploy user) ends with its project user, or
+// at least never holds up the user's removal: a user that gives its compose a stderr it filled
+// and holds both ends of (a FIFO opened read-write, so the compose holds a reader itself and no
+// end of the user's closes it) has the compose block on its first write for good, holding its
+// environment's start locks and its project's generation past the user's end, which reaches only
+// the user's own processes (sudo among them). BUG, failing: --project-users remove --destroy
+// waits 10 minutes for the start lock and fails ("the start lock of env:doorstall:prod did not
+// end in 10 minutes"), and the compose stays until the admin kills it by hand.
+func TestDoorRemovalEndsAComposeItsUserStalled(t *testing.T) {
+	const name = "doorstall"
+	dir := doorProject(t, name, `services:
+  web:
+`+doorService+`    command: [sleep, infinity]
+`, nil)
+	user := "devopsy-" + name
+	fifo := "/tmp/" + name + ".fifo"
+	stalled := "pgrep -u devopsy -f '" + doorStalledCompose + "'"
+	t.Cleanup(func() {
+		doorRoot(t, "pkill -9 -u devopsy -f '"+doorStalledCompose+"'; rm -f "+fifo+"; true")
+		op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove "+name+" --destroy --yes >/dev/null 2>&1; true")
+	})
+	if out, code := op(t, dir, "devopsy @prod --release"); code != 0 {
+		t.Fatalf("a first release (%d):\n%s", code, out)
+	}
+	if out, code := doorAs(t, user, "cd /home/"+user+"/"+name+"/prod/current && rm -f "+fifo+" && mkfifo "+fifo+
+		" && (setsid sh -c 'exec 3<>"+fifo+"; head -c 65536 /dev/zero >&3; exec devopsy up -d --force-recreate >/dev/null 2>&3' </dev/null >/dev/null 2>&1 &)"); code != 0 {
+		t.Fatalf("the user's up (%d): %s", code, out)
+	}
+	eventually(t, time.Minute, "the deploy user's compose of the user's up", func() bool {
+		_, code := doorRoot(t, stalled)
+		return code == 0
+	})
+	if out, code := op(t, "/", "timeout 180 devopsy @devopsy@doorsrv: --project-users remove "+name+" --destroy --yes 2>&1"); code != 0 {
+		t.Errorf("a removal with --destroy beside a compose its user stalled (%d):\n%s", code, out)
+	}
+	if out, code := doorRoot(t, stalled); code == 0 {
+		t.Errorf("the compose its user stalled outlives the user's removal: pids %s", strings.Fields(out))
+	}
+}
+
 // The end of a project user's processes ends no one else's: a Unix user named like a project
 // user but outside the project users' group is someone's own account, which the end refuses,
 // its processes left alone.
