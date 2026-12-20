@@ -266,6 +266,7 @@ func (g *claimCut) cutBy(sig os.Signal) {
 	for _, d := range g.s.made {
 		g.s.removeWork(d)
 	}
+	flushDoorOut()
 	os.Exit(128 + int(sig.(syscall.Signal)))
 }
 

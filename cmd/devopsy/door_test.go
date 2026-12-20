@@ -2550,6 +2550,13 @@ func doorHome(dir string) string {
 }
 
 func doorComposeHelper(dir string) {
+	// The door's output as runDoor has it: on errOut, queued, SIGPIPE taken, flushed at its end.
+	report.SetDefault(report.New(errOut, false, 0))
+	queueDoorOut()
+	exit := func(code int) {
+		flushDoorOut()
+		os.Exit(code)
+	}
 	// The side of an ask for a line, readied, then held (TestDoorServesAnAskToItsEnd).
 	if os.Getenv("DEVOPSY_TEST_DOOR_SERVE") != "" {
 		serveActivityAsk()
@@ -2595,7 +2602,7 @@ func doorComposeHelper(dir string) {
 		}
 		stop, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_STOP"))
 		wait, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_WAIT"))
-		os.Exit(side.activityRead(age, serveActivityRead(cmp.Or(stop, activityReadStop), cmp.Or(wait, activityReadWait))))
+		exit(side.activityRead(age, serveActivityRead(cmp.Or(stop, activityReadStop), cmp.Or(wait, activityReadWait))))
 	}
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {
@@ -2604,17 +2611,17 @@ func doorComposeHelper(dir string) {
 		}
 	}
 	if req := os.Getenv("DEVOPSY_TEST_DOOR_REQUEST"); req != "" {
-		os.Exit(side.request(filepath.Join(dir, "none.json"), strings.Fields(req)))
+		exit(side.request(filepath.Join(dir, "none.json"), strings.Fields(req)))
 	}
 	// An ask for a line, the line asked as given (TestDoorWritesWhatAProjectUserAsks), by the
 	// test's own user, as runDoor answers it.
 	if ask, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_ASK"); ok {
 		side.handedOver, side.byKind, side.policy.UID = false, true, strconv.Itoa(os.Getuid())
 		side.ask, side.askErr = readAsk(strings.NewReader(ask), newSharedBound(activityAskBound))
-		os.Exit(side.activity())
+		exit(side.activity())
 	}
 	if flags, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_DOWN"); ok {
-		os.Exit(side.downProject("shop-prod", strings.Fields(flags)))
+		exit(side.downProject("shop-prod", strings.Fields(flags)))
 	}
 	file := map[string]any{"name": "shop-prod", "services": map[string]any{"web": map[string]any{
 		"image": "registry.example.com/blog/private:1", "user": "10001:10001", "security_opt": []any{"no-new-privileges"},
@@ -2639,9 +2646,9 @@ func doorComposeHelper(dir string) {
 		if d, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_BOUND")); err == nil {
 			side.bound = newSharedBound(d)
 		}
-		os.Exit(side.judge(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, judge == "images"))
+		exit(side.judge(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, judge == "images"))
 	}
-	os.Exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
+	exit(side.compose(filepath.Join(dir, "none.json"), file, os.Getenv("DEVOPSY_TEST_DOOR_PROFILES"), at, strings.Fields(os.Getenv("DEVOPSY_TEST_DOOR_VERB"))))
 }
 
 // The door's clone and mark take only a clone's directory or a take's in it (door.CloneDir):

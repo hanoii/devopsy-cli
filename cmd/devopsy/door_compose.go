@@ -320,6 +320,7 @@ func holdStops() {
 
 // execDecided execs what the door decided.
 func execDecided(path string, argv, env []string) error {
+	flushDoorOut()
 	return syscall.Exec(path, argv, env)
 }
 
@@ -686,7 +687,7 @@ func (s *doorSide) regrant(entries []string) error {
 	args = append(append(append(args, remote.UtilImage, "find"), targets...),
 		"-xdev", "(", "-type", "d", "-o", "-type", "f", ")", "!", "-perm", "-g=w", "-exec", "setfacl", "-m", "u:"+s.policy.UID+":rwX", "{}", "+")
 	c := s.docker(args...)
-	c.Stderr = os.Stderr
+	c.Stderr = doorErrs()
 	if err := c.Run(); err != nil {
 		return fmt.Errorf("what %s may write in its entries could not be given back: %w", s.policy.User, err)
 	}

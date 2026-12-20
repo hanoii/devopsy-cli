@@ -93,7 +93,7 @@ func (s *doorSide) request(config string, argv []string) int {
 	}
 	if len(a.Docker) == 0 {
 		os.Stdout.WriteString(a.Output)
-		os.Stderr.WriteString(a.Said)
+		_, _ = io.WriteString(report.Default().Writer(), a.Said)
 		return a.Exit
 	}
 	env := s.env
@@ -108,7 +108,7 @@ func (s *doorSide) request(config string, argv []string) int {
 	}
 	c := exec.Command(s.real, a.Docker...)
 	c.Env = env
-	c.Stdin, c.Stdout, c.Stderr = stdin, os.Stdout, os.Stderr
+	c.Stdin, c.Stdout, c.Stderr = stdin, os.Stdout, doorErrs()
 	code := 0
 	if err := c.Run(); err != nil {
 		code = 1
@@ -175,7 +175,7 @@ func (s *doorSide) dropClaimHolds() {
 // container with no mounts, into its FIFO by the same rights.
 func (s *doorSide) stream(st *door.Stream) int {
 	c := s.docker(st.Docker...)
-	c.Stderr = os.Stderr
+	c.Stderr = doorErrs()
 	for _, err := range pipeline(s.read("cat", st.From), c, s.read("write", st.To)) {
 		if err != nil {
 			return 1

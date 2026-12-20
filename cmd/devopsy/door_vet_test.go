@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -767,4 +768,343 @@ func TestADoorVetsRefusalIsRecordedWhateverItsStderr(t *testing.T) {
 			t.Errorf("a vet's refusal with the door's stderr full and unread left no record (the door ended: %v): the refusals' log %q, the activity log:\n%s", ended, readString(kept), readString(log))
 		}
 	})
+}
+
+// A vet that runs past the door's quiet time for it (vetQuiet) has its wait said as it goes on,
+// before its words and its verdict, and its refusal is recorded (its door-refused line, the
+// refusals' log) whatever its caller does with the door's stderr: the door's output is queued
+// (queuedOut), a write to a closed pipe an error it goes past. In a helper process, as the door
+// is.
+func TestASlowVetsRefusalIsRecordedWithItsStderrClosed(t *testing.T) {
+	t.Parallel()
+	run := func(t *testing.T, closed bool) (string, string, string, []activity.Line) {
+		dir := t.TempDir()
+		doorImageFake(t, dir)
+		write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+		private := "registry.example.com/blog/private"
+		fakeManifest(t, dir, plainManifest("private"), private+":1")
+		vet := filepath.Join(dir, "vet")
+		// Past the door's quiet time for it, then a refusal of the project's.
+		write(t, vet, "#!/bin/sh\ncat >/dev/null\nsleep 2.5\necho 'vetted.x: not on this server' >&2\nexit 1\n", 0o755)
+		file := `{"name":"shop-prod","services":{"web":{"image":"` + private + `:1","user":"10001:10001","security_opt":["no-new-privileges"],"labels":{"vetted.x":"1"}}}}`
+		log, kept := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
+		write(t, log, "", 0o600)
+		write(t, kept, "", 0o600)
+		c := exec.Command(os.Args[0], "-test.run", "^$")
+		c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+kept,
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "DEVOPSY_TEST_DOOR_VERB=up -d", "DEVOPSY_TEST_DOOR_ASKED=up",
+			"DEVOPSY_TEST_DOOR_FILE="+file, "DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+filepath.Join(dir, "door"))
+		var said bytes.Buffer
+		if closed {
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.Close()
+			defer w.Close()
+			c.Stderr = w
+		} else {
+			c.Stderr = &said
+		}
+		_ = c.Run()
+		return c.ProcessState.String(), said.String(), readString(kept), activityLinesAt(t, log)
+	}
+	refused := func(ls []activity.Line) bool {
+		return slices.ContainsFunc(ls, func(l activity.Line) bool {
+			return l.Kind == activity.KindDoorRefused && l.What == activity.DoorRefusedVet
+		})
+	}
+	t.Run("read", func(t *testing.T) {
+		t.Parallel()
+		state, said, kept, ls := run(t, false)
+		wait, words := strings.Index(said, "waiting for this server's check"), strings.Index(said, "vetted.x: not on this server")
+		if !refused(ls) || kept == "" || wait < 0 || words < wait {
+			t.Fatalf("the control (%s): lines %+v, refusals' log %q, said:\n%s", state, ls, kept, said)
+		}
+	})
+	t.Run("closed", func(t *testing.T) {
+		t.Parallel()
+		if state, _, kept, ls := run(t, true); !refused(ls) || kept == "" {
+			var kinds []string
+			for _, l := range ls {
+				kinds = append(kinds, l.Kind)
+			}
+			t.Errorf("a slow vet's refusal with the door's stderr closed (the door: %s): the activity log's lines %v, the refusals' log %q", state, kinds, kept)
+		}
+	})
+}
+
+// A vet past its bound (vetWait) is ended at it, its group with it, though the caller leaves the
+// door's stderr full and unread: the wait's line said at the bound is queued (queuedOut), never
+// written by the door itself, and the door goes on.
+func TestAVetPastItsBoundEndsWithTheDoorsStderrUnread(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	vet, child, tmp := filepath.Join(dir, "vet"), filepath.Join(dir, "child"), filepath.Join(dir, "tmp")
+	write(t, vet, trappedVet(tmp, child), 0o755)
+	// The door's stderr, a pipe its caller never reads, full.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	fd := int(w.Fd())
+	if err := syscall.SetNonblock(fd, true); err != nil {
+		t.Fatal(err)
+	}
+	for buf := make([]byte, 4096); ; {
+		if _, err := syscall.Write(fd, buf); err != nil {
+			break
+		}
+	}
+	if err := syscall.SetNonblock(fd, false); err != nil {
+		t.Fatal(err)
+	}
+	// The door's output as runDoor makes it: queued, never stopping the door (queuedOut).
+	side := &doorSide{policy: vetSide(t, &bytes.Buffer{}).policy, log: report.New(newQueuedOut(w, doorOutCap, nil), false, 0), vetWait: time.Second}
+	code := make(chan int, 1)
+	go func() { code <- side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil) }()
+	var pid int
+	for deadline := time.Now().Add(startWait); pid <= 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the vet's child never started")
+		}
+		pid, _ = strconv.Atoi(strings.TrimSpace(readString(child)))
+	}
+	// Its bound a second, its group ended within a few past it.
+	ended := false
+	for deadline := time.Now().Add(5 * time.Second); !ended && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		ended = syscall.Kill(pid, 0) != nil
+	}
+	if !ended {
+		t.Errorf("the vet's child outlived its bound of a second by 5 seconds, the door's stderr unread")
+	}
+	// The pipe read at last: the door goes on, and the vet's group ends.
+	go func() { _, _ = io.Copy(io.Discard, r) }()
+	select {
+	case <-code:
+	case <-time.After(startWait):
+		t.Error("the door never ended once its stderr was read")
+	}
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
+// A vet's first run that asked to be run again has its words said where its user, asked for again
+// before the rerun (stillAsked), is refused: the vet ran and said them (sayVetWords).
+func TestAFirstRunsWordsAreSaidWhenItsRerunIsRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "keys")
+	const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuaxIKUCdcH/5b0njntAmDSby4e2SdCbfB+x/kDNl8g op@laptop"
+	write(t, keys, key+"\n", 0o600)
+	at, err := os.Stat(keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first run says why it asks again; a key is added meanwhile, which renews the keys file.
+	vet := filepath.Join(dir, "vet")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\necho 'vetted.x: the registry is still copying' >&2\nprintf '%s\\n' '"+key+"' >>"+keys+"\necho again\nexit 0\n", 0o755)
+	var said bytes.Buffer
+	side := vetSide(t, &said)
+	side.keysFile, side.keysAt = keys, at
+	if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil); code == 0 {
+		t.Fatalf("the rerun was not refused: said:\n%s", said.String())
+	}
+	if !strings.Contains(said.String(), "vetted.x: the registry is still copying") {
+		t.Errorf("the vet's words of its first run, its rerun refused before it ran, never said:\n%s", said.String())
+	}
+}
+
+// A vet's words with no last newline get one before the door's line (sayVetWords), which starts
+// a line of its own and so reads as the door's.
+func TestAVetsWordsWithNoNewlineLeaveTheDoorsLineItsOwn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	vet := filepath.Join(dir, "vet")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\nprintf 'vetted.x: not on this server' >&2\nexit 1\n", 0o755)
+	var said bytes.Buffer
+	side := vetSide(t, &said)
+	if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil); code == 0 {
+		t.Fatalf("the vet's refusal allowed: said:\n%s", said.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(said.String(), "\n"), "\n")
+	if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "devopsy: error: refused by ") }) {
+		t.Errorf("the door's verdict starts no line of its own:\n%s", said.String())
+	}
+}
+
+// A vet's words are said whatever ends its run at the door: where a bump it asked for fails (the
+// other project's record held past the wait, a refusal for now, startFailed), what the vet said
+// is above the door's refusal, as it is above a verdict.
+func TestAVetsWordsAreSaidWhenItsBumpFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doorDir := filepath.Join(dir, "door")
+	write(t, door.LiveUsersOf(doorDir), "devopsy-blog blog 00000000000000bb\n", 0o600)
+	// Another request holds the record of blog's starts past this one's wait.
+	held, err := generations{doorDir: doorDir}.mutex("blog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	const words = "vetted.x: taken by blog, whose starts end first"
+	v := filepath.Join(dir, "vet")
+	write(t, v, "#!/bin/sh\ncat >/dev/null\necho '"+words+"' >&2\necho 'bump blog 0'\nexit 3\n", 0o755)
+	var said bytes.Buffer
+	side := vetSide(t, &said)
+	side.gens = generations{doorDir: doorDir, log: side.log, wait: 300 * time.Millisecond}
+	code := side.vet(remote.DoorVet{Label: "vetted.*", Command: v}, nil)
+	// The control: the bump's wait ran out, and the door refused for it.
+	if code == 0 || !strings.Contains(said.String(), "refused for now: the record of blog's starts still held by another request") {
+		t.Fatalf("the bump's wait did not refuse the start: exit %d, said:\n%s", code, said.String())
+	}
+	if !strings.Contains(said.String(), words+"\n") {
+		t.Errorf("the vet's words are said nowhere once its bump failed, said:\n%s", said.String())
+	}
+}
+
+// A vet's refusal is recorded (its line of the refusals' log, its door-refused line) whatever
+// the caller does with the door's stderr, and a bump's wait for a project's record another
+// request holds is said as it comes: with the door's stderr closed the door ends with the refusal
+// kept, and with it read the caller reads of the wait while the record is held. In a helper
+// process, as the door is; the test holds the record until the door ended (closed), or until it
+// has read the wait's line (read).
+func TestAVetsRefusalIsRecordedWhateverItsCallersPipe(t *testing.T) {
+	t.Parallel()
+	for _, closed := range []bool{true, false} {
+		name := "read"
+		if closed {
+			name = "closed"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			doorImageFake(t, dir)
+			write(t, filepath.Join(dir, "sudo"), "#!/bin/sh\nshift 5\n[ \"$1\" = real ] || exit 1\nprintf '%s\\n' \"$2\"\n", 0o755)
+			private := "registry.example.com/blog/private"
+			fakeManifest(t, dir, plainManifest("private"), private+":1")
+			doorDir := filepath.Join(dir, "door")
+			write(t, door.LiveUsersOf(doorDir), "devopsy-blog blog 00000000000000bb\n", 0o600)
+			// Another request holds the record of blog's starts.
+			held, err := generations{doorDir: doorDir}.mutex("blog")
+			if err != nil {
+				t.Fatal(err)
+			}
+			let := func() {
+				if held != nil {
+					held.Close()
+					held = nil
+				}
+			}
+			defer let()
+			vet := filepath.Join(dir, "vet")
+			write(t, vet, "#!/bin/sh\ncat >/dev/null\necho 'vetted.x: taken by blog' >&2\necho 'bump blog 0'\n: >\"$0.ended\"\nexit 1\n", 0o755)
+			file := `{"name":"shop-prod","services":{"web":{"image":"` + private + `:1","user":"10001:10001","security_opt":["no-new-privileges"],"labels":{"vetted.x":"1"}}}}`
+			log, kept := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
+			write(t, log, "", 0o600)
+			write(t, kept, "", 0o600)
+			c := exec.Command(os.Args[0], "-test.run", "^$")
+			c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+kept,
+				"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "DEVOPSY_TEST_DOOR_VERB=up -d", "DEVOPSY_TEST_DOOR_ASKED=up",
+				"DEVOPSY_TEST_DOOR_FILE="+file, "DEVOPSY_TEST_DOOR_VET="+vet, "DEVOPSY_TEST_DOOR_GENERATIONS="+doorDir)
+			// The activity log's door-refused lines, and whether a refusal is kept in both records.
+			refusedLines := func() []activity.Line {
+				return slices.DeleteFunc(activityLinesAt(t, log), func(l activity.Line) bool { return l.Kind != activity.KindDoorRefused })
+			}
+			recorded := func() bool { return readString(kept) != "" && len(refusedLines()) > 0 }
+			if closed {
+				// A pipe with no reader, the door its one writer.
+				r, w, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Close()
+				c.Stderr = w
+				err = c.Start()
+				w.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				done := make(chan struct{})
+				go func() {
+					_ = c.Wait()
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-time.After(startWait):
+					_ = c.Process.Kill()
+					<-done
+					t.Fatal("the door did not end, its stderr closed and blog's record held")
+				}
+				let()
+				// The control: the vet ran to its refusal.
+				if _, err := os.Stat(vet + ".ended"); err != nil {
+					t.Fatalf("the vet never ended (the door: %s): %v", c.ProcessState, err)
+				}
+				if !recorded() {
+					t.Errorf("the vet refused, and the door ended on a closed stderr (the door: %s) with the refusal not recorded: the refusals' log %q, the activity log's door-refused lines %d",
+						c.ProcessState, readString(kept), len(refusedLines()))
+				}
+				return
+			}
+			stderr, err := c.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			lines := make(chan string)
+			go func() {
+				defer close(lines)
+				for sc := bufio.NewScanner(stderr); sc.Scan(); {
+					lines <- sc.Text()
+				}
+			}()
+			ended := false
+			defer func() {
+				if !ended {
+					_ = c.Process.Kill()
+					for range lines {
+					}
+					_ = c.Wait()
+				}
+			}()
+			// What the caller reads, up to the wait's line or the door's end.
+			var said []string
+			waited := false
+			bound := time.After(startWait)
+		read:
+			for {
+				select {
+				case line, ok := <-lines:
+					if !ok {
+						break read
+					}
+					said = append(said, line)
+					if strings.Contains(line, "waiting for the record of blog's starts") {
+						waited = true
+						break read
+					}
+				case <-bound:
+					t.Fatalf("the door neither said its wait for blog's record nor ended, said:\n%s", strings.Join(said, "\n"))
+				}
+			}
+			// The record let go, the door goes on to its end.
+			let()
+			for line := range lines {
+				said = append(said, line)
+			}
+			_ = c.Wait()
+			ended = true
+			if !recorded() {
+				t.Fatalf("the vet's refusal left no record at all (the door: %s), said:\n%s", c.ProcessState, strings.Join(said, "\n"))
+			}
+			if !waited {
+				t.Errorf("the door never said its wait for blog's record, said:\n%s", strings.Join(said, "\n"))
+			}
+		})
+	}
 }

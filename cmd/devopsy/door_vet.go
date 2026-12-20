@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os/exec"
@@ -96,13 +97,15 @@ func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 	words := ""
 	for rerun := false; ; rerun = true {
 		if err := s.stillAsked(); err != nil {
-			return doorRefusedOn(s.logger(), s.exitOf(err), fmt.Errorf("refused: %w", err))
+			return doorRefusedOn(s.logger(), s.exitOf(err), vetSaid{fmt.Errorf("refused: %w", err), words})
 		}
 		run := s.runVet(v, checked, rerun)
-		// A first run's words are said with the rerun's verdict, before the rerun's own.
+		// A first run's words are said with the rerun's verdict, before the rerun's own, and kept
+		// with them.
 		run.words, words = words+run.words, words+run.words
+		run.said = strings.TrimSpace(run.words)
 		if err := s.gens.bump(run.bumps); err != nil {
-			return s.startFailed(err)
+			return s.startFailed(vetSaid{err, run.words})
 		}
 		if rerun || !run.again || run.broken != "" || run.killed {
 			return s.vetVerdict(v, run)
@@ -118,7 +121,7 @@ func (s *doorSide) vet(v remote.DoorVet, checked []byte) int {
 // that pipe would then keep from being recorded. A rerun (rerun) has DEVOPSY_DOOR_RERUN=1, the first run none, so a vet
 // whose again would be ignored says its refusal instead.
 func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
-	var said bytes.Buffer
+	said := headBuffer{max: vetMaxOut}
 	out := capBuffer{max: vetMaxOut}
 	c := exec.Command(v.Command)
 	c.Stdin, c.Stdout, c.Stderr = bytes.NewReader(checked), &out, &said
@@ -168,9 +171,7 @@ func (s *doorSide) vetVerdict(v remote.DoorVet, run vetRun) int {
 	// vet's own on the door's output (heldOut).
 	with := func(say func()) func() {
 		return func() {
-			if run.words != "" {
-				_, _ = io.WriteString(log.Writer(), run.words)
-			}
+			sayVetWords(log, run.words)
 			say()
 		}
 	}
@@ -299,3 +300,53 @@ func readsBack(n uint64) bool {
 
 // logger is what the side says through: its own log, else report's default.
 func (s *doorSide) logger() *report.Logger { return cmp.Or(s.log, report.Default()) }
+
+// vetSaid is the error a start ends with where its vet ran and something other than its verdict
+// refused it (its user no longer asked for before a rerun, a bump that failed): words, the vet's
+// held words (vetRun.words), said above the refusal and kept in its record, wherever it is said
+// (doorRefusedSaying, startFailed, through withVetWords), as a verdict's are (vetVerdict).
+type vetSaid struct {
+	error
+	words string
+}
+
+func (v vetSaid) Unwrap() error { return v.error }
+
+// withVetWords is what, a refusal's record, with the vet's words err carries (vetSaid) kept
+// after it, and those words, "" for none, to be said (sayVetWords).
+func withVetWords(what string, err error) (string, string) {
+	var v vetSaid
+	if !errors.As(err, &v) || v.words == "" {
+		return what, ""
+	}
+	return what + ": the vet said: " + strings.TrimSpace(v.words), v.words
+}
+
+// sayVetWords says words, a vet's held words, on l's writer as the vet said them, a last line
+// with no newline ended so the door's next line starts a line of its own: the one way a vet's
+// words reach its caller.
+func sayVetWords(l *report.Logger, words string) {
+	if words == "" {
+		return
+	}
+	if !strings.HasSuffix(words, "\n") {
+		words += "\n"
+	}
+	_, _ = io.WriteString(l.Writer(), words)
+}
+
+// headBuffer keeps the first max bytes written to it and takes the rest without keeping it: a
+// vet's stderr, held to be said (vetRun.words), never past what the door reads of its stdout.
+type headBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *headBuffer) Write(p []byte) (int, error) {
+	if room := b.max - b.buf.Len(); room > 0 {
+		b.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (b *headBuffer) String() string { return b.buf.String() }

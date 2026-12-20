@@ -285,7 +285,7 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 	if unwritten {
 		adminCode = report.ActivityUnwritten.ID
 	}
-	what := err.Error()
+	what, words := withVetWords(err.Error(), err)
 	// A Failure under a mark of its kind (report.Refused) keeps its details in the log too.
 	if f := (*report.Failure)(nil); errors.As(err, &f) {
 		details := f.Details
@@ -298,6 +298,7 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 	}
 	// A wait for the project's turn that ran out writes no line, which would wait for it again.
 	doorRefuse(refusalLine{kind: doorKindOf(err), code: adminCode, none: errors.As(err, new(turnRanOut))}, what, func() {
+		sayVetWords(l, words)
 		if doorKindOf(err) == waitRanOut {
 			var ended waitEnded
 			errors.As(err, &ended)
@@ -412,6 +413,10 @@ func runDoor(args []string) int {
 	inDoor = true
 	// A code the door says for the admin is a line of the activity log.
 	report.Default().OnCode = doorCodeSaid
+	// What the door says goes to its caller's pipe through a queue that never stops the door
+	// (queuedOut), flushed within a bound before it exits or execs.
+	queueDoorOut()
+	defer flushDoorOut()
 	// What the door says, held while it holds a lock another's request or the deploy user takes.
 	report.SetDefault(report.Default().To(newHeldOut(report.Default().Writer(), report.Default().Color())))
 	asking := isActivityAsk(args)
@@ -578,7 +583,11 @@ func (s *doorSide) startFailed(err error) int {
 	case errors.As(err, &unread):
 		said = report.DoorConfigUnread
 	}
-	doorRefuse(refusalLine{kind: doorKindOf(err), code: said.ID}, fmt.Sprintf("refused: %v", err), func() { l.SayForAdmin(report.ErrorLevel, said) })
+	what, words := withVetWords(fmt.Sprintf("refused: %v", err), err)
+	doorRefuse(refusalLine{kind: doorKindOf(err), code: said.ID}, what, func() {
+		sayVetWords(l, words)
+		l.SayForAdmin(report.ErrorLevel, said)
+	})
 	return s.exitOf(err)
 }
 
