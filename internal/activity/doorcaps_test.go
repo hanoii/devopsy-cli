@@ -2061,3 +2061,41 @@ func TestDoorTurnsNameAWriterOnlyOnARequestsOwnLines(t *testing.T) {
 		}
 	}
 }
+
+// A project's counts not yet written, for its read, are its own directory's alone and of the
+// hours its age reaches; its mark's by the mark's time.
+func TestDoorPendingOfTheReadsHours(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	now := time.Now().UTC()
+	hour := now.Truncate(time.Hour)
+	who := DoorWho{As: "devopsy-shop", Project: "0123456789abcdef"}
+	for _, name := range []string{who.Project, "fedcba9876543210"} {
+		st := &DoorState{Counts: map[string]*countEntry{
+			"new": {Line: Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "exec", As: who.As, Project: name}, Hour: hour.Format(HourFormat), Count: 2, Last: Time(now)},
+		}, Owed: map[string]*countEntry{
+			"old": {Line: Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "run", As: who.As, Project: name}, Hour: hour.Add(-5 * time.Hour).Format(HourFormat), Count: 4, Last: Time(hour.Add(-5 * time.Hour))},
+		}}
+		if err := os.MkdirAll(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.write(filepath.Join(dir, name, "state")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owners := func(name string) (DoorOwner, bool) { return DoorOwner{Who: who, Level: "shop/"}, name == who.Project }
+	verbs := func(ps []Pending) string {
+		var v []string
+		for _, p := range ps {
+			v = append(v, p.Line.Verb)
+		}
+		slices.Sort(v)
+		return strings.Join(v, " ")
+	}
+	if got := verbs(DoorPendingOf(dir, who.Project, owners, nil, now.Add(-time.Hour))); got != "exec" {
+		t.Errorf("the last hour's: %q, want exec", got)
+	}
+	if got := verbs(DoorPendingOf(dir, who.Project, owners, nil, now.Add(-24*time.Hour))); got != "exec run" {
+		t.Errorf("the last day's: %q, want exec run", got)
+	}
+}

@@ -879,44 +879,66 @@ func DoorPendingLines(dir string, owners DoorOwners, read []Entry) []Pending {
 	if err != nil {
 		return nil
 	}
+	logged := paidKeys(read)
+	var ps []Pending
+	for _, de := range des {
+		if de.IsDir() {
+			ps = append(ps, doorPendingOf(dir, de.Name(), owners, logged, time.Time{})...)
+		}
+	}
+	return ps
+}
+
+// DoorPendingOf are DoorPendingLines' of the turns' directory name under dir alone, of the hours
+// since reaches (none before it for the zero time), and its mark's where its time is since.
+func DoorPendingOf(dir, name string, owners DoorOwners, read []Entry, since time.Time) []Pending {
+	return doorPendingOf(dir, name, owners, paidKeys(read), since)
+}
+
+// paidKeys are the keys the count lines of read pay by (paidKey).
+func paidKeys(read []Entry) map[string]bool {
 	logged := map[string]bool{}
 	for _, e := range read {
 		if e.Parsed && e.Line.Count > 0 {
 			logged[paidKey(e.Line)] = true
 		}
 	}
+	return logged
+}
+
+// doorPendingOf is DoorPendingOf, logged the keys the read's count lines pay by.
+func doorPendingOf(dir, name string, owners DoorOwners, logged map[string]bool, since time.Time) []Pending {
 	now := time.Now().UTC().Format(HourFormat)
 	var ps []Pending
-	for _, de := range des {
-		if !de.IsDir() {
-			continue
+	st := ReadDoorState(filepath.Join(dir, name, "state"))
+	// A wait that ran out, its lock-gave-up not written yet, by the mark's time.
+	if fi, ok := markOf(filepath.Join(dir, name)); ok && !fi.ModTime().Before(since) {
+		if o, _, known := DoorOwnerOf(dir, name, owners); known {
+			l := DoorGaveUpLine(o.Who)
+			l.Env, l.T = o.Level, Time(fi.ModTime())
+			ps = append(ps, Pending{State: PendingDue, Line: l})
 		}
-		st := ReadDoorState(filepath.Join(dir, de.Name(), "state"))
-		// A wait that ran out, its lock-gave-up not written yet, by the mark's time.
-		if fi, ok := markOf(filepath.Join(dir, de.Name())); ok {
-			if o, _, known := DoorOwnerOf(dir, de.Name(), owners); known {
-				l := DoorGaveUpLine(o.Who)
-				l.Env, l.T = o.Level, Time(fi.ModTime())
-				ps = append(ps, Pending{State: PendingDue, Line: l})
+	}
+	for _, m := range []map[string]*countEntry{st.Owed, st.Counts} {
+		for _, key := range slices.Sorted(maps.Keys(m)) {
+			e := m[key]
+			if e == nil || e.Count == 0 {
+				continue
 			}
-		}
-		for _, m := range []map[string]*countEntry{st.Owed, st.Counts} {
-			for _, name := range slices.Sorted(maps.Keys(m)) {
-				e := m[name]
-				if e == nil || e.Count == 0 {
-					continue
-				}
-				l := e.countLine()
-				if logged[paidKey(l)] {
-					continue
-				}
-				l.T = l.Last
-				state := PendingDue
-				if e.Hour == now {
-					state = PendingSoFar
-				}
-				ps = append(ps, Pending{State: state, Line: l})
+			// An hour whose end is before since is none of the read's.
+			if h, err := time.Parse(HourFormat, e.Hour); err == nil && h.Add(time.Hour).Before(since) {
+				continue
 			}
+			l := e.countLine()
+			if logged[paidKey(l)] {
+				continue
+			}
+			l.T = l.Last
+			state := PendingDue
+			if e.Hour == now {
+				state = PendingSoFar
+			}
+			ps = append(ps, Pending{State: state, Line: l})
 		}
 	}
 	return ps

@@ -87,75 +87,99 @@ const maxRead = 64 << 10
 // listed in Unread.
 func ReadSince(path string, since time.Time) (Read, error) { return readSince(path, since, nil) }
 
-// rereads bounds readSince's tries: a rotation is rare, two during one read rarer still.
+// rereads bounds holdLog's tries: a rotation is rare, two during one read rarer still.
 const rereads = 5
 
 // readSince is ReadSince, moved called after each try's listing of the rotated files (a test's
-// rotation). The live log is opened first (openPast, through a rotation's moments), then the
-// rotated files, all held while read: a rotation meanwhile (once all are open, the live log's
-// path another file or none, or the rotated files listed again not the ones held, which
-// logrotate shifts and compresses before it renames the live log) has every file read again,
-// as names have moved, so that each line is read once.
+// rotation): the files held (holdLog), then read.
 func readSince(path string, since time.Time, moved func()) (Read, error) {
-	for try := 1; ; try++ {
-		r, again, err := readSinceOnce(path, since, moved, try < rereads)
-		if !again {
-			return r, err
+	var r Read
+	h, err := holdLog(path, moved)
+	if err != nil {
+		return r, err
+	}
+	defer h.close()
+	for _, f := range h.rotated {
+		if f.f == nil {
+			if fi, err := os.Stat(f.name); err != nil || !fi.ModTime().Before(since) {
+				r.Unread = append(r.Unread, f.name)
+			}
+			continue
+		}
+		if fi, err := f.f.Stat(); err == nil && fi.ModTime().Before(since) {
+			continue
+		}
+		if err := r.readFile(f.f, f.name, since); err != nil {
+			r.Unread = append(r.Unread, f.name)
+		}
+	}
+	es, n, err := readLines(h.live, since, false)
+	if err != nil {
+		return r, err
+	}
+	r.Entries = append(r.Entries, es...)
+	r.Live = Position{Ino: inoOf(h.live), Offset: n}
+	return r, nil
+}
+
+// heldLog is the log's files as one read holds them: the live log, and its rotated files, the
+// oldest first, each nil where it could not be opened.
+type heldLog struct {
+	live    *os.File
+	rotated []held
+}
+
+// close lets every file held go.
+func (h heldLog) close() {
+	h.live.Close()
+	for _, f := range h.rotated {
+		if f.f != nil {
+			f.f.Close()
 		}
 	}
 }
 
-// readSinceOnce is one try of readSince; again where a rotation moved the files during it and
-// another try is left (more), the last reading what it holds.
-func readSinceOnce(path string, since time.Time, moved func(), more bool) (r Read, again bool, err error) {
+// holdLog holds the log at path and its rotated files for a read, moved called after each
+// try's listing of the rotated files (a test's rotation). The live log is opened first
+// (openPast, through a rotation's moments), then the rotated files, all held while read: a
+// rotation meanwhile (once all are open, the live log's path another file or none, or the
+// rotated files listed again not the ones held, which logrotate shifts and compresses before it
+// renames the live log) has every file held again, as names have moved, so that each line is
+// read once; past rereads tries, the last is held as it is.
+func holdLog(path string, moved func()) (heldLog, error) {
+	for try := 1; ; try++ {
+		h, again, err := holdLogOnce(path, moved, try < rereads)
+		if !again {
+			return h, err
+		}
+	}
+}
+
+// holdLogOnce is one try of holdLog; again where a rotation moved the files during it and
+// another try is left (more), nothing held then.
+func holdLogOnce(path string, moved func(), more bool) (h heldLog, again bool, err error) {
 	live, err := openPast(path, os.O_RDONLY)
 	if err != nil {
-		return r, false, err
+		return h, false, err
 	}
-	defer live.Close()
 	rotated, err := rotatedFiles(path)
 	if err != nil {
-		return r, false, err
+		live.Close()
+		return h, false, err
 	}
 	if moved != nil {
 		moved()
 	}
-	var hs []held
-	defer func() {
-		for _, h := range hs {
-			if h.f != nil {
-				h.f.Close()
-			}
-		}
-	}()
+	h.live = live
 	for _, name := range rotated {
 		f, _ := openRegular(name, os.O_RDONLY)
-		hs = append(hs, held{name, f})
+		h.rotated = append(h.rotated, held{name, f})
 	}
-	if fi, err := os.Lstat(path); more && (err != nil || !sameFile(fi, live) || rotatedMoved(path, hs)) {
-		return r, true, nil
+	if fi, err := os.Lstat(path); more && (err != nil || !sameFile(fi, live) || rotatedMoved(path, h.rotated)) {
+		h.close()
+		return heldLog{}, true, nil
 	}
-	for _, h := range hs {
-		if h.f == nil {
-			if fi, err := os.Stat(h.name); err != nil || !fi.ModTime().Before(since) {
-				r.Unread = append(r.Unread, h.name)
-			}
-			continue
-		}
-		if fi, err := h.f.Stat(); err == nil && fi.ModTime().Before(since) {
-			continue
-		}
-		if err := r.readFile(h.f, h.name, since); err != nil {
-			r.Unread = append(r.Unread, h.name)
-		}
-	}
-	es, n, err := readLines(live, since, false)
-	if err != nil {
-		return r, false, err
-	}
-	r.Entries = append(r.Entries, es...)
-	r.Live = Position{Ino: inoOf(live), Offset: n}
-	return r, false, nil
+	return h, false, nil
 }
 
 // held is a rotated file listed, f nil where it could not be opened.
