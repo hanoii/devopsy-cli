@@ -807,8 +807,8 @@ func releaseFailed(result string) bool {
 // follow would be a process of the deploy user's that never ends, behind the door's bounded
 // reads.
 func followRefused() int {
-	report.Default().Say(report.ErrorLevel, "--follow is not open to project users", nil,
-		report.Hint("to see the newest lines, run --activity again, with --since for how far back it reads"))
+	report.Default().Say(report.ErrorLevel, "following the activity log is the server's deploy user's, never a project user's: nothing read", nil,
+		report.Hint("to see the newest lines, run --activity without --follow, with --since to set how far back it reads"))
 	return 1
 }
 
@@ -881,7 +881,7 @@ func readOwnActivity(age string) ([]activity.Entry, int) {
 		if doorRefusedIt(err) {
 			return nil, 1
 		}
-		return nil, failErr(fmt.Errorf("the door did not answer the read of the activity log: %w", err))
+		return nil, failErr(fmt.Errorf("the door gave no lines of the activity log: %w", err))
 	}
 	return activityEntries(string(out)), -1
 }

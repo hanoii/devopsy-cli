@@ -78,7 +78,8 @@ func (s *doorSide) activityRead(age string, deadline time.Time) int {
 	}
 	g, id := s.writer.log, s.writer.project
 	if id == "" {
-		l.Info(s.policy.User + " has no project id yet, and the activity log is read by it: no line shown")
+		l.Say(report.InfoLevel, "no line of the activity log shown: "+s.policy.User+" has no project id yet", []string{"the door finds a project's lines by its id"},
+			report.Hint("to give "+s.policy.User+" a project id, ask the server's admin to run --project-users add for "+s.policy.Project+" again"))
 		return 0
 	}
 	lock, err := takeReadLock(doorReadLockOf(s.writer.turns.dir), s.policy.Project)
@@ -124,7 +125,7 @@ func (s *doorSide) activityRead(age string, deadline time.Time) int {
 		return 1
 	}
 	if read.Short || short || cut {
-		l.Info(fmt.Sprintf("older lines of the activity log left out: a read shows the newest, %d MiB of them at most, read within %s", activityReadMax>>20, boundWords(activityReadWait)))
+		l.Info("older lines of the activity log left out", fmt.Sprintf("a read shows the newest %d MiB at most, and stops after %s", activityReadMax>>20, boundWords(activityReadWait)))
 	}
 	return 0
 }
@@ -158,7 +159,7 @@ func takeReadLock(file, project string) (*pathlock.Lock, error) {
 			if err != nil {
 				return err
 			}
-			return forNow{errors.New("refused for now: another read of " + project + "'s activity is under way: try again once it ends")}
+			return forNow{errors.New(waitLine("another --activity for " + project + " is still running"))}
 		}
 		return nil
 	})
@@ -167,6 +168,6 @@ func takeReadLock(file, project string) (*pathlock.Lock, error) {
 // noActivityLog says a read finds no log on this server, and is the read's exit: said by the
 // door, which the client then says nothing more of.
 func noActivityLog(l *report.Logger) int {
-	l.Error("this server has no activity log")
+	l.Say(report.ErrorLevel, "this server has no activity log", nil, report.Fix("ask the server's admin to run --server-setup, which makes it"))
 	return doorRefusal(false)
 }

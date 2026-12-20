@@ -586,30 +586,41 @@ then says `went on without the server's activity log`.
 
 ### A project user's `--activity`
 
-A project user's `--activity` shows its own project's lines, which the
-door reads for it, matched by its project's id:
+A project user's `--activity` shows only its own project's lines. The
+door reads them for the project user, and finds them by the project's
+id.
 
-- the door's lines about its requests, its own claims, its
-  `not-written` lines, and the admin's lines about it (an SSH key added
-  or removed, its processes ended, its removal and destroy, the end of
-  its add);
-- never a line of the server's own, of another project, or of a
-  project user that had its name before it;
-- never what held a lock (`held`) or an SSH key's comment (`comment`),
-  and on the admin's lines about it, never who ran the admin's command
-  or from where (`by`, `from`, `run`) or its `pid`; each line's words
-  are written again from what it shows, so they name none of these
-  either;
-- no line of a kind the server's devopsy does not know.
+It shows:
 
-It shows the newest lines within `--since`: 1 MiB of them at most, read
-within 30 seconds. When that leaves older lines out, devopsy says so.
-After them come its counts not yet written, of the hours within
-`--since`, and its operations with no end yet, read from its own files.
-One read at a time per project user: a second one, while the first
-runs, is refused for now. A project user with no id yet ([Project
-users](project-users.md#setting-up-a-server)) is shown no line.
-`--follow` is refused, before anything is read.
+- the door's lines about the project user's requests;
+- the project user's own claims;
+- the project user's `not-written` lines;
+- the admin's lines about the project user: an SSH key added or
+  removed, its processes ended, its removal (`--project-users remove`,
+  and with `--destroy`), and the end of its `--project-users add`.
+
+It never shows:
+
+- a line of the server's own, of another project, or of a project user
+  that had the same name before;
+- a line of a kind the server's devopsy does not know;
+- what held a lock (`held`) or an SSH key's comment (`comment`);
+- on the admin's lines, who ran the admin's command or from where
+  (`by`, `from`, `run`), or its `pid`.
+
+The words of each line are written again from the fields it shows, so
+they name none of these either.
+
+The door shows the newest lines within `--since`, 1 MiB at most, and
+stops reading after 30 seconds. When that leaves older lines out,
+devopsy says so. After the lines come the project user's counts not yet
+written, for the hours within `--since`, and its operations with no end
+yet, read from the project user's own files.
+
+A project user runs one `--activity` at a time: a second one, while the
+first is still running, is refused for now. A project user with no
+project id yet ([Project users](project-users.md#setting-up-a-server))
+is shown no line. `--follow` is refused before anything is read.
 
 ### Counted lines
 
