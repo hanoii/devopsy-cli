@@ -266,3 +266,34 @@ func TestReview1OpusAReadWholeSaysNothingLeftOut(t *testing.T) {
 		t.Errorf("a whole read with a count made mid-scan: exit %d, said %q, shown:\n%s", code, said, out)
 	}
 }
+
+// BUG (review 1, Opus): a project user's own view drops its open operations past 20 with no word.
+// ownShown takes the user's own records through userRecords, whose cap (maxUserRecords) bounds
+// what the admin's --activity reads of a project user's answer; on the user's own view, read as
+// itself from its own files at no cost of the deploy user's, the cap only hides the 21st
+// operation on: a view presented as whole with a gap in it. Each listing should be taken whole
+// there (or the cut said).
+func TestReview1OpusAProjectUsersViewListsAllItsOpenOperations(t *testing.T) {
+	t.Parallel()
+	pid := os.Getpid()
+	var before []activity.Entry
+	for i := range maxUserRecords + 5 {
+		before = append(before, activity.Parse(activity.OpenLine(activity.OpenRunning, activity.Line{T: "2026-12-01T14:02:11.412Z",
+			Op: "1764597611." + strconv.FormatInt(int64(0x100000+i), 16), Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid})))
+	}
+	b, err := activity.Encode(activity.Line{T: "2026-12-01T14:00:00.000Z", As: "devopsy-shop", Project: testProjectID, Kind: activity.KindCompose,
+		Phase: activity.PhaseExec, Env: "shop/prod", Verb: "up"}, time.Time{}, activity.MaxLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := []activity.Entry{activity.Parse(strings.TrimSuffix(string(b), "\n"))}
+	open := 0
+	for _, e := range ownShown(answer, before, nil, "devopsy-shop", strconv.Itoa(os.Getuid())) {
+		if e.Open != "" {
+			open++
+		}
+	}
+	if open != len(before) {
+		t.Errorf("%d open operations of %d shown", open, len(before))
+	}
+}
