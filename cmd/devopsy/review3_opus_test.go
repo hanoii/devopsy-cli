@@ -170,3 +170,23 @@ func TestReview3OpusAFirstRunsWordsAreSaidWhenItsRerunIsRefused(t *testing.T) {
 		t.Errorf("the vet's words of its first run, its rerun refused before it ran, never said:\n%s", said.String())
 	}
 }
+
+// Review round 3 (Opus), a failing test that proves a bug: a vet's words are said as they came,
+// then the door's verdict (vetVerdict): words that do not end in a newline put the door's line on
+// their last row, where it no longer starts a line of its own, so it no longer reads as the
+// door's (each line starting with devopsy's prefix, Conventions' Output).
+func TestReview3OpusAVetsWordsWithNoNewlineLeaveTheDoorsLineItsOwn(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	vet := filepath.Join(dir, "vet")
+	write(t, vet, "#!/bin/sh\ncat >/dev/null\nprintf 'vetted.x: not on this server' >&2\nexit 1\n", 0o755)
+	var said bytes.Buffer
+	side := vetSide(t, &said)
+	if code := side.vet(remote.DoorVet{Label: "vetted.*", Command: vet}, nil); code == 0 {
+		t.Fatalf("the vet's refusal allowed: said:\n%s", said.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(said.String(), "\n"), "\n")
+	if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, "devopsy: error: refused by ") }) {
+		t.Errorf("the door's verdict starts no line of its own:\n%s", said.String())
+	}
+}
