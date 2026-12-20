@@ -1195,10 +1195,8 @@ func TestAClaimIsANoteOfItsOwnClaimsAlone(t *testing.T) {
 
 // A project user's first add gives its project an id while it runs, which its end carries and
 // its start, written before, does not (projectusers.go's op.set): the two are one operation of
-// the deploy user's, paired in one row, never a start with no end written beside its end.
-//
-// Bug: keyOf pairs by whose (as, project, claim), so the start without the id and the end with
-// it are two rows, the start shown as `no end written` (seen on a server, --project-users add).
+// the deploy user's, paired in one row, never a start with no end written beside its end. A
+// project is whose a line is only on a project user's line (whoseOf).
 func TestAProjectUsersAddPairsWithTheIdItGave(t *testing.T) {
 	t.Parallel()
 	ops := activityOps(activityEntries(strings.Join([]string{

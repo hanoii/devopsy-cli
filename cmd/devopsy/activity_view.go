@@ -489,7 +489,15 @@ type whose struct {
 	claim       bool
 }
 
-func whoseOf(l activity.Line) whose { return whose{l.As, l.Project, l.Claim} }
+// whoseOf is l's whose. Its project names its writer only on a project user's line (its as, the
+// door's and the claims'); on the deploy user's it names the line's subject, a project user an
+// add gives an id while it runs (its end carrying the id, its start none), and is no whose.
+func whoseOf(l activity.Line) whose {
+	if l.As == "" {
+		return whose{claim: l.Claim}
+	}
+	return whose{l.As, l.Project, l.Claim}
+}
 
 // sameWhose says whether a note n may be placed under an operation whose line is l: only one of
 // the same whose, a claim never under a fact or another user's operation, whatever op it names.
