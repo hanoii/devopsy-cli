@@ -234,10 +234,23 @@ func syncKeyWords(l Line) string {
 	return w
 }
 
-// notWrittenWords are a not-written line's: what it stands for, by its kind and its verb or
-// class, on which environment, the count saying how many (countWords).
+// notWrittenWords are a not-written line's, the door's own: what it stands for, the door's lines
+// or a project user's claims, past a cap on which environment, or past their total in its
+// project's (for), by its kind and its verb or class, the count saying how many (countWords).
 func notWrittenWords(l Line) string {
-	w := "lines past their cap not written: " + l.Capped
+	what, past := "lines", "cap"
+	if l.Claim {
+		what = "claims"
+	}
+	switch {
+	case l.Env != "":
+		past += " on " + l.Env
+	case l.For != "":
+		past = "total in " + l.For + "'s environments"
+	default:
+		past = "total"
+	}
+	w := what + " past their " + past + " not written: " + l.Capped
 	switch {
 	case l.Verb != "":
 		w += " " + l.Verb
@@ -247,9 +260,6 @@ func notWrittenWords(l Line) string {
 		} else if form, ok := strings.CutPrefix(l.What, "form:"); ok {
 			w += " (a util container: " + strings.ReplaceAll(form, "-", " ") + ")"
 		}
-	}
-	if l.Env != "" {
-		w += " on " + l.Env
 	}
 	return w
 }
@@ -265,7 +275,7 @@ var doorKinds = []Kind{
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Asked: l.Asked, Exit: l.Exit, What: l.What, Code: l.Code, As: l.As, Project: l.Project}, true
 	}},
 	{Name: KindNotWritten, Phase: PhaseNote, Words: notWrittenWords, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Capped: l.Capped, Verb: l.Verb, What: l.What, As: l.As, Project: l.Project, Claim: l.Claim}, true
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, For: l.For, Capped: l.Capped, Verb: l.Verb, What: l.What, As: l.As, Project: l.Project, Claim: l.Claim}, true
 	}},
 }
 

@@ -2,6 +2,8 @@ package activity
 
 import (
 	"encoding/json"
+	"fmt"
+	"maps"
 	"math/rand/v2"
 	"path/filepath"
 	"reflect"
@@ -274,6 +276,89 @@ func TestAClaimedGiveUpNamesItsLock(t *testing.T) {
 		}
 		if back.Lock == "" || strings.Contains(back.Msg, "the  lock") {
 			t.Errorf("a wait given up on lock %q, claimed: written with lock %q, its words %q", lock, back.Lock, back.Msg)
+		}
+	}
+}
+
+// A claim's words read whole whatever field off its form the door dropped (Claimed): a kind's
+// words never just lose the value they name, which would leave words like "current is now"
+// with nothing after them, but say the line without it. Each field a claim may carry is
+// dropped in turn, at every phase and result its kind has, but one whose loss refuses the claim
+// whole (a lock-gave-up's lock).
+func TestAClaimsWordsReadWholeWithAFieldDropped(t *testing.T) {
+	t.Parallel()
+	// A value of each field a claim may carry, each its own words, in its form.
+	samples := map[string]any{
+		"op": "1764597611.0000aa", "env": "shop/prod", "by": "ops@laptop", "run": "https://ci.example.com/run/7",
+		"from": "192.0.2.10 50022", "step": "run", "at": Places[0], "release": "20261201120000",
+		"snapshot": "20261202130000", "service": "websvc", "parent": "pardev", "child": "chldenv",
+		"prev": "20261130110000", "mark": MarkCopy, "v": "v9.8.7", "code": "W0016", "commit": strings.Repeat("ab", 20),
+		"branch": "brnch", "mode": "image", "role": "rolex", "lock": LockRelease, "asked": "--release",
+		"held": "held by vm9 for 12s", "what": "variables", "command": "cmdx",
+		"down": []string{"downsvc"}, "changed": []string{"chgsvc"}, "same": []string{"samesvc"},
+	}
+	// formed is the claim the door writes of m, false where it refuses it whole.
+	formed := func(m map[string]any) (Line, bool) {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ask Line
+		if err := json.Unmarshal(b, &ask); err != nil {
+			t.Fatal(err)
+		}
+		l, err := Claimed(ask, "shop")
+		return l, err == nil
+	}
+	for _, k := range Kinds {
+		if k.Asked == nil {
+			continue
+		}
+		type variant struct{ phase, result string }
+		var variants []variant
+		if k.Phase != PhaseEnd {
+			variants = append(variants, variant{k.Phase, ""})
+		}
+		if k.Phase == PhaseStart || k.Phase == PhaseEnd {
+			for _, r := range Results {
+				variants = append(variants, variant{PhaseEnd, r})
+			}
+		}
+		for _, v := range variants {
+			full := map[string]any{"kind": k.Name, "phase": v.phase}
+			if v.result != "" {
+				full["result"] = v.result
+			}
+			for _, f := range k.Asked {
+				if s, ok := samples[f]; ok {
+					full[f] = s
+				}
+			}
+			l, ok := formed(full)
+			if !ok {
+				t.Fatalf("%s %s %s with every field: refused", k.Name, v.phase, v.result)
+			}
+			words := k.Words(l)
+			for _, f := range k.Asked {
+				s, ok := samples[f]
+				if !ok || f == "env" {
+					continue
+				}
+				value := fmt.Sprint(s)
+				if list, ok := s.([]string); ok {
+					value = list[0]
+				}
+				if !strings.Contains(words, value) {
+					continue
+				}
+				dropped := maps.Clone(full)
+				delete(dropped, f)
+				// A field the claim cannot do without refuses it whole: no words to read.
+				l, ok := formed(dropped)
+				if got := k.Words(l); ok && got == strings.Replace(words, value, "", 1) {
+					t.Errorf("%s %s %s with no %s: %q, the words of %q with its value left out", k.Name, v.phase, v.result, f, got, words)
+				}
+			}
 		}
 	}
 }

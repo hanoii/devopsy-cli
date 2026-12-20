@@ -115,7 +115,8 @@ func TestDoorTurnCapsByTheLog(t *testing.T) {
 			nw = append(nw, l)
 		}
 	}
-	if len(nw) != 2 || nw[0].Env != "shop/prod" || nw[0].Capped != KindCompose || nw[0].Verb != "up" || nw[1].Env != "" || nw[1].Verb != "up" {
+	// The total's line is of no one environment: its project's, by name (for).
+	if len(nw) != 2 || nw[0].Env != "shop/prod" || nw[0].For != "" || nw[0].Capped != KindCompose || nw[0].Verb != "up" || nw[1].Env != "" || nw[1].For != "shop" || nw[1].Verb != "up" {
 		t.Errorf("the not-written lines: %+v", nw)
 	}
 	st := ReadDoorState(state)

@@ -686,7 +686,7 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	} else {
 		cells[0] = l.T
 	}
-	cells[1] = cmp.Or(l.Env, "(server)")
+	cells[1] = cmp.Or(l.Env, projectLevel(l), "(server)")
 	cells[2] = l.Kind
 	cells[3] = l.Result
 	if l.Phase != activity.PhaseEnd {
@@ -702,7 +702,7 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 		cells[6] += ", so far"
 	}
 	// A project user's devopsy's line says it is a claim, never a fact of the door's.
-	if l.Claim {
+	if aClaim(l) {
 		cells[6] = claimedWords + cells[6]
 	}
 	for i := range cells {
@@ -713,6 +713,19 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 
 // claimedWords start a claim's words in the view: what a project user's devopsy says it did.
 const claimedWords = "claimed: "
+
+// aClaim says whether l is a project user's claim: claim set on any line but a not-written one,
+// the door's own, whose claim says the lines it stands for were claims.
+func aClaim(l activity.Line) bool { return l.Claim && l.Kind != activity.KindNotWritten }
+
+// projectLevel is the place of a door's line of no environment that names its project (for): its
+// project's level, <project>/, else none.
+func projectLevel(l activity.Line) string {
+	if l.As == "" || l.For == "" {
+		return ""
+	}
+	return l.For + "/"
+}
 
 // doorFact says whether l is a line the door wrote for a project user: its as, and no claim.
 func doorFact(l activity.Line) bool { return l.As != "" && !l.Claim }

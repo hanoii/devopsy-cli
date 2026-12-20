@@ -185,9 +185,13 @@ func capKey(l Line) string {
 
 // overKey is the not-written line l counts under past a cap (env its environment) or a total
 // (env ""), as its count key (KindNotWritten's): its kind, and for a fact its verb or class,
-// whose; never a claimed field.
+// whose; never a claimed field. One of no environment names its project (for), whose lines it
+// stands for in any of its environments.
 func overKey(l Line, env string) Line {
 	k := Line{Kind: KindNotWritten, Phase: PhaseNote, Env: env, Capped: l.Kind, As: l.As, Project: l.Project, Claim: l.Claim}
+	if env == "" {
+		k.For, _, _ = strings.Cut(l.Env, "/")
+	}
 	if !l.Claim {
 		k.Verb, k.What = l.Verb, l.What
 	}

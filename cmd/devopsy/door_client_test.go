@@ -1405,7 +1405,7 @@ func TestProjectUserAsksTheDoorForALine(t *testing.T) {
 	}
 	// A door that answers past askQuiet: the ask's wait said, then its end with its time where
 	// the line went in, and none where it failed (lost).
-	const waiting, end = "devopsy: waiting for the server's activity log, up to ", "devopsy: done waiting for the server's activity log"
+	const waiting, end, gaveUp = "devopsy: waiting for the server's activity log, up to ", "devopsy: done waiting for the server's activity log", "devopsy: went on without the server's activity log\n"
 	for _, code := range []int{0, doorWaitRanOut} {
 		write(t, exit, strconv.Itoa(code), 0o644)
 		write(t, hold, "", 0o644)
@@ -1420,7 +1420,7 @@ func TestProjectUserAsksTheDoorForALine(t *testing.T) {
 		os.Remove(hold)
 		err := <-done
 		out := strings.TrimPrefix(said.String(), before)
-		if (err == nil) != (code == 0) || strings.Contains(out, end) != (code == 0) || strings.Contains(out, "another request") || strings.Contains(out, "sudo:") || strings.Contains(out, "unproven") {
+		if (err == nil) != (code == 0) || strings.Contains(out, end) != (code == 0) || strings.HasSuffix(out, gaveUp) == (code == 0) || strings.Contains(out, "another request") || strings.Contains(out, "sudo:") || strings.Contains(out, "unproven") {
 			t.Errorf("an ask past its quiet time the door exits %d: %v, said:\n%s", code, err, out)
 		}
 	}

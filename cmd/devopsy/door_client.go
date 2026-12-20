@@ -182,7 +182,7 @@ func doorAsked(stdin io.Reader, max int, within time.Duration, what string, args
 		}
 	}
 	// doorAnswer ends within its bound, so the wait ends with it; its own error is the ask's.
-	_ = boundedWait{what: what, bound: doorAskedBound(within), quiet: askQuiet, done: done}.wait(context.Background(), report.Default(), ended)
+	_ = boundedWait{what: what, bound: doorAskedBound(within), quiet: askQuiet, done: done, dropped: true}.wait(context.Background(), report.Default(), ended)
 	<-done
 	return out, err
 }

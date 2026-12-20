@@ -255,7 +255,29 @@ func (l *Line) SetDown(names []string) {
 }
 
 // downWords is l's Down in words (serviceList).
-func downWords(l Line) string { return serviceList(l.Down, l.DownMore) }
+func downWords(l Line) string {
+	if len(l.Down)+l.DownMore == 0 {
+		return "some services"
+	}
+	return serviceList(l.Down, l.DownMore)
+}
+
+// named is a thing's words by its noun and its name ("release 20261201120000"), or the noun
+// alone ("a release") where the line names none: a claim's field the door dropped.
+func named(noun, name string) string {
+	if name == "" {
+		return "a " + noun
+	}
+	return noun + " " + name
+}
+
+// nameOr is name, or words where the line names none: a claim's field the door dropped.
+func nameOr(name, words string) string {
+	if name == "" {
+		return words
+	}
+	return name
+}
 
 // serviceList is a capped list of services (capList) in words, with the count of the rest,
 // written as every list of services is (report.Names).
@@ -543,7 +565,7 @@ var Kinds = []Kind{
 	{Name: KindRestoreData, Phase: PhaseStart, Words: operationWords},
 	{Name: KindReload, Phase: PhaseStart, Words: operationWords},
 	{Name: KindUpload, Phase: PhaseNote, Words: func(l Line) string {
-		w := "release " + l.Release + " uploaded"
+		w := named("release", l.Release) + " uploaded"
 		if l.Mode != "" {
 			w += " (" + l.Mode + " mode)"
 		}
@@ -560,9 +582,17 @@ var Kinds = []Kind{
 		}
 		return w
 	}},
-	{Name: KindSwitch, Phase: PhaseNote, Words: func(l Line) string { return "current is now " + l.Release }},
-	{Name: KindRole, Phase: PhaseNote, Words: func(l Line) string { return "role " + l.Role + " taken by " + l.Env }},
+	{Name: KindSwitch, Phase: PhaseNote, Words: func(l Line) string {
+		if l.Release == "" {
+			return "a release is now current"
+		}
+		return "current is now " + l.Release
+	}},
+	{Name: KindRole, Phase: PhaseNote, Words: func(l Line) string { return named("role", l.Role) + " taken by " + l.Env }},
 	{Name: KindPrune, Phase: PhaseNote, Words: func(l Line) string {
+		if l.Release == "" {
+			return "pruning failed" + exitWords(l) + " after a release: the release is live"
+		}
 		return "pruning after release " + l.Release + " failed" + exitWords(l) + ": the release is live"
 	}},
 	{Name: KindLeftDown, Phase: PhaseNote, Words: func(l Line) string { return downWords(l) + " did not start again" }},
@@ -610,13 +640,15 @@ var Kinds = []Kind{
 	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
 	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
 	{Name: KindStartedAgain, Phase: PhaseNote, Words: func(l Line) string {
-		w := serviceList(l.Changed, l.More) + " started again, "
+		w := nameOr(serviceList(l.Changed, l.More), "some services") + " started again, "
 		if l.Snapshot != "" {
 			return w + "left stopped by snapshot " + l.Snapshot + ", cut off"
 		}
 		return w + "left down by an earlier operation"
 	}},
-	{Name: KindWriterEnded, Phase: PhaseNote, Words: func(l Line) string { return "the writer an import of " + l.Service + " left running ended" }},
+	{Name: KindWriterEnded, Phase: PhaseNote, Words: func(l Line) string {
+		return "the writer an import of " + nameOr(l.Service, "a service") + " left running ended"
+	}},
 	{Name: KindExport, Phase: PhaseStart, Words: dataWords},
 	{Name: KindImport, Phase: PhaseStart, Words: dataWords},
 	{Name: KindImportResolved, Phase: PhaseStart, Words: dataWords},
@@ -625,13 +657,17 @@ var Kinds = []Kind{
 	{Name: KindSnapshotRemove, Phase: PhaseStart, Words: removalWords},
 	{Name: KindSnapshotExport, Phase: PhaseStart, Words: dataWords},
 	{Name: KindSnapshotImport, Phase: PhaseStart, Words: dataWords},
-	{Name: KindSnapshotFinished, Phase: PhaseNote, Words: func(l Line) string { return "snapshot " + l.Snapshot + ", cut off past its stopped pass, finished" }},
-	{Name: KindSnapshotDropped, Phase: PhaseNote, Words: func(l Line) string { return "snapshot " + l.Snapshot + ", cut off before it was complete, removed" }},
+	{Name: KindSnapshotFinished, Phase: PhaseNote, Words: func(l Line) string {
+		return named("snapshot", l.Snapshot) + ", cut off past its stopped pass, finished"
+	}},
+	{Name: KindSnapshotDropped, Phase: PhaseNote, Words: func(l Line) string {
+		return named("snapshot", l.Snapshot) + ", cut off before it was complete, removed"
+	}},
 	{Name: KindSnapshotPruned, Phase: PhaseNote, Words: func(l Line) string {
 		if l.Release != "" {
-			return "release snapshot " + l.Snapshot + " pruned: its release " + l.Release + " is gone"
+			return named("release snapshot", l.Snapshot) + " pruned: its release " + l.Release + " is gone"
 		}
-		return "snapshot " + l.Snapshot + " pruned past keep"
+		return named("snapshot", l.Snapshot) + " pruned past keep"
 	}},
 	{Name: KindDestroy, Phase: PhaseStart, RecordCut: true, Words: destroyWords},
 	{Name: KindReleasesRemove, Phase: PhaseStart, Words: removalWords},
@@ -642,7 +678,7 @@ var Kinds = []Kind{
 		return "releases " + listWords(l) + " pruned past keep"
 	}},
 	{Name: KindFetchRecovered, Phase: PhaseNote, Words: func(l Line) string {
-		return "the fetch of release " + l.Release + " was cut off: the release marked failed, what it fetched bookmarked"
+		return "the fetch of " + named("release", l.Release) + " was cut off: the release marked failed, what it fetched bookmarked"
 	}},
 	{Name: KindMovedRemoved, Phase: PhaseNote, Words: func(l Line) string { return "what a destroy cut off left moved aside removed" }},
 	{Name: KindLeftoverRemoved, Phase: PhaseNote, Words: func(l Line) string {
@@ -663,8 +699,8 @@ var Kinds = []Kind{
 		}
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Verb: l.Verb, Service: l.Service, Redirected: l.Redirected, TTY: l.TTY, By: l.By, As: l.As, Project: l.Project}, true
 	}},
-	{Name: KindCommand, Phase: PhaseExec, Words: func(l Line) string { return "project command " + l.Command + " ran" }},
-	{Name: KindCapability, Phase: PhaseExec, Words: func(l Line) string { return "capability " + l.Command + " ran" }},
+	{Name: KindCommand, Phase: PhaseExec, Words: func(l Line) string { return named("project command", l.Command) + " ran" }},
+	{Name: KindCapability, Phase: PhaseExec, Words: func(l Line) string { return named("capability", l.Command) + " ran" }},
 	{Name: KindShell, Phase: PhaseExec, Words: shellWords, CountKey: func(l Line) (Line, bool) {
 		if l.Interactive {
 			return Line{}, false
@@ -680,7 +716,7 @@ var Kinds = []Kind{
 		return "a shell opened on the host, in the environment"
 	}},
 	{Name: KindForward, Phase: PhaseExec, Words: func(l Line) string {
-		return fmt.Sprintf("a forward opened to %s's port %d", l.Service, l.Port)
+		return fmt.Sprintf("a forward opened to %s's port %d", nameOr(l.Service, "a service"), l.Port)
 	}, CountKey: func(l Line) (Line, bool) {
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, Port: l.Port, By: l.By}, true
 	}},
@@ -1071,23 +1107,24 @@ func dataSubject(l Line) (s, done string) {
 		}
 		return " of " + id
 	}
+	service := nameOr(l.Service, "a service")
 	switch l.Kind {
 	case KindExport:
-		return "the export of " + l.Service + "'s data", l.Service + "'s data exported"
+		return "the export of " + service + "'s data", service + "'s data exported"
 	case KindImport:
-		return "the import of " + l.Service + "'s data", l.Service + "'s data imported"
+		return "the import of " + service + "'s data", service + "'s data imported"
 	case KindImportResolved:
-		return "resolving the import of " + l.Service, "the import of " + l.Service + " resolved: its data accepted as it is"
+		return "resolving the import of " + service, "the import of " + service + " resolved: its data accepted as it is"
 	case KindSnapshot:
 		if l.Snapshot == "" {
 			return "the snapshot" + of(l.Release), "a snapshot" + of(l.Release) + " taken"
 		}
 		return "snapshot " + l.Snapshot + of(l.Release), "snapshot " + l.Snapshot + of(l.Release) + " taken"
 	case KindReleaseSnapshot:
-		s = "release snapshot " + l.Snapshot + of(l.Release) + ": its tars"
+		s = named("release snapshot", l.Snapshot) + of(l.Release) + ": its tars"
 		return s, s + " done"
 	case KindSnapshotExport:
-		return "the export of snapshot " + l.Snapshot, "snapshot " + l.Snapshot + " exported"
+		return "the export of " + named("snapshot", l.Snapshot), named("snapshot", l.Snapshot) + " exported"
 	case KindSnapshotImport:
 		if l.Snapshot == "" {
 			return "the import of a snapshot", "a snapshot imported"
@@ -1138,13 +1175,20 @@ func dataWords(l Line) string {
 func removalWords(l Line) string {
 	what := removalOf(l)
 	if l.Phase == PhaseStart {
+		if len(l.Changed) == 0 && l.More == 0 {
+			return "removing " + what
+		}
 		return "removing " + what + " " + listWords(l)
 	}
 	removed := removedWords(l)
 	switch l.Result {
 	case ResultOK:
-		if len(l.Changed) == 0 {
+		switch {
+		case len(l.Changed) == 0 && l.More == 0:
 			return "no " + what + " removed: those asked were gone already"
+		case len(l.Changed) == 0:
+			// Its ids all dropped (a claim's off their form), counted alone.
+			return fmt.Sprintf("%d %s removed", l.More, what)
 		}
 		return what + " " + listWords(l) + " removed"
 	case ResultRefused:
@@ -1233,9 +1277,9 @@ func markWords(l Line) string {
 	case MarkFinish:
 		return "the copy from " + other(l.Parent) + " completed, but its finish failed"
 	case MarkImport:
-		return "the import of " + l.Service + " did not complete"
+		return "the import of " + nameOr(l.Service, "a service") + " did not complete"
 	case MarkRestore:
-		return "the restore of snapshot " + l.Snapshot + " did not complete"
+		return "the restore of " + named("snapshot", l.Snapshot) + " did not complete"
 	}
 	return "the data did not complete"
 }
@@ -1397,9 +1441,9 @@ func operationWords(l Line) string {
 		}
 		return w
 	case ResultRolledBack:
-		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is live again"
+		return s + " did not stay live" + exitWords(l) + ": " + nameOr(l.Prev, "the previous release") + " is live again"
 	case ResultRolledBackDown:
-		return s + " did not stay live" + exitWords(l) + ": " + l.Prev + " is current again, but its services may be down"
+		return s + " did not stay live" + exitWords(l) + ": " + nameOr(l.Prev, "the previous release") + " is current again, but its services may be down"
 	case ResultNoneLive:
 		return s + " did not stay live" + exitWords(l) + ": nothing is current"
 	}
@@ -1429,7 +1473,7 @@ func CutWords(l Line) string {
 	case AtSwitch:
 		return s + " was cut off past its switch: its run step may not have run"
 	case AtRestart:
-		return "the restart of " + l.Prev + " after " + l.Release + " failed was cut off: its run step may not have run"
+		return "the restart of " + nameOr(l.Prev, "the previous release") + " after " + nameOr(l.Release, "a release") + " failed was cut off: its run step may not have run"
 	case AtLive:
 		return s + " was cut off once live: what follows its switch (its after steps, the prune) may not have run"
 	case AtDown:
@@ -1482,7 +1526,7 @@ func dataCutWords(l Line) string {
 	s, _ := dataSubject(l)
 	switch l.Kind {
 	case KindReleaseSnapshot:
-		s = "release snapshot " + l.Snapshot
+		s = named("release snapshot", l.Snapshot)
 		if l.Release != "" {
 			s += " of " + l.Release
 		}
@@ -1494,7 +1538,7 @@ func dataCutWords(l Line) string {
 	case AtStopped:
 		return stoppedWords(s+" was cut off", l)
 	case AtData:
-		return s + " was cut off in its write: nothing runs on it until an import of " + l.Service + " completes"
+		return s + " was cut off in its write: nothing runs on it until an import of " + nameOr(l.Service, "its service") + " completes"
 	case AtTars:
 		return s + " was cut off in its tars: the next snapshot here finishes or removes it"
 	case AtTaken:

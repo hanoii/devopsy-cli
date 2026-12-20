@@ -94,7 +94,7 @@ Its keys come in this order, each where it has a value:
 | `t` | the server's clock, UTC, to the millisecond |
 | `as` | on a line the door wrote, the login of the project user that asked ([Behind the door](#behind-the-door)) |
 | `project` | on a project user's lines, its project's id where the server keeps one |
-| `claim` | `true` on a line a project user's devopsy asked the door to write ([A project user's devopsy](#a-project-users-devopsy)) |
+| `claim` | `true` on a line a project user's devopsy asked the door to write ([A project user's devopsy](#a-project-users-devopsy)), and on the door's `not-written` line for such lines |
 | `op` | the invocation's id, the same in every session one devopsy opens, and the sync's id: a sync's lines on both servers carry it |
 | `kind` | what it was, one of the kinds below |
 | `phase` | `start`, `end`, `note` (a line within an operation, or a read), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
@@ -127,7 +127,7 @@ Its keys come in this order, each where it has a value:
 | `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`, a project's `activity`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
-| `for` | on a project user's lines, its project by name |
+| `for` | on a project user's lines, the user's project by name; on a `not-written` line with no `env`, the project whose lines it stands for |
 | `flags` | on a compose line the door wrote, compose's flags after its command, by name, never their values |
 | `image`, `digest` | on an `image-fetch`, the image as the compose file names it and the digest fetched |
 | `capped` | on a `not-written` line, the kind of the lines not written |
@@ -395,7 +395,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `image-fetch` | a note, as the door starts to fetch an image from its registry for a project user, its `image` and `digest` | `fetching <image> from its registry (<digest>)` |
 | `sync-key-added` | one line, as the door authorizes a sync's key for a project user's login, before the key is in place, its `env` the child's, its `op` the sync's | `a sync's key <fingerprint> authorized for <env>` |
 | `door-refused` | a note, a request the door refused a project user, counted | `the door refused <asked>`, with `, by a vet's verdict`, and its kind: `(to fix)`, `(for now)`, `(a wait ran out)` or `(the door could not tell)` |
-| `not-written` | a note, as a project user's lines of one kind first go past a cap in an hour, its `capped` their kind, counted | `lines past their cap not written: <kind> <verb> on <env>`, or `<kind> (<class's words>) on <env>` |
+| `not-written` | a note, as a project user's lines of one kind first go past their cap on an environment in an hour (its `env`) or past the project user's total, its `activity-lines` (no `env`, its `for` the project), its `capped` their kind, its `claim` `true` where they are claims, counted | `lines past their cap on <env> not written: <kind> <verb>`, or `<kind> (<class's words>)`; past the total, `lines past their total in <project>'s environments not written:` and the same; for claims, `claims` in place of `lines` and the kind alone |
 
 `changed` names the setup's items as `--server-setup` shows them (for
 example `kernel settings`, `daemon.json's logs`, `Docker's restart`).
@@ -554,9 +554,10 @@ user's devopsy says it did. A project user's own programs can ask the
 door for the same line, so a claim is a record, never proof.
 
 Of a claim, the door writes each field the line's kind has, when the
-field's value has the form devopsy writes, and drops the rest. The
-door sets `t`, `as`, `project`, `user`, `boot`, `claim` and `msg`
-itself. `by`, `run`, `from` and `op` are as the project user's session
+field's value has the form devopsy writes, and drops the rest. Where
+the door drops a name, the line's words say the thing without it, for
+example `a role taken by shop/prod`. The door sets `t`, `as`,
+`project`, `user`, `boot`, `claim` and `msg` itself. `by`, `run`, `from` and `op` are as the project user's session
 gives them. `pid` is dropped when it names another user's process.
 
 The door refuses the whole line when a project user's devopsy never
@@ -569,15 +570,18 @@ line in `refused.log`.
 
 Claims are capped as the door's own lines are
 ([Behind the door](#behind-the-door)) and counted apart from them, so
-claims cannot fill the caps of the door's own lines.
+claims cannot fill the caps of the door's own lines. The `not-written`
+line for claims is the door's own, no claim, though its `claim` is
+`true`: the view shows it without `claimed:`.
 
 A command waits about 7 seconds at most for the door to write each
 claim. After a second of that wait, devopsy says
 `waiting for the server's activity log, up to 7 seconds`. A release,
 a rollback, a restore, a reload or a sync waits in silence for its
 start, its notes and its end, the claims its script asks for. A
-claim the door has not written in those 7 seconds is lost, and the
-command goes on.
+claim the door has not written in those 7 seconds, or will not write,
+is lost, and the command goes on. If devopsy said it was waiting, it
+then says `went on without the server's activity log`.
 
 ### Counted lines
 

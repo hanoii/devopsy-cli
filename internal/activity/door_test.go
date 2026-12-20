@@ -94,8 +94,11 @@ func TestDoorKindsWords(t *testing.T) {
 		{Line{Kind: KindDoorRefused, Asked: "up", Exit: &two}, "the door refused up (to fix)"},
 		{Line{Kind: KindDoorRefused, Asked: "up", What: DoorRefusedVet, Exit: &four}, "the door refused up, by a vet's verdict (for now)"},
 		{Line{Kind: KindDoorRefused}, "the door refused a request"},
-		{Line{Kind: KindNotWritten, Capped: KindCompose, Verb: "up", Env: "shop/prod"}, "lines past their cap not written: compose up on shop/prod"},
-		{Line{Kind: KindNotWritten, Capped: KindDoorRequest, What: DoorRemoved}, "lines past their cap not written: door-request (a container removed)"},
+		{Line{Kind: KindNotWritten, Capped: KindCompose, Verb: "up", Env: "shop/prod"}, "lines past their cap on shop/prod not written: compose up"},
+		{Line{Kind: KindNotWritten, Capped: KindDoorRequest, What: DoorRemoved, For: "shop"}, "lines past their total in shop's environments not written: door-request (a container removed)"},
+		// The door's lines about a project user's claims, never one of them.
+		{Line{Kind: KindNotWritten, Capped: KindSwitch, Env: "shop/prod", Claim: true}, "claims past their cap on shop/prod not written: switch"},
+		{Line{Kind: KindNotWritten, Capped: KindSnapshot, For: "shop", Claim: true}, "claims past their total in shop's environments not written: snapshot"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {

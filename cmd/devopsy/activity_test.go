@@ -302,6 +302,7 @@ not json` + "\x1b" + `
 {"t":"2026-12-01T14:04:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop","by":"admin"}
 {"t":"2026-12-01T14:05:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop"}
 {"t":"2026-12-01T14:06:00.000Z","as":"devopsy-shop","claim":true,"kind":"switch","phase":"note","env":"shop/dev","release":"20261201140023","user":"devopsy","msg":"current is now 20261201140023"}
+{"t":"2026-12-01T14:07:00.000Z","as":"devopsy-shop","claim":true,"kind":"not-written","phase":"note","capped":"snapshot","for":"shop","user":"devopsy","msg":"claims past their total in shop's environments not written: snapshot"}
 `)
 	if got := envLines(es, "shop/prod"); len(got) != 1 || got[0].Line.Kind != "release" {
 		t.Errorf("an environment's lines: %+v", got)
@@ -310,9 +311,13 @@ not json` + "\x1b" + `
 	if who := []string{lineCells(es[3], time.UTC)[5], lineCells(es[4], time.UTC)[5]}; who[0] != "devopsy-shop (claims admin)" || who[1] != "devopsy-shop" {
 		t.Errorf("a project user's lines are of %q", who)
 	}
-	// A claim's words say it is one; a door's fact's do not.
-	if what := []string{lineCells(es[4], time.UTC)[6], lineCells(es[5], time.UTC)[6]}; strings.HasPrefix(what[0], claimedWords) || what[1] != claimedWords+"current is now 20261201140023" {
-		t.Errorf("a fact's and a claim's words: %q", what)
+	// A claim's words say it is one; a door's fact's do not, nor its line about claims past
+	// their total, which is its project's, at its level.
+	if what := []string{lineCells(es[4], time.UTC)[6], lineCells(es[5], time.UTC)[6], lineCells(es[6], time.UTC)[6]}; strings.HasPrefix(what[0], claimedWords) || what[1] != claimedWords+"current is now 20261201140023" || strings.HasPrefix(what[2], claimedWords) {
+		t.Errorf("a fact's, a claim's and the door's line of claims' words: %q", what)
+	}
+	if place := lineCells(es[6], time.UTC)[1]; place != "shop/" {
+		t.Errorf("the door's line of claims past their total is of %q, want its project's level", place)
 	}
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)

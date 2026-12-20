@@ -46,7 +46,8 @@ func TestSharedBoundSharesItsBound(t *testing.T) {
 
 // A lock taken in Go is waited for as the scripts' lockWait waits: nothing said when it is
 // free at once, the wait said with its bound and its end with the time it took, a bound that
-// ends it an error saying so, and a cancelled one ending at once.
+// ends it an error saying so, a cancelled one ending at once, and one whose failure its caller
+// drops saying it went on without what it waited for.
 func TestBoundedWait(t *testing.T) {
 	t.Parallel()
 	free := func(after int) func() (bool, error) {
@@ -92,6 +93,20 @@ func TestBoundedWait(t *testing.T) {
 			`^devopsy: waiting for a check, up to a minute\ndevopsy: done waiting for a check \(<1s\)\n$`},
 		{"quiet, never done", boundedWait{what: "a check", bound: 300 * time.Millisecond, quiet: time.Minute}, free(1 << 30), nil,
 			"a check did not end in 300ms", `^devopsy: waiting for a check, up to 300ms\n$`},
+		// A wait whose failure its caller drops (an ask) says it went on, so its start is not the
+		// last word, whether it failed or reached its bound.
+		{"dropped, failed", boundedWait{what: "the log", quiet: 100 * time.Millisecond, dropped: true}, func() func() (bool, error) {
+			wait := sinceStart(300 * time.Millisecond)
+			return func() (bool, error) {
+				if ok, _ := wait(); ok {
+					return false, errors.New("lost")
+				}
+				return false, nil
+			}
+		}(), nil, "lost", `^devopsy: waiting for the log, up to 10 minutes\ndevopsy: went on without the log\n$`},
+		{"dropped, never done", boundedWait{what: "the log", bound: 300 * time.Millisecond, dropped: true}, free(1 << 30), nil,
+			"the log did not end in 300ms", `^devopsy: waiting for the log, up to 300ms\ndevopsy: went on without the log\n$`},
+		{"dropped, failed unsaid", boundedWait{what: "the log", quiet: time.Minute, dropped: true}, func() (bool, error) { return false, errors.New("lost") }, nil, "lost", `^$`},
 	} {
 		var out bytes.Buffer
 		ctx := context.Background()
