@@ -79,7 +79,8 @@ project with instances needs its instance in the address.
 
 Without a server, `--activity` reads the log of the Linux server it runs
 on (in `--shell-host`). The log is the deploy user's to read; a project
-user's `--activity` is refused.
+user's `--activity` shows its own project's lines alone ([A project
+user's `--activity`](#a-project-users---activity)).
 
 ## A line
 
@@ -582,6 +583,33 @@ start, its notes and its end, the claims its script asks for. A
 claim the door has not written in those 7 seconds, or will not write,
 is lost, and the command goes on. If devopsy said it was waiting, it
 then says `went on without the server's activity log`.
+
+### A project user's `--activity`
+
+A project user's `--activity` shows its own project's lines, which the
+door reads for it, matched by its project's id:
+
+- the door's lines about its requests, its own claims, its
+  `not-written` lines, and the admin's lines about it (an SSH key added
+  or removed, its processes ended, its removal and destroy, the end of
+  its add);
+- never a line of the server's own, of another project, or of a
+  project user that had its name before it;
+- never what held a lock (`held`) or an SSH key's comment (`comment`),
+  and on the admin's lines about it, never who ran the admin's command
+  or from where (`by`, `from`, `run`) or its `pid`; each line's words
+  are written again from what it shows, so they name none of these
+  either;
+- no line of a kind the server's devopsy does not know.
+
+It shows the newest lines within `--since`: 1 MiB of them at most, read
+within 30 seconds. When that leaves older lines out, devopsy says so.
+After them come its counts not yet written, of the hours within
+`--since`, and its operations with no end yet, read from its own files.
+One read at a time per project user: a second one, while the first
+runs, is refused for now. A project user with no id yet ([Project
+users](project-users.md#setting-up-a-server)) is shown no line.
+`--follow` is refused, before anything is read.
 
 ### Counted lines
 

@@ -677,6 +677,10 @@ each on the project's own: `docker images`, `docker exec` or `docker
 logs` are refused, where `docker compose images`, `exec` and `logs` work
 on its own services.
 
+Its `--activity` shows its own project's lines of the server's activity
+log, and nothing of another project's or the server's own ([A project
+user's `--activity`](activity.md#a-project-users---activity)).
+
 In a release, devopsy sets `DEVOPSY_PROJECT_ID` to the project's id
 ([Setting up a server](#setting-up-a-server)), over any value of the
 project's own, and `devopsy --env` shows it. While the project has no

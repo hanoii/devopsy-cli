@@ -334,7 +334,8 @@ what `config.yaml` sets.
   project user, capped by the hour), an operation a row
   with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--follow` then each
   line as it is written, `--json` the lines as they are; an environment's
-  address lists its lines and its project's and instance's. A project user's is refused.
+  address lists its lines and its project's and instance's. A project user's
+  shows its own project's lines alone, the newest 1 MiB at most, with no `--follow`.
 - What a server keeps that nothing of devopsy removes (old exited one-off
   containers, unused build cache, release snapshots of releases gone,
   names a project's record left, old util images, dangling images) goes with

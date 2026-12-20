@@ -320,7 +320,9 @@ func doorUserOn(t *testing.T, alias, project string) string {
 // A project user added and removed on a real server writes the server's own lines, by its
 // project: the add's start and end, ok, and the removal's, ok, on no environment. A project
 // user's requests write the door's own lines, capped by the hour, and its devopsy's release
-// asks the door for its own lines, written as claims.
+// asks the door for its own lines, written as claims. A project user reads its own project's
+// lines alone, another project user none of them, and a user made anew under the same name none
+// of its former tenant's; its --follow is refused.
 func TestDoorActivityE2E(t *testing.T) {
 	const project = "dooract"
 	name := doorServer(t)
@@ -421,6 +423,80 @@ func TestDoorActivityE2E(t *testing.T) {
 		if !slices.Contains(claimed, want) {
 			t.Errorf("the release's claims %q, want %q among them", claimed, want)
 		}
+	}
+
+	// A project user's own --activity, which the door reads for it: its project's lines alone,
+	// by its id, never the server's, another project's or the admin's session; the control, the
+	// admin's read above, holds all of them.
+	capID := ""
+	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
+		if e.Line.As == user && e.Line.Project != "" {
+			capID = e.Line.Project
+		}
+	}
+	// ownRead is who's read, every line of it its one project's.
+	ownRead := func(who string) []activity.Entry {
+		t.Helper()
+		// Its stdout alone: the door's notices are on stderr.
+		out, code := op(t, "/", "devopsy @"+who+"@doorsrv: --activity --json 2>/dev/null")
+		if code != 0 {
+			t.Fatalf("%s's --activity --json (%d):\n%s", who, code, out)
+		}
+		var es []activity.Entry
+		for _, raw := range strings.Split(strings.TrimSpace(out), "\n") {
+			if e := activity.Parse(raw); raw != "" {
+				if !e.Parsed || e.Line.Project == "" || len(es) > 0 && e.Line.Project != es[0].Line.Project {
+					t.Errorf("%s's read: a line of no project or of another: %q", who, raw)
+				}
+				es = append(es, e)
+			}
+		}
+		return es
+	}
+	mine := 0
+	for _, e := range ownRead(user) {
+		l := e.Line
+		if l.Project != capID || l.Held != "" || l.Comment != "" || l.As == "" && (l.By != "" || l.From != "" || l.Run != "" || l.Pid != 0) {
+			t.Errorf("%s's read shows what it never shows: %+v", user, l)
+		}
+		if e.Pending == "" && e.Open == "" && l.As == user && l.Kind == activity.KindCompose && l.Count == 0 {
+			mine++
+		}
+	}
+	if capID == "" || mine != 3 {
+		t.Errorf("%s's read shows %d of its 3 compose lines (its id %q)", user, mine, capID)
+	}
+	// Another project user reads none of it.
+	other := doorUser(t, "dooractother")
+	t.Cleanup(func() { op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove dooractother") })
+	for _, e := range ownRead(other) {
+		if l := e.Line; l.Project == capID || l.As == user || l.For == project {
+			t.Errorf("%s's read shows another project's line: %+v", other, l)
+		}
+	}
+	// --follow is refused before anything is read, never a read with no end.
+	if out, code := op(t, "/", "timeout 60 devopsy @"+user+"@doorsrv: --activity --follow 2>&1"); code != 1 {
+		t.Errorf("%s's --activity --follow (%d):\n%s", user, code, out)
+	}
+	// A user made anew under the same name reads nothing of the one before it, whose lines the
+	// log keeps.
+	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove "+capped+" --destroy --yes 2>&1"); code != 0 {
+		t.Fatalf("--project-users remove --destroy (%d):\n%s", code, out)
+	}
+	doorUser(t, capped)
+	kept := 0
+	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
+		if e.Line.Project == capID {
+			kept++
+		}
+	}
+	for _, e := range ownRead(user) {
+		if e.Line.Project == capID {
+			t.Errorf("%s made anew reads its former tenant's line: %+v", user, e.Line)
+		}
+	}
+	if kept == 0 {
+		t.Errorf("the log holds no line of the former %s's", user)
 	}
 }
 

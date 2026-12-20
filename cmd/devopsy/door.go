@@ -386,7 +386,7 @@ func doorAskedWord(args []string) string {
 }
 
 // doorRequests are the words a request of the door's starts with (doorSide.answer).
-var doorRequests = []string{"entries", "mnt", "entry", "clone", "mark", "compose", "judge", "down", "request", "sync-key", "firewall", "uids", "free", "uid-claims", doorActivityRequest}
+var doorRequests = []string{"entries", "mnt", "entry", "clone", "mark", "compose", "judge", "down", "request", "sync-key", "firewall", "uids", "free", "uid-claims", doorActivityRequest, doorActivityReadRequest}
 
 // inDoor is set by runDoor first thing: this devopsy serves a door's request, and writes no line
 // of the activity log (activityLog).
@@ -405,6 +405,10 @@ func runDoor(args []string) int {
 	asking := isActivityAsk(args)
 	if asking {
 		serveActivityAsk()
+	}
+	var readUntil time.Time
+	if isActivityRead(args) {
+		readUntil = serveActivityRead(activityReadStop, activityReadWait)
 	}
 	// Every refusal before the request is read kept the door from telling.
 	refusal := doorUntold(args)
@@ -494,7 +498,7 @@ func runDoor(args []string) int {
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
-	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound, ask: ask, askErr: askErr}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), asked: asked, bound: bound, ask: ask, askErr: askErr, readUntil: readUntil}
 	lines := activity.DoorLines
 	if settings.ActivityLines != nil {
 		lines = *settings.ActivityLines
@@ -656,6 +660,10 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 	case doorActivityRequest:
 		if len(args) == 1 {
 			return s.activity()
+		}
+	case doorActivityReadRequest:
+		if len(args) == 2 {
+			return s.activityRead(args[1], s.readUntil)
 		}
 	}
 	return s.refused(errors.New("refused: not a request: " + strings.Join(args[:min(1, len(args))], " ")))

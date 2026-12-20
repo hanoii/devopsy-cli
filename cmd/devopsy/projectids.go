@@ -139,7 +139,8 @@ func (u doorUsers) idAtStart(project string) (string, error) {
 	return writeProjectID(file, false)
 }
 
-// drop removes project's user's id, and then each of also (its entry), then rewrites the live
+// drop removes project's user's id, and then each of also (its entry) and its reads' lock
+// (doorReadLockOf), then rewrites the live
 // users' list without them, then removes the project's generations whole, which no bump makes
 // again for a project no longer live: a destroy's last step, whose start locks' free has waited
 // out its starts.
@@ -148,6 +149,8 @@ func (u doorUsers) drop(project string, also ...string) error {
 	// read before (the list without it no longer names it): its turns' directory and its sign go
 	// in that flush once it owes nothing (a door in a turn keeps them, for a later flush).
 	if id, ok, err := readProjectID(door.ProjectIDFileOf(u.dir, project)); err == nil && ok {
+		// Its reads' lock, which the flush leaves, goes with its id.
+		also = append(also, doorReadLockOf(turnsUnder(u.dir, id)))
 		if d, err := remote.ServerDoor(); err == nil {
 			if owners, err := doorOwners(d, u.dir); err == nil {
 				if o, ok := owners[id]; ok {

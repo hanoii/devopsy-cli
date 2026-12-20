@@ -100,6 +100,8 @@ type doorSide struct {
 	// reading as one.
 	ask    activity.Line
 	askErr error
+	// readUntil is a read of the activity log's deadline (serveActivityRead).
+	readUntil time.Time
 }
 
 // memo is a value a door process reads once, its answer (an error included) kept for the

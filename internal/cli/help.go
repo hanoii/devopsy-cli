@@ -685,8 +685,9 @@ it runs on (in --shell-host).
 --json prints the lines as the log holds them, one JSON object a line,
 then an operation still open as {"open":<its start>,"state":"running"}
 (or "cut"). The log is the deploy user's to read, its rotated files
-root's in the adm group, which --server-setup adds the deploy user to; a
-project user is refused.
+root's in the adm group, which --server-setup adds the deploy user to. A
+project user sees its own project's lines alone, the newest 1 MiB at
+most, and no --follow.
 `,
 	"--server-info": `Usage: devopsy [@<server>] --server-info [--json | --borders | --no-borders]
 

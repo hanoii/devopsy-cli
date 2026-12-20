@@ -2585,6 +2585,18 @@ func doorComposeHelper(dir string) {
 		report.Default().OnCode = doorCodeSaid
 	}
 	side.env = append(side.env, "FAKE_PROBE="+os.Getenv("FAKE_PROBE"))
+	// A read of the activity log since the age given, as runDoor answers it, by a user with no
+	// id where a test says, its end and its scan's deadline a test's where it gives them
+	// (TestDoorReadShowsItsProjectsLinesAlone).
+	if age, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_READ"); ok {
+		side.handedOver = false
+		if side.writer != nil && os.Getenv("DEVOPSY_TEST_DOOR_READ_NO_ID") != "" {
+			side.writer.project = ""
+		}
+		stop, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_STOP"))
+		wait, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_WAIT"))
+		os.Exit(side.activityRead(age, serveActivityRead(cmp.Or(stop, activityReadStop), cmp.Or(wait, activityReadWait))))
+	}
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {
 		if _, err := side.workDir(""); err != nil {

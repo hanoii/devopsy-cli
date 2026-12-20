@@ -11,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -71,6 +73,9 @@ func runActivity(t *remote.Target, args []string) int {
 	if t == nil {
 		if refusedOffLinux("--activity", "the log of the Linux server it runs on") {
 			return 1
+		}
+		if follow && asProjectUser() {
+			return followRefused()
 		}
 		shown, rest, pos, code := activitySnapshot(since)
 		if code >= 0 {
@@ -238,6 +243,9 @@ func runActivityRead(args []string) int {
 	if _, err := remote.ParseAge(args[0]); err != nil {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityReadFlag, Word: args[0], Usage: use})
 	}
+	if follow && asProjectUser() {
+		return followRefused()
+	}
 	shown, rest, pos, code := activitySnapshot(args[0])
 	if code >= 0 {
 		return code
@@ -272,6 +280,10 @@ func runActivityRead(args []string) int {
 // record listed or its end in the rest. The rest's other lines, and where it ended, are Follow's;
 // a read with no follow leaves them to the next. An exit code (>= 0) where it reads none.
 func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Position, code int) {
+	if asProjectUser() {
+		shown, code := ownActivitySnapshot(age)
+		return shown, nil, pos, code
+	}
 	r, code := readActivity(age)
 	if code >= 0 {
 		return nil, nil, pos, code
@@ -360,13 +372,10 @@ func openRecords() []activity.Entry {
 }
 
 // readActivity reads this server's activity log since age (ParseAge's form, read already),
-// saying the rotated files it could not read, where its live file's read ended with them; an exit code (>= 0) where it reads none: for a
-// project user, whose reads are not open yet, and on a server with no log.
+// saying the rotated files it could not read, where its live file's read ended with them; an exit
+// code (>= 0) where it reads none: on a server with no log. A project user's read is the door's
+// (ownActivitySnapshot).
 func readActivity(age string) (activity.Read, int) {
-	if asProjectUser() {
-		report.Error("the activity log is not open to project users: it is for the server's admin to read")
-		return activity.Read{}, 1
-	}
 	d, _ := remote.ParseAge(age)
 	r, err := activity.ReadSince(deployUserHost().path(activity.Path), time.Now().Add(-d))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -792,4 +801,87 @@ func releaseFailed(result string) bool {
 		return true
 	}
 	return false
+}
+
+// followRefused refuses --activity --follow for a project user, before anything is asked: each
+// follow would be a process of the deploy user's that never ends, behind the door's bounded
+// reads.
+func followRefused() int {
+	report.Default().Say(report.ErrorLevel, "--follow is not open to project users", nil,
+		report.Hint("to see the newest lines, run --activity again, with --since for how far back it reads"))
+	return 1
+}
+
+// ownActivitySnapshot is a project user's --activity since age: the door's answer
+// (readOwnActivity, its project's lines and its counts not yet written), with its own open
+// operations listed before and after it (openRecords, read as itself; ownShown); an exit code
+// (>= 0) where it reads none.
+func ownActivitySnapshot(age string) ([]activity.Entry, int) {
+	before := openRecords()
+	es, code := readOwnActivity(age)
+	if code >= 0 {
+		return nil, code
+	}
+	me := currentLogin()
+	return ownShown(es, before, openRecords(), me.name, strconv.Itoa(me.uid)), -1
+}
+
+// ownShown is what a project user's --activity shows: the door's answer es, its lines, then the
+// open operations of who (its login, its uid uid) listed before and after it, each taken as the
+// door takes a claim (userRecords) under the id the answer's lines hold, the later listing's
+// state kept and one whose end the answer holds dropped, then its counts not yet written.
+func ownShown(es, before, after []activity.Entry, who, uid string) []activity.Entry {
+	// The id the door read the lines by, which each holds: the records' whose.
+	id := ""
+	for _, e := range es {
+		if e.Parsed && e.Line.Project != "" {
+			id = e.Line.Project
+			break
+		}
+	}
+	claimed := func(es []activity.Entry) []activity.Entry {
+		var raws []string
+		for _, e := range es {
+			raws = append(raws, e.Raw)
+		}
+		return userRecords([]byte(strings.Join(raws, "\n")), who, door.ProjectOfUser(who), id, uid)
+	}
+	at := map[opKey]int{}
+	var recs []activity.Entry
+	for _, e := range slices.Concat(claimed(before), claimed(after)) {
+		if i, ok := at[keyOf(e.Line)]; ok {
+			recs[i] = e
+			continue
+		}
+		at[keyOf(e.Line)] = len(recs)
+		recs = append(recs, e)
+	}
+	ended := map[opKey]bool{}
+	var lines, pending []activity.Entry
+	for _, e := range es {
+		switch {
+		case e.Pending != "":
+			pending = append(pending, e)
+			continue
+		case e.Parsed && e.Line.Phase == activity.PhaseEnd:
+			ended[keyOf(e.Line)] = true
+		}
+		lines = append(lines, e)
+	}
+	recs = slices.DeleteFunc(recs, func(e activity.Entry) bool { return ended[keyOf(e.Line)] })
+	return slices.Concat(lines, recs, pending)
+}
+
+// readOwnActivity is a project user's read of the activity log since age, the door's
+// (--door activity-read): its answer as --activity reads it, the door's notices said as the door
+// says them; an exit code (>= 0) where it reads none, the door's refusal said by the door.
+func readOwnActivity(age string) ([]activity.Entry, int) {
+	out, err := doorAnswered(true, activityReadCap, activityReadAsk, doorActivityReadRequest, age)
+	if err != nil {
+		if doorRefusedIt(err) {
+			return nil, 1
+		}
+		return nil, failErr(fmt.Errorf("the door did not answer the read of the activity log: %w", err))
+	}
+	return activityEntries(string(out)), -1
 }

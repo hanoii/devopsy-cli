@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -364,5 +365,45 @@ func TestAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
 	bad := strings.Replace(record, started, "not-a-boot", 1)
 	if es := userRecords([]byte(bad+"\n"), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid())); len(es) != 1 || es[0].Line.Boot != "" {
 		t.Errorf("a record whose boot is no boot's form: %+v", es)
+	}
+}
+
+// A project user's own --activity (ownShown) shows the door's answer, its lines, then its own
+// open operations listed before and after the answer, each taken as the door takes a claim
+// under the id the answer's lines hold, the later listing's state kept and one whose end the
+// answer holds dropped, then its counts not yet written.
+func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
+	t.Parallel()
+	const id = "00000000000000aa"
+	pid := os.Getpid()
+	open := func(state, op string) activity.Entry {
+		return activity.Parse(activity.OpenLine(state, activity.Line{T: "2026-12-01T14:02:11.412Z", Op: op, Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid}))
+	}
+	line := func(op, phase string) activity.Entry {
+		l := activity.Line{T: "2026-12-01T14:02:11.412Z", As: "devopsy-shop", Project: id, Claim: true, Op: op, Kind: activity.KindRelease, Phase: phase, Env: "shop/prod", Pid: pid}
+		if phase == activity.PhaseEnd {
+			l.Result = activity.ResultOK
+		}
+		b, err := activity.Encode(l, time.Time{}, activity.MaxLine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return activity.Parse(strings.TrimSuffix(string(b), "\n"))
+	}
+	pending := activity.Parse(activity.PendingLine(activity.Pending{State: activity.PendingSoFar, Line: activity.Line{As: "devopsy-shop", Project: id, Kind: activity.KindCompose, Phase: activity.PhaseExec, Env: "shop/prod", Verb: "exec", Count: 2}}))
+	answer := []activity.Entry{line("1764597611.00000a", activity.PhaseStart), line("1764597611.00000a", activity.PhaseEnd), line("1764597611.00000b", activity.PhaseStart), pending}
+	before := []activity.Entry{open(activity.OpenRunning, "1764597611.00000a"), open(activity.OpenRunning, "1764597611.00000b")}
+	after := []activity.Entry{open(activity.OpenCut, "1764597611.00000b"), open(activity.OpenRunning, "1764597611.00000c")}
+	got := ownShown(answer, before, after, "devopsy-shop", strconv.Itoa(os.Getuid()))
+	var rows []string
+	for _, e := range got {
+		rows = append(rows, strings.TrimLeft(strings.TrimPrefix(e.Line.Op, "1764597611."), "0")+":"+e.Line.Phase+":"+cmp.Or(e.Open, e.Pending, "logged"))
+		if e.Open != "" && (e.Line.As != "devopsy-shop" || e.Line.Project != id || !e.Line.Claim) {
+			t.Errorf("a record not taken as the user's claim: %+v", e.Line)
+		}
+	}
+	want := "a:start:logged a:end:logged b:start:logged b:start:cut c:start:running :exec:" + activity.PendingSoFar
+	if strings.Join(rows, " ") != want {
+		t.Errorf("shown:\n%s\nwant:\n%s", strings.Join(rows, " "), want)
 	}
 }

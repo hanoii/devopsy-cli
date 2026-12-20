@@ -71,10 +71,14 @@ const doorTurnQuiet = 2 * time.Second
 // project user reaches; the server's own lines' under .server, a name no user's can be.
 func doorTurnsDir(as, id string) string {
 	if d := remote.DoorDir(); d != "" {
-		return filepath.Join(d, "activity", cmp.Or(id, as, activity.DoorServerTurns))
+		return turnsUnder(d, cmp.Or(id, as, activity.DoorServerTurns))
 	}
 	return ""
 }
+
+// turnsUnder is the turns' directory name (an id, a login, the server's) under the door's
+// directory doorDir.
+func turnsUnder(doorDir, name string) string { return filepath.Join(doorDir, "activity", name) }
 
 // doorFlushSweep bounds the flush a sweep runs: a sweep runs at most operations' starts.
 const doorFlushSweep = 2 * time.Second
