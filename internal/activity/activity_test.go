@@ -780,8 +780,9 @@ func TestReadSinceThroughARotation(t *testing.T) {
 
 // ReadSince reads through a rotation's first moment, the log renamed and its new one not made
 // yet (openPast), as the writer does: never an error, which says the server has no log.
+//
+// Not parallel: it checks a wait of 100 ms (reopenWait), the log made a fifth into it.
 func TestReadSinceThroughARotationsRename(t *testing.T) {
-	t.Parallel()
 	path := filepath.Join(t.TempDir(), "activity.log")
 	line := `{"op":"1.a","kind":"upload","phase":"note"}` + "\n"
 	if err := testfile.Write(path+".1", []byte(line), 0o640); err != nil {
