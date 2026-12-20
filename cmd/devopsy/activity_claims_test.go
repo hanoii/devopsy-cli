@@ -416,3 +416,37 @@ func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
 		t.Errorf("%d open operations of %d shown, under the door's id: %+v", len(got), len(many), got)
 	}
 }
+
+// A project user's own view (ownShown) takes each open operation with the user the door writes
+// its start with, the deploy user, as the door's lines in the answer name it and as the admin's
+// view takes the same record: --json shows an open operation as its start, and the start the
+// door writes later must read the same. BUG, failing: the record takes the reader's own login
+// (claimedRecord's currentLogin), the project user's when it reads its own, so one operation
+// shows under the project user while open and under the deploy user once written.
+func TestAProjectUsersOpenOperationsNameTheDoorsUser(t *testing.T) {
+	t.Parallel()
+	const id = "00000000000000aa"
+	pid := os.Getpid()
+	b, err := activity.Encode(activity.Line{T: "2026-12-01T14:02:11.412Z", As: "devopsy-shop", Project: id, Claim: true, Op: "1764597611.00000a",
+		Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid, User: "devopsy"}, time.Time{}, activity.MaxLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := activity.Parse(strings.TrimSuffix(string(b), "\n"))
+	open := activity.Parse(activity.OpenLine(activity.OpenRunning, activity.Line{T: "2026-12-01T14:03:11.412Z", Op: "1764597611.00000b",
+		Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid, User: "devopsy-shop"}))
+	got := ownShown([]activity.Entry{written}, []activity.Entry{open}, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()))
+	records := 0
+	for _, e := range got {
+		if e.Open == "" {
+			continue
+		}
+		records++
+		if e.Line.User != written.Line.User {
+			t.Errorf("an open operation shown with user %q, where the door writes its lines with %q:\n%s", e.Line.User, written.Line.User, e.Raw)
+		}
+	}
+	if records != 1 {
+		t.Errorf("%d open operations shown, want 1: %+v", records, got)
+	}
+}
