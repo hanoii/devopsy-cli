@@ -414,7 +414,7 @@ func TestDoorRefusesAKeyAndAnUnclassedAction(t *testing.T) {
 }
 
 // What a wait for a project's turn says is devopsy's own on the session, proven with its token
-// as every line the door says (held while the lock is, turnSay), its bound in whole seconds; and
+// as every line the door says (held while the lock is, heldSay), its bound in whole seconds; and
 // a wait that ends within doorTurnQuiet says nothing.
 func TestDoorTurnsWaitIsSaidProvenInSeconds(t *testing.T) {
 	t.Parallel()

@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
@@ -123,10 +125,18 @@ func newSharedBound(total time.Duration) *sharedBound {
 	return &sharedBound{deadline: time.Now().Add(total)}
 }
 
-// wait is w's wait, bounded by what is left of b, or w's own bound when it is less (within).
+// wait is w's wait, bounded by what is left of b, or w's own bound when it is less (under).
 func (b *sharedBound) wait(w boundedWait, ctx context.Context, log *report.Logger, try func() (bool, error)) error {
-	w.bound = b.within(cmp.Or(w.bound, waitBound))
-	return w.wait(ctx, log, try)
+	return b.under(w).wait(ctx, log, try)
+}
+
+// under is w bounded by what is left of b, or by its own bound when it is less (within); w as it
+// is for a nil b.
+func (b *sharedBound) under(w boundedWait) boundedWait {
+	if b != nil {
+		w.bound = b.within(cmp.Or(w.bound, waitBound))
+	}
+	return w
 }
 
 // within is the bound of a wait or a run whose own is own (0 for none) under b: the lesser of
@@ -228,6 +238,119 @@ func (w boundedWait) waiter(ctx context.Context, log *report.Logger) func(what s
 		w.what = cmp.Or(w.what, what)
 		return w.wait(ctx, log, try)
 	}
+}
+
+// heldSay is what a wait for a lock another's request takes says through, where the door holds
+// it: the door's stderr is its caller's own pipe, which the caller may leave unread, and a line
+// written there then stops the door with the lock held, and every request that waits on it. What
+// the wait says goes on as it comes until the lock is taken (hold), then is held, devopsy's lines
+// kept as its own, and goes on, proven as it was said, once the lock is let go (release). The one
+// way a wait holds its words: the project's turn (doorLines.take), the live users' list, the uid
+// claims' lock, a project's starts' record and its claimed images' record (takeHeldLock).
+type heldSay struct {
+	mu   sync.Mutex
+	log  *report.Logger
+	to   report.Prover
+	held *report.Held
+}
+
+// newHeldSay is a heldSay saying on log, proving through its writer where it proves
+// (report.Prover).
+func newHeldSay(log *report.Logger) *heldSay {
+	h := &heldSay{log: log}
+	p, ok := log.Writer().(report.Prover)
+	if !ok {
+		p = report.Proving(log.Writer(), "")
+	}
+	h.to = p
+	return h
+}
+
+func (h *heldSay) Write(p []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held != nil {
+		return h.held.Write(p)
+	}
+	return h.to.Write(p)
+}
+
+func (h *heldSay) Own(text string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held == nil {
+		return h.to.Own(text)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		h.held.Proven(line)
+	}
+	return true
+}
+
+// hold holds what is said from now on, until release.
+func (h *heldSay) hold() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held == nil {
+		h.held = &report.Held{}
+	}
+}
+
+// release says what was held, and passes on what is said from now on as it comes.
+func (h *heldSay) release() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.held != nil {
+		h.held.PassOn(h.to)
+		h.held = nil
+	}
+}
+
+// wait is w's wait through try, said through h, its words held from the moment try takes the
+// lock (hold).
+func (h *heldSay) wait(ctx context.Context, w boundedWait, try func() (bool, error)) error {
+	return w.wait(ctx, h.log.To(h), func() (bool, error) {
+		ok, err := try()
+		if ok && err == nil {
+			h.hold()
+		}
+		return ok, err
+	})
+}
+
+// waiter is h.wait as pathlock's wait (boundedWait.waiter): w's what, else the one the lock
+// names.
+func (h *heldSay) waiter(ctx context.Context, w boundedWait) func(what string, try func() (bool, error)) error {
+	return func(what string, try func() (bool, error)) error {
+		w := w
+		w.what = cmp.Or(w.what, what)
+		return h.wait(ctx, w, try)
+	}
+}
+
+// heldLock is a lock its wait's words are held under (takeHeldLock), said once Close lets it go.
+type heldLock struct {
+	*pathlock.Lock
+	said *heldSay
+}
+
+// Close lets the lock go, then says what its wait held.
+func (l *heldLock) Close() error {
+	err := l.Lock.Close()
+	l.said.release()
+	return err
+}
+
+// takeHeldLock is takeLock for a lock the door takes that another's request takes too: its
+// wait's words held once it is taken, and said once it is let go (heldSay, heldLock.Close).
+func takeHeldLock(ctx context.Context, path string, how int, w boundedWait, log *report.Logger) (*heldLock, error) {
+	h := newHeldSay(log)
+	l, err := pathlock.Take(path, w.what, how, h.waiter(ctx, w))
+	if err != nil {
+		h.release()
+		return nil, err
+	}
+	return &heldLock{Lock: l, said: h}, nil
 }
 
 // tryFlock takes f's lock (how, syscall.LOCK_EX or LOCK_SH) if it is free now: false, with no

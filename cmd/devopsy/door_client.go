@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,41 +154,45 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 }
 
 // doorAsked asks the door args with stdin as its stdin, at most max bytes of its answer and
-// nothing after within: an ask whose failure its caller drops (askActivity), which says only the
-// lines the door proved, as they come, as this devopsy's own (provenOnly; the door of an ask for
-// a line proves only its wait's, askSaying), and none of sudo's words or what the door passed
-// on. With a token of its own, never the session's, as a held ask's (report.Holding). In the
-// caller's process group, as doorAnswered.
-func doorAsked(stdin io.Reader, max int, within time.Duration, args ...string) ([]byte, error) {
+// nothing after within: an ask whose failure its caller drops (askActivity), which passes on none
+// of the door's words or sudo's. The ask is one wait, said on the default logger as every wait
+// is (boundedWait, what, past askQuiet), its own bound doorAskedBound's: its turn, the door's
+// locks and sudo itself, all of which it covers, waited for as one. In the caller's process
+// group, as doorAnswered.
+func doorAsked(stdin io.Reader, max int, within time.Duration, what string, args ...string) ([]byte, error) {
 	c, err := doorCommand(args...)
 	if err != nil {
 		return nil, err
 	}
 	c.SysProcAttr = &syscall.SysProcAttr{}
-	token, _ := report.NewToken()
-	r := report.NewProofReader(provenOnly{report.PassingOn(proverOf(report.Default().Writer()))}).Token(token)
-	c.Stdin, c.Env, c.Stderr = stdin, withOp(report.WithProof(os.Environ(), token)), r
-	out, err := doorAnswer(c, max, runAlone(within))
-	r.Flush()
+	c.Stdin, c.Env = stdin, withOp(os.Environ())
+	var out []byte
+	done := make(chan struct{})
+	go func() {
+		out, err = doorAnswer(c, max, runAlone(within))
+		close(done)
+	}()
+	ended := func() (bool, error) {
+		select {
+		case <-done:
+			return true, nil
+		default:
+			return false, nil
+		}
+	}
+	// doorAnswer ends within its bound, so the wait ends with it; its own error is the ask's.
+	_ = boundedWait{what: what, bound: doorAskedBound(within), quiet: askQuiet, done: done}.wait(context.Background(), report.Default(), ended)
+	<-done
 	return out, err
 }
 
-// provenOnly is a Sink passing on to its own the lines a devopsy proved alone: every other byte,
-// and a line it relayed, dropped.
-type provenOnly struct{ to report.Sink }
+// askQuiet is how long an ask goes on before its caller says it waits (doorAsked): most end
+// within milliseconds.
+const askQuiet = time.Second
 
-func (p provenOnly) Write(b []byte) (int, error) { return len(b), nil }
-func (p provenOnly) Proven(line string)          { p.to.Proven(line) }
-func (p provenOnly) Relayed(string)              {}
-
-// proverOf is w as a report.Prover: w itself where it proves (errOut), else one proving nothing,
-// devopsy's lines written to it as text.
-func proverOf(w io.Writer) report.Prover {
-	if p, ok := w.(report.Prover); ok {
-		return p
-	}
-	return report.Proving(w, "")
-}
+// doorAskedBound is the most an ask bounded by within lasts (doorAnswer): within, then sudo's
+// end's grace (groupGrace) and the wait for its output (doorAnswer's WaitDelay, a second).
+func doorAskedBound(within time.Duration) time.Duration { return within + groupGrace + time.Second }
 
 // withOp is env, sudo's for the door, with this invocation's id (invocationOp: its session's,
 // else its own), which sudo's rule keeps for the door (doorKept) to join its lines to the

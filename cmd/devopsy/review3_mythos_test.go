@@ -16,6 +16,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 // A project user's open record as the admin's --activity takes it (userRecords) holds nothing of
@@ -53,83 +54,13 @@ func TestReview3MythosAUsersRecordHoldsNoFieldOfTheDoors(t *testing.T) {
 	}
 }
 
-// Every wait of the door's side of an ask for a line is said, as its wait for the project's turn
-// is: the ask's caller passes on what the door proved (doorAsked), so a wait the door says through
-// a logger that writes nowhere is a project user's command waiting in silence.
-//
-// Found in review 3 (a bug, kept failing until fixed): askSaying makes the default logger write
-// nowhere and hands the one it replaced to the turn's wait alone (doorTurns.say). The door's wait
-// for the live users' list's lock, which every request's start takes (begin, serverDoorUsers) and
-// every tenant's door and the admin's --project-users hold in turn, says through the default
-// logger: in an ask it waits out the ask's bound and says nothing. Round 2's fix announces one of
-// an ask's waits, not an ask's wait. What says this wait must still say nothing while the list's
-// lock is held (TestReview3MythosTheUsersListsLockIsHeldSayingNothing).
-//
-// Not parallel: it sets the default logger.
-func TestReview3MythosAnAsksWaitForTheUsersListIsSaid(t *testing.T) {
-	old := report.Default()
-	defer report.SetDefault(old)
-	var said strings.Builder
-	report.SetDefault(report.New(&said, false, 0))
-	// As runDoor readies an ask's side, then takes its users (begin).
-	askSaying()
-	users := serverDoorUsers()
-	users.dir, users.read, users.wait = t.TempDir(), func() (*remote.Door, error) { return nil, nil }, 200*time.Millisecond
-	// Another request's rewrite of the list, under way.
-	held, err := pathlock.Take(door.LiveUsersOf(users.dir)+".lock", "the list", syscall.LOCK_EX, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	if err := users.rewrite(); doorKindOf(err) != waitRanOut {
-		t.Fatalf("a rewrite behind another's: %v", err)
-	}
-	if !strings.Contains(said.String(), "waiting for another rewrite of the live project users' list") {
-		t.Errorf("an ask's side waited for the live users' list and said nothing: %q", said.String())
-	}
-}
-
-// A line the door proved, passed on by the ask that held its stderr, is said as the caller's
-// logger says any line of devopsy's own (report.Logger.PassOn, as a held ask's, doorAnswered):
-// painted by how it starts where the logger paints, which a terminal with no session shows (a
-// project user's shell on the host).
-//
-// Found in review 3 (a bug, kept failing until fixed): doorAsked passes the door's wait on to the
-// default logger's writer (report.PassingOn on proverOf), around the logger, a second way to say
-// a door's proven line on: where that writer proves nothing the line is written as text, with no
-// color, among lines that have theirs.
-//
-// Not parallel: it sets PATH and the default logger.
-func TestReview3MythosAWaitPassedOnIsSaidAsTheLoggerSaysIt(t *testing.T) {
-	bin := t.TempDir()
-	proved := filepath.Join(bin, "proved")
-	const notice = "devopsy: waiting for another request's write to the server's activity log, up to 1 second"
-	write(t, proved, notice+"\n", 0o644)
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat >/dev/null\n"+doorSays(proved)+"exit 0\n", 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	old := report.Default()
-	defer report.SetDefault(old)
-	var said, own strings.Builder
-	// The same words as the logger says them of its own, color on.
-	report.New(&own, true, 0).Info(strings.TrimPrefix(notice, report.Prefix))
-	report.SetDefault(report.New(&said, true, 0))
-	if err := askActivity([]byte(`{"kind":"switch","phase":"note","env":"shop/prod"}` + "\n")); err != nil {
-		t.Fatal(err)
-	}
-	if said.String() != own.String() {
-		t.Errorf("the door's wait passed on reads\n%q\nwhere the logger's own line reads\n%q", said.String(), own.String())
-	}
-}
-
 // A project user's open record is its operation's start, written when it started: the view
 // shows it with the boot it was written at, as it keeps its time, or with none, never with the
 // boot of whoever reads it later, which says the operation started since the last boot.
 //
-// Found in review 3 (a bug, kept failing until fixed): round 2's one builder (activity.DoorClaim)
-// sets the boot of its caller, which at the door is the boot the line is written at and in the
-// view (userRecords) the boot the record is read at. An operation a reboot cut shows, in --json,
-// the boot after it beside the pid of the boot before, where the door's line for its start
-// holds the boot it started at and a deploy user's own record keeps its own (openRecords).
+// Found in review 3, fixed: the view (userRecords) gave a record the boot it was read at, so an
+// operation a reboot cut showed, in --json, the boot after it beside the pid of the boot before.
+// DoorClaim now takes the boot from its caller, and the view passes the record's own.
 func TestReview3MythosAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
 	t.Parallel()
 	// The boot the operation started at, a reboot ago.
@@ -143,80 +74,120 @@ func TestReview3MythosAUsersRecordTellsNoBootButItsOwn(t *testing.T) {
 	if len(es) != 1 || es[0].Open != activity.OpenCut {
 		t.Fatalf("the record taken: %+v", es)
 	}
-	if boot := es[0].Line.Boot; boot != "" && boot != started {
-		t.Errorf("a record written at boot %s is shown at boot %s, its reader's:\n%s", started, boot, es[0].Raw)
+	if boot := es[0].Line.Boot; boot != started {
+		t.Errorf("a record written at boot %s is shown at boot %q:\n%s", started, boot, es[0].Raw)
+	}
+	// A boot not of its form is none, never the reader's.
+	bad := strings.Replace(record, started, "not-a-boot", 1)
+	if es := userRecords([]byte(bad+"\n"), "devopsy-shop", "shop", testProjectID, strconv.Itoa(os.Getuid())); len(es) != 1 || es[0].Line.Boot != "" {
+		t.Errorf("a record whose boot is no boot's form: %+v", es)
 	}
 }
 
 // What the door says goes to its caller's stderr as it comes, and that is the caller's own pipe
 // (sudo hands the door its caller's descriptors, the door's rule saying !use_pty): a caller that
-// does not read it stops the door at its next line. So the door says nothing while it holds a
-// lock that every tenant's request takes, as it says nothing in a project's turn (turnSay): the
-// live users' list's lock (doorUsers.writeUnderLock), which every request's start takes.
+// does not read it stops the door at its next line. So a wait for a lock another's request takes
+// says nothing while the lock is held, its words held until it is let go (heldSay): the live
+// users' list's, which every request's start takes; the uid claims' lock, every tenant's; a
+// project's starts' record, whose mutex a vet's bump takes for another project; a project's
+// claimed images' record, which the admin's removal takes.
 //
-// Found in review 3 (a bug of the door's from before this branch, kept failing until fixed): a
-// wait for the list's lock says its end ("done waiting for ...", boundedWait.wait) once it took
-// the lock, on the caller's stderr. A project user whose door had to wait (two requests of its
-// own at once) and whose pipe has no room for that line holds the list's lock for as long as it
-// likes: every tenant's request then waits liveUsersWait and is refused, and so is the admin's
-// --project-users. An ask for a line says nothing there only since its default logger writes
-// nowhere (askSaying).
-func TestReview3MythosTheUsersListsLockIsHeldSayingNothing(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := door.LiveUsersOf(dir) + ".lock"
-	// Another request's rewrite of the list, under way.
-	other, err := pathlock.Take(path, "the list", syscall.LOCK_EX, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mu sync.Mutex
-	others, waiting := true, make(chan struct{})
-	var under []string
-	said := review3MythosWriter(func(p []byte) (int, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if others {
-			// The wait's first line, the lock still the other request's.
-			select {
-			case <-waiting:
-			default:
-				close(waiting)
+// Found in review 3 (a bug of the door's from before this branch), fixed: a wait for the list's
+// lock said its end ("done waiting for ...", boundedWait.wait) once it took the lock, on the
+// caller's stderr, so a project user whose door had to wait and whose pipe had no room held the
+// list's lock, and with it every tenant's request, for as long as it liked.
+//
+// Not parallel: the uid claims' store says on the default logger.
+func TestReview3MythosALockAnothersRequestTakesIsHeldSayingNothing(t *testing.T) {
+	old := report.Default()
+	defer report.SetDefault(old)
+	shop := uids.Owner{Project: "shop", Env: "prod"}
+	for name, c := range map[string]struct {
+		path func(dir string) string
+		take func(dir string, log *report.Logger) error
+	}{
+		"the live users' list": {func(dir string) string { return door.LiveUsersOf(dir) + ".lock" }, func(dir string, log *report.Logger) error {
+			return doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, nil }, log: log, wait: startWait}.rewrite()
+		}},
+		"the uid claims' lock": {func(dir string) string { return filepath.Join(dir, uids.DirName, ".lock") }, func(dir string, log *report.Logger) error {
+			report.SetDefault(log)
+			_, _, err := claimsStore(dir).LookupPair(shop)
+			return err
+		}},
+		"a project's starts' record": {func(dir string) string { return door.GenerationMutexOf(dir, "shop") }, func(dir string, log *report.Logger) error {
+			m, err := generations{doorDir: dir, log: log, wait: startWait}.mutex("shop")
+			if err == nil {
+				err = m.Close()
+			}
+			return err
+		}},
+		"a project's claimed images' record": {func(dir string) string { return filepath.Join(dir, "record.lock") }, func(dir string, log *report.Logger) error {
+			l, err := recordLock(log, "shop", filepath.Join(dir, "record"), newSharedBound(startWait))
+			if err == nil {
+				err = l.Close()
+			}
+			return err
+		}},
+	} {
+		dir := t.TempDir()
+		path := c.path(dir)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// Another request's, under way.
+		other, err := pathlock.Take(path, "the lock", syscall.LOCK_EX, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mu sync.Mutex
+		others, waiting := true, make(chan struct{})
+		var under, after []string
+		said := review3MythosWriter(func(p []byte) (int, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if others {
+				// The wait's first line, the lock still the other request's.
+				select {
+				case <-waiting:
+				default:
+					close(waiting)
+				}
+				return len(p), nil
+			}
+			// The other request let it go: held now, it is held by the take that says this.
+			if l, err := pathlock.Open(path); err == nil {
+				if free, _ := l.Try(syscall.LOCK_EX); !free {
+					under = append(under, string(p))
+				} else {
+					after = append(after, string(p))
+				}
+				l.Close()
 			}
 			return len(p), nil
+		})
+		done := make(chan error, 1)
+		go func() { done <- c.take(dir, report.New(said, false, 0)) }()
+		select {
+		case <-waiting:
+		case err := <-done:
+			t.Fatalf("%s: the take ended behind another's, saying nothing: %v", name, err)
+		case <-time.After(startWait):
+			t.Fatalf("%s: the take never said it waits", name)
 		}
-		// The other request let it go: held now, it is held by the rewrite that says this.
-		if l, err := pathlock.Open(path); err == nil {
-			if free, _ := l.Try(syscall.LOCK_EX); !free {
-				under = append(under, string(p))
-			}
-			l.Close()
+		mu.Lock()
+		others = false
+		mu.Unlock()
+		if err := other.Close(); err != nil {
+			t.Fatal(err)
 		}
-		return len(p), nil
-	})
-	users := doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, nil }, log: report.New(said, false, 0), wait: startWait}
-	done := make(chan error, 1)
-	go func() { done <- users.rewrite() }()
-	select {
-	case <-waiting:
-	case err := <-done:
-		t.Fatalf("the rewrite ended behind another's, saying nothing: %v", err)
-	case <-time.After(startWait):
-		t.Fatal("the rewrite never said it waits")
-	}
-	mu.Lock()
-	others = false
-	mu.Unlock()
-	if err := other.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatalf("the rewrite, once the list's lock was free: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(under) > 0 {
-		t.Errorf("the door said this on its caller's stderr while it held the live users' list's lock: %q", under)
+		if err := <-done; err != nil {
+			t.Fatalf("%s, once the lock was free: %v", name, err)
+		}
+		mu.Lock()
+		if len(under) > 0 || len(after) == 0 {
+			t.Errorf("%s: said while held %q, after %q", name, under, after)
+		}
+		mu.Unlock()
 	}
 }
 

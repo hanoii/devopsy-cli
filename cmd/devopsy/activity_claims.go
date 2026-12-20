@@ -192,10 +192,11 @@ func readClaimedRecords(open map[whose]bool, owners []recordsOwner, read records
 // userRecords are the open operations a project user's read answered (out), who the user, of
 // project (its name) and id, uid its uid: each start built as the door builds a claim
 // (activity.Claimed, then activity.DoorClaim; its pid the user's process or none, callerPid),
-// its time the record's own where it is one; maxUserRecords at most, what is no open record's
+// its time and its boot the record's own where they are of their form, else none: the boot its
+// operation started at, never the reader's; maxUserRecords at most, what is no open record's
 // start dropped.
 func userRecords(out []byte, who, project, id, uid string) []activity.Entry {
-	me, boot := currentLogin().name, bootIDOf(deployUserHost())
+	me := currentLogin().name
 	var es []activity.Entry
 	for _, raw := range strings.Split(string(out), "\n") {
 		e := activity.Parse(raw)
@@ -209,6 +210,10 @@ func userRecords(out []byte, who, project, id, uid string) []activity.Entry {
 		}
 		if activity.Fits("t", e.Line.T) {
 			l.T = e.Line.T
+		}
+		boot := ""
+		if activity.Fits("boot", e.Line.Boot) {
+			boot = e.Line.Boot
 		}
 		l = activity.DoorClaim(l, activity.DoorWho{As: who, Project: id}, me, boot)
 		l.Pid = callerPid(l.Pid, uid)

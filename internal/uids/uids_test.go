@@ -305,13 +305,13 @@ func TestStartLock(t *testing.T) {
 	s := store(t)
 	o := env(t, "shop", "", "prod")
 	waited := ""
-	s.Wait = func(lock, what string, try func() (bool, error)) error {
+	s.Wait = func(lock, what string, try func() (bool, error)) (func(), error) {
 		ok, err := try()
 		if err != nil || ok {
-			return err
+			return nil, err
 		}
 		waited = lock + ": " + what
-		return syscall.EWOULDBLOCK
+		return nil, syscall.EWOULDBLOCK
 	}
 	a, err := s.LockStart(o, syscall.LOCK_SH)
 	if err != nil {
@@ -383,7 +383,7 @@ func TestStartLockAfterFree(t *testing.T) {
 	if st, ok := now.Sys().(*syscall.Stat_t); err != nil || !ok || uint64(st.Dev) != uint64(held.Dev) || st.Ino != held.Ino {
 		t.Fatalf("the start holds a removed file: %v", err)
 	}
-	s.Wait = func(string, string, func() (bool, error)) error { return syscall.EWOULDBLOCK }
+	s.Wait = func(string, string, func() (bool, error)) (func(), error) { return nil, syscall.EWOULDBLOCK }
 	if _, err := s.LockStart(o, syscall.LOCK_EX); err == nil {
 		t.Fatal("a second free took the lock beside the start")
 	}
@@ -406,12 +406,12 @@ func TestClaimsLockNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	waited := ""
-	s.Wait = func(lock, what string, try func() (bool, error)) error {
+	s.Wait = func(lock, what string, try func() (bool, error)) (func(), error) {
 		if ok, err := try(); ok || err != nil {
-			return err
+			return nil, err
 		}
 		waited = lock + ": " + what
-		return syscall.EWOULDBLOCK
+		return nil, syscall.EWOULDBLOCK
 	}
 	if _, _, err := s.LookupPair(env(t, "shop", "", "prod")); err == nil || waited != activity.LockUIDs+": the uid claims' lock" {
 		t.Errorf("%v, waited %q", err, waited)

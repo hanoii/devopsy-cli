@@ -247,8 +247,11 @@ type Store struct {
 	Taken func(uid uint32) bool
 	// Wait waits, announced and bounded, until try takes what it waits for; what names it, and
 	// lock is its name among the server's locks (activity.LockUIDs for the claims' lock,
-	// activity.LockStart for a start lock), the store's own, never read from what.
-	Wait func(lock, what string, try func() (bool, error)) error
+	// activity.LockStart for a start lock), the store's own, never read from what. What it says
+	// once the lock is taken it may hold until release, which the store runs once it lets the
+	// claims' lock go (another's request takes it), and at once for a start lock (its own
+	// environment's, held across a start); nil holds nothing.
+	Wait func(lock, what string, try func() (bool, error)) (release func(), err error)
 
 	// span, when not zero, narrows every range to its first span slots: tests make owners
 	// collide with it.
@@ -378,27 +381,43 @@ func (s Store) lockDir() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.wait(activity.LockUIDs, "the uid claims' lock", f, syscall.LOCK_EX); err != nil {
+	release, err := s.wait(activity.LockUIDs, "the uid claims' lock", f, syscall.LOCK_EX)
+	if err != nil {
 		f.Close()
 		return nil, err
 	}
-	return func() { pathlock.Release(f) }, nil
+	return func() {
+		pathlock.Release(f)
+		release()
+	}, nil
 }
 
-// waitOn is s's Wait for the lock named lock, as pathlock.Take waits (nil with none).
+// waitOn is s's Wait for the lock named lock, as pathlock.Take waits (nil with none), what it
+// held said once the lock is taken.
 func (s Store) waitOn(lock string) func(what string, try func() (bool, error)) error {
 	if s.Wait == nil {
 		return nil
 	}
-	return func(what string, try func() (bool, error)) error { return s.Wait(lock, what, try) }
+	return func(what string, try func() (bool, error)) error {
+		release, err := s.Wait(lock, what, try)
+		if release != nil {
+			release()
+		}
+		return err
+	}
 }
 
-func (s Store) wait(lock, what string, f *os.File, how int) error {
+// wait takes f's lock (how) through Wait, and gives what lets go what it held, nil never.
+func (s Store) wait(lock, what string, f *os.File, how int) (release func(), err error) {
 	try := func() (bool, error) { return pathlock.TryFlock(f, how) }
 	if s.Wait == nil {
-		return syscall.Flock(int(f.Fd()), how)
+		return func() {}, syscall.Flock(int(f.Fd()), how)
 	}
-	return s.Wait(lock, what, try)
+	release, err = s.Wait(lock, what, try)
+	if release == nil {
+		release = func() {}
+	}
+	return release, err
 }
 
 // List is every claim in the directory, sorted by name; an entry that is no claim is listed

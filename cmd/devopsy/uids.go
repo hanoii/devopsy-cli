@@ -46,8 +46,8 @@ func claimsStore(root string) uids.Store { return claimsStoreOn(root, uids.Owner
 // never on the release the working directory is in.
 func claimsStoreOn(root string, env uids.Owner) uids.Store {
 	s := uids.StoreAt(root)
-	s.Wait = func(lock, what string, try func() (bool, error)) error {
-		return claimsWait(lock, env).waiter(context.Background(), report.Default())(what, try)
+	s.Wait = func(lock, what string, try func() (bool, error)) (func(), error) {
+		return heldWait(claimsWait(lock, env), what, try, nil)
 	}
 	return s
 }
@@ -55,6 +55,14 @@ func claimsStoreOn(root string, env uids.Owner) uids.Store {
 // claimsWait is claimsStoreOn's wait on lock for env.
 func claimsWait(lock string, env uids.Owner) boundedWait {
 	return boundedWait{lock: lock, env: ownerEnv(env)}
+}
+
+// heldWait is a claims store's wait, w through try under b (a request's shared bound, nil for
+// none), said on the default logger, its words held once the lock is taken until the store runs
+// release (heldSay): the claims' lock is every tenant's.
+func heldWait(w boundedWait, what string, try func() (bool, error), b *sharedBound) (release func(), err error) {
+	h := newHeldSay(report.Default())
+	return h.release, h.waiter(context.Background(), b.under(w))(what, try)
 }
 
 // ownerEnv is an environment's owner as an activity line's env (<project>/[<instance>/]<env>),
@@ -80,8 +88,8 @@ func claimsStoreUnder(root string, b *sharedBound) uids.Store {
 		return claimsStore(root)
 	}
 	s := uids.StoreAt(root)
-	s.Wait = func(lock, what string, try func() (bool, error)) error {
-		return b.wait(boundedWait{what: what, lock: lock}, context.Background(), report.Default(), try)
+	s.Wait = func(lock, what string, try func() (bool, error)) (func(), error) {
+		return heldWait(boundedWait{what: what, lock: lock}, what, try, b)
 	}
 	return s
 }

@@ -47,16 +47,6 @@ func serveActivityAsk() {
 	time.AfterFunc(activityAskEnd, func() { os.Exit(doorWaitRanOut) })
 }
 
-// askSaying makes the door's side of an ask for a line say nothing but its wait for the
-// project's turn: the default logger writes nowhere from here (its codes still told, OnCode),
-// and the one it replaced is given, the turn's (doorTurns.say), whose words alone its caller
-// passes on (doorAsked): a wait is announced, and the rest of an ask its caller drops.
-func askSaying() *report.Logger {
-	say := report.Default()
-	report.SetDefault(say.To(io.Discard))
-	return say
-}
-
 // readAsk reads the line asked on r within bound: maxAsk bytes at most, one JSON object of a
 // line's keys alone (no other key, nothing after it), else a refusal (report.Refused); a read
 // that does not end within bound, a wait that ran out.

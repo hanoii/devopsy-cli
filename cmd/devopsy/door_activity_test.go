@@ -85,31 +85,6 @@ func TestDoorWritesWhatAProjectUserAsks(t *testing.T) {
 	}
 }
 
-// The door's side of an ask for a line says nothing but its wait for the project's turn
-// (askSaying): the default logger writes nowhere, its codes still told, and the logger given is
-// the one it replaced, which the turn's wait says through (doorTurns.say).
-//
-// Not parallel: it sets the default logger.
-func TestDoorAsksSayOnlyTheirTurnsWait(t *testing.T) {
-	old := report.Default()
-	defer report.SetDefault(old)
-	var said strings.Builder
-	var told []string
-	l := report.New(&said, false, 0)
-	l.OnCode = func(c report.Code) { told = append(told, c.ID) }
-	report.SetDefault(l)
-	say := askSaying()
-	report.Error("refused: anything")
-	report.Default().SayForAdmin(report.WarnLevel, report.ActivityUnwritten)
-	if said.String() != "" || len(told) != 1 {
-		t.Errorf("an ask's other words said %q, codes told %v", said.String(), told)
-	}
-	say.Info("waiting")
-	if said.String() != "devopsy: waiting\n" {
-		t.Errorf("the turn's wait said %q", said.String())
-	}
-}
-
 // An ask's line is read within its bound: a caller that sends nothing and keeps its end open
 // is a wait that ran out, never a door held.
 func TestDoorReadsAnAskWithinItsBound(t *testing.T) {

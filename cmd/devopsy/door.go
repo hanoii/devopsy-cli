@@ -401,11 +401,8 @@ func runDoor(args []string) int {
 	// A code the door says for the admin is a line of the activity log.
 	report.Default().OnCode = doorCodeSaid
 	asking := isActivityAsk(args)
-	// The words of an ask for a line: those of its wait for the project's turn alone.
-	var turnSaying *report.Logger
 	if asking {
 		serveActivityAsk()
-		turnSaying = askSaying()
 	}
 	// Every refusal before the request is read kept the door from telling.
 	refusal := doorUntold(args)
@@ -501,7 +498,7 @@ func runDoor(args []string) int {
 		lines = *settings.ActivityLines
 	}
 	side.lines = func(id string) *doorLines {
-		turns := doorTurns{dir: doorTurnsDir(doorWho, id), caps: activity.DoorCapsOf(lines), bound: bound, say: turnSaying}
+		turns := doorTurns{dir: doorTurnsDir(doorWho, id), caps: activity.DoorCapsOf(lines), bound: bound}
 		return newDoorLines(doorActivityLog(), doorWho, policy.Project, id, asked.Op, doorAskedWord(args), turns)
 	}
 	if code := side.begin(serverDoorUsers(), args); code != 0 {

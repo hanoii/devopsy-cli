@@ -1368,22 +1368,22 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 
 // A project user's line is asked of the door on its stdin (askActivity, doorAsked), its answer
 // read by exit alone: written (0), no door or no log to write it (sudo's own failure, 1, and
-// the door's doorNoLog) activity.ErrNoLog, anything else the ask's error. What the door proved
-// (its wait for the project's turn, askSaying) is said as the caller's own, whatever the exit,
-// and nothing else: sudo's words and the door's unproven ones dropped.
+// the door's doorNoLog) activity.ErrNoLog, anything else the ask's error. None of the door's
+// words or sudo's are said, proven or not; an ask that goes on past askQuiet is said as one wait
+// for the server's activity log, and its end.
 //
 // Not parallel: it sets PATH and the default logger.
 func TestProjectUserAsksTheDoorForALine(t *testing.T) {
 	bin := t.TempDir()
-	got, exit, proved := filepath.Join(bin, "got"), filepath.Join(bin, "exit"), filepath.Join(bin, "proved")
-	const notice = "devopsy: waiting for another request's write to the server's activity log, up to 1 second"
-	write(t, proved, notice+"\n", 0o644)
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat >\""+got+"\"\necho 'sudo: said something' >&2\necho 'devopsy: error: unproven' >&2\n"+doorSays(proved)+"exit \"$(cat \""+exit+"\")\"\n", 0o755)
+	got, exit, proved, hold := filepath.Join(bin, "got"), filepath.Join(bin, "exit"), filepath.Join(bin, "proved"), filepath.Join(bin, "hold")
+	write(t, proved, "devopsy: waiting for another request's write to the server's activity log, up to 1 second\n", 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+testfile.Waits+"cat >\""+got+"\"\necho 'sudo: said something' >&2\necho 'devopsy: error: unproven' >&2\n"+doorSays(proved)+
+		"[ ! -e "+remote.Quote(hold)+" ] || waitGone "+remote.Quote(hold)+"\nexit \"$(cat \""+exit+"\")\"\n", 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	old := report.Default()
 	defer report.SetDefault(old)
-	var said strings.Builder
-	report.SetDefault(report.New(&said, false, 0))
+	said := &lockedBuffer{}
+	report.SetDefault(report.New(said, false, 0))
 	line := []byte(`{"kind":"switch","phase":"note","env":"shop/prod"}` + "\n")
 	for _, c := range []struct {
 		exit int
@@ -1396,10 +1396,48 @@ func TestProjectUserAsksTheDoorForALine(t *testing.T) {
 		{doorWaitRanOut, func(err error) bool { return err != nil && !errors.Is(err, activity.ErrNoLog) }},
 	} {
 		write(t, exit, strconv.Itoa(c.exit), 0o644)
-		said.Reset()
+		before := said.String()
 		err := askActivity(line)
-		if !c.want(err) || readString(got) != string(line) || said.String() != notice+"\n" {
-			t.Errorf("the door exits %d: %v, it read %q, said:\n%s", c.exit, err, readString(got), said.String())
+		if !c.want(err) || readString(got) != string(line) || said.String() != before {
+			t.Errorf("the door exits %d: %v, it read %q, said:\n%s", c.exit, err, readString(got), strings.TrimPrefix(said.String(), before))
 		}
+	}
+	// A door that answers past askQuiet: the ask's wait said, then its end.
+	write(t, exit, "0", 0o644)
+	write(t, hold, "", 0o644)
+	done := make(chan error, 1)
+	go func() { done <- askActivity(line) }()
+	const waiting = "devopsy: waiting for the server's activity log, up to "
+	for start := time.Now(); !strings.Contains(said.String(), waiting); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("an ask past its quiet time said:\n%s", said.String())
+		}
+	}
+	os.Remove(hold)
+	if err := <-done; err != nil {
+		t.Errorf("the ask held: %v", err)
+	}
+	if out := said.String(); !strings.Contains(out, "devopsy: done waiting for the server's activity log") || strings.Contains(out, "another request") || strings.Contains(out, "sudo:") || strings.Contains(out, "unproven") {
+		t.Errorf("an ask past its quiet time said:\n%s", out)
+	}
+}
+
+// An ask ends within its bound (doorAskedBound) whatever the door does: one that never answers
+// is ended at its own bound, and says nothing within its quiet time.
+//
+// Not parallel: it sets PATH and the default logger.
+func TestAnAskEndsWithinItsBound(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexec sleep 60\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := report.Default()
+	defer report.SetDefault(old)
+	said := &lockedBuffer{}
+	report.SetDefault(report.New(said, false, 0))
+	within := 200 * time.Millisecond
+	start := time.Now()
+	_, err := doorAsked(strings.NewReader(""), 64, within, "the server's activity log", doorActivityRequest)
+	if took := time.Since(start); err == nil || took > doorAskedBound(within) || said.String() != "" {
+		t.Errorf("a door that never answers: %v after %s, said %q", err, took, said.String())
 	}
 }

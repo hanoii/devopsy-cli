@@ -26,7 +26,6 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
-	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/klauspost/compress/zstd"
 )
@@ -801,10 +800,11 @@ func (s *doorSide) whileAUser(write func() error) error {
 // (door.ImagesFileOf), exclusive, its wait said and bounded (waitBound, or what is left of
 // bound, a judge's), again where the path is when it was removed meanwhile (takeLock): the door
 // writes what it keeps for its user under it (whileAUser), and a removal takes it to remove
-// that, the lock's file last (removeKept). Its wait names the project, never the path, which is
-// in the door's space: the project user is told it (waitLine).
-func recordLock(log *report.Logger, project, record string, bound *sharedBound) (*pathlock.Lock, error) {
-	return takeLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + project + "'s claimed images", bound: bound.within(waitBound)}, log)
+// that, the lock's file last (removeKept), so its wait's words are held while it is held
+// (takeHeldLock). Its wait names the project, never the path, which is in the door's space: the
+// project user is told it (waitLine).
+func recordLock(log *report.Logger, project, record string, bound *sharedBound) (*heldLock, error) {
+	return takeHeldLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another edit of " + project + "'s claimed images", bound: bound.within(waitBound)}, log)
 }
 
 // writeRecord writes file, a record of claimed images, as edit makes it, by rename, and nothing

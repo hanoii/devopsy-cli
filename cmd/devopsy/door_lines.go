@@ -5,13 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -357,7 +354,7 @@ func (w *doorLines) note(l activity.Line) {
 
 // take has l's turn (activity.Log.DoorTurn) under the project's lock, its wait announced once it
 // goes on (doorTurnQuiet) and bounded (doorTurnWait, within the request's bound, its own bound
-// shared by its tries): what the wait says once the lock is taken is held (turnSay) and said
+// shared by its tries): what the wait says once the lock is taken is held (heldSay) and said
 // after it is let go, since a caller that does not read its pipe would hold the door there. A
 // wait that ran out leaves the project's mark (activity.DoorGaveUp), which its next turn writes
 // as a lock-gave-up, and is l's error (turnRanOut); counted in no file of the server's, where a
@@ -373,8 +370,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 		return false, nil
 	}
 	state := filepath.Join(t.dir, "state")
-	say := cmp.Or(t.say, report.Default())
-	held := newTurnSay(say.Writer())
+	held := newHeldSay(cmp.Or(t.say, report.Default()))
 	tries := 0
 	turn := newSharedBound(t.bound.within(doorTurnWait))
 	var lock *pathlock.Lock
@@ -387,11 +383,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 		lock, err = pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
 			counted := func() (bool, error) {
 				tries++
-				ok, err := try()
-				if ok {
-					held.hold()
-				}
-				return ok, err
+				return try()
 			}
 			if t.once {
 				if ok, err := counted(); err != nil || ok {
@@ -399,7 +391,7 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 				}
 				return errTurnHeld
 			}
-			return wait.wait(context.Background(), say.To(held), counted)
+			return held.wait(context.Background(), wait, counted)
 		})
 		// Its directory removed under it by the flush: made again, while the bound lasts.
 		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(turn.deadline) {
@@ -432,56 +424,6 @@ func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
 		return waited, lineUnwritten{err}
 	}
 	return waited, nil
-}
-
-// turnSay is what a wait for a project's turn says through: passed on to its writer as it comes
-// until the lock is taken (hold), then held in a report.Held, devopsy's lines kept as its own,
-// and passed on with their proof once the lock is let go (release).
-type turnSay struct {
-	mu   sync.Mutex
-	to   report.Prover
-	held *report.Held
-}
-
-// newTurnSay is a turnSay passing on to w, proving through w where it proves (report.Prover).
-func newTurnSay(w io.Writer) *turnSay { return &turnSay{to: proverOf(w)} }
-
-func (h *turnSay) Write(p []byte) (int, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.held != nil {
-		return h.held.Write(p)
-	}
-	return h.to.Write(p)
-}
-
-func (h *turnSay) Own(text string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.held == nil {
-		return h.to.Own(text)
-	}
-	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-		h.held.Proven(line)
-	}
-	return true
-}
-
-func (h *turnSay) hold() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.held == nil {
-		h.held = &report.Held{}
-	}
-}
-
-func (h *turnSay) release() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.held != nil {
-		h.held.PassOn(h.to)
-		h.held = nil
-	}
 }
 
 // lineUnwritten is a line of the door's the log or the project's state did not take (a disk

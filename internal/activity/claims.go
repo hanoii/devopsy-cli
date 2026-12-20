@@ -140,10 +140,10 @@ func Claimed(ask Line, project string) (Line, error) {
 
 // DoorClaim is l, a line Claimed built, with the door's own fields set, as the door writes it and
 // as the admin's --activity takes a project user's open record: its login (user), the project
-// user and its tenant's id (who), the server's boot, its env as a door line holds it (DoorEnv),
-// marked a claim. Its t is the site's (the door's write, a record's own) and its pid the site's
-// to check against its process; one builder, so a claim the door wrote and its record read
-// later pair by their key.
+// user and its tenant's id (who), boot its caller's (the door's own, a record's own), its env as
+// a door line holds it (DoorEnv), marked a claim. Its t is the site's (the door's write, a
+// record's own) and its pid the site's to check against its process; one builder, so a claim the
+// door wrote and its record read later pair by their key.
 func DoorClaim(l Line, who DoorWho, user, boot string) Line {
 	l.User, l.As, l.Project, l.Boot, l.Claim = user, who.As, who.Project, boot, true
 	l.Env = DoorEnv(l.Env)

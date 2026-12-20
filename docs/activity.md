@@ -572,11 +572,12 @@ Claims are capped as the door's own lines are
 claims cannot fill the caps of the door's own lines.
 
 A command waits about 7 seconds at most for the door to write each
-claim. Once the door has waited more than 2 seconds for its turn
-behind another request's line, the command says that it is waiting
-and up to how long: `waiting for another request's write to the
-server's activity log, up to ...`. A claim the door has not written
-in those 7 seconds is lost, and the command goes on.
+claim. After a second of that wait, devopsy says
+`waiting for the server's activity log, up to 7 seconds`. A release,
+a rollback, a restore, a reload or a sync waits in silence for its
+start, its notes and its end, the claims its script asks for. A
+claim the door has not written in those 7 seconds is lost, and the
+command goes on.
 
 ### Counted lines
 

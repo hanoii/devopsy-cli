@@ -49,11 +49,12 @@ const activityAskWait = 5 * time.Second
 const activityAnswerMax = 64
 
 // askActivity asks the door to write line, a project user's (--door activity, the line on its
-// stdin), quietly and bounded (doorAsked, activityAskWait): activity.ErrNoLog where there is no
+// stdin), as one wait for the server's activity log, said once it goes on and bounded
+// (doorAsked, activityAskWait), none of the door's words passed on: activity.ErrNoLog where there is no
 // door to ask (sudo's own failure, or none to run) or the server writes no log (doorNoLog),
 // else the ask's error, which every caller but an operation's start drops.
 func askActivity(line []byte) error {
-	_, err := doorAsked(bytes.NewReader(line), activityAnswerMax, activityAskWait, doorActivityRequest)
+	_, err := doorAsked(bytes.NewReader(line), activityAnswerMax, activityAskWait, "the server's activity log", doorActivityRequest)
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
