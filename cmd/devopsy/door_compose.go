@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -311,11 +310,10 @@ func (s *doorSide) compose(config string, file map[string]any, profiles, dir str
 var doorStops = []os.Signal{syscall.SIGTSTP, syscall.SIGTTIN, syscall.SIGTTOU}
 
 // holdStops keeps its caller's terminal from stopping the door between a check and its use,
-// which would stretch every window between them: the signals are caught, never ignored, so
-// what the door execs has them at their default again (an exec resets a caught signal, and
-// keeps an ignored one ignored), compose's Ctrl-Z being compose's (devopsy replaces itself).
+// which would stretch every window between them, caught (catchSignals), so compose's Ctrl-Z is
+// compose's once the door execs it (devopsy replaces itself).
 func holdStops() {
-	signal.Notify(make(chan os.Signal, 1), doorStops...)
+	catchSignals(doorStops...)
 }
 
 // execDecided execs what the door decided.

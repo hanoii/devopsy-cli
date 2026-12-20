@@ -39,11 +39,13 @@ const maxAsk = activity.MaxLine
 func isActivityAsk(args []string) bool { return len(args) == 1 && args[0] == doorActivityRequest }
 
 // serveActivityAsk readies the door's side of an ask for a line: the signals that end a door
-// (INT, TERM, HUP, PIPE) ignored, so its caller's end (a Ctrl-C, a session's watcher, its own
-// bound ending sudo) never cuts the turn that writes its line, and its end at activityAskEnd
-// whatever it does then, a turn ended anywhere leaving no line half-written (Log.DoorTurn).
+// (INT, TERM, HUP) ignored, PIPE caught already (takeSIGPIPE), so its caller's end (a Ctrl-C, a
+// session's watcher, its own bound ending sudo) never cuts the turn that writes its line, and
+// its end at activityAskEnd, past a flush of its output (flushDoorOut), whatever it does then,
+// a turn ended anywhere leaving no line half-written (Log.DoorTurn).
 func serveActivityAsk() {
-	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+	// SIGPIPE is caught already (takeSIGPIPE).
+	signal.Ignore(syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	endDoorAt(activityAskEnd, doorWaitRanOut)
 }
 

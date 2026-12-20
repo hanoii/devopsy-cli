@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"sync"
 	"syscall"
 	"time"
@@ -81,21 +80,19 @@ func (q *queuedOut) run() {
 		q.mu.Unlock()
 		_, err := q.to.Write(b)
 		q.mu.Lock()
-		q.writing = false
 		if err != nil {
 			q.broken, q.queue = true, nil
 		}
-		// Drained with something dropped: said once, the count started again.
-		n := 0
-		if !q.broken && len(q.queue) == 0 && q.dropped > 0 {
-			n, q.dropped = q.dropped, 0
-		}
-		q.more.Broadcast()
-		if n > 0 && q.droppedSaid != nil {
+		// Drained with something dropped: said once, the count started again, the writer still
+		// writing meanwhile, so a flush waits for that line too.
+		if n := q.dropped; !q.broken && len(q.queue) == 0 && n > 0 && q.droppedSaid != nil {
+			q.dropped = 0
 			q.mu.Unlock()
 			q.droppedSaid(n)
 			q.mu.Lock()
 		}
+		q.writing = false
+		q.more.Broadcast()
 	}
 }
 
@@ -150,11 +147,11 @@ func flushDoorOut() {
 	}
 }
 
-// takeSIGPIPE has the door take SIGPIPE, caught rather than ignored: a write to a closed pipe on
-// its stderr is then an error the door goes past (Go's runtime ends a program on one otherwise),
-// and what the door execs (compose) has it at its default again, which an ignored one would not.
+// takeSIGPIPE has the door catch SIGPIPE (catchSignals): a write to a closed pipe on its stderr
+// is then an error the door goes past, where Go's runtime would end it, and compose, exec'd, has
+// it at its default again.
 func takeSIGPIPE() {
-	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	catchSignals(syscall.SIGPIPE)
 }
 
 // sayDropped says that n bytes of the door's output were dropped.

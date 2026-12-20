@@ -694,3 +694,70 @@ func TestDoorClaimsRefusedGoOnWithAWarning(t *testing.T) {
 		t.Errorf("the claims of a refused ask: %+v", got)
 	}
 }
+
+// A project user's free (a --destroy's last step) takes a compose name down that still holds
+// something, by a child the door waits for: its output goes through the door's queue
+// (doorErrs), as every child's the door waits for, so a caller that leaves the door's stderr
+// unread never stops the door there, holding the environment's start lock, which the admin's
+// destroy of that environment waits on.
+//
+// Not parallel: it sets PATH (doorFakes), os.Stderr, doorOut and, through the down's check, the
+// working directory.
+func TestAFreesDownNeverStopsTheDoor(t *testing.T) {
+	doorFakes(t)
+	dir := t.TempDir()
+	tree := filepath.Join(dir, "tree")
+	if err := os.MkdirAll(tree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "root")
+	// The environment is gone, its claim still there.
+	if _, err := uids.StoreAt(root).Lookup(uids.Owner{Project: "shop", Env: "gone"}); err != nil {
+		t.Fatal(err)
+	}
+	// Docker: a container still under the name, none foreign, and a down that says a lot.
+	docker, ran := filepath.Join(dir, "docker"), filepath.Join(dir, "down")
+	write(t, docker, `#!/bin/sh
+case "$1 $2" in
+  "ps -aq") echo c0ffee ;;
+  compose*) : >`+ran+`; head -c 262144 /dev/zero | tr '\0' x >&2 ;;
+esac
+exit 0
+`, 0o755)
+	side := &doorSide{
+		policy:  door.Policy{Project: "shop", User: "devopsy-shop", Space: filepath.Join(dir, "space"), Tree: tree},
+		uidRoot: root, real: docker, env: os.Environ(),
+	}
+	// The door's stderr, its caller's pipe, never read; the door's output queued on it as
+	// runDoor has it.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, _ := os.Getwd()
+	savedErr, savedOut := os.Stderr, doorOut
+	os.Stderr, doorOut = w, newQueuedOut(w, doorOutCap, nil)
+	defer func() {
+		os.Stderr, doorOut = savedErr, savedOut
+		_ = os.Chdir(cwd)
+		w.Close()
+	}()
+	code := make(chan int, 1)
+	go func() { code <- side.free(filepath.Join(tree, "gone")) }()
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Errorf("the free of a gone environment exited %d, want 0", c)
+		}
+		if _, err := os.Stat(ran); err != nil {
+			t.Errorf("the free took nothing down: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the free's down, the door's stderr unread, did not end in 5 seconds")
+		// The caller goes: the down's write fails, and the free ends.
+		r.Close()
+		<-code
+		return
+	}
+	r.Close()
+}

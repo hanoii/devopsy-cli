@@ -441,7 +441,9 @@ func (s *doorSide) free(base string) int {
 			return err
 		}
 		c := exec.Command(s.real, argv[1:]...)
-		c.Env, c.Dir, c.Stdout, c.Stderr = env, "/", os.Stderr, os.Stderr
+		// Both through the door's output, one writer so exec.Cmd gives them one pipe.
+		out := doorErrs()
+		c.Env, c.Dir, c.Stdout, c.Stderr = env, "/", out, out
 		return c.Run()
 	})
 	if err := freeUIDs(claimsStoreWithin(s.uidRoot, waitBound), env, gone, down); err != nil {
