@@ -180,14 +180,15 @@ func readClaimedRecords(open map[whose]bool, owners []recordsOwner, read records
 // (activity.Claimed, then activity.DoorClaim; its pid the user's process or none, callerPid),
 // its time and its boot the record's own where they are of their form, else none: the boot its
 // operation started at, never the reader's; maxUserRecords at most, what is no open record's
-// start dropped.
+// start dropped. Its reader is the deploy user, the door's login, which its user names.
 func userRecords(out []byte, who, project, id, uid string) []activity.Entry {
+	door := currentLogin().name
 	var es []activity.Entry
 	for _, raw := range strings.Split(string(out), "\n") {
 		if len(es) == maxUserRecords {
 			break
 		}
-		if e, ok := claimedRecord(activity.Parse(raw), who, project, id, uid); ok {
+		if e, ok := claimedRecord(activity.Parse(raw), who, project, id, uid, door); ok {
 			es = append(es, e)
 		}
 	}
@@ -195,9 +196,10 @@ func userRecords(out []byte, who, project, id, uid string) []activity.Entry {
 }
 
 // claimedRecord is e, an open record as a project user's read prints it (activity.OpenLine),
-// built as the door builds a claim of who, of project and id, uid its uid (userRecords); false
-// for what is no open operation's start, or no claim the door would take.
-func claimedRecord(e activity.Entry, who, project, id, uid string) (activity.Entry, bool) {
+// built as the door builds a claim of who, of project and id, uid its uid (userRecords), its
+// user door, the door's login (the deploy user), as the door writes its lines whoever reads;
+// false for what is no open operation's start, or no claim the door would take.
+func claimedRecord(e activity.Entry, who, project, id, uid, door string) (activity.Entry, bool) {
 	// A start alone is an operation open: an end, a note or a line of what ran is none.
 	if e.Open == "" || e.Line.Phase != activity.PhaseStart {
 		return activity.Entry{}, false
@@ -213,7 +215,7 @@ func claimedRecord(e activity.Entry, who, project, id, uid string) (activity.Ent
 	if activity.Fits("boot", e.Line.Boot) {
 		boot = e.Line.Boot
 	}
-	l = activity.DoorClaim(l, activity.DoorWho{As: who, Project: id}, currentLogin().name, boot)
+	l = activity.DoorClaim(l, activity.DoorWho{As: who, Project: id}, door, boot)
 	l.Pid = callerPid(l.Pid, uid)
 	return activity.Parse(activity.OpenLine(e.Open, l)), true
 }

@@ -394,7 +394,7 @@ func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
 	answer := []activity.Entry{line("1764597611.00000a", activity.PhaseStart), line("1764597611.00000a", activity.PhaseEnd), line("1764597611.00000b", activity.PhaseStart), pending}
 	before := []activity.Entry{open(activity.OpenRunning, "1764597611.00000a"), open(activity.OpenRunning, "1764597611.00000b")}
 	after := []activity.Entry{open(activity.OpenCut, "1764597611.00000b"), open(activity.OpenRunning, "1764597611.00000c")}
-	got := ownShown(answer, before, after, "devopsy-shop", id, strconv.Itoa(os.Getuid()))
+	got := ownShown(answer, before, after, "devopsy-shop", id, strconv.Itoa(os.Getuid()), "devopsy")
 	var rows []string
 	for _, e := range got {
 		rows = append(rows, strings.TrimLeft(strings.TrimPrefix(e.Line.Op, "1764597611."), "0")+":"+e.Line.Phase+":"+cmp.Or(e.Open, e.Pending, "logged"))
@@ -411,7 +411,7 @@ func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
 	for i := range maxUserRecords + 5 {
 		many = append(many, open(activity.OpenRunning, "1764597611."+strconv.FormatInt(int64(0x100000+i), 16)))
 	}
-	got = ownShown(nil, many, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()))
+	got = ownShown(nil, many, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()), "devopsy")
 	if len(got) != len(many) || slices.ContainsFunc(got, func(e activity.Entry) bool { return e.Open == "" || e.Line.Project != id }) {
 		t.Errorf("%d open operations of %d shown, under the door's id: %+v", len(got), len(many), got)
 	}
@@ -420,9 +420,7 @@ func TestAProjectUsersViewListsItsOpenOperations(t *testing.T) {
 // A project user's own view (ownShown) takes each open operation with the user the door writes
 // its start with, the deploy user, as the door's lines in the answer name it and as the admin's
 // view takes the same record: --json shows an open operation as its start, and the start the
-// door writes later must read the same. BUG, failing: the record takes the reader's own login
-// (claimedRecord's currentLogin), the project user's when it reads its own, so one operation
-// shows under the project user while open and under the deploy user once written.
+// door writes later reads the same, never under the reader's own login.
 func TestAProjectUsersOpenOperationsNameTheDoorsUser(t *testing.T) {
 	t.Parallel()
 	const id = "00000000000000aa"
@@ -435,7 +433,7 @@ func TestAProjectUsersOpenOperationsNameTheDoorsUser(t *testing.T) {
 	written := activity.Parse(strings.TrimSuffix(string(b), "\n"))
 	open := activity.Parse(activity.OpenLine(activity.OpenRunning, activity.Line{T: "2026-12-01T14:03:11.412Z", Op: "1764597611.00000b",
 		Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Pid: pid, User: "devopsy-shop"}))
-	got := ownShown([]activity.Entry{written}, []activity.Entry{open}, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()))
+	got := ownShown([]activity.Entry{written}, []activity.Entry{open}, nil, "devopsy-shop", id, strconv.Itoa(os.Getuid()), "devopsy")
 	records := 0
 	for _, e := range got {
 		if e.Open == "" {

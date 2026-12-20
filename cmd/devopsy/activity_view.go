@@ -843,19 +843,21 @@ func ownActivitySnapshot(age string) ([]activity.Entry, int) {
 		return nil, code
 	}
 	me := currentLogin()
-	return ownShown(es, before, openRecords(), me.name, id, strconv.Itoa(me.uid)), -1
+	// The door's login, as the door's lines name it: the deploy user its sudo ran as.
+	login, _ := deployUser()
+	return ownShown(es, before, openRecords(), me.name, id, strconv.Itoa(me.uid), login), -1
 }
 
 // ownShown is what a project user's --activity shows: the door's answer es, its lines, then the
 // open operations of who (its login, its uid uid) listed before and after it, all of them, each
-// taken as the door takes a claim (claimedRecord) under id, its project's id as the door read
+// taken as the door takes a claim (claimedRecord) under id and login, the door's, its project's id as the door read
 // it, the later listing's state kept and one whose end the answer holds dropped, then its
 // counts not yet written.
-func ownShown(es, before, after []activity.Entry, who, id, uid string) []activity.Entry {
+func ownShown(es, before, after []activity.Entry, who, id, uid, login string) []activity.Entry {
 	at := map[opKey]int{}
 	var recs []activity.Entry
 	for _, e := range slices.Concat(before, after) {
-		e, ok := claimedRecord(e, who, door.ProjectOfUser(who), id, uid)
+		e, ok := claimedRecord(e, who, door.ProjectOfUser(who), id, uid, login)
 		if !ok {
 			continue
 		}
