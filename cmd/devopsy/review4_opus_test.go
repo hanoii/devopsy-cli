@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -15,6 +16,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
+	"github.com/hanoii/devopsy-cli/internal/testfile"
 )
 
 // Found in review 4 (a bug of the door's from before this branch, the one round 3 fixed at five
@@ -226,6 +228,36 @@ func TestReview4OpusAWaitTakenAgainIsSaid(t *testing.T) {
 	h.release()
 	if announced == "" {
 		t.Errorf("a wait taken again said nothing while it waited, then:\n%s", said.String())
+	}
+}
+
+// Found in review 4: an ask's wait (doorAsked) ends with the ask whatever its end, and an ask
+// past askQuiet that failed (the door refused it, or its bound ended it) says the wait done with
+// its time, as a line it asked for that went in, where a stretch says its time once it went
+// through, never on a failure: the line is lost, and the operator is told it waited it through.
+//
+// Not parallel: it sets PATH and the default logger.
+func TestReview4OpusAFailedAskSaysNoTime(t *testing.T) {
+	bin := t.TempDir()
+	hold := filepath.Join(bin, "hold")
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+testfile.Waits+"cat >/dev/null\nwaitGone "+remote.Quote(hold)+"\nexit "+strconv.Itoa(doorWaitRanOut)+"\n", 0o755)
+	write(t, hold, "", 0o644)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := report.Default()
+	defer report.SetDefault(old)
+	said := &lockedBuffer{}
+	report.SetDefault(report.New(said, false, 0))
+	done := make(chan error, 1)
+	go func() { done <- askActivity([]byte(`{"kind":"switch","phase":"note","env":"shop/prod"}` + "\n")) }()
+	for start := time.Now(); !strings.Contains(said.String(), "waiting for the server's activity log"); time.Sleep(50 * time.Millisecond) {
+		if time.Since(start) > startWait {
+			t.Fatalf("an ask past its quiet time said:\n%s", said.String())
+		}
+	}
+	os.Remove(hold)
+	err := <-done
+	if err == nil || strings.Contains(said.String(), "done waiting for the server's activity log") {
+		t.Errorf("an ask the door failed past its quiet time: %v, said:\n%s", err, said.String())
 	}
 }
 
