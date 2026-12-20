@@ -114,8 +114,10 @@ func (s *doorSide) activityRead(age string, deadline time.Time) int {
 		return noActivityLog(l)
 	}
 	if err != nil {
-		doorRefuse(refusalLine{kind: couldNotTell}, "refused: the activity log did not read: "+err.Error(), func() {
-			l.Fail(errors.New("the activity log could not be read"))
+		// The live log that does not open (its owner or mode changed): the admin's, as every
+		// file of the log that does not read, the error in the refusals' log alone.
+		doorRefuse(refusalLine{kind: couldNotTell, code: report.ActivityUnread.ID}, "refused: the activity log did not read: "+err.Error(), func() {
+			l.SayForAdmin(report.ErrorLevel, report.ActivityUnread)
 		})
 		return doorRefusal(false)
 	}
@@ -139,18 +141,22 @@ func (s *doorSide) activityRead(age string, deadline time.Time) int {
 	return 0
 }
 
-// readCutSaid says why a read left older lines out, if it did, by its cause: its budget or its
+// readCutSaid says why a read left lines out, if it did, by its cause: its budget or its
 // deadline, the read's own limits; a file that did not read, the admin's to fix
-// (report.ActivityUnread), said for the admin.
+// (report.ActivityUnread), said for the admin. A cut in the live log (Scanned.Live) left every
+// line out, and says so.
 func readCutSaid(l *report.Logger, read activity.Scanned) {
-	const left = "older lines of the activity log within --since left out"
+	which := "older"
+	if read.Live {
+		which = "all"
+	}
 	switch read.Cut {
 	case activity.CutBudget:
-		l.Info(left, fmt.Sprintf("the door shows the newest %d MiB at most", activityReadMax>>20))
+		l.Info("older lines of the activity log within --since left out", fmt.Sprintf("the door shows the newest %d MiB at most", activityReadMax>>20))
 	case activity.CutDeadline:
-		l.Info(left, "the door stops reading after "+boundWords(activityReadWait))
+		l.Info(which+" lines of the activity log within --since left out", "the door stops reading after "+boundWords(activityReadWait))
 	case activity.CutUnread:
-		l.SayForAdmin(report.WarnLevel, report.ActivityUnread, "older lines within --since left out")
+		l.SayForAdmin(report.WarnLevel, report.ActivityUnread, which+" lines within --since left out")
 	}
 }
 

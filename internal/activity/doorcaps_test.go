@@ -2110,3 +2110,29 @@ func TestDoorPendingOfTheReadsHours(t *testing.T) {
 		t.Errorf("the last day's: %q, want exec run", got)
 	}
 }
+
+// A read lock held is a read of its project's under way, and CollectReadLocks leaves it even
+// where the owners it was given do not name its user (a flush whose owners were read before a
+// new user's add, that user's first read taking the lock meanwhile): it removes a lock only while
+// holding it, tried once, so a second read of the project never runs beside the first.
+func TestCollectReadLocksLeavesAReadUnderWay(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "0123456789abcdef"+DoorReadSuffix)
+	held := errors.New("held")
+	first, err := pathlock.TakeOnce(file, syscall.LOCK_EX, held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	// Owners read before the user was added: none of them names it.
+	stale := func(string) (DoorOwner, bool) { return DoorOwner{}, false }
+	CollectReadLocks(dir, stale, "")
+	second, err := pathlock.TakeOnce(file, syscall.LOCK_EX, held)
+	if err == nil {
+		second.Close()
+		t.Errorf("a second read took the project's read lock while the first held it: the collect removed a held lock")
+	} else if !errors.Is(err, held) {
+		t.Errorf("the second take: %v", err)
+	}
+}

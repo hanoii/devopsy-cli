@@ -405,6 +405,11 @@ func readActivity(age string) (activity.Read, int) {
 		report.Warn("the activity log's rotated files that could not be read, their lines left out: "+strings.Join(r.Unread, ", "),
 			"the deploy user reads them as a member of the "+setup.AdmGroup+" group, which --server-setup adds it to, from its next login")
 	}
+	if r.Unlisted != "" {
+		report.Default().Say(report.WarnLevel, "the activity log's directory could not be listed, the lines of its rotated files left out: "+r.Unlisted,
+			[]string{"the deploy user lists the directory through the directory's group, which is the deploy user's own"},
+			setupFix(report.Fix, sessionServer(), "run the server's setup, which puts back the directory's owner, group and mode:"))
+	}
 	return r, -1
 }
 

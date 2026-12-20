@@ -895,17 +895,33 @@ func DoorPendingOf(dir, name string, owners DoorOwners, read []Entry, since time
 	return doorPendingOf(dir, name, owners, paidKeys(read), since)
 }
 
-// Unpaid are ps, counts not yet written read before the lines that may hold some of them (a
-// read's one look at its project's state), less those a line of read pays (paidKey): owed and
-// written both, its door ended between its write and its state's second.
+// Unpaid are ps, a read's one look at its project's state (counts not yet written and a mark),
+// less the rows a line of read pays (Pays): written meanwhile, they show as those lines.
 func Unpaid(ps []Pending, read []Entry) []Pending {
-	paid := paidKeys(read)
-	return slices.DeleteFunc(slices.Clone(ps), func(p Pending) bool { return p.Line.Count > 0 && paid[paidKey(p.Line)] })
+	return slices.DeleteFunc(slices.Clone(ps), func(p Pending) bool {
+		return slices.ContainsFunc(read, func(e Entry) bool { return e.Parsed && pays(p, e.Line) })
+	})
 }
 
-// Pays says whether l, a line read, pays one of ps's counts (paidKey).
+// Pays says whether l, a line a read's scan read, pays one of ps's rows (pays).
 func Pays(ps []Pending, l Line) bool {
-	return l.Count > 0 && slices.ContainsFunc(ps, func(p Pending) bool { return p.Line.Count > 0 && paidKey(p.Line) == paidKey(l) })
+	return slices.ContainsFunc(ps, func(p Pending) bool { return pays(p, l) })
+}
+
+// pays says whether l, a line read, pays p, a row looked at: a count's line the row of its own
+// name (owedName: its key and its hour), whatever either's count, the line being what was
+// written; a lock-gave-up line of the door's (no op) of p's project the mark's row, written no
+// earlier than the mark (a taken mark's included, its line written by the next turn).
+func pays(p Pending, l Line) bool {
+	if p.Line.Count > 0 {
+		return l.Count > 0 && owedName(p.Line) == owedName(l)
+	}
+	if p.Line.Kind != KindLockGaveUp || l.Kind != KindLockGaveUp || l.Op != "" || l.Project != p.Line.Project || l.As != p.Line.As {
+		return false
+	}
+	lt, ok := l.When()
+	mt, mok := p.Line.When()
+	return ok && mok && !lt.Before(mt)
 }
 
 // DoorReadSuffix names a project's read lock beside its turns' directory, by its id
@@ -914,8 +930,9 @@ func Pays(ps []Pending, l Line) bool {
 const DoorReadSuffix = ".read"
 
 // CollectReadLocks removes each read lock under dir (DoorReadSuffix) of no live user's
-// (DoorOwnerOf), only's alone where set, none with no owners: one left by a destroy cut or failed past its id, or made
-// again by a read that took it after its user went.
+// (DoorOwnerOf), only's alone where set, none with no owners, under the lock itself, tried once
+// and a held one left: one left by a destroy cut or failed past its id, or made again by a read
+// that took it after its user went.
 func CollectReadLocks(dir string, owners DoorOwners, only string) {
 	// With no owners known, no user reads as live: collect nothing.
 	if owners == nil {
@@ -930,9 +947,17 @@ func CollectReadLocks(dir string, owners DoorOwners, only string) {
 		if !ok || !de.Type().IsRegular() || only != "" && name != only {
 			continue
 		}
-		if _, live, _ := DoorOwnerOf(dir, name, owners); !live {
-			_ = os.Remove(filepath.Join(dir, de.Name()))
+		if _, live, _ := DoorOwnerOf(dir, name, owners); live {
+			continue
 		}
+		// Held, it is a read under way (its user added since owners was read): left for a later
+		// collect, never removed under a read, which would let a second run beside it.
+		lock, err := pathlock.TakeOnce(filepath.Join(dir, de.Name()), syscall.LOCK_EX, errFlushHeld)
+		if err != nil {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, de.Name()))
+		lock.Close()
 	}
 }
 

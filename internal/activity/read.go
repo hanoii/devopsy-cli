@@ -68,7 +68,10 @@ func OpenLine(state string, l Line) string {
 type Read struct {
 	Entries []Entry
 	Unread  []string
-	Live    Position
+	// Unlisted is the log's directory where it could not be listed: its rotated files unknown,
+	// none of them read.
+	Unlisted string
+	Live     Position
 }
 
 // Position is where a read of the log stopped: its file (by inode) and the bytes read.
@@ -99,6 +102,7 @@ func readSince(path string, since time.Time, moved func()) (Read, error) {
 		return r, err
 	}
 	defer h.close()
+	r.Unlisted = h.unlisted
 	for _, f := range h.within(since) {
 		if f.f == nil {
 			r.Unread = append(r.Unread, f.name)
@@ -128,8 +132,8 @@ type heldLog struct {
 
 // within are h's rotated files that may hold lines since since, the oldest first: each opened
 // one last written since, and each that could not be opened (its f nil) unless it was last
-// written before (a file no reader knows the age of reaching it); the log's directory, where it
-// could not be listed, after them, as a file not opened: every rotated file is newer than none.
+// written before (a file no reader knows the age of reaching it). None where the log's directory
+// could not be listed (unlisted), which its reader says as a gap of its own.
 func (h heldLog) within(since time.Time) []held {
 	var out []held
 	for _, f := range h.rotated {
@@ -144,9 +148,6 @@ func (h heldLog) within(since time.Time) []held {
 			continue
 		}
 		out = append(out, f)
-	}
-	if h.unlisted != "" {
-		out = append(out, held{name: h.unlisted})
 	}
 	return out
 }

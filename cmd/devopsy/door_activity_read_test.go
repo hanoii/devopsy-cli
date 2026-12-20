@@ -366,11 +366,13 @@ func shopLine(at time.Time, op string) activity.Line {
 		Service: strings.Repeat("s", 40), Op: op, Pid: 7}
 }
 
-// A read looks at its project's counts not yet written once, before its scan, and shows each
-// once: one the deploy user's flush writes while the read scans (its line appended past where
-// the scan read the live log, the count taken off the state) is shown as the read found it
-// owed; one the project's own requests make meanwhile is for the next read, and a read whole
-// within its bounds says nothing was left out.
+// A read looks at its project's counts not yet written, and its mark of a wait given up, once,
+// before its scan, and shows each once. A line the scan reads pays the row looked at that it
+// wrote (activity.Pays): a count's line the row of its own name (its key and its hour), whatever
+// either's count, the line being what was written; a lock-gave-up line of the door's, written no
+// earlier than the mark, the mark's row. A count whose line the deploy user's flush writes past
+// where the scan read is shown as the read found it owed; one the project's own requests make
+// meanwhile is for the next read, and a read whole within its bounds says nothing was left out.
 func TestDoorReadLooksAtItsCountsOnce(t *testing.T) {
 	t.Parallel()
 	t.Run("flushed mid-scan", func(t *testing.T) {
@@ -447,6 +449,154 @@ func TestDoorReadLooksAtItsCountsOnce(t *testing.T) {
 			t.Errorf("a whole read with a count made mid-scan: exit %d, said %q, shown:\n%s", code, said, out)
 		}
 	})
+	t.Run("written as it was, read mid-scan", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		log := filepath.Join(dir, "activity.log")
+		turns := filepath.Join(dir, "turns")
+		state := filepath.Join(turns, testProjectID, "state")
+		write(t, log, "", 0o600)
+		// Its first claim written, its second counted in the project's state.
+		askThroughDoor(t, dir, log, vetsRead)
+		askThroughDoor(t, dir, log, vetsRead)
+		// The count moved to an hour two hours ago, as one the hour's turn left owed.
+		past := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+		var st map[string]any
+		if err := json.Unmarshal([]byte(readString(state)), &st); err != nil {
+			t.Fatal(err)
+		}
+		st["hour"] = past.Format(activity.HourFormat)
+		counts, _ := st["counts"].(map[string]any)
+		if len(counts) != 1 {
+			t.Fatalf("the state counts %d keys, want 1: %s", len(counts), readString(state))
+		}
+		for _, c := range counts {
+			c.(map[string]any)["hour"] = past.Format(activity.HourFormat)
+			c.(map[string]any)["last"] = activity.Time(past.Add(time.Minute))
+		}
+		b, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(t, state, string(b), 0o600)
+		fillLiveLog(t, log, 150000)
+		g := activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}
+		code, out, said := readStoppedInTheLiveLog(t, dir, log, func() {
+			// Past the read's look: the count's line appended where the scan is still to read, then
+			// the count taken off the state.
+			g.FlushDoorTurns(turns, shopOwners, nil, testProjectID, time.Time{})
+			written := 0
+			for _, l := range activityLinesAt(t, log) {
+				if l.Count > 0 {
+					written++
+				}
+			}
+			if written != 1 || len(activity.DoorPendingOf(turns, testProjectID, shopOwners, nil, time.Time{})) != 0 {
+				t.Fatalf("the flush: %d count lines written, state:\n%s", written, readString(state))
+			}
+		})
+		got := countsShown(out)
+		if code != 0 || len(got) != 1 || got[0].Pending != "" || got[0].Line.Count != 1 || said != "" {
+			t.Errorf("a count written as it was mid-scan: exit %d, counts %+v (want its line alone, of 1), said %q, shown:\n%s", code, got, said, out)
+		}
+	})
+	t.Run("grown, then written, read mid-scan", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		log := filepath.Join(dir, "activity.log")
+		turns := filepath.Join(dir, "turns")
+		state := filepath.Join(turns, testProjectID, "state")
+		write(t, log, "", 0o600)
+		// Its first claim written, its second counted in the project's state.
+		askThroughDoor(t, dir, log, vetsRead)
+		askThroughDoor(t, dir, log, vetsRead)
+		past := time.Now().UTC().Truncate(time.Hour).Add(-2 * time.Hour)
+		// setCount sets the state's one count to n, in the past hour, its last at the n-th minute.
+		setCount := func(n int) {
+			var st map[string]any
+			if err := json.Unmarshal([]byte(readString(state)), &st); err != nil {
+				t.Fatal(err)
+			}
+			st["hour"] = past.Format(activity.HourFormat)
+			counts, _ := st["counts"].(map[string]any)
+			if len(counts) != 1 {
+				t.Fatalf("the state counts %d keys, want 1: %s", len(counts), readString(state))
+			}
+			for _, c := range counts {
+				c.(map[string]any)["hour"] = past.Format(activity.HourFormat)
+				c.(map[string]any)["count"] = n
+				c.(map[string]any)["last"] = activity.Time(past.Add(time.Duration(n) * time.Minute))
+			}
+			b, err := json.Marshal(st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, state, string(b), 0o600)
+		}
+		setCount(1)
+		fillLiveLog(t, log, 150000)
+		g := activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}
+		code, out, said := readStoppedInTheLiveLog(t, dir, log, func() {
+			// Past the read's look: the same request counted again in that hour, then its line
+			// written by the deploy user's flush, appended where the scan is still to read.
+			setCount(2)
+			g.FlushDoorTurns(turns, shopOwners, nil, testProjectID, time.Time{})
+			var written []activity.Line
+			for _, l := range activityLinesAt(t, log) {
+				if l.Count > 0 {
+					written = append(written, l)
+				}
+			}
+			if len(written) != 1 || written[0].Count != 2 || len(activity.DoorPendingOf(turns, testProjectID, shopOwners, nil, time.Time{})) != 0 {
+				t.Fatalf("the flush: count lines written %+v, state:\n%s", written, readString(state))
+			}
+		})
+		got := countsShown(out)
+		total := 0
+		for _, e := range got {
+			total += e.Line.Count
+		}
+		if code != 0 || len(got) != 1 || total != 2 {
+			t.Errorf("a count grown then flushed mid-scan: exit %d, %d counts shown adding up to %d (want 1, of 2), said %q, shown:\n%s", code, len(got), total, said, out)
+		}
+	})
+	t.Run("a mark written, read mid-scan", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		log := filepath.Join(dir, "activity.log")
+		turns := filepath.Join(dir, "turns")
+		write(t, log, "", 0o600)
+		// The project's state and directory, by a claim written.
+		askThroughDoor(t, dir, log, vetsRead)
+		// A wait for the project's turn that ran out, its line not written yet.
+		write(t, filepath.Join(turns, testProjectID, activity.DoorGaveUp), "", 0o600)
+		fillLiveLog(t, log, 150000)
+		g := activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}
+		gaveUp := func(ls []activity.Line) int {
+			n := 0
+			for _, l := range ls {
+				if l.Kind == activity.KindLockGaveUp {
+					n++
+				}
+			}
+			return n
+		}
+		code, out, said := readStoppedInTheLiveLog(t, dir, log, func() {
+			// Past the read's look: the deploy user's flush turns the project, which writes the
+			// mark's line and takes the mark.
+			g.FlushDoorTurns(turns, shopOwners, nil, testProjectID, time.Time{})
+			if _, err := os.Lstat(filepath.Join(turns, testProjectID, activity.DoorGaveUp)); err == nil || gaveUp(activityLinesAt(t, log)) != 1 {
+				t.Fatalf("the flush: the mark left (%v), %d lock-gave-up lines written", err, gaveUp(activityLinesAt(t, log)))
+			}
+		})
+		var shown []activity.Line
+		for _, e := range activityEntries(out) {
+			shown = append(shown, e.Line)
+		}
+		if n := gaveUp(shown); code != 0 || n != 1 {
+			t.Errorf("a mark written mid-scan: exit %d, shown %d times (want 1), said %q, shown:\n%s", code, n, said, out)
+		}
+	})
 }
 
 // A read whose own lock cannot be taken for what the door keeps (its directory of the projects'
@@ -470,5 +620,120 @@ func TestDoorReadLockThatFailsNamesNoPathOfTheDeployUsers(t *testing.T) {
 	}
 	if kept := readString(filepath.Join(dir, "refused.log")); !strings.Contains(kept, filepath.Join(dir, "turns")) {
 		t.Errorf("the refusals' log does not hold the whole error:\n%s", kept)
+	}
+}
+
+// fillLiveLog appends n lines of another project's alone to the live log at log: a read keeps
+// none of them, and scanning them takes it a while.
+func fillLiveLog(t *testing.T, log string, n int) {
+	t.Helper()
+	b, err := activity.Encode(activity.Line{T: activity.Time(time.Now()), As: "devopsy-blog", Project: "00000000000000bb", Kind: activity.KindCompose,
+		Phase: activity.PhaseExec, Env: "blog/prod", Verb: "up", Op: "1764597611.0000bb", Service: strings.Repeat("s", 100)}, time.Now(), activity.MaxLine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Write(bytes.Repeat(b, n)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// readStoppedInTheLiveLog runs the door's read of the log at log since a day in a helper process,
+// stops it once its scan is in the live log and short of its end (its one look at the project's
+// counts behind it), runs mid while it is stopped, lets it go on, and is its exit, stdout and
+// stderr: what mid appends to the live log the scan then reads.
+func readStoppedInTheLiveLog(t *testing.T, dir, log string, mid func()) (int, string, string) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("it reads where a process is in a file from /proc")
+	}
+	live, err := os.Stat(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(os.Args[0], "-test.run", "^$")
+	c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_LOG="+filepath.Join(dir, "refused.log"),
+		"DEVOPSY_TEST_DOOR_ASKED="+doorActivityReadRequest, "DEVOPSY_TEST_DOOR_READ=1d", "DEVOPSY_TEST_DOOR_ACTIVITY="+log,
+		// Bounds far past the scan's, so a loaded machine cuts nothing.
+		"DEVOPSY_TEST_DOOR_READ_WAIT=2m", "DEVOPSY_TEST_DOOR_READ_STOP=3m")
+	var out, errs bytes.Buffer
+	c.Stdout, c.Stderr = &out, &errs
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := c.Process.Pid
+	done := false
+	t.Cleanup(func() {
+		if !done {
+			_ = c.Process.Kill()
+			_ = c.Wait()
+		}
+	})
+	for deadline := time.Now().Add(startWait); ; {
+		if time.Now().After(deadline) {
+			t.Fatal("the read was never caught in the live log")
+		}
+		pos, held := heldPos(pid, log)
+		if !held || pos == 0 {
+			if procState(pid) == 'Z' {
+				t.Fatal("the read ended before it was caught")
+			}
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		if pos >= live.Size() {
+			t.Fatal("the read was caught at the live log's end: make it longer")
+		}
+		if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+			t.Fatal(err)
+		}
+		for procState(pid) != 'T' {
+			if time.Now().After(deadline) {
+				t.Fatal("the read never stopped")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if pos, held = heldPos(pid, log); !held || pos >= live.Size() {
+			t.Fatalf("the read stopped elsewhere: the live log at %d of %d (%v)", pos, live.Size(), held)
+		}
+		break
+	}
+	mid()
+	if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Wait()
+	done = true
+	return c.ProcessState.ExitCode(), out.String(), errs.String()
+}
+
+// A read whose live log does not open (its owner or its mode changed, which --server-setup puts
+// back) is refused for the admin, by W0018, as every file of the log that does not read: the
+// project user is told to pass the code on, and what failed is kept in the refusals' log.
+func TestDoorReadRefusedForALogThatDoesNotOpenNamesTheAdmin(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "activity.log")
+	writeActivity(t, log, shopLine(time.Now(), "1.own"))
+	if err := os.Chmod(log, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(log); err == nil {
+		f.Close()
+		t.Skip("this user opens a file of mode 0 (root)")
+	}
+	code, out, said := readThroughDoor(t, dir, log, "1d")
+	if code != 2 || out != "" {
+		t.Errorf("a log that does not open: exit %d (want 2, a refusal), shown %q (want nothing)", code, out)
+	}
+	if !strings.Contains(said, report.ActivityUnread.ID) {
+		t.Errorf("a log that does not open: the refusal says no W0018 for the admin:\n%s", said)
+	}
+	if kept := readString(filepath.Join(dir, "refused.log")); !strings.Contains(kept, log) {
+		t.Errorf("the refusals' log does not hold what failed:\n%s", kept)
 	}
 }

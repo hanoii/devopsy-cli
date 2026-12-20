@@ -6,12 +6,14 @@ import (
 	"time"
 )
 
-// Scanned is what Scan kept: the lines, oldest first, and why older lines were left out, if
-// they were (Cut), Unread naming the file that did not read for CutUnread.
+// Scanned is what Scan kept: the lines, oldest first, and why lines were left out, if they were
+// (Cut), Unread naming the file that did not read for CutUnread; Live says the cut came in the
+// live log, which then gives none: the newest lines left out, not only older ones.
 type Scanned struct {
 	Lines  []string
 	Cut    Cut
 	Unread string
+	Live   bool
 }
 
 // Cut is why a scan left older lines out.
@@ -56,7 +58,7 @@ func scan(path string, since time.Time, budget int, deadline time.Time, keep fun
 	r := ring{budget: budget}
 	_, stopped, err := eachLine(h.live, since, false, past, r.add(keep))
 	if stopped || err != nil {
-		s.Cut = CutDeadline
+		s.Cut, s.Live = CutDeadline, true
 		if err != nil {
 			s.Cut, s.Unread = CutUnread, path
 		}
@@ -88,6 +90,10 @@ func scan(path string, since time.Time, budget int, deadline time.Time, keep fun
 	}
 	if r.full && s.Cut == Whole {
 		s.Cut = CutBudget
+	}
+	// A directory not listed hid every rotated file: a gap past the live log.
+	if s.Cut == Whole && h.unlisted != "" {
+		s.Cut, s.Unread = CutUnread, h.unlisted
 	}
 	for _, lines := range slices.Backward(newest) {
 		s.Lines = append(s.Lines, lines...)

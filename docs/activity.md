@@ -614,14 +614,14 @@ The words of each line are written again from the fields it shows, so
 they name none of these either.
 
 The door shows the newest lines within `--since`, 1 MiB at most, and
-stops reading after 30 seconds. When either limit leaves older lines
-out, devopsy says so. After the lines come the project user's
+stops reading after 30 seconds. When either limit leaves lines out,
+devopsy says so. After the lines come the project user's
 operations with no end yet, read from that user's own files, then that
 user's counts not yet written, for the hours within `--since`.
 
-When a rotated file of the log cannot be read, the door shows only the
-lines newer than that file, and devopsy gives the project user the
-code `W0018` to pass on to the server's admin
+When a file of the log cannot be read, the door shows only the lines
+newer than that file (none, for the live log), and devopsy gives the
+project user the code `W0018` to pass on to the server's admin
 ([Codes](codes.md#w0018)).
 
 A project user runs one `--activity` at a time: a second one, while the

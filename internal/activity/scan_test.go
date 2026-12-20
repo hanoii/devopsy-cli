@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +93,10 @@ func TestScanKeepsTheNewestWithNoGap(t *testing.T) {
 			}
 		}
 	}
+	// The deadline in the live log: nothing kept, the newest lines cut (Live).
+	if s, err := scan(setup(t, false), base, 1<<20, far, op, nil, func() time.Time { return never }); err != nil || len(s.Lines) != 0 || s.Cut != CutDeadline || !s.Live {
+		t.Errorf("the deadline in the live log: kept %q cut %v live %v (%v)", ops(s.Lines), s.Cut, s.Live, err)
+	}
 	// A rotated file that cannot be read within the age stops the scan there: what is older
 	// would be on the far side of a gap.
 	path := setup(t, false)
@@ -117,8 +120,8 @@ func TestScanKeepsTheNewestWithNoGap(t *testing.T) {
 		t.Log("root lists a directory of any mode: the unlisted directory's case is not checked")
 	} else if s, err := Scan(path, base, 1<<20, far, op); err != nil || ops(s.Lines) != "3.a 3.b" || s.Cut != CutUnread || s.Unread != filepath.Dir(path) {
 		t.Errorf("a directory not listed: kept %q cut %v %q (%v)", ops(s.Lines), s.Cut, s.Unread, err)
-	} else if r, err := ReadSince(path, base); err != nil || !slices.Contains(r.Unread, filepath.Dir(path)) {
-		t.Errorf("a directory not listed, the admin's read: unread %q (%v)", r.Unread, err)
+	} else if r, err := ReadSince(path, base); err != nil || r.Unlisted != filepath.Dir(path) || len(r.Unread) != 0 {
+		t.Errorf("a directory not listed, the admin's read: unlisted %q, unread %q (%v)", r.Unlisted, r.Unread, err)
 	}
 	if err := os.Chmod(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
