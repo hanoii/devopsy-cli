@@ -750,7 +750,9 @@ user is Docker, so root.
 
 A colleague's key is removed by its fingerprint, when no release runs:
 removing any of a project user's keys ends every process of that user,
-another colleague's release included, and its builder with its caches:
+another colleague's release included, every process the deploy user
+runs for it (a `compose` devopsy handed over), and its builder with its
+caches:
 
 ```sh
 devopsy @devopsy@vm1.example.com: --ssh-keys --for shop

@@ -444,6 +444,13 @@ func runDoor(args []string) int {
 		return refusal
 	}
 	doorWho = os.Getenv("SUDO_USER")
+	// This process recorded as one of the door's runs for its user, which the user's end ends
+	// (endDoorRuns), past an exec too: the same process.
+	if projectUserName(doorWho) && remote.DoorDir() != "" {
+		if done, err := recordDoorRun(remote.DoorRunsDir(doorWho), os.Getpid()); err == nil {
+			defer done()
+		}
+	}
 	home, asked, err := doorEnvironment()
 	if err != nil {
 		return doorRefused(refusal, err)

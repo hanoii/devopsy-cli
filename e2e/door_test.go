@@ -922,14 +922,12 @@ NR=$nr CHAIN='`+chain+`' setsid perl -e '`+reaper+`' </dev/null >/dev/null 2>&1 
 // doorStalledCompose matches the deploy user's compose of TestDoorRemovalEndsAComposeItsUserStalled.
 const doorStalledCompose = "compose -p doorstall-prod"
 
-// A compose the door handed over (its exec, as the deploy user) ends with its project user, or
-// at least never holds up the user's removal: a user that gives its compose a stderr it filled
-// and holds both ends of (a FIFO opened read-write, so the compose holds a reader itself and no
-// end of the user's closes it) has the compose block on its first write for good, holding its
-// environment's start locks and its project's generation past the user's end, which reaches only
-// the user's own processes (sudo among them). BUG, failing: --project-users remove --destroy
-// waits 10 minutes for the start lock and fails ("the start lock of env:doorstall:prod did not
-// end in 10 minutes"), and the compose stays until the admin kills it by hand.
+// A compose the door handed over (its exec, as the deploy user) ends with its project user: a
+// user that gives its compose a stderr it filled and holds both ends of (a FIFO opened
+// read-write, so no end of the user's closes it) has the compose block on its first write for
+// good, holding its environment's start locks and its project's generation, and the user's own
+// processes ending (sudo among them) does not end it. The user's end ends the door's runs too
+// (endDoorRuns), so --project-users remove --destroy goes on, and no compose stays.
 func TestDoorRemovalEndsAComposeItsUserStalled(t *testing.T) {
 	const name = "doorstall"
 	dir := doorProject(t, name, `services:

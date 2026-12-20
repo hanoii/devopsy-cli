@@ -1115,3 +1115,10 @@ func DoorDestroyingFile(user string) string {
 func DoorSyncKeysFile(user string) string {
 	return filepath.Join(DoorDir(), "sync-keys", user)
 }
+
+// DoorRunsDir is where the door records its own processes serving the project user user, one
+// file each, named by its pid and holding its start (doorRuns): the deploy user's alone, so a
+// project user never names a process its end then ends.
+func DoorRunsDir(user string) string {
+	return filepath.Join(DoorDir(), "runs", user)
+}

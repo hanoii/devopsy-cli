@@ -136,8 +136,9 @@ func finishPendingRemoval(who string) error {
 }
 
 // endUser ends every process of the user who and its linger (remote.EndUserArgs), as root
-// through devopsy's util image, then its project's builder (endBuilder). A user deleted
-// already runs none: userdel refuses one with processes.
+// through devopsy's util image, then the door's runs for it (endDoorRuns, a compose the door
+// handed over among them, which runs as the deploy user), then its project's builder
+// (endBuilder). A user deleted already runs none: userdel refuses one with processes.
 func endUser(who string) error {
 	u, err := user.Lookup(who)
 	if err != nil && !errors.As(err, new(user.UnknownUserError)) {
@@ -149,6 +150,11 @@ func endUser(who string) error {
 		}
 		if out, err := exec.Command("docker", remote.EndUserArgs(u.Uid, who, devopsyPath())...).CombinedOutput(); err != nil {
 			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if remote.DoorDir() != "" {
+		if err := endDoorRuns(remote.DoorRunsDir(who)); err != nil {
+			return err
 		}
 	}
 	return endBuilder(who)
