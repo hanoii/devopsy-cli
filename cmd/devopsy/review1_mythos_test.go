@@ -13,6 +13,7 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
+	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
 // A line names the login that wrote it, whatever login the server's deploy user has: the deploy
@@ -183,5 +184,29 @@ func TestReview1MythosAnAskSetsNoFieldOfTheDoors(t *testing.T) {
 	// The same key twice, the other project's last: the door's read is the one that decides.
 	if code, out, ls := ask(`{"kind":"switch","phase":"note","env":"shop/prod","env":"blog/prod"}`); code != doorAskRefused || len(ls) != 1 || ls[0].Kind != activity.KindDoorRefused || ls[0].Claim {
 		t.Errorf("another project's environment last: exit %d, lines %+v:\n%s", code, ls, out)
+	}
+}
+
+// A line keeps the environment it is of, whatever names its owners take: a project's, an
+// instance's and an environment's name have no cap of their own (remote.ValidName,
+// remote.ValidEnvName), only their whole, a claim's file name (uids.EnvOwner, 255 bytes).
+//
+// Bug, review 1: EnvForm caps each part at 63 bytes and the whole at 191, which no owner does. A
+// deploy user's environment with a longer name (a branch's, say) is released as any, and Formed
+// then empties env on every line its scripts write, which the view shows as the server's own
+// and --activity for that environment never finds; a project user's lines of such an environment
+// are refused whole, each with a door-refused line and a line in refused.log.
+func TestReview1MythosALineKeepsALongNamesEnvironment(t *testing.T) {
+	t.Parallel()
+	long := "feature-" + strings.Repeat("a", 60)
+	if _, err := uids.EnvOwner("shop", "", long); err != nil || !remote.ValidEnvName(long) {
+		t.Fatalf("an environment's name of %d bytes is refused by its owners: %v", len(long), err)
+	}
+	env := "shop/" + long
+	if l := activity.Formed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env}); l.Env != env {
+		t.Errorf("a deploy user's line of an environment whose name has %d bytes has env %q", len(long), l.Env)
+	}
+	if _, err := activity.Claimed(activity.Line{Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: env}, "shop"); err != nil {
+		t.Errorf("a project user's line of an environment whose name has %d bytes: %v", len(long), err)
 	}
 }
