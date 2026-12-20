@@ -93,11 +93,11 @@ func TestClaimedBuildsALineAnew(t *testing.T) {
 			t.Errorf("%s on %q: %q, %v (want %q)", c.kind, c.env, l.Env, err, c.want)
 		}
 	}
-	// A wait given up names only a lock a project user's devopsy waits on, and what held it.
-	for lock, want := range map[string]string{LockRelease: LockRelease, LockImages: LockImages, LockSetup: "", LockUIDs: "", LockProjectUsers: ""} {
+	// A wait given up keeps its lock, one a project user's devopsy waits on, and what held it.
+	for _, lock := range []string{LockRelease, LockImages} {
 		l, err := Claimed(Line{Kind: KindLockGaveUp, Phase: PhaseNote, Env: "shop/prod", Lock: lock, Held: "another release", Asked: "release"}, "shop")
-		if err != nil || l.Lock != want || l.Held != "another release" {
-			t.Errorf("a wait given up on the %s lock: lock %q, held %q, %v (want lock %q)", lock, l.Lock, l.Held, err, want)
+		if err != nil || l.Lock != lock || l.Held != "another release" {
+			t.Errorf("a wait given up on the %s lock: lock %q, held %q, %v", lock, l.Lock, l.Held, err)
 		}
 	}
 	// A project user's host shell with no environment is on its project's level, opened in its

@@ -300,10 +300,10 @@ func shrink(l *Line) bool {
 	case l.Msg != cutWords && len(l.Msg) > 0:
 		l.Msg = cutWords
 	case len(l.Same) > 0:
-		l.SameMore += len(l.Same)
+		addCounted(&l.SameMore, len(l.Same))
 		l.Same = nil
 	case len(l.Changed) > 0:
-		l.More += len(l.Changed)
+		addCounted(&l.More, len(l.Changed))
 		l.Changed = nil
 	case l.Run != "":
 		l.Run = ""
@@ -312,7 +312,7 @@ func shrink(l *Line) bool {
 	case l.From != "":
 		l.From = ""
 	case len(l.Down) > 0:
-		l.DownMore += len(l.Down)
+		addCounted(&l.DownMore, len(l.Down))
 		l.Down = nil
 	default:
 		return dropOptional(l)

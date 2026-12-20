@@ -123,8 +123,9 @@ func setService(l *activity.Line, name string) {
 // noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
 // lock-gave-up note: lock by its name, held the wait's words, its environment env where the
 // wait's site knows it, else the release this devopsy runs in (waitEnv), what asked (goAsked).
-// None where this server writes no log, a project user's among them (activityLog); inside a
-// door's request, its writer's from begin on (doorWriter).
+// A project user's is asked of the door as a claim (activityLog), which takes only a lock that
+// user's devopsy waits on itself (activity.Claimed); none where this server writes no log;
+// inside a door's request, its writer's from begin on (doorWriter).
 func noteGaveUp(lock, held, env string) {
 	// The door's, through its request's writer, on the request's environment unless the wait's
 	// site named one.

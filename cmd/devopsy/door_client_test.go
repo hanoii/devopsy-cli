@@ -1368,14 +1368,22 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 
 // A project user's line is asked of the door on its stdin (askActivity, doorAsked), its answer
 // read by exit alone: written (0), no door or no log to write it (sudo's own failure, 1, and
-// the door's doorNoLog) activity.ErrNoLog, anything else the ask's error.
+// the door's doorNoLog) activity.ErrNoLog, anything else the ask's error. What the door proved
+// (its wait for the project's turn, askSaying) is said as the caller's own, whatever the exit,
+// and nothing else: sudo's words and the door's unproven ones dropped.
 //
-// Not parallel: it sets PATH.
+// Not parallel: it sets PATH and the default logger.
 func TestProjectUserAsksTheDoorForALine(t *testing.T) {
 	bin := t.TempDir()
-	got, exit := filepath.Join(bin, "got"), filepath.Join(bin, "exit")
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat >\""+got+"\"\necho 'sudo: said something' >&2\nexit \"$(cat \""+exit+"\")\"\n", 0o755)
+	got, exit, proved := filepath.Join(bin, "got"), filepath.Join(bin, "exit"), filepath.Join(bin, "proved")
+	const notice = "devopsy: waiting for another request's write to the server's activity log, up to 1 second"
+	write(t, proved, notice+"\n", 0o644)
+	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\ncat >\""+got+"\"\necho 'sudo: said something' >&2\necho 'devopsy: error: unproven' >&2\n"+doorSays(proved)+"exit \"$(cat \""+exit+"\")\"\n", 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	old := report.Default()
+	defer report.SetDefault(old)
+	var said strings.Builder
+	report.SetDefault(report.New(&said, false, 0))
 	line := []byte(`{"kind":"switch","phase":"note","env":"shop/prod"}` + "\n")
 	for _, c := range []struct {
 		exit int
@@ -1388,9 +1396,10 @@ func TestProjectUserAsksTheDoorForALine(t *testing.T) {
 		{doorWaitRanOut, func(err error) bool { return err != nil && !errors.Is(err, activity.ErrNoLog) }},
 	} {
 		write(t, exit, strconv.Itoa(c.exit), 0o644)
+		said.Reset()
 		err := askActivity(line)
-		if !c.want(err) || readString(got) != string(line) {
-			t.Errorf("the door exits %d: %v, it read %q", c.exit, err, readString(got))
+		if !c.want(err) || readString(got) != string(line) || said.String() != notice+"\n" {
+			t.Errorf("the door exits %d: %v, it read %q, said:\n%s", c.exit, err, readString(got), said.String())
 		}
 	}
 }

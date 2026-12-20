@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ var startedStepSite = regexp.MustCompile(`\bstartedStep\([^,()]+, [^,]+, "([a-z-
 // writer's form (activity.Formed) as through a project user's claim (activity.Claimed).
 //
 // Found in review 1: Steps lacked the steps startedStep names, so Formed dropped them; they are
-// listed, and TestStepsAreWhatScriptsName reads startedStep's third argument.
+// listed, and TestStepsAreWhatAFormedEndNames reads startedStep's third argument.
 func TestReview1OpusEndKeepsAStartedStepsStep(t *testing.T) {
 	t.Parallel()
 	var steps []string
@@ -67,6 +68,9 @@ func TestReview1OpusEndKeepsAStartedStepsStep(t *testing.T) {
 // Found in review 1: activityHints read claims as facts; it skips them.
 func TestReview1OpusAClaimTakesNoHintOfTheAdmins(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("--activity without a server reads the log of the Linux server it runs on")
+	}
 	env, host := activityHost(t)
 	now := time.Now().Add(-time.Minute)
 	line := func(l activity.Line, at time.Duration) string {

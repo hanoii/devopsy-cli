@@ -17,10 +17,11 @@ import (
 // (startedStep's third argument).
 var stepSites = regexp.MustCompile(`\bact_ph=([a-z]+)|\bstep(?:Of)?\("([a-z]+)"|\bact_result failed ([a-z]+)|\bsync_step=([a-z]+)|\bact_fs=([a-z]+)|\bnot_live [^ \n]+ "[^"\n]*" ([a-z]+)|\bphase[A-Z][A-Za-z]* *= *"([a-z]+)"|\bstartedStep\([^,\n]+,[^,\n]+, "([a-z-]+)"`)
 
-// Steps is the closed list of every step a script or a Go operation names, and only those: a
-// step added to a script without it would be dropped from its end (Formed), and one listed but
-// named nowhere would let an ask claim a step nothing has.
-func TestStepsAreWhatScriptsName(t *testing.T) {
+// Steps is the closed list of every step a formed end carries, the scripts' and the phase
+// constants of the Go operations a claim may carry, and only those: a step added to a script
+// without it would be dropped from its end (Formed), and one listed but named nowhere would let
+// an ask claim a step nothing has.
+func TestStepsAreWhatAFormedEndNames(t *testing.T) {
 	t.Parallel()
 	var found []string
 	for _, f := range sources.Go(t, false) {
@@ -60,8 +61,8 @@ func TestEveryFieldHasAForm(t *testing.T) {
 }
 
 // A field off its form is dropped and the rest kept: a step, a place and a mark one of their
-// lists, a release an id, a name a name, a list's names each and at most MaxList, the rest
-// counted, a number in its range, words on one line within their cap.
+// lists, a release an id, a name a name, a list's names each and at most MaxList, every name it
+// drops counted, a number in its range, words on one line within their cap.
 func TestFormedDropsWhatIsOffItsForm(t *testing.T) {
 	t.Parallel()
 	exit, bad := 3, 300
@@ -76,7 +77,7 @@ func TestFormedDropsWhatIsOffItsForm(t *testing.T) {
 	l := Formed(in)
 	switch {
 	case l.Step != "run", l.Exit == nil || *l.Exit != 3, l.StepExit != nil, l.At != "", l.Env != "shop/prod", l.Release != "20261201120000",
-		l.Prev != "", l.Mark != MarkCopy, len(l.Changed) != MaxList, l.More != 5, !slices.Equal(l.Down, []string{"web"}),
+		l.Prev != "", l.Mark != MarkCopy, len(l.Changed) != MaxList, l.More != 7, !slices.Equal(l.Down, []string{"web"}), l.DownMore != 1,
 		l.Held != "", l.Asked != "--release", l.Code != "", l.Pid != 0, l.Boot != "", l.By != "ci@example.com", l.Run != "":
 		t.Errorf("formed:\n%+v", l)
 	}

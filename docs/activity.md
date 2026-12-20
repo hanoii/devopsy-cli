@@ -55,8 +55,8 @@ project user's operation with no end yet is read from that project
 user's own files, as that user, and only when the log shows a start of
 that user's with no end. The project users' reads run at the same
 time, each within 5 seconds, and when one fails or takes longer, that
-project user's operations with no end say `no end written`. `claimed:` before a row's words marks a
-line a project user's devopsy asked for
+project user's operations with no end say `no end written`. `claimed:`
+before a row's words marks a line a project user's devopsy asked for
 ([A project user's devopsy](#a-project-users-devopsy)). An
 upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
@@ -111,9 +111,9 @@ Its keys come in this order, each where it has a value:
 | `commit`, `branch`, `dirty`, `mode` | on an upload's note: the commit and branch the release was made from, whether the checkout had changes not committed, and its images' mode |
 | `role` | on a role's note, the role |
 | `prev` | on an end that went `rolled-back` or `rolled-back-down`, the release current again, and on a cut at its `restart`, the release restarted |
-| `down` | on a `left-down` note and the end after it, the services that did not start again |
-| `changed` | what it changed, by name, at most 20, the rest counted in `more`; on a compose line, its services when it names more than one |
-| `same`, `same_more` | on a `--vars` edit's line, the keys asked that it left as they were: a set's already so, an unset's not there; at most 20, the rest counted in `same_more` |
+| `down`, `downmore` | on a `left-down` note and the end after it, the services that did not start again: at most 20 by name, and every one not named (past 20, or with a name not of the form devopsy writes) counted in `downmore` |
+| `changed`, `more` | what it changed: at most 20 by name, and every one not named (past 20, or with a name not of the form devopsy writes) counted in `more`; on a compose line, the services the command names, when more than one |
+| `same`, `same_more` | on a `--vars` edit's line, the keys asked that it left as they were: a set's already so, an unset's not there; at most 20 by name, and every one not named (past 20, or with a name not of the form devopsy writes) counted in `same_more` |
 | `verb` | on a compose line, compose's command, where compose's own list of commands has it |
 | `command` | on a project command's line, its name, and on a capability's, its name and action |
 | `redirected` | on a compose line, compose's flags before its command that pointed it at another project or files (`-p`, `--project-name`, `-f`, `--file`, `--project-directory`, `--workdir`, `--env-file`), by name |
@@ -559,18 +559,24 @@ door sets `t`, `as`, `project`, `user`, `boot`, `claim` and `msg`
 itself. `by`, `run`, `from` and `op` are as the project user's session
 gives them. `pid` is dropped when it names another user's process.
 
-The door refuses a line whole when it is not one a project user's
-devopsy asks for: a kind devopsy writes only as the deploy user, an
-`env` of another project, or a phase or a result the kind does not
-have. The door then writes a `door-refused` line on the project's
-level, its `asked` `activity`, and the refusal's line in
-`refused.log`.
+The door refuses the whole line when a project user's devopsy never
+asks for one like it: a kind devopsy writes only as the deploy user,
+an `env` of another project, a phase or a result the kind does not
+have, or a `lock-gave-up` naming a lock a project user's devopsy
+never waits on. The door then writes a `door-refused` line on the
+project's level, with `activity` as its `asked`, beside the refusal's
+line in `refused.log`.
 
 Claims are capped as the door's own lines are
 ([Behind the door](#behind-the-door)) and counted apart from them, so
-a project user's devopsy cannot use up the room for what the door
-does. A command waits at most 5 seconds for each claim: one the door
-does not write in that time is lost, and the command goes on.
+claims cannot fill the caps of the door's own lines.
+
+A command waits about 7 seconds at most for the door to write each
+claim. Once the door has waited more than 2 seconds for its turn
+behind another request's line, the command says that it is waiting
+and up to how long: `waiting for another request's write to the
+server's activity log, up to ...`. A claim the door has not written
+in those 7 seconds is lost, and the command goes on.
 
 ### Counted lines
 

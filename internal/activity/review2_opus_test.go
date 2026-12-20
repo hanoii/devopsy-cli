@@ -11,9 +11,9 @@ import (
 // keeps every service compose takes by name, its schema's ^[a-zA-Z0-9._-]+$, or counts the one
 // it cannot keep: a line never says fewer services were left down than were.
 //
-// Found in review 2 (a bug, kept failing until fixed): Formed, now run on every script's line,
-// holds down to ServiceName and changed to wordForm, both narrower than compose's names (a
-// leading _, . or -), and drops such a service uncounted, where main wrote the list as given.
+// Found in review 2, fixed: Formed held down and changed to forms narrower than compose's names
+// (a leading _, . or -) and dropped such a service uncounted. Both now take compose's names, and
+// a list counts every name it drops.
 func TestReview2OpusAServicesListLosesNoServiceComposeTakes(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"_worker", ".cache", "-x"} {
@@ -32,8 +32,8 @@ func TestReview2OpusAServicesListLosesNoServiceComposeTakes(t *testing.T) {
 // on itself (not in claimLocks) is no line of the claim's to write, as Go's own writer writes
 // none for a lock that is none (gaveUpLine), never a line whose words name no lock.
 //
-// Found in review 2 (a bug, kept failing until fixed): Claimed clears a lock off claimLocks and
-// writes the line still, its words "gave up waiting for the  lock".
+// Found in review 2, fixed: Claimed cleared a lock off claimLocks and wrote the line still, its
+// words "gave up waiting for the  lock"; it now refuses the ask whole.
 func TestReview2OpusAClaimedGiveUpNamesItsLock(t *testing.T) {
 	t.Parallel()
 	for _, lock := range []string{LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers, LockActivity, ""} {

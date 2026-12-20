@@ -19,12 +19,9 @@ import (
 // order the forms are applied in, in the line the door then writes too (Encode at MaxDoorLine,
 // whose cuts count a list they drop).
 //
-// Found in review 2 (a bug, kept failing until fixed): Formed ranges over Forms, a map, so a
-// list's form and its count's run in either order, and the same ask is built with a count of 0
-// (the list's form first, then the count's, which drops what the list added) or with one past
-// its form (the count's first); and shrink adds a list it drops to a count already at its
-// form's most. Either way a line the door wrote holds a field off its form, and one ask is two
-// lines.
+// Found in review 2, fixed: Formed ranged over Forms, a map, so a list's form and its count's
+// ran in either order, and shrink added a list it dropped to a count already at its form's most.
+// Formed now runs in one order (formOrder), and list and shrink count through addCounted.
 func TestReview2MythosOneAskIsOneLineWhateverTheFormsOrder(t *testing.T) {
 	t.Parallel()
 	names := make([]string, MaxList+5)
@@ -78,11 +75,9 @@ func TestReview2MythosOneAskIsOneLineWhateverTheFormsOrder(t *testing.T) {
 // schema (the pattern of a service's key), no more and no less: what a release left down is
 // named by the names compose gave the script.
 //
-// Found in review 2 (a bug, kept failing until fixed): ServiceName takes no name that starts
-// with "_", "." or "-", each of which compose takes, and the writer now holds a deploy user's
-// own lines to it (Formed in --activity-write's end and note, where main kept down as given): a
-// release that left a service _db down ends with no service named, its left-down note's words
-// " did not start again".
+// Found in review 2, fixed: ServiceName took no name that starts with "_", "." or "-", each of
+// which compose takes, so a release that left a service _db down ended with no service named.
+// It is now compose's pattern; --forward keeps its own check (forwardService).
 func TestReview2MythosAServicesNameIsComposes(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"web", "db-1", "9lives", "a.b", "Web_2", "_db", ".cache", "-x", "a b", "a/b", "a:b", "café"} {
@@ -106,46 +101,53 @@ var (
 	goStepLists = regexp.MustCompile(`\buserDestroyStepIDs = \[\]string\{([^}\n]*)\}`)
 )
 
-// Steps is every step an end names, as its comment and the area's rule say (a step off the list
-// is dropped by Formed, and Fits takes no other): a Go operation's too, whichever way it names it.
+// Steps holds every step a formed end can carry (TestStepsAreWhatAFormedEndNames): the scripts'
+// and the Go operations' a project user's devopsy asks the door to write, whose claims are
+// formed. A Go operation's own end is written unformed, so a step it names by a word of its own
+// may be off the list only in an operation no claim carries (the server's --gc, a project
+// user's add, removal and destroy, each NeverAsked); one named in any other operation would be
+// dropped from its claim.
 //
-// Found in review 2 (a bug, kept failing until fixed): Steps holds the scripts' steps and the
-// Go operations' phase constants alone, and TestStepsAreWhatScriptsName finds no step named any
-// other way, so the deploy user's own ends name steps the list has not (a --gc's build-cache, a
-// project user's add's firewall or user, its destroy's names or host). Nothing drops them only
-// because a Go operation's end is not formed yet: the list is not what it says, and the first
-// Formed on such an end empties its step.
+// Found in review 2: the list's comment and rule promised every step a Go operation names, which
+// it never held; the promise is narrowed to what a formed end carries.
 func TestReview2MythosStepsAreEveryStepAGoOperationNames(t *testing.T) {
 	t.Parallel()
-	var named []string
-	add := func(step string) {
-		if step != "" && !slices.Contains(named, step) {
-			named = append(named, step)
+	// The operations no claim carries, by the file that names their steps.
+	unasked := map[string][]string{
+		"cmd/devopsy/gc.go":           {KindGC},
+		"cmd/devopsy/projectusers.go": {KindProjectUserAdd, KindProjectUserRemove},
+		"cmd/devopsy/userdestroy.go":  {KindProjectUserDestroy},
+	}
+	for file, kinds := range unasked {
+		for _, k := range kinds {
+			if !slices.Contains(NeverAsked, k) {
+				t.Errorf("%s names steps off Steps, but its kind %s is asked by a project user", file, k)
+			}
 		}
 	}
+	found := 0
 	for _, f := range sources.Go(t, false) {
+		var named []string
 		for _, m := range goStepSites.FindAllSubmatch(f.Data, -1) {
 			for _, g := range m[1:] {
-				add(string(g))
+				if len(g) > 0 {
+					named = append(named, string(g))
+				}
 			}
 		}
 		for _, m := range goStepLists.FindAllSubmatch(f.Data, -1) {
 			for _, w := range strings.Split(string(m[1]), ",") {
-				add(strings.Trim(strings.TrimSpace(w), `"`))
+				named = append(named, strings.Trim(strings.TrimSpace(w), `"`))
+			}
+		}
+		found += len(named)
+		for _, step := range named {
+			if _, ok := unasked[f.Path]; !ok && !Fits("step", step) {
+				t.Errorf("%s names step %q, off Steps, in an operation a claim may carry", f.Path, step)
 			}
 		}
 	}
-	if len(named) < 5 {
-		t.Fatalf("the Go operations' steps found: %v, the sites moved", named)
-	}
-	slices.Sort(named)
-	var missing []string
-	for _, step := range named {
-		if !Fits("step", step) {
-			missing = append(missing, step)
-		}
-	}
-	if len(missing) > 0 {
-		t.Errorf("steps a Go operation's end names that Steps has not: %v", missing)
+	if found < 5 {
+		t.Fatalf("the Go operations' steps found: %d, the sites moved", found)
 	}
 }

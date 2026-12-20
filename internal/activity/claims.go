@@ -13,8 +13,8 @@ import (
 // never taken from the ask.
 
 // claimFields are what every asked line may carry beside its kind's own: the invocation's id,
-// its environment, its process and boot, and the session's claims.
-var claimFields = []string{"op", "env", "pid", "boot", "by", "run", "from"}
+// its environment, its process, and the session's claims. Its boot is the door's (DoorClaim).
+var claimFields = []string{"op", "env", "pid", "by", "run", "from"}
 
 // The fields of the kinds a project user's devopsy may ask: an operation's start and end, a
 // note's, an edit's one line, what devopsy ran.
@@ -89,7 +89,8 @@ func init() {
 }
 
 // ErrNotClaimable is Claimed's error for an ask the door refuses whole: a kind no project user
-// asks, a phase not its kind's, an end's result that is none, an environment not the caller's.
+// asks, a phase not its kind's, an end's result that is none, an environment not the caller's,
+// a wait given up on a lock it never waits on.
 var ErrNotClaimable = errors.New("not a line a project user's devopsy asks for")
 
 // Claimed is the line the door writes for ask, a project user's of project (its name): built anew
@@ -97,7 +98,7 @@ var ErrNotClaimable = errors.New("not a line a project user's devopsy asks for")
 // dropped, the line still written; refused whole (ErrNotClaimable) where it would be another's
 // or another kind's line. Its env is under project, its project's level where ask names none;
 // its parent and child keep only [<instance>/]<environment>, the other server's log having its
-// side; a lock only one it waits on itself (claimLocks). Claim is set; t, user, as, project and msg are the door's to set, and the pid its to
+// side; a wait given up only on a lock it waits on itself (claimLocks). Claim is set; t, user, as, project and msg are the door's to set, and the pid its to
 // check against its process (/proc): Claimed touches nothing.
 func Claimed(ask Line, project string) (Line, error) {
 	k, ok := KindOf(ask.Kind)
@@ -108,6 +109,11 @@ func Claimed(ask Line, project string) (Line, error) {
 	case k.Phase == PhaseStart && ask.Phase != PhaseStart && ask.Phase != PhaseEnd,
 		k.Phase != PhaseStart && ask.Phase != k.Phase,
 		ask.Phase == PhaseEnd && !slices.Contains(Results, ask.Result):
+		return Line{}, ErrNotClaimable
+	}
+	// A wait given up names its lock, one the project user's devopsy waits on itself, as Go's own
+	// writer writes no line for a lock that is none (gaveUpLine).
+	if k.Name == KindLockGaveUp && !slices.Contains(claimLocks, ask.Lock) {
 		return Line{}, ErrNotClaimable
 	}
 	env, ok := claimedEnv(ask.Env, project, slices.Contains(levelKinds, k.Name))
@@ -126,13 +132,22 @@ func Claimed(ask Line, project string) (Line, error) {
 	if l.Child != "" {
 		l.Child = claimedSide(l.Child)
 	}
-	if !slices.Contains(claimLocks, l.Lock) {
-		l.Lock = ""
-	}
 	if l.Phase == PhaseStart {
 		l.Result, l.Step, l.Exit, l.StepExit, l.At, l.Took = "", "", nil, nil, "", nil
 	}
 	return Formed(l), nil
+}
+
+// DoorClaim is l, a line Claimed built, with the door's own fields set, as the door writes it and
+// as the admin's --activity takes a project user's open record: its login (user), the project
+// user and its tenant's id (who), the server's boot, its env as a door line holds it (DoorEnv),
+// marked a claim. Its t is the site's (the door's write, a record's own) and its pid the site's
+// to check against its process; one builder, so a claim the door wrote and its record read
+// later pair by their key.
+func DoorClaim(l Line, who DoorWho, user, boot string) Line {
+	l.User, l.As, l.Project, l.Boot, l.Claim = user, who.As, who.Project, boot, true
+	l.Env = DoorEnv(l.Env)
+	return l
 }
 
 // claimedEnv is an asked env under project: its own, a level's where level, project's level for

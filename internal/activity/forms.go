@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"maps"
 	"net"
 	"reflect"
 	"regexp"
@@ -19,11 +20,12 @@ import (
 // --activity-write, and the door's claims, Claimed), and the closed lists some fields are one of
 // (Steps, Places, Marks). A field off its form is dropped, the line still written.
 
-// Steps are every step an end may name, where an operation failed: a script's phases (act_ph, a
-// snapshot take's steps, act_result's step, a sync's sync_step, act_fs and startedStep's) and a Go
-// operation's
-// (cmd/devopsy's phase* constants), held to this list by a test over the scripts and the Go
-// operations.
+// Steps are every step a formed end can carry, where an operation failed: a script's (act_ph, a
+// snapshot take's steps, act_result's step, a sync's sync_step, act_fs and startedStep's) and
+// those of the Go operations a project user's devopsy asks the door to write as claims
+// (cmd/devopsy's phase* constants), held to this list by a test over the scripts and those
+// constants. A Go operation's own end is written unformed: a step of an operation no claim
+// carries (a --gc's, a project user's add's) is named there alone.
 var Steps = []string{
 	// A script's.
 	"after", "before", "check", "data", "done", "finish", "images", "imported", "live",
@@ -81,9 +83,9 @@ var (
 	bootForm = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	// loginForm is a project user's login, which devopsy makes (devopsy-<project>).
 	loginForm = regexp.MustCompile(`^[a-z_][a-z0-9_.-]*\$?$`)
-	// ServiceName is a compose service's name, as compose takes one: what a line's service, down
-	// and role hold, and what devopsy takes for a service (a forward's, a line's).
-	ServiceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
+	// ServiceName is a compose service's name, as compose's schema takes one: what a line's
+	// service, down and role hold, and changed beside its other words.
+	ServiceName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 )
 
 // The caps of what a form takes in bytes, and of the numbers.
@@ -141,7 +143,7 @@ var Forms = map[string]Form{
 	"prev":        str(func(l *Line) *string { return &l.Prev }, matchCap(idForm, 14)),
 	"down":        list(func(l *Line) (*[]string, *int) { return &l.Down, &l.DownMore }, matchCap(ServiceName, wordMax)),
 	"downmore":    count(func(l *Line) *int { return &l.DownMore }),
-	"changed":     list(func(l *Line) (*[]string, *int) { return &l.Changed, &l.More }, matchCap(wordForm, wordMax)),
+	"changed":     list(func(l *Line) (*[]string, *int) { return &l.Changed, &l.More }, either(matchCap(wordForm, wordMax), matchCap(ServiceName, wordMax))),
 	"more":        count(func(l *Line) *int { return &l.More }),
 	"same":        list(func(l *Line) (*[]string, *int) { return &l.Same, &l.SameMore }, matchCap(wordForm, wordMax)),
 	"same_more":   count(func(l *Line) *int { return &l.SameMore }),
@@ -195,11 +197,14 @@ var Forms = map[string]Form{
 // Formed is l with every field off its form dropped (Forms): what a writer takes from words it
 // did not make itself, a script's options or a project user's ask.
 func Formed(l Line) Line {
-	for _, f := range Forms {
-		f.drop(&l)
+	for _, name := range formOrder {
+		Forms[name].drop(&l)
 	}
 	return l
 }
+
+// formOrder is Forms' keys, sorted: Formed applies them in one order, whatever a map's.
+var formOrder = slices.Sorted(maps.Keys(Forms))
 
 // Fits says whether value is a form of the string field name (Forms), false for a field with no
 // such form.
@@ -242,26 +247,45 @@ func num(get func(*Line) **int, lo, hi int) Form {
 	}}
 }
 
-// count is the form of a count, from 0 to listCount.
+// count is the form of a count, from 0 to listCount (countForm).
 func count(get func(*Line) *int) Form {
-	return Form{drop: func(l *Line) {
-		if p := get(l); *p < 0 || *p > listCount {
-			*p = 0
-		}
-	}}
+	return Form{drop: func(l *Line) { countForm(get(l)) }}
 }
 
-// list is the form of a list at get, each of its names kept where ok says so, MaxList at most,
-// the rest counted in its count (more, nil for a list with none, which keeps MaxList alone).
+// countForm holds the count at p to its form: one off it (below 0, past listCount) is 0.
+func countForm(p *int) {
+	if *p < 0 || *p > listCount {
+		*p = 0
+	}
+}
+
+// addCounted adds n names to the count at p, within its form: the count held to it first
+// (countForm), the sum then capped at listCount. Every site that counts names it drops goes
+// through it (list, shrink), so a list and its count are one form in any order.
+func addCounted(p *int, n int) {
+	countForm(p)
+	*p = min(*p+n, listCount)
+}
+
+// either takes a value either of a or b takes.
+func either(a, b func(string) bool) func(string) bool {
+	return func(s string) bool { return a(s) || b(s) }
+}
+
+// list is the form of a list at get, each of its names kept where ok says so, MaxList at most;
+// every name it drops, off its form or past MaxList, counted in its count (more, addCounted; nil
+// for a list with none, which keeps MaxList alone).
 func list(get func(*Line) (*[]string, *int), ok func(string) bool) Form {
 	return Form{drop: func(l *Line) {
 		names, more := get(l)
 		kept := slices.DeleteFunc(slices.Clone(*names), func(n string) bool { return !ok(n) })
+		dropped := len(*names) - len(kept)
 		if len(kept) > MaxList {
-			if more != nil && *more >= 0 && *more <= listCount {
-				*more += len(kept) - MaxList
-			}
+			dropped += len(kept) - MaxList
 			kept = kept[:MaxList]
+		}
+		if more != nil {
+			addCounted(more, dropped)
 		}
 		if len(kept) == 0 {
 			kept = nil

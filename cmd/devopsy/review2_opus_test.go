@@ -56,9 +56,9 @@ func TestReview2OpusARecordsReadPastItsBoundHoldsNoView(t *testing.T) {
 // the claimed start the door wrote (doorLines.claim, its env the project's level by
 // activity.DoorEnv) and the open record read as that user (userRecords) pair by their key.
 //
-// Found in review 2 (a bug, kept failing until fixed): userRecords builds its claim without
-// activity.DoorEnv, so the record keeps the environment's whole name and pairs with no start; the
-// admin sees the start as one row with no end and the same operation running as another.
+// Found in review 2, fixed: userRecords built its claim without activity.DoorEnv, so the record
+// kept the environment's whole name and paired with no start. Both now build it with
+// activity.DoorClaim.
 func TestReview2OpusALongEnvsOpenRecordIsItsStartsRow(t *testing.T) {
 	t.Parallel()
 	env := "shop/" + strings.Repeat("a", activity.MaxDoorEnv)

@@ -400,8 +400,12 @@ func runDoor(args []string) int {
 	inDoor = true
 	// A code the door says for the admin is a line of the activity log.
 	report.Default().OnCode = doorCodeSaid
-	if isActivityAsk(args) {
+	asking := isActivityAsk(args)
+	// The words of an ask for a line: those of its wait for the project's turn alone.
+	var turnSaying *report.Logger
+	if asking {
 		serveActivityAsk()
+		turnSaying = askSaying()
 	}
 	// Every refusal before the request is read kept the door from telling.
 	refusal := doorUntold(args)
@@ -425,7 +429,7 @@ func runDoor(args []string) int {
 		return doorRefused(refusal, err)
 	}
 	doorOp = asked.Op
-	if isActivityAsk(args) && doorActivityLog().Path == "" {
+	if asking && doorActivityLog().Path == "" {
 		return doorNoLog
 	}
 	// The caller's directory is its own, and none of the deploy user's business.
@@ -445,7 +449,7 @@ func runDoor(args []string) int {
 	}
 	var ask activity.Line
 	var askErr error
-	if isActivityAsk(args) {
+	if asking {
 		ask, askErr = readAsk(os.Stdin, bound)
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
@@ -497,7 +501,7 @@ func runDoor(args []string) int {
 		lines = *settings.ActivityLines
 	}
 	side.lines = func(id string) *doorLines {
-		turns := doorTurns{dir: doorTurnsDir(doorWho, id), caps: activity.DoorCapsOf(lines), bound: bound}
+		turns := doorTurns{dir: doorTurnsDir(doorWho, id), caps: activity.DoorCapsOf(lines), bound: bound, say: turnSaying}
 		return newDoorLines(doorActivityLog(), doorWho, policy.Project, id, asked.Op, doorAskedWord(args), turns)
 	}
 	if code := side.begin(serverDoorUsers(), args); code != 0 {

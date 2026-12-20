@@ -8,13 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/forward"
@@ -38,7 +38,7 @@ func forwardSpec(word string) (local int, service string, port int, ok bool) {
 	if len(parts) == 2 {
 		parts = append([]string{parts[1]}, parts...)
 	}
-	if len(parts) != 3 || !activity.ServiceName.MatchString(parts[1]) {
+	if len(parts) != 3 || !forwardService.MatchString(parts[1]) {
 		return 0, "", 0, false
 	}
 	p, ok := door.RelayPort(parts[2])
@@ -51,6 +51,10 @@ func forwardSpec(word string) (local int, service string, port int, ok bool) {
 	l, ok := door.RelayPort(parts[0])
 	return l, parts[1], p, ok
 }
+
+// forwardService is a service --forward takes by name: a compose service's name that starts with a
+// letter or a digit, since a word starting with - in its argument is a flag.
+var forwardService = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]*$`)
 
 // runForward implements devopsy @<target> --forward: the local port bound first, so a port
 // taken refuses before anything runs on the server; then one session whose stdin and stdout
@@ -180,7 +184,7 @@ func forwardOver(t *remote.Target, ln net.Listener, word, service string, port i
 // own (a pid: of the host's or another service's) is given its process to watch (door.Relay's
 // TargetPID), since the kernel ends no relay there when the target ends.
 func runForwardServe(cwd string, args []string) int {
-	if len(args) != 2 || !activity.ServiceName.MatchString(args[0]) {
+	if len(args) != 2 || !forwardService.MatchString(args[0]) {
 		return usage(nil, cli.WordsError(remote.ForwardServeFlag, args, "<service>", "<port>"))
 	}
 	service := args[0]

@@ -333,16 +333,15 @@ func (w *doorLines) fact(l activity.Line) (waited bool, err error) {
 }
 
 // claim writes l, a line a project user's devopsy asked, built anew (activity.Claimed, its pid
-// checked): filled as every door line is, but for what it claims, kept (its op, by, run, from
-// and pid), and marked a claim, which takes its turn under the claims' caps. Its error is the
-// turn's (take).
+// checked): the door's own fields set as on every claim (activity.DoorClaim), what it claims kept
+// (its op, else the door's, by, run, from and pid), which takes its turn under the claims' caps.
+// Its error is the turn's (take).
 func (w *doorLines) claim(l activity.Line) error {
 	if w == nil {
 		return nil
 	}
-	by, run, from, pid := l.By, l.Run, l.From, l.Pid
-	w.fill(&l)
-	l.By, l.Run, l.From, l.Pid, l.Claim = by, run, from, pid, true
+	l = activity.DoorClaim(l, activity.DoorWho{As: w.as, Project: w.project}, w.user, w.boot)
+	l.Op = cmp.Or(l.Op, w.op)
 	_, err := w.take(&l)
 	return err
 }
@@ -445,13 +444,7 @@ type turnSay struct {
 }
 
 // newTurnSay is a turnSay passing on to w, proving through w where it proves (report.Prover).
-func newTurnSay(w io.Writer) *turnSay {
-	p, ok := w.(report.Prover)
-	if !ok {
-		p = report.Proving(w, "")
-	}
-	return &turnSay{to: p}
-}
+func newTurnSay(w io.Writer) *turnSay { return &turnSay{to: proverOf(w)} }
 
 func (h *turnSay) Write(p []byte) (int, error) {
 	h.mu.Lock()
