@@ -321,8 +321,8 @@ gc:
   containers: 1d       # exited one-off containers older than this go (1d)
   build_cache: 30d     # build cache unused this long goes, on every builder (30d)
 activity:
-  max_size: 10M        # the activity log is rotated past this size, and monthly (10M)
-  max_age: 366d        # rotated files older than this go, in whole days (366d)
+  max_size: 10M        # the activity log is rotated past this size, and monthly; a project's file too (10M)
+  max_age: 366d        # rotated files older than this go, and projects' files unwritten as long (366d)
 ```
 
 `activity:` is the rotation of the server's activity log
@@ -330,7 +330,11 @@ activity:
 `--upgrade`, which applies the setup once per devopsy version) into
 `/etc/logrotate.d/devopsy`: `max_size` in bytes or with
 `K`, `M` or `G`, `max_age` a duration or a number of days, rounded up to
-whole days, logrotate's unit.
+whole days, logrotate's unit. The door reads both at once for the
+projects' files ([Behind the door](activity.md#behind-the-door)): a
+project's file past `max_size` is rotated, one older file kept, so
+`max_size` is how much of a project's lines the server keeps; a
+project's files not written for `max_age` are removed.
 
 `gc:` is the ages `devopsy @<server> --gc` goes by: `containers` for
 the exited containers of `compose run` and the like, `build_cache` for

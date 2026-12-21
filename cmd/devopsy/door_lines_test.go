@@ -470,7 +470,7 @@ func TestDoorLocksWaitIsSaidProvenInSeconds(t *testing.T) {
 	// Held until it says it waits.
 	turn(func() bool { return strings.Contains(said(), "waiting for") })
 	got := said()
-	if want := "[P:devopsy: waiting for another request's write to the server's activity log, up to 10 seconds]"; !strings.Contains(got, want) {
+	if want := "[P:devopsy: waiting for another request's write to this project's activity file, up to 10 seconds]"; !strings.Contains(got, want) {
 		t.Errorf("the wait's start, want %s:\n%s", want, got)
 	}
 	if !strings.Contains(got, "[P:devopsy: done waiting for another request's write") {

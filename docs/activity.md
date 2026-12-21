@@ -463,7 +463,7 @@ it lets through before it acts:
   refusal's line in `refused.log`
   ([What a compose file may hold](project-users.md#what-a-compose-file-may-hold));
 - for each message it says for the server's admin, an `admin-code`,
-  with no `as` when the message is about the server, not the project.
+  a message about the server included.
 
 Each line the door writes has:
 
@@ -508,6 +508,11 @@ renamed `<project id>.log.1` at the first line of an hour, replacing
 the `.1` before it. A file not written for `max_age` is removed by the
 deploy user's next operation, its `.1` with it, so a removed project
 user's lines stay until then.
+
+A project's lines are kept by size: at most twice `max_size`, its file
+and the `.1`. At the default 10 MiB and 200 lines an hour, a project at
+its cap keeps about four days of lines, and a busy project under it
+weeks; a higher `activity-lines` keeps fewer days.
 
 When the door cannot write a request's line (the disk is full, a write
 fails, or the project's file cannot be opened), it counts the line in
@@ -611,5 +616,6 @@ hour, and the same again in that hour is left out
   takes ends: once the cause is fixed, the project's next request ends
   it, and a count nothing adds to for `max_age` is removed. On a server
   `--server-setup` never set up, nothing is written or counted.
-- Lines are removed by their age only; devopsy has no command that
-  removes or edits them.
+- The log's lines are removed by their age only, and a project's also by
+  its file's size ([Behind the door](#behind-the-door)); devopsy has no
+  command that removes or edits them.

@@ -215,7 +215,7 @@ func (w *doorLines) take(l activity.Line) (waited bool, err error) {
 	tries := 0
 	for {
 		held := holdOn(say)
-		wait := boundedWait{what: "another request's write to the server's activity log", bound: bound.within(doorLockWait), every: 10 * time.Millisecond, quiet: doorLockQuiet}
+		wait := boundedWait{what: "another request's write to this project's activity file", bound: bound.within(doorLockWait), every: 10 * time.Millisecond, quiet: doorLockQuiet}
 		lock, err := pathlock.Take(w.file.Path, wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
 			return held.wait(context.Background(), wait, say, func() (bool, error) {
 				tries++
