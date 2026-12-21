@@ -216,6 +216,25 @@ func TestOperationWords(t *testing.T) {
 	}
 }
 
+// TestVarsWordsCountKeysNotNamed is a bug: a --vars set whose keys are all counted, none
+// named (more, with no changed, as for names not of the form devopsy writes), says "nothing
+// changed" though it changed them.
+func TestVarsWordsCountKeysNotNamed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		l    Line
+		want string
+	}{
+		{Line{Kind: KindVarsSet, Phase: PhaseEnd, Result: ResultOK, More: 20}, "variables set: 20"},
+		{Line{Kind: KindVarsUnset, Phase: PhaseEnd, Result: ResultOK, More: 3}, "variables removed: 3"},
+	} {
+		k, _ := KindOf(c.l.Kind)
+		if got := k.Words(c.l); got != c.want {
+			t.Errorf("%s: %q, want %q", c.l.Kind, got, c.want)
+		}
+	}
+}
+
 // TestRecordNames keeps a record's name and the two around it read back to their parts, and
 // any other name in an environment's directory read as none.
 func TestRecordNames(t *testing.T) {
