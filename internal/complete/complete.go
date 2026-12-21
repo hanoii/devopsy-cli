@@ -723,14 +723,14 @@ func serversOnly(r Result) int {
 }
 
 // activityWords completes --activity's words (words from the flag on, cur the word typed):
-// nothing after --since, whose age nothing lists, else --since, --follow, then --json or one of
-// the borders' flags, each once.
+// nothing after --since, whose age nothing lists, else --since, then --json or one of the
+// borders' flags, each once.
 func activityWords(words []string, cur string) Result {
 	given := words[1 : len(words)-1]
 	if after(given, "--since") {
 		return Result{Directive: DirectiveNoFileComp}
 	}
-	list := []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}, {"--follow", "then each line as it is written, until interrupted", GroupDevopsy}}
+	list := []Candidate{{"--since", "how far back to read: days (7d) or a duration (36h, 90m)", GroupDevopsy}}
 	if !slices.ContainsFunc(given, func(w string) bool { return w == "--json" || w == "--borders" || w == "--no-borders" }) {
 		list = append(list, jsonCandidate, bordersCandidate, noBordersCandidate)
 	}

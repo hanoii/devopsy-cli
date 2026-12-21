@@ -104,7 +104,7 @@ var Flags = []FlagGroup{
 		{Name: "--ssh-keys-generate", Args: "[<name>] [--for <project>] [--restricted]", Scope: Server, Desc: "the same, its public key added to the\nserver's keys or a project user's; a name\nneeded with neither --for nor --restricted"},
 		{Name: "--ssh-config", Scope: Server, Desc: "~/.ssh/config blocks for the server, and\na project user's key on it"},
 		{Name: "--server-info", Args: "[--json | --[no-]borders]", Scope: LocalOrServer, Desc: "the server, its disks, Docker, roles and\nenvironments, and what needs attention"},
-		{Name: "--activity", Args: "[--since <age>] [--follow] [--json | --[no-]borders]", Scope: LocalOrServer, Desc: "what devopsy did on the server, from its\nactivity log: a day, or since <age>;\n--follow then shows each line as written"},
+		{Name: "--activity", Args: "[--since <age>] [--json | --[no-]borders]", Scope: LocalOrServer, Desc: "what devopsy did on the server, from its\nactivity log: a day, or since <age>"},
 		{Name: "--server-setup", Args: "[--yes] [--root <dir>]", Scope: Server, Desc: "the server's setup for devopsy: Docker's\ndaemon.json, buffers, the release root"},
 		{Name: "--gc", Args: "[--dry-run] [--yes]", Scope: Server, Desc: "remove what nothing on the server owns:\nold one-offs and build cache, snapshots\nof releases gone, images left"},
 		{Name: "--reboot", Args: "[--yes]", Scope: Server, Desc: "reboot the server, its hostname typed,\nand wait for it to come back"},

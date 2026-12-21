@@ -37,7 +37,6 @@ and a `--destroy` in place. What only reads (`--vars`, `--env`,
 devopsy @vm1: --activity               # the last day
 devopsy @vm1: --activity --since 7d    # the last week, the rotated files included
 devopsy @prod --activity               # that environment's lines, its project's and instance's
-devopsy @vm1: --activity --follow      # then each line as it is written, until Ctrl-C
 devopsy @vm1: --activity --json        # the lines as the log holds them
 ```
 
@@ -65,10 +64,7 @@ and `--json` keep every line. Under the view, the last release, rollback or rest
 that did not go live cleanly is named with the `--log` command that shows
 why, until a later one goes live in its environment: then nothing is named.
 
-`--follow` then shows each line of the server's log as it is written, a
-row each, until interrupted; it ends on the server with its session. It
-does not follow the projects' files: a line the door writes meanwhile
-shows in the next `--activity`. `--json` prints the lines as they are, one JSON object a line, for
+`--json` prints the lines as they are, one JSON object a line, for
 agents and log shippers, an operation still open as `{"open":<its
 start>,"state":"running"}` (or `"cut"`) after them. A
 line that does not parse (for example one cut short) is printed where

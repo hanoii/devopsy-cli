@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
-	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/setup"
 )
@@ -350,13 +349,6 @@ not json` + "\x1b" + `
 	}
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)
-	}
-	// A line --follow shows: under the header only where no view came before it.
-	if g := lineGrid(es[0], time.UTC, false, layout.NewWidths(), true).String(); !strings.HasPrefix(g, "TIME ") || !strings.Contains(g, "(server)") {
-		t.Errorf("a first line followed:\n%s", g)
-	}
-	if g := lineGrid(es[0], time.UTC, false, layout.NewWidths(), false).String(); strings.Contains(g, "TIME") || !strings.Contains(g, "(server)") {
-		t.Errorf("a line followed under a view:\n%s", g)
 	}
 }
 

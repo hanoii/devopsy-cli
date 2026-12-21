@@ -332,8 +332,7 @@ what `config.yaml` sets.
   key and never a value; SSH keys added and removed, by fingerprint; what
   the door let through or refused for each
   project user, capped by the hour), an operation a row
-  with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--follow` then each
-  line of the server's log as it is written, `--json` the lines as they are; an environment's
+  with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--json` the lines as they are; an environment's
   address lists its lines and its project's and instance's. The door's lines are in a file per
   project the admin's `--activity` reads with the log; a project user's `--activity` is refused.
 - What a server keeps that nothing of devopsy removes (old exited one-off

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -61,7 +60,7 @@ func OpenLine(state string, l Line) string {
 
 // Read is what ReadSince found: the lines in the files' order, oldest first, and the rotated
 // files it could not read (another version's, or one the reader may not open); Live where the
-// live log's read ended, for Follow.
+// live log's read ended, for ReadOn.
 type Read struct {
 	Entries []Entry
 	Unread  []string
@@ -456,76 +455,39 @@ func parseLogLine(raw string) []Entry {
 	return []Entry{{Raw: raw[:i]}, next}
 }
 
-// ReadOn reads the live log at path past pos (where a read ended, Read.Live): its whole lines,
-// a line still being written left for the next read, and where it ended (tail.read, which says
-// what a rotation since pos reads).
-func ReadOn(path string, pos Position) ([]Entry, Position, error) {
-	t := tail{path: path, pos: pos}
-	defer t.close()
-	es, err := t.read()
-	return es, t.pos, err
-}
-
-// tail is a read of the live log at path past pos, the file read held in f across reads
-// (Follow) once opened: a rotation moves it under any name, and it is still the file read.
-type tail struct {
-	path string
-	f    *os.File
-	pos  Position
-}
-
-// read is the whole lines past t.pos, a line still being written left for the next read. A
-// rotation (the path another file) has the file read read to its end, its last line kept,
-// then the new file from its start: the file held, else the one found as path.1 by its inode
-// (a rotation before the first read); a file cut shorter than pos is read from its start. The
-// log missing, or new and not yet the reader's (a rotation's moments, rotationGap, the
-// writer's too), reads on in the file held, else nothing, pos kept; an error only where it
-// cannot be opened otherwise.
-func (t *tail) read() ([]Entry, error) {
-	nf, gap, err := openLog(t.path, os.O_RDONLY)
+// ReadOn reads the live log at path past pos (where a read ended, Read.Live): its whole lines, a
+// line still being written left for the next read. A rotation since pos (the path another file)
+// has the file read found as path.1 by its inode and read to its end, its last line kept, then
+// the new file from its start; a file cut shorter than pos is read from its start. The log
+// missing, or new and not yet the reader's (a rotation's moments, rotationGap, the writer's
+// too), reads nothing; an error only where it cannot be opened otherwise.
+func ReadOn(path string, pos Position) ([]Entry, error) {
+	f, gap, err := openLog(path, os.O_RDONLY)
 	switch {
 	case errors.Is(err, fs.ErrNotExist) || gap:
-		nf = nil
+		if f != nil {
+			f.Close()
+		}
+		return nil, nil
 	case err != nil:
 		return nil, err
 	}
+	defer f.Close()
 	var es []Entry
-	switch {
-	case nf == nil:
-	case inoOf(nf) != t.pos.Ino:
-		switch {
-		case t.f != nil:
-			es = readRest(t.f, t.pos)
-			t.close()
-		case t.pos.Ino != 0:
-			es = readOld(t.path+".1", t.pos)
+	if inoOf(f) != pos.Ino {
+		if pos.Ino != 0 {
+			es = readOld(path+".1", pos)
 		}
-		t.f, t.pos = nf, Position{Ino: inoOf(nf)}
-	case t.f == nil:
-		t.f = nf
-	default:
-		nf.Close()
+		pos = Position{Ino: inoOf(f)}
 	}
-	if t.f == nil {
-		return es, nil
+	if fi, err := f.Stat(); err == nil && fi.Size() < pos.Offset {
+		pos.Offset = 0
 	}
-	if fi, err := t.f.Stat(); err == nil && fi.Size() < t.pos.Offset {
-		t.pos.Offset = 0
-	}
-	if _, err := t.f.Seek(t.pos.Offset, io.SeekStart); err != nil {
+	if _, err := f.Seek(pos.Offset, io.SeekStart); err != nil {
 		return es, err
 	}
-	more, n, err := readLines(t.f, time.Time{}, false)
-	t.pos.Offset += n
+	more, _, err := readLines(f, time.Time{}, false)
 	return append(es, more...), err
-}
-
-// close lets the file held go.
-func (t *tail) close() {
-	if t.f != nil {
-		t.f.Close()
-		t.f = nil
-	}
 }
 
 // readOld is the lines of old past pos, to its end, its last line kept, where it is the file pos
@@ -550,30 +512,6 @@ func readRest(f *os.File, pos Position) []Entry {
 	}
 	es, _, _ := readLines(f, time.Time{}, true)
 	return es
-}
-
-// Follow calls fn with each whole line written to the live log at path past pos, polling it
-// every each (tail.read, the file read held across polls), until ctx ends. An error only where
-// the log cannot be opened.
-func Follow(ctx context.Context, path string, pos Position, each time.Duration, fn func(Entry)) error {
-	t := tail{path: path, pos: pos}
-	defer t.close()
-	tick := time.NewTicker(each)
-	defer tick.Stop()
-	for {
-		es, err := t.read()
-		if err != nil {
-			return err
-		}
-		for _, e := range es {
-			fn(e)
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tick.C:
-		}
-	}
 }
 
 // projectFiles are the projects' files under dir by their live file's path (ProjectFile): live

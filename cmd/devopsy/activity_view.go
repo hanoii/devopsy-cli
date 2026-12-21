@@ -29,17 +29,12 @@ import (
 // defaultActivityAge is how far back --activity reads without --since.
 const defaultActivityAge = "1d"
 
-// parseActivityArgs reads --activity's arguments: the age (a day by default), --follow and how
-// it prints (reportArgs), a usage error's exit when they do not read (-1 else).
-func parseActivityArgs(t *remote.Target, args []string) (since string, follow bool, mode reportMode, code int) {
+// parseActivityArgs reads --activity's arguments: the age (a day by default) and how it prints
+// (reportArgs), a usage error's exit when they do not read (-1 else).
+func parseActivityArgs(t *remote.Target, args []string) (since string, mode reportMode, code int) {
 	since = defaultActivityAge
 	mode, code = reportArgs(t, "--activity", args, os.Stdout, func(word string, rest []string) (int, int) {
-		switch word {
-		case "--follow":
-			follow = true
-			return 1, -1
-		case "--since":
-		default:
+		if word != "--since" {
 			return 0, -1
 		}
 		if len(rest) == 0 {
@@ -51,18 +46,17 @@ func parseActivityArgs(t *remote.Target, args []string) (since string, follow bo
 		since = rest[0]
 		return 2, -1
 	})
-	return since, follow, mode, code
+	return since, mode, code
 }
 
-// runActivity implements [@<server>|@<target>] --activity [--since <age>] [--follow] [--json]:
-// the server's activity log since age (a day by default), its rotated files read where age
-// reaches them, and its operations still open, by the server's --activity-read, an operation a
-// row (activityGrid). With an environment's address, that environment's lines; with none, the
-// log of the server it runs on. --follow then prints each line written, a row each as it comes,
-// until interrupted. --json prints the lines as they are, on stdout, quoted at a terminal as
+// runActivity implements [@<server>|@<target>] --activity [--since <age>] [--json]: the server's
+// activity log since age (a day by default), its rotated files read where age reaches them, and
+// its operations still open, by the server's --activity-read, an operation a row
+// (activityGrid). With an environment's address, that environment's lines; with none, the log of
+// the server it runs on. --json prints the lines as they are, on stdout, quoted at a terminal as
 // every line devopsy prints (report.Copyable).
 func runActivity(t *remote.Target, args []string) int {
-	since, follow, mode, code := parseActivityArgs(t, args)
+	since, mode, code := parseActivityArgs(t, args)
 	if code >= 0 {
 		return code
 	}
@@ -70,80 +64,39 @@ func runActivity(t *remote.Target, args []string) int {
 	if t != nil && t.Name != "" {
 		env = t.Path
 	}
-	v := &activityViewer{mode: mode, env: env, since: since, follow: follow, t: t}
+	v := &activityViewer{mode: mode, env: env, since: since, t: t}
 	if t == nil {
 		if refusedOffLinux("--activity", "the log of the Linux server it runs on") {
 			return 1
 		}
-		shown, rest, pos, code := activitySnapshot(since)
+		shown, code := activitySnapshot(since)
 		if code >= 0 {
 			return code
 		}
 		v.lines(shown)
-		if !follow {
-			return 0
-		}
-		for _, e := range rest {
-			v.line(e)
-		}
-		ctx, stop := interruptible()
-		defer stop()
-		if err := activity.Follow(ctx, deployUserHost().path(activity.Path), pos, time.Second, v.line); err != nil {
-			return failErr(err)
-		}
 		return 0
 	}
 	if err := remote.InstanceMissing(t); err != nil {
 		return failErr(err)
 	}
-	call := remote.Call{Target: t, Script: remote.ActivityScript(t, since, follow), Stdin: bytes.NewReader(nil)}
-	if !follow {
-		var out bytes.Buffer
-		call.Stdout = &out
-		code, err := call.Run(context.Background())
-		if err != nil {
-			return failErr(err)
-		}
-		if code != 0 {
-			return code
-		}
-		v.lines(activityEntries(out.String()))
-		return 0
-	}
-	// Following: the server's lines as they come, its stdin a pipe kept open with a heartbeat,
-	// so the server's reader ends with the session; the first ones, up to the open operations'
-	// (the last of them, or none), as one view.
-	r, w, err := os.Pipe()
+	var out bytes.Buffer
+	code, err := remote.Call{Target: t, Script: remote.ActivityScript(t, since), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 	if err != nil {
 		return failErr(err)
 	}
-	defer r.Close()
-	defer w.Close()
-	defer heartbeat(w)()
-	// Its stdout, the session's result: no line of it is proven.
-	lw := &lineWriter{line: func(l string, _ bool) { v.streamed(l) }}
-	call.Stdin, call.Stdout, call.Heartbeat = r, lw, true
-	code, err = call.Run(context.Background())
-	lw.Flush()
-	if err != nil {
-		return failErr(err)
+	if code != 0 {
+		return code
 	}
-	return code
+	v.lines(activityEntries(out.String()))
+	return 0
 }
 
-// activityViewer prints what --activity reads: the lines read first as one view (lines), each
-// one after as a row of its own (line), as --json or a grid.
+// activityViewer prints what --activity reads as one view, as --json or a grid.
 type activityViewer struct {
-	mode   reportMode
-	env    string // an environment's directory form, its lines alone; "" for all
-	since  string
-	follow bool
-	t      *remote.Target
-	// What a following session sent before its first line written after the read: the read's
-	// lines and the open operations'.
-	first  []activity.Entry
-	widths *layout.Widths
-	shown  bool
+	mode  reportMode
+	env   string // an environment's directory form, its lines alone; "" for all
+	since string
+	t     *remote.Target
 }
 
 // lines prints es, the lines read and the open operations', as one view.
@@ -151,7 +104,6 @@ func (v *activityViewer) lines(es []activity.Entry) {
 	if v.env != "" {
 		es = envLines(es, v.env)
 	}
-	v.shown = true
 	if v.mode == jsonReport {
 		for _, e := range es {
 			v.printRaw(e)
@@ -159,53 +111,13 @@ func (v *activityViewer) lines(es []activity.Entry) {
 		return
 	}
 	if len(es) == 0 {
-		if !v.follow {
-			report.Info("no activity in the log since " + v.since + " ago")
-		}
+		report.Info("no activity in the log since " + v.since + " ago")
 		return
 	}
 	g := activityGrid(es, time.Local, v.mode == boxedReport)
 	g.MaxWidth = terminalWidth(os.Stdout)
-	v.widths = g.Widths
 	fmt.Print(g.String())
 	activityHints(v.t, es)
-}
-
-// line prints one line written after the view, a row of its own in the view's columns.
-func (v *activityViewer) line(e activity.Entry) {
-	if v.env != "" && (!e.Parsed || !onEnv(e.Line, v.env)) {
-		return
-	}
-	if v.mode == jsonReport {
-		v.printRaw(e)
-		return
-	}
-	header := v.widths == nil
-	if header {
-		v.widths = layout.NewWidths()
-	}
-	g := lineGrid(e, time.Local, v.mode == boxedReport, v.widths, header)
-	g.MaxWidth = terminalWidth(os.Stdout)
-	fmt.Print(g.String())
-}
-
-// streamed takes a following session's lines: the read's and the open operations' gathered,
-// then shown as one view at the first line that is neither (the reader prints the open ones
-// right after the read, and its next only once written), every one after shown as it comes.
-func (v *activityViewer) streamed(raw string) {
-	if strings.TrimSpace(raw) == "" {
-		return
-	}
-	e := activity.Parse(raw)
-	if !v.shown {
-		if raw != activityReadEnd {
-			v.first = append(v.first, e)
-			return
-		}
-		v.lines(v.first)
-		return
-	}
-	v.line(e)
 }
 
 // printRaw prints e's bytes, quoted at a terminal, a line that does not parse as an object of
@@ -223,45 +135,23 @@ func (v *activityViewer) printRaw(e activity.Entry) {
 	}
 }
 
-// activityReadEnd is the line --activity-read --follow prints once it printed what it read and
-// the open operations: what comes after it was written since. Never a line of the log (no JSON).
-const activityReadEnd = "--"
-
-// runActivityRead implements the hidden --activity-read <age> [--follow]: the activity log of
-// the server it runs on since age, its lines as they are on stdout, what it could not read said,
-// then a line per operation still open (openRecords). With --follow, then activityReadEnd and
-// every line written after, until its session ends (its stdin, remote.SyncWatchEnv) or it is
-// interrupted.
+// runActivityRead implements the hidden --activity-read <age>: the activity log of the server it
+// runs on since age, its lines as they are on stdout, what it could not read said, then a line
+// per operation still open (openRecords).
 func runActivityRead(args []string) int {
-	use := remote.ActivityReadFlag + " <age> [--follow]"
-	follow := len(args) == 2 && args[1] == "--follow"
-	if len(args) == 0 || len(args) > 2 || len(args) == 2 && !follow {
+	use := remote.ActivityReadFlag + " <age>"
+	if len(args) != 1 {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityReadFlag, Needs: "<age>", Usage: use})
 	}
 	if _, err := remote.ParseAge(args[0]); err != nil {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityReadFlag, Word: args[0], Usage: use})
 	}
-	shown, rest, pos, code := activitySnapshot(args[0])
+	shown, code := activitySnapshot(args[0])
 	if code >= 0 {
 		return code
 	}
 	for _, e := range shown {
 		fmt.Println(e.Raw)
-	}
-	if !follow {
-		return 0
-	}
-	fmt.Println(activityReadEnd)
-	for _, e := range rest {
-		fmt.Println(e.Raw)
-	}
-	ctx, stop := interruptible()
-	defer stop()
-	if os.Getenv(remote.SyncWatchEnv) != "" {
-		ctx = watchSession(ctx)
-	}
-	if err := activity.Follow(ctx, deployUserHost().path(activity.Path), pos, time.Second, func(e activity.Entry) { fmt.Println(e.Raw) }); err != nil {
-		return failErr(err)
 	}
 	return 0
 }
@@ -271,18 +161,15 @@ func runActivityRead(args []string) int {
 // written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
 // of which only the ends of starts read and not ended, or of records listed, are shown. A record is in place before its
 // start is written, and its taken name until its end is (Log.End), so a start read has its
-// record listed or its end in the rest. The rest's other lines, and where it ended, are Follow's;
-// a read with no follow leaves them to the next. An exit code (>= 0) where it reads none.
-func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Position, code int) {
+// record listed or its end in the rest. The rest's other lines are left to the next read. An exit
+// code (>= 0) where it reads none.
+func activitySnapshot(age string) (shown []activity.Entry, code int) {
 	r, code := readActivity(deployUserHost(), age, asProjectUser())
 	if code >= 0 {
-		return nil, nil, pos, code
+		return nil, code
 	}
 	open := openRecords()
-	more, pos, err := activity.ReadOn(deployUserHost().path(activity.Path), r.Live)
-	if err != nil {
-		more, pos = nil, r.Live
-	}
+	more, _ := activity.ReadOn(deployUserHost().path(activity.Path), r.Live)
 	unended := map[opKey]bool{}
 	for _, e := range r.Entries {
 		switch {
@@ -302,9 +189,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 	for _, e := range more {
 		if e.Parsed && e.Line.Phase == activity.PhaseEnd && unended[keyOf(e.Line)] {
 			shown, ended[keyOf(e.Line)] = append(shown, e), true
-			continue
 		}
-		rest = append(rest, e)
 	}
 	// A record listed before its end was written is no longer open: shown once, by its end, in
 	// --json as in the grid.
@@ -313,7 +198,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 			shown = append(shown, e)
 		}
 	}
-	return shown, rest, pos, -1
+	return shown, -1
 }
 
 // openRecords are the operations open in the deploy user's environments (deployEnvBases), its
@@ -479,7 +364,11 @@ func onEnv(l activity.Line, env string) bool {
 // run it (else the login) and its words; its notes under it, indented. A line that does not
 // parse shows its text alone. Every cell is quoted as it shows (report.Copyable).
 func activityGrid(es []activity.Entry, loc *time.Location, borders bool) *layout.Grid {
-	g := newActivityGrid(borders, layout.NewWidths())
+	g := &layout.Grid{Widths: layout.NewWidths()}
+	if borders {
+		g.Border = layout.Box
+	}
+	g.Rows = append(g.Rows, layout.Row{Header: true, Cells: layout.Cells("TIME", "ENVIRONMENT", "KIND", "RESULT", "TOOK", "BY", "WHAT")})
 	for _, op := range foldRuns(activityOps(es), loc) {
 		g.Rows = append(g.Rows, layout.Row{Cells: layout.Cells(op.cells(loc)...)})
 		for _, n := range op.notes {
@@ -488,27 +377,6 @@ func activityGrid(es []activity.Entry, loc *time.Location, borders bool) *layout
 			g.Rows = append(g.Rows, layout.Row{Cells: layout.Cells(c...)})
 		}
 	}
-	return g
-}
-
-// lineGrid is e alone as a row in widths' columns, under the header only with header (no view
-// above it): a line --follow shows as it comes.
-func lineGrid(e activity.Entry, loc *time.Location, borders bool, widths *layout.Widths, header bool) *layout.Grid {
-	g := newActivityGrid(borders, widths)
-	if !header {
-		g.Rows = nil
-	}
-	g.Rows = append(g.Rows, layout.Row{Cells: layout.Cells(lineCells(e, loc)...)})
-	return g
-}
-
-// newActivityGrid is --activity's grid with its header, laid out in widths.
-func newActivityGrid(borders bool, widths *layout.Widths) *layout.Grid {
-	g := &layout.Grid{Widths: widths}
-	if borders {
-		g.Border = layout.Box
-	}
-	g.Rows = append(g.Rows, layout.Row{Header: true, Cells: layout.Cells("TIME", "ENVIRONMENT", "KIND", "RESULT", "TOOK", "BY", "WHAT")})
 	return g
 }
 
