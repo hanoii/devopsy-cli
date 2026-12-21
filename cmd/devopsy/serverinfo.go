@@ -1689,6 +1689,19 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 	if a := f.Activity; a != nil && !a.FileMissing && !slices.Contains(f.Refused(), setup.RefusalActivity) {
 		line(remote.StatusInfo, "activity log "+activity.Path+", "+size(a.Size))
 	}
+	// Info, never a warning: a monitor runs --server-info on a timer, and its exit 3 would hold
+	// for a day after a failure fixed in a minute.
+	if a := f.Activity; a != nil && a.DayErrors+a.DayWarnings > 0 {
+		var counts []string
+		if a.DayErrors > 0 {
+			counts = append(counts, plural(a.DayErrors, "error"))
+		}
+		if a.DayWarnings > 0 {
+			counts = append(counts, plural(a.DayWarnings, "warning"))
+		}
+		line(remote.StatusInfo, "activity log: "+strings.Join(counts, " and ")+" in the last day",
+			report.Offer(report.Hint, "to see them:", remote.ServerCommand(ref, "--activity")))
+	}
 	if a := f.Activity; a != nil {
 		if w := syslogWords[a.Syslog]; w != "" {
 			line(remote.StatusInfo, w)

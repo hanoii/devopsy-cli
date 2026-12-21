@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -102,6 +103,9 @@ func serverFacts() (remote.ServerInfo, error) {
 			hr.rootRead = rootReadOther(h, false)
 			if rd, err := readSetup(hr, hd); err == nil {
 				info.Setup = &rd.facts
+				if a := rd.facts.Activity; a != nil && activityLog().On() {
+					a.DayErrors, a.DayWarnings = activityDay(h, time.Now())
+				}
 				read = readChains(rd.facts.Firewall, rd.docker, false)
 			} else if kind, _ := firewallHere(h); kind != setup.NoFirewall {
 				read = readChains(&setup.FirewallFact{Loaded: kind}, dockerHere(hd.facts), false)
@@ -692,4 +696,15 @@ func parseHostContainers(out []byte, dirs []string) []remote.HostContainer {
 		cs = append(cs, c)
 	}
 	return cs
+}
+
+// activityDay counts the lines of the day before now that are errors and warnings by their
+// syslog copy (activity.Troubles), read as --activity reads them; none where the log does not
+// read, which the log's own facts say, and a file left unread left out.
+func activityDay(h setupHost, now time.Time) (errs, warns int) {
+	r, err := activity.ReadAll(h.path(activity.Path), h.path(activity.ProjectsDir), now.Add(-24*time.Hour))
+	if err != nil {
+		return 0, 0
+	}
+	return activity.Troubles(r.Entries)
 }

@@ -406,7 +406,12 @@ in `--shell-host`; anywhere else it refuses. It reports in four parts.
   whether `/proc` shows every user's processes, the activity log's
   size, with `W0016` while it takes no lines, and whether the log's
   lines are copied to syslog, with `W0019` while nothing listens at
-  `/dev/log` ([The syslog copy](activity.md#the-syslog-copy)).
+  `/dev/log` ([The syslog copy](activity.md#the-syslog-copy)), and how
+  many of the last day's lines in the activity log are errors and
+  warnings, by the severity their syslog copy gets, with `--activity`
+  to see them. The count shows only above zero and is never a warning:
+  `--server-info` would otherwise exit 3 for a day after a failure
+  already fixed.
 
 `projects`, each project a tree under its name with the project user it
 is for, if any ([project users](project-users.md)), and its project uid;
