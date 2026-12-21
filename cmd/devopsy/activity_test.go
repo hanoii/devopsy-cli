@@ -1195,3 +1195,18 @@ func TestAProjectUsersAddPairsWithTheIdItGave(t *testing.T) {
 		t.Errorf("a project user's add whose end carries the id it gave: %d row(s), want one with its start and its end", len(ops))
 	}
 }
+
+// A project user's --activity is refused before anything is read: the log and the projects'
+// files are the deploy user's, and a log it could read is read by no one else's devopsy.
+func TestProjectUsersActivityIsRefused(t *testing.T) {
+	t.Parallel()
+	h := setupHost{root: t.TempDir()}
+	line := `{"t":"` + time.Now().UTC().Format(activity.TimeFormat) + `","op":"o1","kind":"upload","phase":"note"}` + "\n"
+	write(t, h.path(activity.Path), line, 0o600)
+	if r, code := readActivity(h, "1d", false); code >= 0 || len(r.Entries) != 1 {
+		t.Fatalf("the deploy user's read: exit %d, %d lines, want the one line", code, len(r.Entries))
+	}
+	if r, code := readActivity(h, "1d", true); code != 1 || len(r.Entries) != 0 {
+		t.Errorf("a project user's read: exit %d, %d lines, want it refused with none read", code, len(r.Entries))
+	}
+}

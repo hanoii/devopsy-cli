@@ -275,7 +275,7 @@ func runActivityRead(args []string) int {
 // record listed or its end in the rest. The rest's other lines, and where it ended, are Follow's;
 // a read with no follow leaves them to the next. An exit code (>= 0) where it reads none.
 func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Position, code int) {
-	r, code := readActivity(age)
+	r, code := readActivity(deployUserHost(), age, asProjectUser())
 	if code >= 0 {
 		return nil, nil, pos, code
 	}
@@ -363,17 +363,18 @@ func recordsOf(bases []string) []string {
 	return lines
 }
 
-// readActivity reads this server's activity log since age (ParseAge's form, read already),
-// saying the rotated files it could not read, where its live file's read ended with them; an exit
-// code (>= 0) where it reads none: for a project user, whose devopsy reads none, and on a server
-// with no log.
-func readActivity(age string) (activity.Read, int) {
-	if asProjectUser() {
+// readActivity reads the activity log of h, this server, since age (ParseAge's form, read
+// already), with the projects' files, saying the files it could not read, where its live file's
+// read ended with them; an exit code (>= 0) where it reads none: for a project user (projectUser,
+// asProjectUser), refused before anything is read, and on a server with no log.
+func readActivity(h setupHost, age string, projectUser bool) (activity.Read, int) {
+	if projectUser {
 		report.Say(report.ErrorLevel, "only the server's admin reads the activity log: nothing read", []string{"ask the server's admin for this project's lines"})
 		return activity.Read{}, 1
 	}
 	d, _ := remote.ParseAge(age)
-	r, err := activity.ReadAll(deployUserHost().path(activity.Path), projectsDir(), time.Now().Add(-d))
+	dir := h.path(activity.ProjectsDir)
+	r, err := activity.ReadAll(h.path(activity.Path), dir, time.Now().Add(-d))
 	if errors.Is(err, fs.ErrNotExist) {
 		report.Default().Say(report.ErrorLevel, "this server has no activity log ("+activity.Path+")", nil,
 			setupFix(report.Fix, sessionServer(), "run the server's setup, which makes it:"))
@@ -385,7 +386,7 @@ func readActivity(age string) (activity.Read, int) {
 	// The projects' files said apart: the deploy user's own, which adm has nothing to do with.
 	var projects []string
 	r.Unread = slices.DeleteFunc(r.Unread, func(f string) bool {
-		in := f == projectsDir() || strings.HasPrefix(f, projectsDir()+"/")
+		in := f == dir || strings.HasPrefix(f, dir+"/")
 		if in {
 			projects = append(projects, f)
 		}
@@ -445,9 +446,6 @@ func unreadBy(adm int, groups []int, dir string, unread []string) bool {
 	}
 	return false
 }
-
-// projectsDir is the projects' files' directory as this host has it (activity.ProjectsDir).
-func projectsDir() string { return deployUserHost().path(activity.ProjectsDir) }
 
 // activityEntries are the lines the server printed (--activity-read), each as --activity
 // reads them.

@@ -1,6 +1,7 @@
 package activity_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -75,4 +76,22 @@ func slicesCompact(parts []string) []string {
 		}
 	}
 	return out
+}
+
+// The not-written lines an hour's read reaches past its lines (maxNotWritten) are at least one
+// per key a not-written line can have: a compose verb that writes (door.Verbs but its reading
+// ones), a request class that writes, and each other kind the door writes. A verb, a class or a
+// kind added past the bound would leave the hour's read short of the lines it decides by.
+func TestNotWrittenBoundCoversEveryKey(t *testing.T) {
+	t.Parallel()
+	verbs := 0
+	for v := range door.Verbs {
+		if !slices.Contains(door.ReadVerbs, v) {
+			verbs++
+		}
+	}
+	kinds := []string{activity.KindImageFetch, activity.KindSyncKeyAdded, activity.KindDoorRefused, activity.KindAdminCode, activity.KindLockGaveUp}
+	if n := verbs + len(activity.DoorWrittenClasses()) + len(kinds); n > activity.MaxNotWritten {
+		t.Errorf("not-written keys: %d verbs, %d classes and %d kinds, past the bound %d", verbs, len(activity.DoorWrittenClasses()), len(kinds), activity.MaxNotWritten)
+	}
 }
