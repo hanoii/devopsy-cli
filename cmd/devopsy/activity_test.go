@@ -875,7 +875,8 @@ func TestActivityEnvLinesTakeLevels(t *testing.T) {
 
 // A run of rows next to each other that say the same but their time is one row: its first
 // time, how many and the last one's time in the view's zone, its date only where it is another
-// day; a row between ends the run.
+// day; a row between ends the run. Only a line alone folds: an operation with no end, one still
+// open and one with a note of its own stay a row each beside one that says the same.
 func TestActivityFoldsRuns(t *testing.T) {
 	t.Parallel()
 	at := func(t, service string) string {
@@ -899,6 +900,22 @@ func TestActivityFoldsRuns(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// Folded into the row beside it, an operation would go unseen, and its note with it.
+	line := func(op, kind, phase string, pid int, more string) string {
+		return fmt.Sprintf(`{"t":"2026-12-01T14:00:00.000Z","op":%q,"kind":%q,"phase":%q,"env":"shop/dev","pid":%d,"msg":"x"%s}`, op, kind, phase, pid, more)
+	}
+	open := func(op string, pid int) string {
+		return `{"open":` + line(op, "import", "start", pid, "") + `,"state":"` + activity.OpenRunning + `"}`
+	}
+	es = activityEntries(strings.Join([]string{
+		line("1.a", "sync", "start", 11, ""), line("2.a", "sync", "start", 12, ""),
+		open("3.a", 13), open("4.a", 14),
+		line("5.a", "vars-set", "end", 15, `,"result":"ok"`), line("6.a", "vars-set", "end", 16, `,"result":"ok"`),
+		line("6.a", "left-down", "note", 16, ""),
+	}, "\n"))
+	if rows := foldRuns(activityOps(es), west); len(rows) != 6 || len(rows[5].notes) != 1 {
+		t.Errorf("%d rows, want the six operations a row each, the note under its own", len(rows))
 	}
 }
 
