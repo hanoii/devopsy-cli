@@ -1666,21 +1666,30 @@ func TestActivityOfAResolvedCutBeforeItsFirstChange(t *testing.T) {
 	before := len(activityLines(t, host))
 	cmd := exec.Command(binary, "--import", "db", "--resolved", "--yes")
 	cmd.Dir = prod
-	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_STOP_WAIT="+hold)
-	var said bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, &said
+	// At -v, devopsy says when it takes the signal: the stop is let go only then, or devopsy
+	// could pass its first change before it sees the signal.
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_STOP_WAIT="+hold, "DEVOPSY_VERBOSE=1")
+	saidFile := filepath.Join(t.TempDir(), "said")
+	f, err := os.Create(saidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	waitFile(t, hold, "the leftover's stop", startWait, func() string { return said.String() })
+	said := func() string { return readString(saidFile) }
+	waitFile(t, hold, "the leftover's stop", startWait, said)
 	_ = cmd.Process.Signal(syscall.SIGTERM)
+	waitText(t, saidFile, "debug: interrupted by terminated", "the interrupt taken")
 	write(t, hold+".go", "", 0o644)
 	_ = cmd.Wait()
 	if got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n"); got != "import-resolved start | import-resolved end cancelled exit=130" {
-		t.Errorf("a --resolved signalled while it ended a leftover: %s\n%s", got, said.String())
+		t.Errorf("a --resolved signalled while it ended a leftover: %s\n%s", got, said())
 	}
 	if readMark(filepath.Join(s.root, "shop", "prod")) == nil {
-		t.Errorf("the mark went with a --resolved cut before its first change:\n%s", said.String())
+		t.Errorf("the mark went with a --resolved cut before its first change:\n%s", said())
 	}
 }
 
