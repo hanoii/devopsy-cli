@@ -326,7 +326,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 // destroyRecordsRoot beside server.yaml, each as the reader prints it
 // (activity.OpenLine): running while its record's lock is held, cut once it is free (its
 // operation killed, the next lock-taker's sweep to end it), a taken one included (its end being
-// written); a new one is none. A project user's are its own to read (claimedRecords).
+// written); a new one is none.
 func openRecords() []activity.Entry {
 	settings, err := remote.ReleaseSettings()
 	if err != nil {
@@ -334,16 +334,15 @@ func openRecords() []activity.Entry {
 	}
 	bases, _ := deployEnvBases(settings.Root)
 	var es []activity.Entry
-	for _, line := range recordsOf(bases, 0) {
+	for _, line := range recordsOf(bases) {
 		es = append(es, activity.Parse(line))
 	}
 	return es
 }
 
 // recordsOf are the operations open under bases (environments' bases) and in this user's
-// destroys' records (destroyRecordsRoot), each as the reader prints it (activity.OpenLine), max
-// at most (none for 0): openRecords' and a project user's read for the admin (ownOpenRecords).
-func recordsOf(bases []string, max int) []string {
+// destroys' records (destroyRecordsRoot), each as the reader prints it (activity.OpenLine).
+func recordsOf(bases []string) []string {
 	if root := destroyRecordsRoot(); root != "" {
 		dirs, _ := filepath.Glob(filepath.Join(root, "*"))
 		bases = append(slices.Clip(bases), dirs...)
@@ -358,9 +357,6 @@ func recordsOf(bases []string, max int) []string {
 			}
 			if start, state, ok := activity.OpenRecord(path); ok {
 				lines = append(lines, activity.OpenLine(state, start))
-				if len(lines) == max {
-					return lines
-				}
 			}
 		}
 	}
@@ -738,8 +734,7 @@ func (op *activityOp) cells(loc *time.Location) []string {
 
 // lineCells are e's cells as a row of its own: its time in loc, the environment, its kind, its
 // result (else its phase, or an open record's state), took, who and its words, a count's times
-// in loc after them (activity.CountTimes), a claim's marked (claimedWords); a line that does
-// not parse, its text alone.
+// in loc after them (activity.CountTimes); a line that does not parse, its text alone.
 func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells := make([]string, 7)
 	if !e.Parsed {
