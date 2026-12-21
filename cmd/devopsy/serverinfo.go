@@ -488,6 +488,16 @@ func (w *firstWrite) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
+// syslogWords are --server-info's line of the activity log's copy to syslog, by its state
+// (setup.ActivityFact.Syslog): none where nothing listens, which W0019 says (setupItems), and
+// none from a server before the copy.
+var syslogWords = map[string]string{
+	activity.SyslogCopied:     "activity log copied to syslog (" + activity.SyslogPath + ")",
+	activity.SyslogNone:       "activity log not copied to syslog: no socket at " + activity.SyslogPath,
+	activity.SyslogNoDatagram: "activity log not copied to syslog: the socket at " + activity.SyslogPath + " takes no datagrams",
+	activity.SyslogOff:        "activity log not copied to syslog: the deploy user's config.yaml sets activity: syslog: false",
+}
+
 // serverReport is what --server-info shows and --server-info --json
 // prints.
 type serverReport struct {
@@ -1621,6 +1631,12 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 	line := func(level, msg string, fixes ...report.Remedy) {
 		es = append(es, remote.StatusEntry{Level: level, Key: "setup", Lines: []string{msg}, Remedies: fixes})
 	}
+	if f.Record == "" && f.Activity != nil {
+		// No copy to speak of (its line, W0019) where the server writes no log, never set up
+		// (activityLog), whatever is at /dev/log.
+		a := *f.Activity
+		a.Syslog, f.Activity = "", &a
+	}
 	if f.Record == "" {
 		line(remote.StatusWarning, "never set up by devopsy: --upgrade applies nothing here", fix)
 	} else {
@@ -1672,6 +1688,11 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 	// Its size, of a log there and taken: a refused one (a link, a pipe) has none to show.
 	if a := f.Activity; a != nil && !a.FileMissing && !slices.Contains(f.Refused(), setup.RefusalActivity) {
 		line(remote.StatusInfo, "activity log "+activity.Path+", "+size(a.Size))
+	}
+	if a := f.Activity; a != nil {
+		if w := syslogWords[a.Syslog]; w != "" {
+			line(remote.StatusInfo, w)
+		}
 	}
 	sooner := soonerHint(ref)
 	es = append(es, setupItems(f, setup.ShowInfo, &fix, &sooner, "setup")...)

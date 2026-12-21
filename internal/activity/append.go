@@ -9,11 +9,12 @@ import (
 	"time"
 )
 
-// Log is where lines go: the log's path (Path on a server) and the file that counts the lines
-// it did not take (beside the deploy user's server.yaml), "" for none. A release build passes
-// Path, never a path from a variable.
+// Log is where lines go: the log's path (Path on a server), the file that counts the lines it
+// did not take (beside the deploy user's server.yaml) and the syslog socket each line is copied
+// to (SyslogPath, left), each "" for none. A release build passes Path and SyslogPath, never a
+// path from a variable.
 type Log struct {
-	Path, Unwritten string
+	Path, Unwritten, Syslog string
 }
 
 // reopenWait is how long an open of the log waits out a rotation (openPast).
@@ -25,7 +26,9 @@ const reopenWait = 100 * time.Millisecond
 // regular file opened to append without waiting (openRegular) and never made (the directory
 // is root's), synced: lines of writers at once never interleave, and the last ones before a
 // crash are kept. A server never set up has no Log (Path ""). A line that does not encode is
-// counted unwritten.
+// counted unwritten. Each line encoded is copied to syslog once its write returned, before its
+// sync, taken or not (left): the operation goes on whatever the file did, and on a full disk the
+// copy is its one record.
 func (g Log) Append(l Line) {
 	if g.Path == "" {
 		return
@@ -37,10 +40,12 @@ func (g Log) Append(l Line) {
 	}
 	f, err := openPast(g.Path, os.O_WRONLY|os.O_APPEND)
 	if err != nil {
+		g.left(b, false)
 		g.unwritten(1)
 		return
 	}
 	_, err = f.Write(b)
+	g.left(b, err == nil)
 	if err == nil {
 		err = f.Sync()
 	}

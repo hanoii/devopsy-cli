@@ -82,8 +82,13 @@ var ActivityUnwritten = Code{"W0016", "an activity file on the server does not t
 // they are still down.
 var ShutdownLeft = Code{"W0017", "what the server's last shutdown stopped was not started again"}
 
+// ActivityUncopied: the activity log's lines are copied to syslog (activity: syslog), and the
+// socket at /dev/log refuses them, nothing listening there (under systemd, journald's socket
+// units stopped): each copy is dropped. W0018 is retired.
+var ActivityUncopied = Code{"W0019", "nothing listens at /dev/log, so the activity log is not copied to syslog"}
+
 // Codes is the registry, every code once, which docs/codes.md lists.
-var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten, ActivityUnwritten, ShutdownLeft}
+var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten, ActivityUnwritten, ShutdownLeft, ActivityUncopied}
 
 // CodeOf is the registry's code by its ID.
 func CodeOf(id string) (Code, bool) {

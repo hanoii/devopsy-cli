@@ -561,4 +561,8 @@ func escapeHigh(text string) string {
 	return b.String()
 }
 
+// Escaped says whether Copyable escapes the character r: a control character but a tab (C0,
+// DEL, C1), or a bidi control.
+func Escaped(r rune) bool { return isControl(r) || bidi(r) }
+
 func isControl(r rune) bool { return r != '\t' && (r < 0x20 || r == 0x7f || r >= 0x80 && r < 0xa0) }

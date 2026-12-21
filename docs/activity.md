@@ -172,10 +172,13 @@ operation itself on any exit; the session's watcher, as `cancelled`,
 when the session drops before the switch; or, for an operation killed
 outright, the next command that locks the environment, as `cut`.
 
-A refusal before the lock (another release running, a wait for it given
-up) writes no operation, so a release that stops there has only its
-upload's note. A sync or a reset waits first to write its inherited
-variables, then for the environment's lock. One that gives up the first
+A release that ends before it holds the environment's lock, refused or
+giving up a wait, writes no `start` and no `end`. One that gives up
+waiting at its upload's lock (another release uploading) leaves no
+line at all, and one that gives up at the environment's lock leaves
+only its upload's note. A sync or a reset
+waits first to write its inherited variables, then for the
+environment's lock. One that gives up the first
 wait has no `start` yet, so it writes no line and exits 75, with nothing
 changed; one that gives up the wait for the lock has its `start`, and
 ends `busy`. In the rare case of a writer killed while it writes the
@@ -606,3 +609,124 @@ reads the project's lines with the server's.
 - The log's lines are removed by age only, and a project's lines also by
   the size of the project's file ([Behind the door](#behind-the-door));
   devopsy has no command that removes or edits either.
+
+## The syslog copy
+
+As each line is written, devopsy also sends a copy to syslog through
+the socket at `/dev/log`: the deploy user's lines and the lines the
+door writes for project users. The copy is on by default, and
+`activity: syslog: false` in the deploy user's config stops it
+([Release settings](config.md#release-settings)). Forwarding the copy
+and alerting on it are for your own tools (journald, rsyslog, Vector,
+fluent-bit, a shipper to Loki): devopsy runs none of them.
+
+`--server-info` says whether the lines are copied, and warns with
+[W0019](codes.md#w0019) when a socket is at `/dev/log` and nothing
+listens on it.
+
+A copy reads:
+
+```
+devopsy[48347]: release 20261201140158 failed (its run step) {"t":"2026-12-01T14:02:11.412Z","op":"1764597611.3fa2c1","kind":"release","phase":"end","result":"failed","step":"run","env":"shop/prod","release":"20261201140158","user":"devopsy","pid":48213}
+```
+
+- The tag is `devopsy`. The copy carries no time or host: journald
+  and rsyslog add their own.
+- The pid in brackets after the tag is the process that wrote the
+  copy, and the JSON's `pid` is the process that started the
+  operation, so the two can differ on an operation's end. Find the
+  lines of one operation by their `op`, never by either pid or
+  journald's `_PID`.
+- The words are the line's `msg`, escaped as `--activity` shows them.
+  A deploy user's line the log did not take
+  ([W0016](codes.md#w0016)) starts `unwritten: `, and its copy is the
+  only record of that line.
+- The JSON is the line as the log holds it, byte for byte, without its
+  `msg`. To find where it starts, take the last ` {"t":"` of the
+  message: `t` is every line's first key, no line nests an object, and
+  every quote inside a string is escaped.
+- A copy is at most 8000 bytes, so rsyslog, which keeps about 8 KiB of
+  a message, cuts none. To fit, words too long are replaced whole,
+  never cut, and the JSON is never cut.
+- The facility is `user`, and the severity comes from the line:
+
+| severity | lines |
+| --- | --- |
+| `err` | an end `failed`, `rolled-back-down`, `none-live` or `live-services-down` |
+| `warning` | an end `cut`, `rolled-back` or `live-step-failed`; an `admin-code` note; a `door-refused` line with a `code`; a `not-written` line; a line the log did not take |
+| `info` | every other line, the ends `refused`, `cancelled` and `busy` included, since they changed nothing |
+
+A project user can make the door write a `warning`, within the
+project's hourly cap: a `not-written` line, by asking past
+`activity-lines`, or a line with a code the door says about that
+user's request (`W0011`, `W0012`, `W0013`). A project user can never
+make an `err`: a line the door writes carries no result but `ok`.
+
+Every line of what ran on a target (`"phase":"exec"`) is copied as
+`info`; a forwarder that wants operations alone drops them by that key.
+
+An operation killed outright gets its `cut` end only from the next
+command that locks its environment; until then, its sign in the copy
+is a `start` with no `end`.
+
+### Reading the copy
+
+Read the copy by the deploy user's uid, never by the tag alone. Any
+local user of the server, a project user included, can send to syslog
+under the tag `devopsy`, but journald records each sender's uid, which
+no sender can change:
+
+```sh
+journalctl -t devopsy _UID=$(id -u deploy)          # deploy is the deploy user
+journalctl -t devopsy _UID=$(id -u deploy) -p warning --since today
+journalctl -t devopsy _UID=$(id -u deploy) -o json --all
+```
+
+With `-o json`, add `--all`: without it, `journalctl` prints a field
+past 4096 bytes as `null`.
+
+A line the door wrote has the deploy user's uid too, since the door
+runs as the deploy user; its `as` names the project user that asked.
+journald keeps the copy in the deploy user's own journal, so no
+project user can read it.
+
+To forward the copy, ship the journal with its fields
+(`systemd-journal-upload`, or a shipper that reads the journal) and
+keep only the lines with the deploy user's `_UID`, on the server or
+where they arrive. A plain rsyslog forward carries the tag and no uid,
+so whoever reads it trusts every local user of the server.
+
+The record is the log; the copy is only a copy. syslog drops what it
+cannot take and says nothing, and any local user can make it drop
+lines (by filling the socket's queue, or by sending past journald's
+rate limit), so a line the log has and the copy lacks means nothing. A
+line the copy has and the log lacks either was not taken by the log
+when it was written (`W0016`), or the log was changed since.
+
+### Examples
+
+To mail each warning and error as it comes, run a watcher of your
+own, since devopsy installs none:
+
+```sh
+journalctl -t devopsy _UID=$(id -u deploy) -p warning -f -n 0 -o cat --all |
+  while IFS= read -r line; do
+    printf '%s\n' "$line" | mail -s "devopsy on $(hostname)" ops@example.com
+  done
+```
+
+A watcher must treat every string in a line as data, never as a
+command or a format: any of them may be a project user's words (a
+service's name, an image).
+
+A timeline across servers, made on the operator by merging each
+server's `--activity --json` by time:
+
+```sh
+for s in vm1 vm2; do
+  devopsy "@$s:" --activity --json --since 1d | jq -c --arg s "$s" '. + {server: $s}'
+done | jq -s 'sort_by(.t)'
+```
+
+Each server's `t` is from its own clock, so the order across servers
+is only as good as the clocks agree.

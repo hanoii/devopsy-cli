@@ -1694,6 +1694,11 @@ func asRelease(t *testing.T, s *syncSetup) string {
 	if err := os.Symlink(rel, link); err != nil {
 		t.Fatal(err)
 	}
+	// A release build copies its lines to the host's own /dev/log, never the test's host's:
+	// the copy is off, so no test's line reaches the machine's journal.
+	config := filepath.Join(filepath.Dir(s.root), "home", remote.ConfigFile)
+	before, _ := os.ReadFile(config)
+	write(t, config, string(before)+"activity:\n  syslog: false\n", 0o644)
 	return rel
 }
 

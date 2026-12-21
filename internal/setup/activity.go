@@ -78,6 +78,9 @@ type ActivityFact struct {
 	// owner, group or mode not devopsy's.
 	ProjectsMissing bool `json:"projects_missing,omitempty"`
 	ProjectsWrong   bool `json:"projects_wrong,omitempty"`
+	// Syslog is what becomes of the lines' copy to syslog (activity.SyslogState, or
+	// activity.SyslogOff): "" from a server before it.
+	Syslog string `json:"syslog,omitempty"`
 }
 
 // ProjectUnwritten is a project's file's count of lines it did not take (ActivityFact).

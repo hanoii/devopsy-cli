@@ -57,10 +57,11 @@ const doorLockQuiet = 2 * time.Second
 
 // doorProject is the file of the project user as's lines, by its project's id id (its login
 // while it has none), as the door writes it: lines at most an hour, rotated past settings'
-// activity: max_size, the server's settings runDoor read.
+// activity: max_size, each line it takes copied to syslog unless activity: syslog is false, the
+// server's settings runDoor read.
 func doorProject(settings remote.Releases, as, id string, lines int) activity.Project {
 	return activity.Project{Path: activity.ProjectFile(deployUserHost().path(activity.ProjectsDir), cmp.Or(id, as)), Lines: lines,
-		MaxSize: settings.Activity.MaxSize, Unwritten: activityUnwrittenOf(cmp.Or(id, as))}
+		MaxSize: settings.Activity.MaxSize, Unwritten: activityUnwrittenOf(cmp.Or(id, as)), Syslog: syslogOf(settings, nil)}
 }
 
 // sweepProjects removes the projects' files not written for the server's activity: max_age

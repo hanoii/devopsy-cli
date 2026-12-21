@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,6 +247,155 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	}
 	if out, _ := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); !strings.Contains(out, "this apply's line was not taken either") {
 		t.Errorf("W0016 unsaid after a fix whose line was lost too:\n%s", out)
+	}
+}
+
+// shortDir is a directory of the test's own short enough to hold a socket, whose path is capped
+// near 100 bytes, which a t.TempDir() nears.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "dvs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// --server-info says what becomes of the log's copy to syslog, on a server set up (one never
+// set up writes no log, and has no copy to speak of), by what is at the host's /dev/log: copied to a datagram socket, not copied with nothing there or a stream socket there,
+// or with activity: syslog false; a socket nothing listens on is W0019, in --server-setup too,
+// with its fix. A host root too long for a socket's address is one with nothing there, never
+// W0019. The host is reached through a link in a short directory of the test's own:
+// a socket's path is capped near 100 bytes.
+func TestServerInfoSaysTheSyslogCopy(t *testing.T) {
+	t.Parallel()
+	s, host := setupServer(t)
+	short := shortDir(t)
+	for _, name := range []string{"h", strings.Repeat("x", 120)} {
+		if err := os.Symlink(host, filepath.Join(short, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := []string{remote.HostRootEnv + "=" + filepath.Join(short, "h")}
+	sock := filepath.Join(short, "h", activity.SyslogPath)
+	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// What it said, its lines' wrapping undone.
+	info := func(env []string) string {
+		t.Helper()
+		out, _ := s.run(env, "@devopsy@one:", "--server-info")
+		return strings.Join(strings.Fields(out), " ")
+	}
+	const w0019 = "W0019: nothing listens at /dev/log, so the activity log is not copied to syslog"
+	// Never set up, the server writes no log: no copy to speak of, a dead socket there or not.
+	dead, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: sock, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead.Close()
+	if out := info(at); !strings.Contains(out, "never set up by devopsy") || strings.Contains(out, "syslog") || strings.Contains(out, "W0019") {
+		t.Errorf("never set up:\n%s", out)
+	}
+	os.Remove(sock)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
+	if out := info(at); !strings.Contains(out, "activity log not copied to syslog: no socket at /dev/log") || strings.Contains(out, "W0019") {
+		t.Errorf("nothing there:\n%s", out)
+	}
+	if out := info([]string{remote.HostRootEnv + "=" + filepath.Join(short, strings.Repeat("x", 120))}); !strings.Contains(out, "activity log not copied to syslog: no socket at /dev/log") || strings.Contains(out, "W0019") {
+		t.Errorf("a host root too long for a socket:\n%s", out)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := info(at); !strings.Contains(out, "activity log not copied to syslog: the socket at /dev/log takes no datagrams") {
+		t.Errorf("a stream socket:\n%s", out)
+	}
+	ln.Close()
+	os.Remove(sock)
+	c, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: sock, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := info(at); !strings.Contains(out, "activity log copied to syslog (/dev/log)") || strings.Contains(out, "W0019") {
+		t.Errorf("a datagram socket:\n%s", out)
+	}
+	// Its listener gone, the socket's file left: nothing listens.
+	c.Close()
+	for _, args := range [][]string{{"--server-info"}, {"--server-setup"}} {
+		out, _ := s.run(at, append([]string{"@devopsy@one:"}, args...)...)
+		out = strings.Join(strings.Fields(out), " ")
+		if !strings.Contains(out, w0019) || !strings.Contains(out, "systemd-journald-dev-log.socket") || !strings.Contains(out, "activity: syslog: false") {
+			t.Errorf("%s, nothing listening:\n%s", args[0], out)
+		}
+	}
+	config := filepath.Join(filepath.Dir(s.root), "home", "config.yaml")
+	write(t, config, readString(config)+"activity:\n  syslog: false\n", 0o644)
+	if out := info(at); !strings.Contains(out, "activity log not copied to syslog: the deploy user's config.yaml sets activity: syslog: false") || strings.Contains(out, "W0019") {
+		t.Errorf("syslog: false:\n%s", out)
+	}
+}
+
+// A line the server's devopsy writes is copied to the socket at its host's /dev/log as the log
+// holds it (activity.Datagram), its header's pid its writer's; with activity: syslog false in
+// the deploy user's config the line is written all the same and no copy is sent. The host is
+// reached through a link in a short directory, as TestServerInfoSaysTheSyslogCopy's.
+func TestTheServersLinesReachSyslog(t *testing.T) {
+	t.Parallel()
+	s, host := activitySetup(t)
+	link := filepath.Join(shortDir(t), "h")
+	if err := os.Symlink(host, link); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(link, activity.SyslogPath)
+	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: sock, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	log := filepath.Join(host, activity.Path)
+	// wrote runs a command that writes one line, and is that line as the log holds it.
+	wrote := func() string {
+		t.Helper()
+		before := readString(log)
+		if out, code := s.run([]string{"SHELL=/usr/bin/true", remote.HostRootEnv + "=" + link}, "@devopsy@one:", "--shell-host"); code != 0 {
+			t.Fatalf("(%d):\n%s", code, out)
+		}
+		line := strings.TrimPrefix(readString(log), before)
+		if strings.Count(line, "\n") != 1 {
+			t.Fatalf("the log took %q", line)
+		}
+		return line
+	}
+	// copied is the datagram the socket holds, "" for none: a copy is sent before its writer
+	// ends, so one sent is there once the command returned.
+	copied := func() string {
+		_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+		buf := make([]byte, 2*activity.MaxDatagram)
+		n, _ := c.Read(buf)
+		return string(buf[:n])
+	}
+	line, got := wrote(), copied()
+	m := regexp.MustCompile(`^<14>devopsy\[([0-9]+)\]: `).FindStringSubmatch(got)
+	if m == nil {
+		t.Fatalf("the line's copy: %q", got)
+	}
+	pid, _ := strconv.Atoi(m[1])
+	if want := string(activity.Datagram([]byte(line), true, pid)); got != want {
+		t.Errorf("the copy\n%s\nwant\n%s", got, want)
+	}
+	config := filepath.Join(filepath.Dir(s.root), "home", remote.ConfigFile)
+	write(t, config, readString(config)+"activity:\n  syslog: false\n", 0o644)
+	wrote()
+	if got := copied(); got != "" {
+		t.Errorf("syslog: false, a copy sent: %q", got)
 	}
 }
 

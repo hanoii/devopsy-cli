@@ -403,8 +403,10 @@ in `--shell-host`; anywhere else it refuses. It reports in four parts.
 - its version and the release settings;
 - its setup as `--server-setup` judges it: whether devopsy set it up,
   where its record is, the values someone else set that were kept,
-  whether `/proc` shows every user's processes, and the activity log's
-  size, with `W0016` while it takes no lines ([Activity](activity.md)).
+  whether `/proc` shows every user's processes, the activity log's
+  size, with `W0016` while it takes no lines, and whether the log's
+  lines are copied to syslog, with `W0019` while nothing listens at
+  `/dev/log` ([The syslog copy](activity.md#the-syslog-copy)).
 
 `projects`, each project a tree under its name with the project user it
 is for, if any ([project users](project-users.md)), and its project uid;

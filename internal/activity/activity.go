@@ -6,12 +6,14 @@
 package activity
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/hanoii/devopsy-cli/internal/gitrepo"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -888,10 +890,11 @@ func varsWords(l Line) string {
 		if len(l.Same) > 0 || l.SameMore > 0 {
 			same = namesWords(l.Same, l.SameMore) + as
 		}
+		changed := len(l.Changed) > 0 || l.More > 0
 		switch {
-		case len(l.Changed) > 0 && same != "":
+		case changed && same != "":
 			return done + listWords(l) + "; " + same
-		case len(l.Changed) > 0:
+		case changed:
 			return done + listWords(l)
 		case same != "":
 			return "nothing changed: " + same
@@ -1509,7 +1512,7 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 		l.T = Time(now)
 	}
 	l.Msg = k.Words(l) + codeWords(l)
-	b, err := json.Marshal(l)
+	b, err := marshal(l)
 	if err != nil {
 		return nil, err
 	}
@@ -1517,11 +1520,34 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 		if !shrink(&l) {
 			return nil, errTooLong(l, len(b)+1, max)
 		}
-		if b, err = json.Marshal(l); err != nil {
+		if b, err = marshal(l); err != nil {
 			return nil, err
 		}
 	}
 	return append(b, '\n'), nil
+}
+
+// marshal is l as JSON with every character report.Copyable escapes written as JSON's own \u
+// escape, the C0 controls as encoding/json writes them and a DEL, a C1 control and a bidi
+// control, which it writes raw, as well: a line read with cat, or its syslog copy in a journal,
+// holds no character that moves a terminal or reorders a row. Only a string holds a character
+// past ASCII, so every one found is within one.
+func marshal(l Line) ([]byte, error) {
+	b, err := json.Marshal(l)
+	if err != nil || !bytes.ContainsFunc(b, func(r rune) bool { return r >= 0x7f && report.Escaped(r) }) {
+		return b, err
+	}
+	var out bytes.Buffer
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRune(b[i:])
+		if r >= 0x7f && report.Escaped(r) {
+			fmt.Fprintf(&out, `\u%04x`, r)
+		} else {
+			out.Write(b[i : i+n])
+		}
+		i += n
+	}
+	return out.Bytes(), nil
 }
 
 // codeWords is the message for the admin a door-refused line carries (Code), after its words:

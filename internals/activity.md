@@ -1,6 +1,6 @@
 # Activity
 
-The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `cmd/devopsy/activity_write.go` (`--activity-write`), `internal/activity/record.go` (an operation's record), `internal/remote/activityscript.go` (the scripts' helpers), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`).
+The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Code: `internal/activity/` (the line, the kinds' registry, `Append`, the reader, `syslog.go` the copy to syslog), `cmd/devopsy/activity.go` (what every line carries, the setup's item, `--server-setup`'s and `--upgrade`'s lines), `cmd/devopsy/activity_view.go` (`--activity`, `--activity-read`), `cmd/devopsy/activity_write.go` (`--activity-write`), `internal/activity/record.go` (an operation's record), `internal/remote/activityscript.go` (the scripts' helpers), `internal/setup/activity.go` (the item's facts and the rotation's text), `internal/remote/serversetup.go` (`ActivityRootScript`), `internal/remote/session.go` (the op, `by` and `run` through sessions). User docs: `docs/activity.md`, `docs/servers.md`, `docs/config.md`, `docs/codes.md` (`W0016`, `W0019`).
 
 ## Lines
 
@@ -194,6 +194,23 @@ The server's activity log, `/var/lib/devopsy/activity.log`, and `--activity`. Co
 - A wait for the lock that runs out (`turnRanOut`) writes no line and counts in no file of the server's: it refuses a start, its refusal in `refused.log` alone, and lets a stop through, as a line not taken does (`unkept`), with one line in `refused.log` saying it went on with no line (`factFirst`), taking no project's lock: a project user can hold its own file's lock.
 - What an action does is decided once, in `activity`'s `doorGates`, by its kind and its verb or class, never by a site, a compose verb's entry with a flag and a fact its site handed first, then with the fact, then with the flag, then the verb's own (`doorAction`), and an action no entry names is a start (`TestEveryActionIsClassed`): a verb or a form added with no entry is refused rather than let through unseen.
 - A stop that runs a command or whose end is its caller's is a start: `kill -s`, a `stop` or a `down` with `-t` or `--timeout` whatever its value, and a `stop`, a `down` or an `rm` that stops under a checked file where a service holds a `pre_stop` hook, the site handing that fact beside the line (`activity.DoorPreStop`, `holdsPreStop`), the line gaining no field.
+
+## The syslog copy
+
+- Each line is copied to syslog by one function after its write (`Log.left`), called by the log's two sites alone, `Log.Append` and `Project.Turn`: a third place that sent would copy one writer's lines and not the other's.
+- `Append` copies each line it encoded once its write returned, before its sync, taken or not, a line not taken behind `unwritten: ` and `warning` at least: the operation goes on whatever the file did, and on a full disk the copy is the one record.
+- `Turn` copies only a line whose write went through, before its sync: a line not taken spends no place in the hour, so its copy would be bound by no cap.
+- The door sends its own lines' copies, nothing queued or started for them: the sender's uid, which the reader goes by, is then the deploy user's.
+- A copy is `<PRI>devopsy[<pid>]: <words> <json>` (`activity.Datagram`), its words the line's `msg` through `report.Copyable` and its JSON the line's own bytes without `msg`, with no time and no host: one encoding for the file, `--json` and the copy.
+- A copy is `activity.MaxDatagram` at most, its words replaced whole by `cutWords` past it and its JSON never cut (`TestDatagramsFitTheirCap`): rsyslog as Debian ships it keeps 8096 bytes, and a cut inside an escape leaves bytes that are no UTF-8.
+- No field of `activity.Line` is an object or a map (`TestALineHoldsNoObject`): a reader finds the copy's JSON at its last ` {"t":"`.
+- `Encode` writes a DEL, a C1 control and a bidi control inside a string as a `\u` escape (`marshal`, `report.Escaped`), as Go's JSON writes the C0 ones: a journal shows them raw with `--all` and `-o cat`.
+- A copy's severity is `activity.Severity`, read from the line as written: every result placed in `resultSeverity` (`TestEveryResultHasASeverity`), and a code said for the admin (`SaysCode`) or a `not-written` line a `warning` at least.
+- A send is one `sendto` with `MSG_DONTWAIT` on a new datagram socket, with no connect, closed after (`sendDatagram`), never `log/syslog`, which dials, waits on a full queue and writes again; a send that fails is dropped, never tried again, counted or said.
+- `--server-info` looks at the socket by a datagram socket's `connect`, which sends nothing (`activity.SyslogState`): no socket, a path too long for an address and a socket that takes no datagram are info, a refused connect `W0019` (`report.ActivityUncopied`), said through the setup's items and written as no `admin-code` line, as `W0016`.
+- `activity: syslog` is read by every writer at each line (`syslogOf`, `ServerActivity.NoSyslog`, its zero value the copy on), and settings that do not read keep the copy on.
+- devopsy sends no notification and runs no program of the admin's: forwarding and alerting are the admin's tools', fed by the copy.
+- The socket's path is `activity.SyslogPath` under `remote.HostRootEnv` in a development build only (`deployUserHost`), and every test that sets a server up gives it a host root: a test's line would otherwise reach its machine's own journal.
 
 ## Reading
 
