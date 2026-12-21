@@ -264,6 +264,10 @@ activity:
   # not written for as long. A duration (36h), rounded up to whole days,
   # or days (7d). Default: 366d.
   max_age: 366d
+  # Each line is copied to syslog (/dev/log) as it is written to the log
+  # or a project's file, and a deploy user's line the log does not take
+  # is copied too; false stops the copy. Default: true.
+  syslog: true
 
 # The ages devopsy @<server> --gc goes by, each a duration (36h, 90m) or
 # days (7d). Never from a project.

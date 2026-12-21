@@ -323,6 +323,7 @@ gc:
 activity:
   max_size: 10M        # the activity log and a project's file are rotated past this size, the log monthly too (10M)
   max_age: 366d        # rotated files older than this are removed, and a project's files not written for as long (366d)
+  syslog: true         # each line is also copied to syslog through /dev/log; false stops the copy (true)
 ```
 
 `activity:` is the rotation of the server's activity log
@@ -335,7 +336,9 @@ files ([Behind the door](activity.md#behind-the-door)), where a change
 applies at once, with no `--server-setup`: a project's file past
 `max_size` is rotated and one older file kept, so the server keeps about
 twice `max_size` of a project's lines; a project's files not written
-for `max_age` are removed.
+for `max_age` are removed. A change to `syslog`, the lines' copy to
+syslog, applies from the next line written, the door's included, with
+no `--server-setup` ([The syslog copy](activity.md#the-syslog-copy)).
 
 `gc:` is the ages `devopsy @<server> --gc` goes by: `containers` for
 the exited containers of `compose run` and the like, `build_cache` for

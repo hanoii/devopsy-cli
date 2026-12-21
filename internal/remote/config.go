@@ -512,10 +512,12 @@ type Releases struct {
 
 // ServerActivity is the user-level config's activity: section, on a server: the activity
 // log's retention, MaxSize the bytes past which it is rotated (at its daily run) and MaxAge
-// how long a rotated file is kept, in whole days, logrotate's unit.
+// how long a rotated file is kept, in whole days, logrotate's unit; NoSyslog its copy to syslog
+// off (syslog: false), its zero value the copy on, as a config that sets nothing has it.
 type ServerActivity struct {
-	MaxSize int64
-	MaxDays int
+	MaxSize  int64
+	MaxDays  int
+	NoSyslog bool
 }
 
 // The activity log's retention when the config sets none: 10 MiB, and a year and a day.
@@ -773,8 +775,14 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 					}
 					// Whole days, logrotate's unit, rounded up: a log kept at least as long.
 					a.MaxDays = wholeDays(d)
+				case "syslog":
+					var on bool
+					if v.Decode(&on) != nil {
+						return nil, fmt.Errorf("%s: activity: syslog: true or false, not %q", file, v.Value)
+					}
+					a.NoSyslog = !on
 				default:
-					return nil, fmt.Errorf("%s: activity: unknown key %q (max_size, max_age)", file, k)
+					return nil, fmt.Errorf("%s: activity: unknown key %q (max_size, max_age, syslog)", file, k)
 				}
 			}
 			f.activity = &a

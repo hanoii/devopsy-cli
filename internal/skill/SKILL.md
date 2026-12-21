@@ -336,6 +336,17 @@ what `config.yaml` sets.
   address lists that environment's lines and its project's and instance's.
   The door's lines are in a file per project, which the admin's `--activity`
   reads with the log; a project user's `--activity` is refused.
+- Each line is also copied to syslog as it is written, its words then
+  its JSON (`activity: syslog` in the deploy user's config, on by
+  default). The copy's severity is `err` for a failed or broken end,
+  and `warning` for a cut, a rollback, a step that failed once live, a
+  code for the admin, a line past a cap or a line the log did not take.
+  Read the copy by the deploy user's uid,
+  `journalctl -t devopsy _UID=<the deploy user's uid>` (with `-o json`,
+  add `--all`), never by the tag alone: any local user may send under
+  the tag. To forward the copy or alert on it, tell the admin to ship
+  the journal with its fields and keep only that `_UID`; devopsy sends
+  no notification (docs/activity.md, The syslog copy).
 - What a server keeps that nothing of devopsy removes (old exited one-off
   containers, unused build cache, release snapshots of releases gone,
   names a project's record left, old util images, dangling images) goes with

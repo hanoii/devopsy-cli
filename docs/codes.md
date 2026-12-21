@@ -37,6 +37,7 @@ written once an hour
 | W0015 | the server could not update its records of project users | Look in `<space>/refused.log` for what failed (a disk full, a file's owner or mode changed) under the deploy user's `~/.config/devopsy/door/`, and fix it there. |
 | W0016 | an activity file on the server does not take devopsy's lines | Run `devopsy @<server> --server-setup`. It puts back the log's directory and file and the projects' directory, with their owners and modes, unless their path is refused, which it says. It then writes a line of its own, and the warning ends once the log takes that line. If it warns again, the log did not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; otherwise fix what kept the log from being put back, said above the warning. The warning for a project's file ends with the next line that file takes, at the project's next request after the cause is fixed. |
 | W0017 | what the server's last shutdown stopped was not started again | Run `devopsy @devopsy@<server>: --server-setup`, which starts `devopsy-boot.service` again (`--upgrade` starts it too). The unit starts the containers listed in `shutdown-stopped`, beside the deploy user's `server.yaml`, keeps in that file only the containers it could not start (for example because compose and Docker both refused one), and removes the file when none are left. It also ends the shutdown's hold on new changes: while the file `/var/lib/devopsy/shutdown/closed` exists, no release or other change begins on the server, and while `closed.<user>` beside it exists, none of that project user's begins. To see why the containers were not started before, run `journalctl -u devopsy-boot.service` as root. For a container meant to stay down, remove the container or `shutdown-stopped`: either clears the code once the shutdown's hold on new changes has ended. |
+| W0019 | nothing listens at /dev/log, so the activity log is not copied to syslog | Start what listens at `/dev/log`: under systemd, `systemctl start systemd-journald-dev-log.socket` as root. To stop the copy instead, set `activity: syslog: false` in the deploy user's `~/.config/devopsy/config.yaml`. |
 
 ## W0001
 
@@ -187,3 +188,20 @@ refusal's. `--server-info` warns while a count is there, naming the
 project for a project's count, and a count is removed once the file it
 counts for takes a line. What ends the warning is in
 [The file](activity.md#the-file).
+
+## W0019
+
+devopsy copies each line of the activity log and of the projects' files
+to syslog through the socket at `/dev/log`
+([The syslog copy](activity.md#the-syslog-copy)). `--server-info` and
+`--server-setup` say `W0019` when a socket is there and nothing listens
+on it. Each copy is then dropped, and the log itself keeps taking lines.
+
+Under systemd, the unit `systemd-journald-dev-log.socket` listens at
+`/dev/log`: stopping `systemd-journald.service` alone leaves the socket
+listening, and stopping the socket unit leaves `/dev/log` with nothing
+listening. A socket another syslog daemon left behind is the same case.
+
+No socket at `/dev/log`, or one that takes no datagrams, is no warning:
+the server has no syslog to copy to, and `--server-info` says so as
+info.

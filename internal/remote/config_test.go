@@ -1033,12 +1033,19 @@ func TestReleaseSettings(t *testing.T) {
 	// activity: the log's retention, 10 MiB and 366 days by default, an age rounded up to
 	// whole days, never a project's.
 	write(t, filepath.Join(home, ConfigFile), "releases:\n  keep: 2\n")
-	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 10<<20 || r.Activity.MaxDays != 366 {
+	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 10<<20 || r.Activity.MaxDays != 366 || r.Activity.NoSyslog {
 		t.Errorf("activity's defaults: %+v, %v", r.Activity, err)
 	}
 	write(t, filepath.Join(home, ConfigFile), "activity:\n  max_size: 500K\n  max_age: 36h\n")
 	if r, err := ReleaseSettings(); err != nil || r.Activity.MaxSize != 500<<10 || r.Activity.MaxDays != 2 {
 		t.Errorf("activity: %+v, %v", r.Activity, err)
+	}
+	// syslog: the copy on unless set false.
+	for conf, off := range map[string]bool{"activity:\n  syslog: false\n": true, "activity:\n  syslog: true\n": false, "activity:\n  max_age: 1d\n": false} {
+		write(t, filepath.Join(home, ConfigFile), conf)
+		if r, err := ReleaseSettings(); err != nil || r.Activity.NoSyslog != off {
+			t.Errorf("%q: the copy off %v, want %v (%v)", conf, r.Activity.NoSyslog, off, err)
+		}
 	}
 	// The longest age a duration holds rounds up without overflowing into a negative count.
 	write(t, filepath.Join(home, ConfigFile), "activity:\n  max_age: 106751d\n")
@@ -1046,7 +1053,9 @@ func TestReleaseSettings(t *testing.T) {
 		t.Errorf("activity: the longest age: %+v, %v", r.Activity, err)
 	}
 	for conf, want := range map[string]string{
-		"activity:\n  syslog: true\n":   `activity: unknown key "syslog" (max_size, max_age)`,
+		"activity:\n  copy: true\n":     `activity: unknown key "copy" (max_size, max_age, syslog)`,
+		"activity:\n  syslog: maybe\n":  `activity: syslog: true or false, not "maybe"`,
+		"activity:\n  syslog: [true]\n": `activity: syslog: one value`,
 		"activity:\n  max_size: 10MB\n": `activity: max_size: bytes, or a number with K, M or G (500K, 10M), not "10MB"`,
 		"activity:\n  max_size: 0\n":    `activity: max_size: bytes`,
 		"activity:\n  max_age: 1y\n":    `activity: max_age: a duration (6h, 90m) or days (7d), not "1y"`,

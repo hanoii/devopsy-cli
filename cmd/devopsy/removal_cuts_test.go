@@ -86,9 +86,11 @@ func newRemovalCutIn(t *testing.T, home string) *removalCut {
 	write(t, c.record, "sha256:1\n", 0o600)
 	write(t, c.record+".lock", "", 0o600)
 	for name, body := range map[string]string{
-		"flock":   "exit 0",
-		"id":      `case "$1" in -nG) echo devopsy ;; -u) [ "$2" = ` + who + ` ] && echo 59999 || /usr/bin/id -u ;; *) exit 1 ;; esac`,
-		"devopsy": `exec env DEVOPSY_TEST_ENDED=` + c.ended + ` ` + os.Args[0] + ` "$@"`,
+		"flock": "exit 0",
+		"id":    `case "$1" in -nG) echo devopsy ;; -u) [ "$2" = ` + who + ` ] && echo 59999 || /usr/bin/id -u ;; *) exit 1 ;; esac`,
+		// Its host root the server's, whatever the script's environment kept: a line of its
+		// own would otherwise reach the machine's syslog.
+		"devopsy": `exec env DEVOPSY_TEST_ENDED=` + c.ended + ` ` + remote.HostRootEnv + `=` + c.host + ` ` + os.Args[0] + ` "$@"`,
 	} {
 		if err := testfile.Write(filepath.Join(c.bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)

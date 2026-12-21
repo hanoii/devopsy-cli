@@ -40,7 +40,19 @@ func serverActivityLog() activity.Log {
 	if _, err := os.Stat(setup.RecordPath(remote.UserConfigFile())); err != nil {
 		return activity.Log{}
 	}
-	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile()}
+	settings, err := remote.ReleaseSettings()
+	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile(), Syslog: syslogOf(settings, err)}
+}
+
+// syslogOf is the socket the server's lines are copied to (activity.SyslogPath, under the host
+// root of a development build), by the deploy user's settings read with err, "" where its
+// activity: syslog is false: settings that do not read keep the copy on, as the writer never
+// fails.
+func syslogOf(settings remote.Releases, err error) string {
+	if err == nil && settings.Activity.NoSyslog {
+		return ""
+	}
+	return deployUserHost().path(activity.SyslogPath)
 }
 
 // besideServerYAML is name's path beside the deploy user's server.yaml, "" with no home for it.
@@ -276,6 +288,10 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	}
 	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
 	a.ProjectsUnwritten = projectsUnwritten()
+	a.Syslog = activity.SyslogOff
+	if !r.Activity.NoSyslog {
+		a.Syslog = activity.SyslogState(h.path(activity.SyslogPath))
+	}
 	user := cmp.Or(me.name, strconv.Itoa(me.uid))
 	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)
 	rotation := rotationRead{fileFact(h, setup.ItemRotation, setup.LogrotateFile, text), text}

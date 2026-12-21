@@ -36,8 +36,9 @@ type Project struct {
 	// MaxSize is the size past which it is rotated at an hour's first line, one older file
 	// kept (Path.1); none for 0.
 	MaxSize int64
-	// Unwritten is the server's count of lines not taken (Log.Unwritten), "" for none.
-	Unwritten string
+	// Unwritten is the server's count of lines not taken (Log.Unwritten), and Syslog the socket
+	// a line taken is copied to (Log.Syslog), each "" for none.
+	Unwritten, Syslog string
 	// clock is a test's, time.Now when nil.
 	clock func() time.Time
 }
@@ -67,7 +68,9 @@ var ErrRotated = errors.New("activity: the project's file was rotated")
 // the hour's first line, a file past p.MaxSize is renamed p.Path.1 first (ErrRotated). One
 // write, synced, starting with a newline where the file's last line has none (a write cut by a
 // full disk), so a cut line never joins the next. A line the file did not take is counted in
-// p.Unwritten, and one taken removes it, as the log's own (Log.Append).
+// p.Unwritten, and one taken removes it, as the log's own (Log.Append). Only a line whose write
+// went through is copied to syslog (p.Syslog), at once, before the sync: one not taken spends no
+// place in the hour, so its copy would be bound by no cap.
 func (p Project) Turn(f *os.File, l Line) (Fate, error) {
 	now := time.Now()
 	if p.clock != nil {
@@ -118,6 +121,7 @@ func (p Project) Turn(f *os.File, l Line) (Fate, error) {
 			return CappedHeld, nil
 		}
 	}
+	line := b
 	if cut {
 		b = append([]byte{'\n'}, b...)
 	}
@@ -127,6 +131,7 @@ func (p Project) Turn(f *os.File, l Line) (Fate, error) {
 	if _, err := f.Write(b); err != nil {
 		return fail(err)
 	}
+	Log{Syslog: p.Syslog}.left(line, true)
 	if err := f.Sync(); err != nil {
 		return fail(err)
 	}
