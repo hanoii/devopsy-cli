@@ -389,13 +389,12 @@ func TestASessionsClaimsAreALinesForms(t *testing.T) {
 	}
 }
 
-// A line a server script asks for (an operation's start, notes and end, through act_start,
-// act_note and act_end) waits for the door in silence: the script's call of the writer sends its
+// A line a server script writes (an operation's start, notes and end, through act_start,
+// act_note and act_end) waits for the log in silence: the script's call of the writer sends its
 // stderr to /dev/null with no token (activityWrite), so a gone session's full buffers never hold
-// it, and whatever the writer says of its wait reaches no session. Its wait is bounded by the
-// writer's ask itself (cmd/devopsy's doorAsked, TestAnAskEndsWithinItsBound), about 7 seconds;
-// the lines devopsy writes itself announce theirs.
-func TestAScriptsClaimWaitsInSilence(t *testing.T) {
+// it, and whatever the writer says of its wait reaches no session; the lines devopsy writes
+// itself announce theirs.
+func TestAScriptsLineWaitsInSilence(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("flock"); err != nil {
 		t.Skip("no flock: the record's lock")
@@ -406,8 +405,7 @@ func TestAScriptsClaimWaitsInSilence(t *testing.T) {
 		t.Fatal(err)
 	}
 	const notice = "devopsy: waiting for the server's activity log, up to 7 seconds"
-	// The server's devopsy: its writer says its wait on its stderr, as a project user's
-	// devopsy's says it past its quiet time.
+	// The server's devopsy: its writer says its wait on its stderr.
 	fake := "#!/bin/sh\ncase \"$1\" in\n" + ActivityWriteFlag + ") echo " + Quote(notice) + " >&2 ;;\nesac\nexit 0\n"
 	if err := testfile.Write(filepath.Join(bin, "devopsy"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
@@ -432,7 +430,7 @@ func TestAScriptsClaimWaitsInSilence(t *testing.T) {
 				t.Fatalf("the script: %v\n%s", err, said.String())
 			}
 			if said.Len() != 0 {
-				t.Errorf("a script's %s whose door waits said in its session: %q", name, said.String())
+				t.Errorf("a script's %s whose writer waits said in its session: %q", name, said.String())
 			}
 		})
 	}

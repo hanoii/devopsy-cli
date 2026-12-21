@@ -545,8 +545,6 @@ func runGCStep(args []string) int {
 		defer stop()
 		g.ctx, g.removing = ctx, true
 	}
-	// The projects' counts past their hour, all of them, each lock tried once.
-	defer flushDoorTurns(remote.DoorDir(), time.Time{}, "")
 	return g.remove(plan)
 }
 

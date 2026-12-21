@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,7 +55,7 @@ func modeOf(path string) os.FileMode {
 }
 
 // --server-setup makes the activity log: its directory 0751, the log 0640 and append-only, the
-// rotation's file devopsy's text, in the deploy user's own group on a server with no adm; its
+// projects' files' directory beside it 0700, the rotation's file devopsy's text, in the deploy user's own group on a server with no adm; its
 // first line is the setup's own, naming what it changed. A second run changes nothing of it,
 // sets no flag again, and, with nothing to apply, writes no line.
 func TestServerSetupMakesTheActivityLog(t *testing.T) {
@@ -66,7 +65,8 @@ func TestServerSetupMakesTheActivityLog(t *testing.T) {
 	want := setup.LogrotateText(currentLogin().name, strconv.Itoa(os.Getgid()), remote.DefaultActivityMaxSize, remote.DefaultActivityMaxDays)
 	if code != 0 || modeOf(filepath.Join(host, activity.Dir)) != os.ModeDir|0o751 || modeOf(filepath.Join(host, activity.Path)) != 0o640 ||
 		!fileExists(filepath.Join(host, "append-only")) || readString(filepath.Join(host, setup.LogrotateFile)) != want ||
-		!strings.Contains(out, "made /var/lib/devopsy/activity.log append-only") {
+		!strings.Contains(out, "made /var/lib/devopsy/activity.log append-only") ||
+		modeOf(filepath.Join(host, activity.ProjectsDir)) != os.ModeDir|setup.ProjectsDirMode || !strings.Contains(out, "made "+activity.ProjectsDir) {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
 	ls := activityLines(t, host)
@@ -243,8 +243,8 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	}
 }
 
-// --activity lists the server's lines, its JSON the lines as the log holds them; a server with
-// no log says so and fails.
+// --activity lists the server's lines, its JSON the lines as the log holds them, with the
+// projects' files' lines among them by time; a server with no log says so and fails.
 func TestActivityReadsTheServersLog(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
@@ -257,6 +257,27 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 	out, code := s.run(nil, "@devopsy@one:", "--activity", "--json")
 	if code != 0 || strings.TrimSpace(out) != strings.TrimSpace(readString(filepath.Join(host, activity.Path))) {
 		t.Errorf("--json (%d):\n%s", code, out)
+	}
+	// A project's line, older than the setup's: shown before it.
+	door := `{"t":"` + time.Now().Add(-time.Hour).UTC().Format(activity.TimeFormat) + `","as":"devopsy-shop","project":"00000000000000aa","kind":"compose","phase":"exec","env":"shop/prod","verb":"up","user":"devopsy"}`
+	write(t, activity.ProjectFile(filepath.Join(host, activity.ProjectsDir), "00000000000000aa"), door+"\n", 0o600)
+	out, code = s.run(nil, "@devopsy@one:", "--activity", "--json")
+	if code != 0 || strings.TrimSpace(out) != door+"\n"+strings.TrimSpace(readString(filepath.Join(host, activity.Path))) {
+		t.Errorf("--json with a project's line (%d):\n%s", code, out)
+	}
+	// A project's file that does not read: said apart from the log's rotated files, the rest read.
+	unreadable := activity.ProjectFile(filepath.Join(host, activity.ProjectsDir), "00000000000000aa")
+	if err := os.Chmod(unreadable, 0); err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() != 0 {
+		out, code = s.run(nil, "@devopsy@one:", "--activity")
+		if code != 0 || !strings.Contains(out, "these projects' activity files could not be read, their lines left out: "+unreadable) || strings.Contains(out, "rotated files") {
+			t.Errorf("a project's file unread (%d):\n%s", code, out)
+		}
+	}
+	if err := os.Remove(unreadable); err != nil {
+		t.Fatal(err)
 	}
 	// A line cut short, and the line appended after it: every line --json prints parses, the
 	// piece as an object of the reader's own holding its bytes, the line after it whole.
@@ -292,8 +313,8 @@ func TestActivityReadsTheServersLog(t *testing.T) {
 }
 
 // An environment's address lists its lines alone; a line that does not parse shows as it is,
-// quoted; every cell goes through report.Copyable. A project user's line is its user's, what it
-// claims after it, never in its place, and a claim's words say it is one.
+// quoted; every cell goes through report.Copyable. A project user's line is its user's, whoever a
+// session says ran it.
 func TestActivityViewLines(t *testing.T) {
 	t.Parallel()
 	es := activityEntries(`{"t":"2026-12-01T14:02:11.412Z","op":"1.aaaaaa","kind":"server-setup","phase":"end","result":"ok","user":"devopsy","msg":"the server's setup applied, nothing to change"}
@@ -301,23 +322,19 @@ func TestActivityViewLines(t *testing.T) {
 not json` + "\x1b" + `
 {"t":"2026-12-01T14:04:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop","by":"admin"}
 {"t":"2026-12-01T14:05:00.000Z","kind":"compose","phase":"exec","env":"shop/dev","user":"devopsy","as":"devopsy-shop"}
-{"t":"2026-12-01T14:06:00.000Z","as":"devopsy-shop","claim":true,"kind":"switch","phase":"note","env":"shop/dev","release":"20261201140023","user":"devopsy","msg":"current is now 20261201140023"}
-{"t":"2026-12-01T14:07:00.000Z","as":"devopsy-shop","claim":true,"kind":"not-written","phase":"note","capped":"snapshot","for":"shop","user":"devopsy","msg":"claims past their total in shop's environments not written: snapshot"}
+{"t":"2026-12-01T14:07:00.000Z","as":"devopsy-shop","kind":"not-written","phase":"note","env":"shop/","capped":"compose","verb":"up","user":"devopsy","msg":"lines past the hour's activity-lines not written: compose up"}
 `)
-	if got := envLines(es, "shop/prod"); len(got) != 1 || got[0].Line.Kind != "release" {
+	// Its project's level's lines with it: the door's line past the hour's.
+	if got := envLines(es, "shop/prod"); len(got) != 2 || got[0].Line.Kind != "release" || got[1].Line.Kind != activity.KindNotWritten {
 		t.Errorf("an environment's lines: %+v", got)
 	}
 	g := activityGrid(es, time.UTC, false).String()
-	if who := []string{lineCells(es[3], time.UTC)[5], lineCells(es[4], time.UTC)[5]}; who[0] != "devopsy-shop (claims admin)" || who[1] != "devopsy-shop" {
+	// A project user's line is that user's, whatever a session claimed of who ran it.
+	if who := []string{lineCells(es[3], time.UTC)[5], lineCells(es[4], time.UTC)[5]}; who[0] != "devopsy-shop" || who[1] != "devopsy-shop" {
 		t.Errorf("a project user's lines are of %q", who)
 	}
-	// A claim's words say it is one; a door's fact's do not, nor its line about claims past
-	// their total, which is its project's, at its level.
-	if what := []string{lineCells(es[4], time.UTC)[6], lineCells(es[5], time.UTC)[6], lineCells(es[6], time.UTC)[6]}; strings.HasPrefix(what[0], claimedWords) || what[1] != claimedWords+"current is now 20261201140023" || strings.HasPrefix(what[2], claimedWords) {
-		t.Errorf("a fact's, a claim's and the door's line of claims' words: %q", what)
-	}
-	if place := lineCells(es[6], time.UTC)[1]; place != "shop/" {
-		t.Errorf("the door's line of claims past their total is of %q, want its project's level", place)
+	if place := lineCells(es[5], time.UTC)[1]; place != "shop/" {
+		t.Errorf("the door's line past the hour's lines is of %q, want its project's level", place)
 	}
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)
@@ -1137,64 +1154,23 @@ func TestActivityOneLineEndOwnsItsProcessNotes(t *testing.T) {
 	}
 }
 
-// The admin's --activity of the whole server offers why the last release that failed did by the
-// deploy user's own lines: a project user's claim of a failed release never takes the place of
-// the admin's own failure, and is never said in devopsy's own words as what happened.
-func TestAClaimTakesNoHintOfTheAdmins(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS != "linux" {
-		t.Skip("--activity without a server reads the log of the Linux server it runs on")
-	}
-	env, host := activityHost(t)
-	now := time.Now().Add(-time.Minute)
-	line := func(l activity.Line, at time.Duration) string {
-		b, err := activity.Encode(l, now.Add(at), activity.MaxLine)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	own, claimed := "20261201120000", "20261201130000"
-	log := line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, 0) +
-		line(activity.Line{Op: "1764597611.000001", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "app/prod", Release: own, User: "devopsy", Pid: 100}, time.Second) +
-		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseStart, Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 2*time.Second) +
-		line(activity.Line{As: "devopsy-shop", Project: "00000000000000aa", Claim: true, Op: "1764597611.000002", Kind: activity.KindRelease, Phase: activity.PhaseEnd, Result: activity.ResultFailed, Step: "run", Env: "shop/prod", Release: claimed, User: "devopsy", Pid: 200}, 3*time.Second)
-	write(t, filepath.Join(host, activity.Path), log, 0o640)
-	c := exec.Command(binary, "--activity")
-	c.Env, c.Dir = env, t.TempDir()
-	b, _ := c.CombinedOutput()
-	out := string(b)
-	if c.ProcessState.ExitCode() != 0 || !strings.Contains(out, "--log "+own) || strings.Contains(out, "devopsy: release "+claimed) {
-		t.Errorf("--activity (%d):\n%s", c.ProcessState.ExitCode(), out)
-	}
-}
-
-// A claim is a row of its own or a note of its user's own claimed operation, never a note under
-// another's line, whatever op, environment and pid it claims: a start and its end pair only
-// within one user (keyOf, its as), and so does a note with its operation, a server's
-// (serverOwner), an environment's (noteOwner) or a one-line end's (sameWhose): under the
-// deploy user's --gc, and under a fact the door wrote of the same user.
-func TestAClaimIsANoteOfItsOwnClaimsAlone(t *testing.T) {
+// A project user's line is never a note under another's line, whatever op, environment and pid
+// it carries: a note goes with an operation only within one user (keyOf, its as), a server's
+// (serverOwner), an environment's (noteOwner) or a one-line end's (sameWhose), never under the
+// deploy user's --gc.
+func TestAProjectUsersLineIsNoNoteOfTheAdmins(t *testing.T) {
 	t.Parallel()
 	gc := "1764597611.0000aa"
 	underGC := activityOps([]activity.Entry{
 		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseStart, User: "devopsy", Pid: 100}},
 		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindSnapshotPruned, Phase: activity.PhaseNote, Env: "shop/prod", Snapshot: "20261201120000",
-			As: "devopsy-shop", Project: "00000000000000aa", Claim: true, User: "devopsy", Pid: 200}},
+			As: "devopsy-shop", Project: "00000000000000aa", User: "devopsy", Pid: 200}},
 		{Parsed: true, Line: activity.Line{Op: gc, Kind: activity.KindGC, Phase: activity.PhaseEnd, Result: activity.ResultOK, User: "devopsy", Pid: 100}},
 	})
 	for _, op := range underGC {
 		if op.start != nil && op.start.Line.Kind == activity.KindGC && len(op.notes) > 0 {
-			t.Errorf("the admin's --gc holds a claim as its note: %s of %s", op.notes[0].Line.Kind, op.notes[0].Line.As)
+			t.Errorf("the admin's --gc holds a project user's line as its note: %s of %s", op.notes[0].Line.Kind, op.notes[0].Line.As)
 		}
-	}
-	underFact := activityOps(activityEntries(strings.Join([]string{
-		`{"t":"2026-12-01T14:00:00.000Z","as":"devopsy-shop","project":"00000000000000aa","op":"1764597611.3fa2c1","kind":"sync-key-added","phase":"end","result":"ok","env":"shop/dev","user":"deploy","pid":80}`,
-		`{"t":"2026-12-01T14:00:05.000Z","as":"devopsy-shop","project":"00000000000000aa","claim":true,"op":"1764597611.3fa2c1","kind":"switch","phase":"note","env":"shop/dev","release":"20261201120000","user":"deploy","pid":80}`,
-	}, "\n")))
-	if len(underFact) != 2 || len(underFact[0].notes) != 0 {
-		t.Errorf("a claimed note beside the door's fact of its op, environment and pid: %d row(s), %d note(s) under the fact, want 2 rows and no note",
-			len(underFact), len(underFact[0].notes))
 	}
 }
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,57 +151,6 @@ func doorAnswered(say bool, max int, within time.Duration, args ...string) ([]by
 	_ = report.Default().Settle(said, nil, nil)
 	return out, err
 }
-
-// doorAsked asks the door args with stdin as its stdin, at most max bytes of its answer and
-// nothing after within: an ask whose failure its caller drops (askActivity), which passes on none
-// of the door's words or sudo's. The ask is one wait, said on the default logger as every wait
-// is (boundedWait, what, past askQuiet), its own bound doorAskedBound's: its turn, the door's
-// locks and sudo itself, all of which it covers, waited for as one. In the caller's process
-// group, as doorAnswered.
-func doorAsked(stdin io.Reader, max int, within time.Duration, what string, args ...string) ([]byte, error) {
-	c, err := doorCommand(args...)
-	if err != nil {
-		return nil, err
-	}
-	c.SysProcAttr = &syscall.SysProcAttr{}
-	c.Stdin, c.Env = stdin, withOp(os.Environ())
-	return waitedFor(what, within, true, func() ([]byte, error) { return doorAnswer(c, max, runAlone(within)) })
-}
-
-// waitedFor runs ask, an ask of the door's bounded by within (doorAnswer), as one wait, said on
-// the default logger as every wait is (boundedWait, what, past askQuiet): its turn, the door's
-// locks and sudo itself, all of which it covers, waited for as one, dropped where its caller
-// drops the ask's failure (boundedWait.dropped). The ask's end ends the wait, a failed one as
-// its error: no time is said for an answer lost.
-func waitedFor(what string, within time.Duration, dropped bool, ask func() ([]byte, error)) ([]byte, error) {
-	var out []byte
-	var err error
-	done := make(chan struct{})
-	go func() {
-		out, err = ask()
-		close(done)
-	}()
-	ended := func() (bool, error) {
-		select {
-		case <-done:
-			return true, err
-		default:
-			return false, nil
-		}
-	}
-	// The ask ends within its bound, so the wait ends with it; its own error is the ask's.
-	_ = boundedWait{what: what, bound: doorAskedBound(within), quiet: askQuiet, done: done, dropped: dropped}.wait(context.Background(), report.Default(), ended)
-	<-done
-	return out, err
-}
-
-// askQuiet is how long an ask goes on before its caller says it waits (doorAsked): most end
-// within milliseconds.
-const askQuiet = time.Second
-
-// doorAskedBound is the most an ask bounded by within lasts (doorAnswer): within, then sudo's
-// end's grace (groupGrace) and the wait for its output (doorAnswer's WaitDelay, a second).
-func doorAskedBound(within time.Duration) time.Duration { return within + groupGrace + time.Second }
 
 // withOp is env, sudo's for the door, with this invocation's id (invocationOp: its session's,
 // else its own), which sudo's rule keeps for the door (doorKept) to join its lines to the

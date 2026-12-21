@@ -463,24 +463,6 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 			}
 			es = append(es, e)
 		}
-		// The door's: its users' starts refused for now while it lasts, which no apply changes.
-		if a.DoorTurns != "" {
-			lines := []string{report.ActivityUnwritten.Msg()}
-			if users := report.Names(a.DoorUnwritten); len(users) > 0 {
-				lines = append(lines, "the door refuses each request of "+users.String()+" that starts something or gives access while it cannot write the request's line: the log did not take "+users.Pick("that user's last line", "those users' last lines"),
-					"the warning stays "+users.Pick("", "for each user ")+"until the door writes a line for that user again, or until the deploy user's next command that writes the door's counts (for example --gc) finds that the log and that user's state file take writes again")
-			}
-			if a.DoorRefused != "" {
-				lines = append(lines, "the door's directory takes no file: "+report.OneLine(errors.New(a.DoorRefused)))
-			}
-			// A disk's fix only for a disk with no room: a log made immutable, or a directory's
-			// owner or mode changed, refuses writes on a disk with room.
-			fix := report.Fix("find and undo what keeps " + activity.Path + " or " + a.DoorTurns + " from taking writes (for example an attribute, an owner or a mode): their disks have room")
-			if full := report.Names(a.DoorNoRoom); len(full) > 0 {
-				fix = report.Fix("free the " + full.Pick("disk that holds ", "disks that hold ") + full.String())
-			}
-			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemActivity), Lines: lines, Remedies: []report.Remedy{fix}})
-		}
 		if a.Flag == setup.FlagUnsupported {
 			entry(remote.StatusInfo, setup.ItemActivity, activity.Path+" is not append-only: the server keeps no such flag (its filesystem has none, or its root is a user namespace's)")
 		}

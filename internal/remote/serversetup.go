@@ -220,25 +220,29 @@ esac
 
 // The lines ActivityRootScript prints on stdout, one per change.
 const (
-	ActivityMadeDir      = "made-dir"      // the log's directory made
-	ActivityOwnedDir     = "owned-dir"     // its owner, group and mode put back
-	ActivityMadeLog      = "made-log"      // the log made
-	ActivityOwnedLog     = "owned-log"     // its owner, group and mode put back
-	ActivityFlagged      = "flagged"       // the log made append-only
-	ActivityJoined       = "joined"        // the deploy user added to the adm group
-	ActivityPutRotate    = "put-rotate"    // the rotation's file put
-	ActivityLogFailed    = "failed log"    // the log's step failed, said: none of it is judged again
-	ActivityRotateFailed = "failed rotate" // the rotation's put failed, said
+	ActivityMadeDir       = "made-dir"       // the log's directory made
+	ActivityOwnedDir      = "owned-dir"      // its owner, group and mode put back
+	ActivityMadeLog       = "made-log"       // the log made
+	ActivityOwnedLog      = "owned-log"      // its owner, group and mode put back
+	ActivityFlagged       = "flagged"        // the log made append-only
+	ActivityJoined        = "joined"         // the deploy user added to the adm group
+	ActivityMadeProjects  = "made-projects"  // the projects' files' directory made
+	ActivityOwnedProjects = "owned-projects" // its owner, group and mode put back
+	ActivityPutRotate     = "put-rotate"     // the rotation's file put
+	ActivityLogFailed     = "failed log"     // the log's step failed, said: none of it is judged again
+	ActivityRotateFailed  = "failed rotate"  // the rotation's put failed, said
 )
 
 // ActivityRootScript makes the activity log as root on the host, through the util image
 // chrooted into it (the system's files under $host_root), with CAP_LINUX_IMMUTABLE for its
 // flag and nothing else: the directory root's, the deploy user's group's to enter (0751); the
 // log the deploy user's in its group (adm, else the deploy user's own), 0640, append-only; the
-// deploy user in adm, so it reads the rotated files; the rotation's file put by logrotate's own
+// projects' files' directory beside it the deploy user's alone (0700); the deploy user in adm,
+// so it reads the rotated files; the rotation's file put by logrotate's own
 // check, its temporary file outside /etc/logrotate.d/. Its arguments: the host root, the
 // deploy user's uid:gid and name, the log's group's gid ("" for the deploy user's), the
-// rotation's text ("" to leave it), what to do of the log, as words (dir, log, flag, join),
+// rotation's text ("" to leave it), what to do of the log, as words (dir, log, flag, join,
+// projects),
 // and the level its failures are said at (warning under --upgrade, else error). It first
 // judges again what the facts judged (activityRead), and touches nothing unless the log's
 // directory and everything above it are no other user's to change (safe_path), the directory,
@@ -251,7 +255,7 @@ const (
 var ActivityRootScript = `set -u
 umask 022
 host_root=$1 owner=$2 name=$3 group=$4 rotate=$5 actions=$6 fail_level=${7:-}
-` + hostPut + safePath + `d=$host_root` + activity.Dir + ` f=$host_root` + activity.Path + `
+` + hostPut + safePath + `d=$host_root` + activity.Dir + ` f=$host_root` + activity.Path + ` p=$host_root` + activity.ProjectsDir + `
 grp=${group:-${owner#*:}} ruid=0 failed= logfailed=
 [ -z "$host_root" ] || ruid=$(id -u)
 has() { case " $actions " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -293,6 +297,18 @@ if has log && [ -z "$logfailed" ]; then
 fi
 if has flag && [ -z "$logfailed" ]; then
   chattr +a "$f" && echo ` + ActivityFlagged + ` || logfail "devopsy could not make $f append-only"
+fi
+# The projects' files' directory, the deploy user's alone, never a link: the door writes in it.
+if has projects && [ -z "$logfailed" ]; then
+  if [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; then
+    logfail "$p is a symbolic link or no directory"
+  elif [ ! -e "$p" ]; then
+    mkdir -m ` + fmt.Sprintf("%o", setup.ProjectsDirMode) + ` "$p" && chown "$owner" "$p" && echo ` + ActivityMadeProjects + ` ||
+      logfail "devopsy could not make $p"
+  else
+    chown "$owner" "$p" && chmod ` + fmt.Sprintf("%o", setup.ProjectsDirMode) + ` "$p" && echo ` + ActivityOwnedProjects + ` ||
+      logfail "devopsy could not give $p back to the deploy user"
+  fi
 fi
 # The group reads the rotated files whatever became of the log.
 if has join; then

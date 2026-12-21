@@ -2557,12 +2557,6 @@ func doorComposeHelper(dir string) {
 		flushDoorOut()
 		os.Exit(code)
 	}
-	// The side of an ask for a line, readied, then held (TestDoorServesAnAskToItsEnd).
-	if os.Getenv("DEVOPSY_TEST_DOOR_SERVE") != "" {
-		serveActivityAsk()
-		fmt.Println("ready")
-		select {}
-	}
 	doorLog = os.Getenv("DEVOPSY_TEST_DOOR_LOG")
 	// Its requests are the ones handed over, as answer marks them.
 	side := &doorSide{handedOver: true,
@@ -2579,15 +2573,16 @@ func doorComposeHelper(dir string) {
 		side.vets = []remote.DoorVet{{Label: "vetted.*", Command: vet}}
 	}
 	side.gens = generations{doorDir: os.Getenv("DEVOPSY_TEST_DOOR_GENERATIONS")}
-	// The request's writer, on a log the test made (TestDoorWritesAFactBeforeItsChange), asked
-	// the word a test gives, its turns beside the log, their wait bounded as a test asks.
+	// The request's writer, its project's file the one the test made
+	// (TestDoorWritesAFactBeforeItsChange), asked the word a test gives, its lock's wait bounded
+	// as a test asks.
 	if log := os.Getenv("DEVOPSY_TEST_DOOR_ACTIVITY"); log != "" {
-		turns := doorTurns{dir: filepath.Join(filepath.Dir(log), "turns", testProjectID), caps: activity.DoorCapsOf(0)}
+		var bound *sharedBound
 		if b, err := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_TURN_BOUND")); err == nil {
-			turns.bound = newSharedBound(b)
+			bound = newSharedBound(b)
 		}
-		g := activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}
-		side.writer = newDoorLines(g, "devopsy-shop", "shop", testProjectID, testOp, os.Getenv("DEVOPSY_TEST_DOOR_ASKED"), turns)
+		file := activity.Project{Path: log, Lines: activity.DoorLines, Unwritten: log + ".unwritten"}
+		side.writer = newDoorLines(activity.Log{Path: log}, file, "devopsy-shop", "shop", testProjectID, testOp, os.Getenv("DEVOPSY_TEST_DOOR_ASKED"), bound)
 		doorWriter = side.writer
 		report.Default().OnCode = doorCodeSaid
 	}
@@ -2597,18 +2592,6 @@ func doorComposeHelper(dir string) {
 	if runs := os.Getenv("DEVOPSY_TEST_DOOR_RUNS"); runs != "" {
 		_, side.unrecorded = recordRunIn(runs)
 	}
-	// A read of the activity log since the age given, as runDoor answers it, by a user with no
-	// id where a test says, its end and its scan's deadline a test's where it gives them
-	// (TestDoorReadShowsItsProjectsLinesAlone).
-	if age, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_READ"); ok {
-		side.handedOver = false
-		if side.writer != nil && os.Getenv("DEVOPSY_TEST_DOOR_READ_NO_ID") != "" {
-			side.writer.project = ""
-		}
-		stop, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_STOP"))
-		wait, _ := time.ParseDuration(os.Getenv("DEVOPSY_TEST_DOOR_READ_WAIT"))
-		exit(side.activityRead(age, serveActivityRead(cmp.Or(stop, activityReadStop), cmp.Or(wait, activityReadWait))))
-	}
 	// A work directory the request made before (TestDoorClaimCutBySignalLeavesNoWork).
 	if os.Getenv("DEVOPSY_TEST_DOOR_WORK") != "" {
 		if _, err := side.workDir(""); err != nil {
@@ -2617,13 +2600,6 @@ func doorComposeHelper(dir string) {
 	}
 	if req := os.Getenv("DEVOPSY_TEST_DOOR_REQUEST"); req != "" {
 		exit(side.request(filepath.Join(dir, "none.json"), strings.Fields(req)))
-	}
-	// An ask for a line, the line asked as given (TestDoorWritesWhatAProjectUserAsks), by the
-	// test's own user, as runDoor answers it.
-	if ask, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_ASK"); ok {
-		side.handedOver, side.byKind, side.policy.UID = false, true, strconv.Itoa(os.Getuid())
-		side.ask, side.askErr = readAsk(strings.NewReader(ask), newSharedBound(activityAskBound))
-		exit(side.activity())
 	}
 	if flags, ok := os.LookupEnv("DEVOPSY_TEST_DOOR_DOWN"); ok {
 		exit(side.downProject("shop-prod", strings.Fields(flags)))
@@ -3436,7 +3412,7 @@ func openFilesHelper() {
 // A refusal is recorded (its line in the refusals' log, its door-refused line) before it is
 // said, whatever its caller does with the door's stderr: a caller that closed its reading end
 // ends the door at its first word, one that leaves it full and unread holds the door there,
-// and the admin still reads the refusal. A read refused for now is the example: its one line
+// and the admin still reads the refusal. A start refused to fix is the example: its one line
 // written is its refusal's.
 func TestADoorRefusalIsRecordedWhateverItsStderr(t *testing.T) {
 	t.Parallel()
@@ -3444,17 +3420,9 @@ func TestADoorRefusalIsRecordedWhateverItsStderr(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
+			doorImageFake(t, dir)
 			log, kept := filepath.Join(dir, "activity.log"), filepath.Join(dir, "refused.log")
-			writeActivity(t, log, shopLine(time.Now(), "1.own"))
-			// Another read under way: this one is refused for now.
-			if err := os.MkdirAll(filepath.Join(dir, "turns"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			lock, err := pathlock.Take(doorReadLockOf(filepath.Join(dir, "turns", testProjectID)), "", syscall.LOCK_EX, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer lock.Close()
+			write(t, log, "", 0o600)
 			// The door's stderr, a pipe its caller never reads: closed at its reading end, or full.
 			r, w, err := os.Pipe()
 			if err != nil {
@@ -3480,8 +3448,8 @@ func TestADoorRefusalIsRecordedWhateverItsStderr(t *testing.T) {
 				r.Close()
 			}
 			c := exec.Command(os.Args[0], "-test.run", "^$")
-			c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_LOG="+kept, "DEVOPSY_TEST_DOOR_ASKED="+doorActivityReadRequest,
-				"DEVOPSY_TEST_DOOR_READ=1d", "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_READ_STOP=2s")
+			c.Env = append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_LOG="+kept, "DEVOPSY_TEST_DOOR_ASKED=up",
+				"DEVOPSY_TEST_DOOR_VERB=up --pull always", "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 			c.Stderr = w
 			if err := c.Start(); err != nil {
 				t.Fatal(err)
@@ -3508,7 +3476,7 @@ func TestADoorRefusalIsRecordedWhateverItsStderr(t *testing.T) {
 				<-done
 			}
 			if !recorded() {
-				t.Errorf("a read refused left no record (the door: %s): the refusals' log %q, the activity log:\n%s", c.ProcessState, readString(kept), readString(log))
+				t.Errorf("a start refused left no record (the door: %s): the refusals' log %q, the activity log:\n%s", c.ProcessState, readString(kept), readString(log))
 			}
 		})
 	}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +16,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
-	"github.com/hanoii/devopsy-cli/internal/setup"
 )
 
 // testProjectID and testOp are the project user's id and the invocation's id a test's door
@@ -30,7 +28,7 @@ const (
 // doorLineIs says whether l is a line of kind the door wrote for the test's project user
 // (doorComposeHelper's writer), on env.
 func doorLineIs(l activity.Line, kind, env string) bool {
-	return l.Kind == kind && l.Env == env && l.As == "devopsy-shop" && l.Project == testProjectID && l.Op == testOp && l.By == "" && !l.Claim
+	return l.Kind == kind && l.Env == env && l.As == "devopsy-shop" && l.Project == testProjectID && l.Op == testOp && l.By == ""
 }
 
 // The door writes a line for what it lets through that changes containers, images or data,
@@ -122,7 +120,7 @@ func TestDoorWritesASyncKeyAdded(t *testing.T) {
 	}
 	tree := "/home/devopsy-shop/shop"
 	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: tree}, claims: testShopClaims}
-	side.writer = newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key", doorTurns{})
+	side.writer = newDoorLines(activity.Log{Path: log}, activity.Project{Path: log, Lines: activity.DoorLines}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key", nil)
 	line, err := remote.SyncKeyLine("/usr/local/bin/devopsy", "1762600000.00000a", tree+"/prod", "vm2:prod", false, strings.Fields(pub)[1], time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -138,49 +136,34 @@ func TestDoorWritesASyncKeyAdded(t *testing.T) {
 	}
 }
 
-// A code the door says for the admin is a line: a verdict's (a vet's, the labels' check) the
-// request's, through its writer, none before begin read the id; a condition of the server's
-// (doorServerCodes) the server's, with no as, whenever it is said. A wait the door gave up is
-// the request's line, the lock by its name and what was asked, on the request's environment.
+// A code the door says for the admin is a line of the request's project's: a verdict's (a vet's,
+// the labels' check) and a condition of the server's alike, none before begin read the id, none
+// for W0016, the log's own. A wait the door gave up is the request's line, the lock by its name
+// and what was asked, on the request's environment.
 func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	userLog, serverLog := filepath.Join(dir, "user.log"), filepath.Join(dir, "server.log")
-	write(t, userLog, "", 0o600)
-	write(t, serverLog, "", 0o600)
-	w := newDoorLines(activity.Log{Path: userLog, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up", doorTurns{})
-	server := func() *doorLines {
-		return &doorLines{log: activity.Log{Path: serverLog}, turns: doorTurns{dir: filepath.Join(dir, ".server"), who: activity.DoorWho{Server: true}, once: true}}
-	}
-	doorCodeSaidOn(server, w, report.VetFailed)
-	doorCodeSaidOn(server, nil, report.VetFailed)
-	doorCodeSaidOn(server, w, report.DoorRecordsUnwritten)
-	doorCodeSaidOn(server, nil, report.DoorConfigUnread)
+	log := filepath.Join(t.TempDir(), "shop.log")
+	w := newDoorLines(activity.Log{Path: log}, activity.Project{Path: log, Lines: activity.DoorLines}, "devopsy-shop", "shop", testProjectID, testOp, "up", nil)
+	doorCodeSaidBy(w, report.VetFailed)
+	doorCodeSaidBy(nil, report.VetFailed)
+	doorCodeSaidBy(w, report.DoorRecordsUnwritten)
+	doorCodeSaidBy(w, report.ActivityUnwritten)
 	doorGaveUp(w, activity.LockProjectUsers, "another rewrite of the live project users' list", "")
-	user := activityLinesAt(t, userLog)
-	if len(user) != 2 || !doorLineIs(user[0], activity.KindAdminCode, "shop/") || user[0].Code != report.VetFailed.ID ||
-		!doorLineIs(user[1], activity.KindLockGaveUp, "shop/") || user[1].Lock != activity.LockProjectUsers || user[1].Asked != "up" {
-		t.Errorf("the request's lines: %+v", user)
-	}
-	codes := []string{}
-	for _, l := range activityLinesAt(t, serverLog) {
-		if l.Kind != activity.KindAdminCode || l.As != "" || l.Project != "" {
-			t.Errorf("a server's line: %+v", l)
-		}
-		codes = append(codes, l.Code)
-	}
-	if !slices.Equal(codes, []string{report.DoorRecordsUnwritten.ID, report.DoorConfigUnread.ID}) {
-		t.Errorf("the server's codes: %q", codes)
+	ls := activityLinesAt(t, log)
+	if len(ls) != 3 || !doorLineIs(ls[0], activity.KindAdminCode, "shop/") || ls[0].Code != report.VetFailed.ID ||
+		!doorLineIs(ls[1], activity.KindAdminCode, "shop/") || ls[1].Code != report.DoorRecordsUnwritten.ID ||
+		!doorLineIs(ls[2], activity.KindLockGaveUp, "shop/") || ls[2].Lock != activity.LockProjectUsers || ls[2].Asked != "up" {
+		t.Errorf("the request's lines: %+v", ls)
 	}
 }
 
-// A request's line waits its turn under its project's lock, announced and bounded: held past the
-// bound, a fact's request is refused with nothing changed, the wait ran out, and no line, its
-// refusal in refused.log alone; a refusal's own line is left out, counted in no file of the
-// server's, and the wait leaves the project's mark. Let go, the same request is served, the
-// mark's lock-gave-up written before its line and the mark removed, and a request that waited
-// says its wait only once the lock is let go. In a helper process (doorComposeHelper), since the door execs compose.
-func TestDoorWaitsItsTurn(t *testing.T) {
+// A request's line waits for its project's file's lock, announced and bounded: held past the
+// bound, a fact's request that starts something is refused for now with nothing changed and no
+// line, its refusal in refused.log alone, a refusal's own line left out, a stop let through, and
+// none counted in the server's unwritten lines (W0016): a project's own lock is no condition of
+// the server's. Let go, the same request is served, and a request that waited says its wait only
+// once the lock is let go. In a helper process (doorComposeHelper), since the door execs compose.
+func TestDoorWaitsForItsFile(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	doorImageFake(t, dir)
@@ -188,9 +171,9 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 	fakeManifest(t, dir, plainManifest("private"), "registry.example.com/blog/private:1")
 	log := filepath.Join(dir, "activity.log")
 	refused := filepath.Join(dir, "refused.log")
+	write(t, log, "", 0o600)
 	// run runs a request, at calls each line it says as it says it.
 	run := func(at func(line string), env ...string) (int, string, []activity.Line) {
-		write(t, log, "", 0o600)
 		c := exec.Command(os.Args[0], "-test.run", "^$")
 		c.Env = append(append(os.Environ(), "DEVOPSY_TEST_DOOR_COMPOSE="+dir, "DEVOPSY_TEST_DOOR_ACTIVITY="+log, "DEVOPSY_TEST_DOOR_LOG="+refused,
 			"DEVOPSY_TEST_DOOR_TURN_BOUND=1s", "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH")), env...)
@@ -215,30 +198,26 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 		r.Close()
 		return c.ProcessState.ExitCode(), out.String(), activityLinesAt(t, log)
 	}
-	turns := filepath.Join(dir, "turns", testProjectID)
-	if err := os.MkdirAll(turns, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	hold, err := pathlock.Take(filepath.Join(turns, "lock"), "test", syscall.LOCK_EX, nil)
+	hold, err := pathlock.Take(log, "test", syscall.LOCK_EX, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	code, out, ls := run(nil, "DEVOPSY_TEST_DOOR_VERB=up -d web", "DEVOPSY_TEST_DOOR_ASKED=up")
 	if code != 1 || strings.Contains(out, "ARGS: compose ") || len(ls) != 0 {
-		t.Errorf("a fact's turn held: exit %d, lines %+v:\n%s", code, ls, out)
+		t.Errorf("a start's lock held: exit %d, lines %+v:\n%s", code, ls, out)
 	}
 	if b, _ := os.ReadFile(refused); strings.Count(string(b), "\n") != 1 || !strings.Contains(out, "did not end in") {
-		t.Errorf("a fact's turn held: refused.log, want one line, and its wait said ran out:\n%s\n%s", b, out)
+		t.Errorf("a start's lock held: refused.log, want one line, and its wait said ran out:\n%s\n%s", b, out)
 	}
 	code, out, ls = run(nil, "DEVOPSY_TEST_DOOR_VERB=up --pull always", "DEVOPSY_TEST_DOOR_ASKED=up")
 	if code != 1 || len(ls) != 0 {
-		t.Errorf("a refusal's turn held: exit %d, lines %+v:\n%s", code, ls, out)
+		t.Errorf("a refusal's lock held: exit %d, lines %+v:\n%s", code, ls, out)
+	}
+	if _, out, ls = run(nil, "DEVOPSY_TEST_DOOR_VERB=stop", "DEVOPSY_TEST_DOOR_ASKED=stop"); !strings.Contains(out, "ARGS: compose ") || len(ls) != 0 {
+		t.Errorf("a stop's lock held: lines %+v, want it through:\n%s", ls, out)
 	}
 	if _, err := os.Stat(log + ".unwritten"); !os.IsNotExist(err) {
 		t.Errorf("a line left out for the project's own lock counted in the server's unwritten: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(turns, activity.DoorGaveUp)); err != nil {
-		t.Errorf("a wait that ran out left no mark: %v", err)
 	}
 	// Let go once a request waits: served, its line written, its wait said after it.
 	code, out, ls = run(func(line string) {
@@ -246,69 +225,60 @@ func TestDoorWaitsItsTurn(t *testing.T) {
 			hold.Close()
 		}
 	}, "DEVOPSY_TEST_DOOR_VERB=up -d web", "DEVOPSY_TEST_DOOR_ASKED=up", "DEVOPSY_TEST_DOOR_TURN_BOUND=1m")
-	if code != 0 || !strings.Contains(out, "ARGS: compose ") || len(ls) < 2 || !doorLineIs(ls[len(ls)-1], activity.KindCompose, "shop/prod") {
-		t.Errorf("a turn let go: exit %d, lines %+v:\n%s", code, ls, out)
-	}
-	// The next turn writes the mark's lock-gave-up, before its own line, and removes the mark;
-	// the line is the project's, and no request's (below).
-	if g := ls[0]; g.Kind != activity.KindLockGaveUp || g.Env != "shop/" || g.As != "devopsy-shop" || g.Project != testProjectID || g.Lock != activity.LockActivity || g.Held != "" {
-		t.Errorf("the mark's line: %+v", ls)
-	}
-	if _, err := os.Stat(filepath.Join(turns, activity.DoorGaveUp)); !os.IsNotExist(err) {
-		t.Errorf("the mark kept once its line was written: %v", err)
+	if code != 0 || !strings.Contains(out, "ARGS: compose ") || len(ls) == 0 || !doorLineIs(ls[len(ls)-1], activity.KindCompose, "shop/prod") {
+		t.Errorf("a lock let go: exit %d, lines %+v:\n%s", code, ls, out)
 	}
 	if w := strings.Index(out, "waiting for another request's write"); w < 0 || w > strings.Index(out, "ARGS: compose ") {
 		t.Errorf("its wait not said, or said after compose ran:\n%s", out)
 	}
-	// The mark stands for however many waits ran out, none of them the request whose turn
-	// writes its line, so the line names no op or pid, as a count's line names none: a reader
-	// joining lines by op would find that request giving up on a wait that was another's.
-	if g := ls[0]; g.Op != "" || g.Pid != 0 {
-		t.Errorf("the mark's line claims the op %q and pid %d of the request that wrote it", g.Op, g.Pid)
-	}
 }
 
-// A turn whose directory the flush removed while it waited on its lock makes the directory
-// again and takes the lock there, within its bound, and writes its line: a lock on a file that
-// is gone is no failure, which would let its request through with no line.
-func TestDoorTurnMakesItsDirectoryAgain(t *testing.T) {
+// A request that waited on its project's file's lock while the file was renamed (a rotation) or
+// removed (the sweep) takes the file the path names then, within its bound, and writes its line
+// there: a lock on a file that is gone is no failure, which would let its request through with
+// no line.
+func TestDoorTakesTheFileThatReplacedItsLock(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	log := filepath.Join(dir, "activity.log")
-	write(t, log, "", 0o600)
-	turns := filepath.Join(dir, "turns", testProjectID)
-	if err := os.MkdirAll(turns, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	hold, err := pathlock.Take(filepath.Join(turns, "lock"), "test", syscall.LOCK_EX, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	said := &lockedBuffer{}
-	w := newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
-		doorTurns{dir: turns, caps: activity.DoorCapsOf(0), bound: newSharedBound(time.Minute), say: report.New(said, false, 0)})
-	done := make(chan error, 1)
-	go func() {
-		l := w.line(activity.KindCompose)
-		l.Verb = "up"
-		_, err := w.fact(l)
-		done <- err
-	}()
-	for start := time.Now(); !strings.Contains(said.String(), "waiting for"); time.Sleep(10 * time.Millisecond) {
-		if time.Since(start) > startWait {
-			t.Fatal("the turn never waited")
-		}
-	}
-	// The flush's removal, under the lock, then the lock let go.
-	if err := os.RemoveAll(filepath.Dir(turns)); err != nil {
-		t.Fatal(err)
-	}
-	hold.Close()
-	if err := <-done; err != nil {
-		t.Fatalf("a turn whose directory went: %v", err)
-	}
-	if ls := activityLinesAt(t, log); len(ls) != 1 || ls[0].Verb != "up" {
-		t.Errorf("its line: %+v", ls)
+	for _, gone := range []string{"rotated", "removed"} {
+		t.Run(gone, func(t *testing.T) {
+			t.Parallel()
+			log := filepath.Join(t.TempDir(), "shop.log")
+			write(t, log, "", 0o600)
+			hold, err := pathlock.Take(log, "test", syscall.LOCK_EX, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := &lockedBuffer{}
+			w := newDoorLines(activity.Log{Path: log}, activity.Project{Path: log, Lines: activity.DoorLines}, "devopsy-shop", "shop", testProjectID, testOp, "up", newSharedBound(time.Minute))
+			w.say = report.New(said, false, 0)
+			done := make(chan error, 1)
+			go func() {
+				l := w.line(activity.KindCompose)
+				l.Verb = "up"
+				_, err := w.fact(l)
+				done <- err
+			}()
+			for start := time.Now(); !strings.Contains(said.String(), "waiting for"); time.Sleep(10 * time.Millisecond) {
+				if time.Since(start) > startWait {
+					t.Fatal("the request never waited")
+				}
+			}
+			if gone == "rotated" {
+				err = os.Rename(log, log+".1")
+			} else {
+				err = os.Remove(log)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			hold.Close()
+			if err := <-done; err != nil {
+				t.Fatalf("a request whose file was %s: %v", gone, err)
+			}
+			if ls := activityLinesAt(t, log); len(ls) != 1 || ls[0].Verb != "up" {
+				t.Errorf("its line: %+v", ls)
+			}
+		})
 	}
 }
 
@@ -389,8 +359,7 @@ func TestDoorRefusesAKeyAndAnUnclassedAction(t *testing.T) {
 	write(t, log, "", 0o400)
 	tree := "/home/devopsy-shop/shop"
 	side := &doorSide{policy: door.Policy{Project: "shop", User: "devopsy-shop", Tree: tree}, claims: testShopClaims}
-	side.writer = newDoorLines(activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key",
-		doorTurns{dir: filepath.Join(dir, "turns", testProjectID), caps: activity.DoorCapsOf(0)})
+	side.writer = newDoorLines(activity.Log{Path: log}, activity.Project{Path: log, Lines: activity.DoorLines, Unwritten: log + ".unwritten"}, "devopsy-shop", "shop", testProjectID, testOp, "sync-key", nil)
 	_, pub, err := remote.NewSyncKey()
 	if err != nil {
 		t.Fatal(err)
@@ -414,25 +383,21 @@ func TestDoorRefusesAKeyAndAnUnclassedAction(t *testing.T) {
 	}
 }
 
-// What a wait for a project's turn says is devopsy's own on the session, proven with its token
-// as every line the door says (held while the lock is, heldOut), its bound in whole seconds; and
-// a wait that ends within doorTurnQuiet says nothing.
-func TestDoorTurnsWaitIsSaidProvenInSeconds(t *testing.T) {
+// What a wait for a project's file's lock says is devopsy's own on the session, proven with its
+// token as every line the door says (held while the lock is, heldOut), its bound in whole
+// seconds; and a wait that ends within doorLockQuiet says nothing.
+func TestDoorLocksWaitIsSaidProvenInSeconds(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "activity.log")
 	write(t, log, "", 0o600)
-	turns := filepath.Join(dir, "turns", testProjectID)
-	if err := os.MkdirAll(turns, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	// The session's stderr as the door writes it: a writer that proves devopsy's own lines.
 	session := &lockedBuffer{}
 	said := func() string { return readProven([]byte(session.String()), proofToken) }
-	w := newDoorLines(activity.Log{Path: log, Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
-		doorTurns{dir: turns, caps: activity.DoorCapsOf(0), say: report.New(newHeldOut(report.Proving(session, proofToken), false), false, 0)})
+	w := newDoorLines(activity.Log{Path: log}, activity.Project{Path: log, Lines: activity.DoorLines}, "devopsy-shop", "shop", testProjectID, testOp, "up", nil)
+	w.say = report.New(newHeldOut(report.Proving(session, proofToken), false), false, 0)
 	turn := func(until func() bool) {
-		hold, err := pathlock.Take(filepath.Join(turns, "lock"), "test", syscall.LOCK_EX, nil)
+		hold, err := pathlock.Take(log, "test", syscall.LOCK_EX, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -481,128 +446,6 @@ func TestDoorTurnsWaitIsSaidProvenInSeconds(t *testing.T) {
 	}
 	if strings.Contains(plain, report.Prefix) {
 		t.Errorf("lines of the wait reach the session with no proof:\n%s", plain)
-	}
-}
-
-// --server-info says W0016 for the door while a project user's sign is there (named by its login
-// where the live users' list names it, the server's own lines' left out) and while the door's
-// turns' directory takes no file, which no sign can record; nothing while neither.
-func TestDoorTurnsReadSaysW0016(t *testing.T) {
-	t.Parallel()
-	doorDir := t.TempDir()
-	dir := filepath.Join(doorDir, "activity")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if got, users, refused := doorTurnsRead(nil, doorDir); got != "" || users != nil || refused != "" {
-		t.Errorf("with no sign: %q %q %q", got, users, refused)
-	}
-	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop "+testProjectID+"\n", 0o600)
-	for _, name := range []string{testProjectID, activity.DoorServerTurns} {
-		write(t, filepath.Join(dir, name+activity.DoorSignSuffix), "", 0o600)
-	}
-	got, users, refused := doorTurnsRead(nil, doorDir)
-	if got != dir || strings.Join(users, " ") != "devopsy-shop" || refused != "" {
-		t.Errorf("with a sign: %q %q %q", got, users, refused)
-	}
-	es := setupItems(setup.Facts{Activity: &setup.ActivityFact{DoorTurns: got, DoorUnwritten: users, DoorRefused: "no space left on device"}}, setup.ShowInfo, nil, nil, "")
-	said := ""
-	for _, e := range es {
-		if len(e.Lines) > 0 && e.Lines[0] == report.ActivityUnwritten.Msg() {
-			said = strings.Join(e.Lines, "\n")
-		}
-	}
-	if !strings.Contains(said, "devopsy-shop") || !strings.Contains(said, "no space left on device") {
-		t.Errorf("the door's W0016, want devopsy-shop and the directory's failure:\n%s", said)
-	}
-	// Its fix is a disk's only for a disk with no room (doorNoRoom, the log's named as the
-	// server has it), else what refuses writes on a disk with room (an immutable log).
-	full := func(p string) bool { return p != dir }
-	if got := doorNoRoom(dir, "/host/var/lib/devopsy", full); strings.Join(got, " ") != dir {
-		t.Errorf("no room in the turns' directory alone: %q", got)
-	}
-	if got := doorNoRoom(dir, "/host/var/lib/devopsy", func(string) bool { return false }); strings.Join(got, " ") != dir+" "+activity.Dir {
-		t.Errorf("no room in either: %q", got)
-	}
-	if got := doorNoRoom("", "/host/var/lib/devopsy", func(string) bool { return false }); got != nil {
-		t.Errorf("nothing said for the door, yet its disks read: %q", got)
-	}
-	fixOf := func(noRoom []string) string {
-		for _, e := range setupItems(setup.Facts{Activity: &setup.ActivityFact{DoorTurns: dir, DoorUnwritten: users, DoorNoRoom: noRoom}}, setup.ShowInfo, nil, nil, "") {
-			if len(e.Lines) > 0 && e.Lines[0] == report.ActivityUnwritten.Msg() && len(e.Remedies) == 1 {
-				return e.Remedies[0].Text
-			}
-		}
-		return ""
-	}
-	if f := fixOf([]string{dir}); f != "free the disk that holds "+dir {
-		t.Errorf("a disk with no room's fix: %q", f)
-	}
-	if f := fixOf(nil); strings.Contains(f, "free the disk") || !strings.Contains(f, activity.Path) || !strings.Contains(f, dir) {
-		t.Errorf("disks with room, the fix sends to a disk or names neither path: %q", f)
-	}
-	if os.Getuid() == 0 {
-		return
-	}
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	if _, _, refused := doorTurnsRead(nil, doorDir); refused == "" {
-		t.Error("a directory that takes no file not said")
-	}
-}
-
-// Where the door's turns' directory was never made and a disk keeps it from being made, the door
-// refuses a start (its line unwritten) and --server-info says W0016 by the nearest directory
-// there is, the door's own. Here that directory takes no file by its mode, as a full disk would.
-func TestDoorTurnsReadSaysW0016BeforeAnyTurn(t *testing.T) {
-	t.Parallel()
-	if os.Getuid() == 0 {
-		t.Skip("root writes past a directory's mode")
-	}
-	doorDir := filepath.Join(t.TempDir(), "door")
-	if err := os.MkdirAll(doorDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(doorDir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(doorDir, 0o700) })
-	log := filepath.Join(t.TempDir(), "activity.log")
-	write(t, log, "", 0o600)
-	w := newDoorLines(activity.Log{Path: log, Unwritten: log + ".unwritten", Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
-		doorTurns{dir: filepath.Join(doorDir, "activity", testProjectID), caps: activity.DoorCapsOf(0)})
-	_, err := w.fact(activity.Line{Kind: activity.KindCompose, Phase: activity.PhaseExec, Env: "shop/prod", Verb: "up"})
-	if u := (unkept{}); !errors.As(err, &u) || u.code != report.ActivityUnwritten {
-		t.Fatalf("the door's fact with no turns' directory to make: %v, want a line unwritten", err)
-	}
-	if got, _, refused := doorTurnsRead(nil, doorDir); got != doorDir || refused == "" {
-		t.Errorf("--server-info with no turns' directory: %q %q, want the door's own directory and why it takes no file", got, refused)
-	}
-}
-
-// A turns' directory's owner comes from what names it: a line of the live users' list by its id,
-// its caps from the user's entry and its level from the project; a user with no id yet by its
-// login; never the directory itself.
-func TestDoorOwners(t *testing.T) {
-	t.Parallel()
-	doorDir := t.TempDir()
-	write(t, door.LiveUsersOf(doorDir), "devopsy-shop shop "+testProjectID+"\n", 0o600)
-	lines := 40
-	d := &remote.Door{Users: map[string]remote.DoorUser{"devopsy-shop": {Project: "shop", ActivityLines: &lines}, "devopsy-blog": {Project: "blog"}}}
-	owners, err := doorOwners(d, doorDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o := owners[testProjectID]; o.Who != (activity.DoorWho{As: "devopsy-shop", Project: testProjectID}) || o.Caps != activity.DoorCapsOf(40) || o.Level != "shop/" {
-		t.Errorf("the listed user's owner: %+v", o)
-	}
-	if o := owners["devopsy-blog"]; o.Who != (activity.DoorWho{As: "devopsy-blog"}) || o.Caps != activity.DoorCapsOf(0) || o.Level != "blog/" {
-		t.Errorf("a user with no id's owner: %+v", o)
-	}
-	if _, ok := owners["devopsy-shop"]; ok || len(owners) != 2 {
-		t.Errorf("the owners: %+v", owners)
 	}
 }
 

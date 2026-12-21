@@ -24,8 +24,8 @@ const (
 	// word where it is one the door knows, Exit its kind's (DoorRefusalExits), What
 	// DoorRefusedVet where a vet's verdict refused it, Code a code said for the admin with it.
 	KindDoorRefused = "door-refused"
-	// KindNotWritten stands for lines past a cap (DoorLines' caps): Capped their kind, and by
-	// the cap Env, Verb or What.
+	// KindNotWritten stands for a project's lines past its hour's (DoorLines): Capped their
+	// kind, and Verb or What their compose verb or request class.
 	KindNotWritten = "not-written"
 )
 
@@ -192,21 +192,19 @@ var DoorRefusalExits = map[int]string{2: "to fix", 4: "for now", 5: "a wait ran 
 // (cmd/devopsy's doorRequests), each its own words: its word is the door's, never the project
 // user's. A compose verb is said as it is.
 var DoorAskedWords = map[string]string{
-	"entries":       "making the directories of a compose file's bind mounts",
-	"mnt":           "making an environment's mnt directory",
-	"entry":         "making a bind mount's directory",
-	"clone":         "making the directory for a sync's copy",
-	"mark":          "marking a sync's copy complete",
-	"compose":       "a compose command",
-	"judge":         "checking a compose file before a start",
-	"request":       "a Docker request",
-	"sync-key":      "authorizing a sync's key",
-	"firewall":      "reading the firewall",
-	"uids":          "claiming an environment's uids",
-	"free":          "freeing a removed environment's uids",
-	"uid-claims":    "reading the project's uid claims",
-	"activity":      "writing a line to the activity log",
-	"activity-read": "reading the activity log",
+	"entries":    "making the directories of a compose file's bind mounts",
+	"mnt":        "making an environment's mnt directory",
+	"entry":      "making a bind mount's directory",
+	"clone":      "making the directory for a sync's copy",
+	"mark":       "marking a sync's copy complete",
+	"compose":    "a compose command",
+	"judge":      "checking a compose file before a start",
+	"request":    "a Docker request",
+	"sync-key":   "authorizing a sync's key",
+	"firewall":   "reading the firewall",
+	"uids":       "claiming an environment's uids",
+	"free":       "freeing a removed environment's uids",
+	"uid-claims": "reading the project's uid claims",
 }
 
 // doorRefusedWords are a door-refused line's: what was asked, by the vet or not, and its kind.
@@ -257,23 +255,10 @@ func syncKeyWords(l Line) string {
 	return w
 }
 
-// notWrittenWords are a not-written line's, the door's own: what it stands for, the door's lines
-// or a project user's claims, past a cap on which environment, or past their total in its
-// project's (for), by its kind and its verb or class, the count saying how many (countWords).
+// notWrittenWords are a not-written line's, the door's own: what it stands for, the project's
+// lines past its hour's, by their kind and their verb or class.
 func notWrittenWords(l Line) string {
-	what, past := "lines", "cap"
-	if l.Claim {
-		what = "claims"
-	}
-	switch {
-	case l.Env != "":
-		past += " on " + l.Env
-	case l.For != "":
-		past = "total in " + l.For + "'s environments"
-	default:
-		past = "total"
-	}
-	w := what + " past their " + past + " not written: " + l.Capped
+	w := "lines past the hour's activity-lines not written: " + l.Capped
 	switch {
 	case l.Verb != "":
 		w += " " + l.Verb
@@ -298,11 +283,11 @@ var doorKinds = []Kind{
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Asked: l.Asked, Exit: l.Exit, What: l.What, Code: l.Code, As: l.As, Project: l.Project}, true
 	}},
 	{Name: KindNotWritten, Phase: PhaseNote, Words: notWrittenWords, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, For: l.For, Capped: l.Capped, Verb: l.Verb, What: l.What, As: l.As, Project: l.Project, Claim: l.Claim}, true
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Capped: l.Capped, Verb: l.Verb, What: l.What, As: l.As, Project: l.Project}, true
 	}},
 }
 
-// MaxDoorLine is a line's cap the door writes for a project user, fact or claim, its newline
+// MaxDoorLine is a line's cap the door writes for a project user, its newline
 // included: within it every line encodes (Encode), its words and its lists cut as needed.
 const MaxDoorLine = 1024
 
@@ -327,7 +312,7 @@ func DoorEnv(env string) string {
 // shrink drops one more of l's fields Encode can do without, in its order: its words cut, then
 // what a session claims (Run, By, From), then its lists counted (Same, Changed, Down), then
 // every other field its kind can do without, down to a line that always fits (t, kind, phase,
-// result, op, env, user, as, project, claim). False once nothing is left to drop.
+// result, op, env, user, as, project). False once nothing is left to drop.
 func shrink(l *Line) bool {
 	switch {
 	case l.Msg != cutWords && len(l.Msg) > 0:

@@ -309,7 +309,7 @@ func readRotated(f held, read func(io.Reader) error) error {
 // readLines are in's lines since since, and the bytes of the whole lines read (eachLine).
 func readLines(in io.Reader, since time.Time, last bool) ([]Entry, int64, error) {
 	var entries []Entry
-	n, _, err := eachLine(in, since, last, nil, func(e Entry) { entries = append(entries, e) })
+	n, err := eachLine(in, since, last, func(e Entry) { entries = append(entries, e) })
 	if err != nil {
 		return nil, n, err
 	}
@@ -317,9 +317,9 @@ func readLines(in io.Reader, since time.Time, last bool) ([]Entry, int64, error)
 }
 
 // eachLine calls add with each entry of in's lines since since, a last line with no newline
-// kept with last, else left for the next read (being written); stop, where set, is asked before
-// each line, and true ends the read there (stopped). n is the bytes of the whole lines read.
-func eachLine(in io.Reader, since time.Time, last bool, stop func() bool, add func(Entry)) (n int64, stopped bool, err error) {
+// kept with last, else left for the next read (being written). n is the bytes of the whole lines
+// read.
+func eachLine(in io.Reader, since time.Time, last bool, add func(Entry)) (n int64, err error) {
 	lr := newLineReader(in)
 	each := func(raw string) {
 		if strings.TrimSpace(raw) == "" {
@@ -333,18 +333,15 @@ func eachLine(in io.Reader, since time.Time, last bool, stop func() bool, add fu
 		}
 	}
 	for {
-		if stop != nil && stop() {
-			return n, true, nil
-		}
 		raw, read, whole, err := lr.next()
 		if err != nil {
-			return n, false, err
+			return n, err
 		}
 		if !whole {
 			if last {
 				each(lr.rest())
 			}
-			return n, false, nil
+			return n, nil
 		}
 		n += read
 		each(raw)
@@ -585,4 +582,117 @@ func Follow(ctx context.Context, path string, pos Position, each time.Duration, 
 		case <-tick.C:
 		}
 	}
+}
+
+// projectFiles are the projects' live files under dir (ProjectFile), by name; none where it
+// cannot be listed or dir is "".
+func projectFiles(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, de := range des {
+		if strings.HasSuffix(de.Name(), ProjectSuffix) {
+			out = append(out, filepath.Join(dir, de.Name()))
+		}
+	}
+	return out
+}
+
+// ReadAll is ReadSince of the log at path, with every project's file under projects read too
+// (ReadProjects), their lines merged by time (Merge), the files it could not read in Unread.
+func ReadAll(path, projects string, since time.Time) (Read, error) {
+	r, err := ReadSince(path, since)
+	if err != nil {
+		return r, err
+	}
+	p := ReadProjects(projects, since)
+	r.Entries = Merge(append([][]Entry{r.Entries}, p.Lists...)...)
+	r.Unread = append(r.Unread, p.Unread...)
+	return r, nil
+}
+
+// Projects is what ReadProjects found: each project's lines in its file's order, and the files
+// it could not read.
+type Projects struct {
+	Lists  [][]Entry
+	Unread []string
+}
+
+// ReadProjects reads each project's file under dir, with its rotated one, since since, as
+// ReadSince reads the log; nothing where dir is "" or not there (a server set up before it), and
+// dir itself unread where it cannot be listed. A file removed meanwhile (the sweep) is none.
+func ReadProjects(dir string, since time.Time) Projects {
+	var p Projects
+	if dir == "" {
+		return p
+	}
+	if _, err := os.ReadDir(dir); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			p.Unread = append(p.Unread, dir)
+		}
+		return p
+	}
+	for _, file := range projectFiles(dir) {
+		r, err := ReadSince(file, since)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			p.Unread = append(p.Unread, file)
+			continue
+		}
+		p.Lists = append(p.Lists, r.Entries)
+		p.Unread = append(p.Unread, r.Unread...)
+	}
+	return p
+}
+
+// Merge is lists' lines as one, by time, each list's in its own order: a line that does not
+// parse, or has no time, takes the time of the line before it in its list; lines of one time
+// in the order of their lists.
+func Merge(lists ...[]Entry) []Entry {
+	type head struct {
+		es   []Entry
+		i    int
+		last time.Time
+	}
+	heads := make([]*head, 0, len(lists))
+	n := 0
+	for _, es := range lists {
+		if len(es) > 0 {
+			heads = append(heads, &head{es: es})
+			n += len(es)
+		}
+	}
+	if len(heads) == 1 {
+		return heads[0].es
+	}
+	when := func(h *head) time.Time {
+		if t, ok := h.es[h.i].Line.When(); h.es[h.i].Parsed && ok {
+			return t
+		}
+		return h.last
+	}
+	out := make([]Entry, 0, n)
+	for len(out) < n {
+		var best *head
+		var bt time.Time
+		for _, h := range heads {
+			if h.i == len(h.es) {
+				continue
+			}
+			if t := when(h); best == nil || t.Before(bt) {
+				best, bt = h, t
+			}
+		}
+		out = append(out, best.es[best.i])
+		best.last = bt
+		best.i++
+	}
+	return out
 }

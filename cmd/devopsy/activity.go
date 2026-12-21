@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"cmp"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
@@ -27,46 +25,18 @@ import (
 // activityLog is the server's activity log as this devopsy writes it: the host's (activity.Path)
 // in a release build, under remote.HostRootEnv in a development one only (deployUserHost), the
 // lines it did not take counted beside the deploy user's server.yaml, and its counted lines there
-// too (activityCounts). A project user's asks the door for each line (askActivity), which writes
-// it as a claim; none inside a door's request (inDoor), and none on a server --server-setup
-// never set up (no record, the one sign of one), which has no log to miss.
+// too (activityCounts). None for a project user, whose devopsy writes no line, none inside a
+// door's request (inDoor), whose lines are the door's own (doorLines), and none on a server
+// --server-setup never set up (no record, the one sign of one), which has no log to miss.
 func activityLog() activity.Log {
-	switch {
-	case inDoor:
+	if asProjectUser() || inDoor {
 		return activity.Log{}
-	case asProjectUser():
-		return activity.Log{Ask: askActivity}
 	}
 	return serverActivityLog()
 }
 
-// activityAskWait bounds a project user's ask for a line (askActivity): the door's side ends
-// itself a second before (activityAskEnd), and sudo is ended past it.
-const activityAskWait = 5 * time.Second
-
-// activityAnswerMax is what a project user's devopsy reads at most of the door's answer to an
-// ask for a line, which prints none.
-const activityAnswerMax = 64
-
-// askActivity asks the door to write line, a project user's (--door activity, the line on its
-// stdin), as one wait for the server's activity log, said once it goes on and bounded
-// (doorAsked, activityAskWait), none of the door's words passed on: activity.ErrNoLog where there is no
-// door to ask (sudo's own failure, or none to run) or the server writes no log (doorNoLog),
-// else the ask's error, which every caller but an operation's start drops.
-func askActivity(line []byte) error {
-	_, err := doorAsked(bytes.NewReader(line), activityAnswerMax, activityAskWait, "the server's activity log", doorActivityRequest)
-	var ee *exec.ExitError
-	switch {
-	case err == nil:
-		return nil
-	case !errors.As(err, &ee), ee.ExitCode() == doorNotHere, ee.ExitCode() == doorNoLog:
-		return activity.ErrNoLog
-	}
-	return err
-}
-
-// serverActivityLog is the server's log as its deploy user writes it, the door's lines included
-// (doorActivityLog): none on a server never set up.
+// serverActivityLog is the server's log as its deploy user writes it, which says for the door too
+// whether the server writes one (newDoorLines): none on a server never set up.
 func serverActivityLog() activity.Log {
 	if _, err := os.Stat(setup.RecordPath(remote.UserConfigFile())); err != nil {
 		return activity.Log{}
@@ -124,9 +94,8 @@ func setService(l *activity.Line, name string) {
 // noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
 // lock-gave-up note: lock by its name, held the wait's words, its environment env where the
 // wait's site knows it, else the release this devopsy runs in (waitEnv), what asked (goAsked).
-// A project user's is asked of the door as a claim (activityLog), which takes only a lock that
-// user's devopsy waits on itself (activity.Claimed); none where this server writes no log;
-// inside a door's request, its writer's from begin on (doorWriter).
+// None where this server writes no log, a project user's among them (activityLog); inside a
+// door's request, its writer's from begin on (doorWriter).
 func noteGaveUp(lock, held, env string) {
 	// The door's, through its request's writer, on the request's environment unless the wait's
 	// site named one.
@@ -195,9 +164,8 @@ func innermostOp() *goOp {
 // codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin goes
 // on the innermost operation open with a record, its end's code, its first one kept; with
 // none, it is a note of its own (admin-code, counted), on the release this devopsy runs in
-// (waitEnv). The code alone, never a value said with it. A project user's devopsy asks the door
-// for that note (activityLog), a claim; nothing inside the door, nor where the server writes no
-// log.
+// (waitEnv). The code alone, never a value said with it. Nothing where this server writes no
+// log (a project user's devopsy, the door, whose own hook is doorCodeSaid).
 func codeSaid(c report.Code) {
 	if op := innermostOp(); op != nil && op.f != nil {
 		op.set(func(l *activity.Line) { l.Code = cmp.Or(l.Code, c.ID) })
@@ -337,11 +305,15 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 	if !flagKept(h, dir) {
 		a.Flag = setup.FlagUnsupported
 	}
-	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
-	if d, err := remote.ServerDoor(); err == nil {
-		a.DoorTurns, a.DoorUnwritten, a.DoorRefused = doorTurnsRead(d, remote.DoorDir())
-		a.DoorNoRoom = doorNoRoom(a.DoorTurns, dir, activity.HasRoom)
+	switch fi, err := os.Lstat(h.path(activity.ProjectsDir)); {
+	case err != nil:
+		a.ProjectsMissing = true
+	case !fi.IsDir():
+		refuse(activity.ProjectsDir + " is a symbolic link or no directory")
+	default:
+		a.ProjectsWrong = !owned(fi, me.uid, strconv.Itoa(os.Getgid()), os.ModeDir|setup.ProjectsDirMode)
 	}
+	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
 	user := cmp.Or(me.name, strconv.Itoa(me.uid))
 	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)
 	rotation := rotationRead{fileFact(h, setup.ItemRotation, setup.LogrotateFile, text), text}
@@ -474,6 +446,9 @@ func activityActions(a *setup.ActivityFact) []string {
 	if a.Joins {
 		w = append(w, "join")
 	}
+	if a.ProjectsMissing || a.ProjectsWrong {
+		w = append(w, "projects")
+	}
 	return w
 }
 
@@ -537,7 +512,7 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (acti
 		case remote.ActivityLogFailed, remote.ActivityRotateFailed:
 			// Said by the run.
 			return true
-		case remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog, remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined, remote.ActivityPutRotate:
+		case remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog, remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined, remote.ActivityMadeProjects, remote.ActivityOwnedProjects, remote.ActivityPutRotate:
 			a.did = append(a.did, l)
 		default:
 			return false
@@ -555,6 +530,10 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (acti
 			report.Info("made " + activity.Path + " append-only")
 		case remote.ActivityJoined:
 			report.Info("added " + cmp.Or(me.name, "the deploy user") + " to the " + setup.AdmGroup + " group, which reads the system's logs, the activity log's rotated files among them")
+		case remote.ActivityMadeProjects:
+			report.Info("made " + activity.ProjectsDir + ", where the door writes each project user's activity lines")
+		case remote.ActivityOwnedProjects:
+			report.Info("gave " + activity.ProjectsDir + " back to the deploy user")
 		case remote.ActivityPutRotate:
 			report.Info("wrote " + setup.LogrotateFile + ": the system's logrotate rotates the activity log")
 		}
@@ -563,7 +542,7 @@ func applyActivity(h setupHost, f setup.Facts, rd setupRead, level string) (acti
 	run := activityRun(h.root, owner, cmp.Or(me.name, strconv.Itoa(me.uid)), group, rotate, strings.Join(actions, " "), level)
 	_, err := run.runSaid(&out, say, nil, func(err error) error { return fmt.Errorf("the activity log's run as root: %w", err) })
 	a.log = rootRunDid(len(actions) > 0, err, out.String(), remote.ActivityLogFailed, remote.ActivityMadeDir, remote.ActivityOwnedDir, remote.ActivityMadeLog,
-		remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined)
+		remote.ActivityOwnedLog, remote.ActivityFlagged, remote.ActivityJoined, remote.ActivityMadeProjects, remote.ActivityOwnedProjects)
 	a.rotated = rootRunDid(rotate != "", err, out.String(), remote.ActivityRotateFailed, remote.ActivityPutRotate)
 	return a, err
 }

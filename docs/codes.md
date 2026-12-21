@@ -35,9 +35,8 @@ are `admin-code` notes too, counted by the hour
 | W0013 | a project's label is one the server neither checks nor lets through | Read the label in the line above it, or in `<space>/refused.log`. Either give it a vet (`door: vets:`, for a service's label: a vet's label on an image is refused), or, when nothing on the server acts on it, list it under `door: labels:`, as the key or as its namespace with a trailing `*`, or have the project remove the label. |
 | W0014 | the server's settings for project users cannot be read, so every project user is refused | Run `devopsy @devopsy@<server>: --project-users`, which says what does not read: fix the deploy user's `~/.config/devopsy/config.yaml` (`door:`, `releases:`) or its `door/users/` entries, give `door:` its `space:` (`--project-users setup`), mount or make the release root again, or, for a project's id that does not read, remove that file and add the user again. |
 | W0015 | the server could not update its records of project users | Look in `<space>/refused.log` for what failed (a disk full, a file's owner or mode changed) under the deploy user's `~/.config/devopsy/door/`, and fix it there. |
-| W0016 | the server's activity log does not take devopsy's lines | Run `devopsy @<server> --server-setup`, which puts back the log's directory and file, their owners and modes (unless their path is refused, which it says), and writes its own line, which ends the warning once the log takes it; it warns again when the log does not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; else fix what kept it from being put back, said above it. |
+| W0016 | the server's activity log does not take devopsy's lines | Run `devopsy @<server> --server-setup`, which puts back the log's directory and file and the projects' directory, their owners and modes (unless their path is refused, which it says), and writes its own line, which ends the warning once the log takes it; it warns again when the log does not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; else fix what kept it from being put back, said above it. |
 | W0017 | what the server's last shutdown stopped was not started again | Run `devopsy @devopsy@<server>: --server-setup`, which starts `devopsy-boot.service` again (`--upgrade` starts it too). The unit starts the containers listed in `shutdown-stopped`, beside the deploy user's `server.yaml`, keeps in that file only the containers it could not start (for example because compose and Docker both refused one), and removes the file when none are left. It also ends the shutdown's hold on new changes: while the file `/var/lib/devopsy/shutdown/closed` exists, no release or other change begins on the server, and while `closed.<user>` beside it exists, none of that project user's begins. To see why the containers were not started before, run `journalctl -u devopsy-boot.service` as root. For a container meant to stay down, remove the container or `shutdown-stopped`: either clears the code once the shutdown's hold on new changes has ended. |
-| W0018 | a file of the server's activity log cannot be read | Run `devopsy @<server> --server-setup`, which adds the deploy user to `adm`, the group that reads the log's rotated files, and puts back the log's directory and file, their owners and modes (unless their path is refused, which the setup says). Then run `devopsy @<server>: --activity` with the project user's `--since`: it names each rotated file it cannot read. A session of the deploy user's opened before the setup is not in `adm` until its next login, so a file named from such a session is not proven damaged. A file still named after that login is damaged, so move it out of `/var/lib/devopsy/`, unless its owner or mode was changed by hand, which the next rotation puts back. |
 
 ## W0001
 
@@ -166,38 +165,20 @@ something or gives access: a stop or a read goes on.
 
 ## W0016
 
-devopsy appends a line to the server's activity log
-(`/var/lib/devopsy/activity.log`) for each operation. A line the log
-does not take fails no operation, except a project user's request that
-starts something or gives access: the door refuses that request for
-now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
-devopsy counts the lines the log does not take in `activity-unwritten`
-beside the deploy user's `server.yaml`, and removes the count once a
-line goes through: `--server-info` warns while the count is there. It
-also warns for each project user whose last line the log did not take,
-naming the user, until the door writes a line for that user again, or
-until the deploy user's next command that writes the door's counts (a
-sweep of the log, `--gc`) finds that the log and that user's state take
-writes again.
+A line was not written to the server's activity log
+(`/var/lib/devopsy/activity.log`), where devopsy appends a line for
+each operation, or to a project's file under
+`/var/lib/devopsy/projects/`, where the door appends a line for each
+project user's request.
 
-The log stops taking lines when its file is gone from its directory,
-the file's owner or mode changed, or the disk is full. The door also
-refuses a project user's request that starts something or gives access
-when it cannot write the project's state under `door/activity` beside
-the deploy user's `server.yaml`, so the disk that holds `server.yaml`
-needs room too. `--server-info` warns while `door/activity` takes no
-file, or, where `door/activity` was never made, while the door's own
-directory takes none. The warning's fix names a disk to free only when
-that disk is full; otherwise it says to find and undo what keeps the
-log or `door/activity` from taking writes (for example an immutable
-attribute, an owner or a mode).
+The log or a project's file stops taking lines when it is gone from its
+directory, when its owner or mode changed, or when the disk is full.
 
-## W0018
+A line not taken fails no operation, except a project user's request
+that starts something or gives access: the door refuses that request
+for now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
 
-A project user's `--activity` reads the server's activity log through
-the door, as the deploy user. The door says `W0018` when it cannot read
-a rotated file of the log within `--since` (the deploy user is not in
-`adm`, or the file is a damaged `.gz`), or cannot list the log's
-directory. It then shows only the lines newer than those it could not
-read
-([A project user's `--activity`](activity.md#a-project-users---activity)).
+devopsy counts the lines not taken in `activity-unwritten` beside the
+deploy user's `server.yaml`, and removes the count once a line goes
+through: `--server-info` warns while the count is there. What ends the
+warning is in [The file](activity.md#the-file).

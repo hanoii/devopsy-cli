@@ -39,7 +39,7 @@ func randomDoorLine(r *rand.Rand) Line {
 		Changed: list(), Same: list(), Verb: w(), Command: w(), Redirected: list(), What: w(), Key: w(), Comment: w(),
 		KeysLine: w(), For: w(), Lock: w(), Held: w(), Asked: w(), Code: w(), Flags: list(), Image: w(), Digest: w(),
 		Capped: w(), Hour: w(), Last: w(), User: strings.Repeat("u", 32), As: "devopsy-" + strings.Repeat("s", 24),
-		Project: "0123456789abcdef", Claim: r.IntN(2) == 0, By: w(), From: w(), Run: w(), Boot: w(), Pid: r.Int()}
+		Project: "0123456789abcdef", By: w(), From: w(), Run: w(), Boot: w(), Pid: r.Int()}
 }
 
 // A door's line always encodes, whatever its fields' lengths and bytes: a line of MaxDoorLine
@@ -59,7 +59,7 @@ func TestDoorLineAlwaysEncodes(t *testing.T) {
 		if len(b) > MaxDoorLine || json.Unmarshal(b, &got) != nil {
 			t.Fatalf("%s: a line of %d bytes that parses %v", l.Kind, len(b), json.Unmarshal(b, &got) == nil)
 		}
-		if got.Kind != l.Kind || got.Env != l.Env || got.As != l.As || got.Project != l.Project || got.Claim != l.Claim || got.Op != l.Op || got.User != l.User {
+		if got.Kind != l.Kind || got.Env != l.Env || got.As != l.As || got.Project != l.Project || got.Op != l.Op || got.User != l.User {
 			t.Errorf("%s: kept %q %q %q %q, want %q %q %q %q", l.Kind, got.Kind, got.Env, got.As, got.Project, l.Kind, l.Env, l.As, l.Project)
 		}
 	}
@@ -93,13 +93,11 @@ func TestDoorKindsWords(t *testing.T) {
 		{Line{Kind: KindSyncKeyAdded, Key: "SHA256:abc", Env: "shop/dev"}, "a sync's key SHA256:abc authorized for shop/dev"},
 		{Line{Kind: KindDoorRefused, Asked: "up", Exit: &two}, "the door refused up (to fix)"},
 		{Line{Kind: KindDoorRefused, Asked: "up", What: DoorRefusedVet, Exit: &four}, "the door refused up, by a vet's verdict (for now)"},
-		{Line{Kind: KindDoorRefused, Asked: "activity-read", Exit: &four}, "the door refused reading the activity log (for now)"},
+		{Line{Kind: KindDoorRefused, Asked: "sync-key", Exit: &four}, "the door refused authorizing a sync's key (for now)"},
 		{Line{Kind: KindDoorRefused}, "the door refused a request"},
-		{Line{Kind: KindNotWritten, Capped: KindCompose, Verb: "up", Env: "shop/prod"}, "lines past their cap on shop/prod not written: compose up"},
-		{Line{Kind: KindNotWritten, Capped: KindDoorRequest, What: DoorRemoved, For: "shop"}, "lines past their total in shop's environments not written: door-request (a container removed)"},
-		// The door's lines about a project user's claims, never one of them.
-		{Line{Kind: KindNotWritten, Capped: KindSwitch, Env: "shop/prod", Claim: true}, "claims past their cap on shop/prod not written: switch"},
-		{Line{Kind: KindNotWritten, Capped: KindSnapshot, For: "shop", Claim: true}, "claims past their total in shop's environments not written: snapshot"},
+		{Line{Kind: KindNotWritten, Capped: KindCompose, Verb: "up", Env: "shop/"}, "lines past the hour's activity-lines not written: compose up"},
+		{Line{Kind: KindNotWritten, Capped: KindDoorRequest, What: DoorRemoved, Env: "shop/"}, "lines past the hour's activity-lines not written: door-request (a container removed)"},
+		{Line{Kind: KindNotWritten, Capped: KindDoorRefused, Env: "shop/"}, "lines past the hour's activity-lines not written: door-refused"},
 	} {
 		k, _ := KindOf(c.l.Kind)
 		if got := k.Words(c.l); got != c.want {
@@ -134,16 +132,16 @@ func TestLinesFitAPage(t *testing.T) {
 	}
 }
 
-// A line says whose it is in its first keys, after t: as, project and claim, so a line cut short
-// anywhere after them still says it was a project user's, and a claim.
+// A line says whose it is in its first keys, after t: as and project, so a line cut short
+// anywhere after them still says it was a project user's.
 func TestLinesSayWhoseFirst(t *testing.T) {
 	t.Parallel()
-	l := Line{T: "2026-12-01T14:02:11.412Z", Kind: KindRelease, Phase: PhaseEnd, Result: ResultOK, Env: "shop/prod", User: "devopsy", As: "devopsy-shop", Project: "00000000000000aa", Claim: true}
+	l := Line{T: "2026-12-01T14:02:11.412Z", Kind: KindRelease, Phase: PhaseEnd, Result: ResultOK, Env: "shop/prod", User: "devopsy", As: "devopsy-shop", Project: "00000000000000aa"}
 	b, err := Encode(l, time.Now(), MaxDoorLine)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"t":"2026-12-01T14:02:11.412Z","as":"devopsy-shop","project":"00000000000000aa","claim":true,`; !strings.HasPrefix(string(b), want) {
+	if want := `{"t":"2026-12-01T14:02:11.412Z","as":"devopsy-shop","project":"00000000000000aa",`; !strings.HasPrefix(string(b), want) {
 		t.Errorf("a line starts %q, want %q", b, want)
 	}
 }

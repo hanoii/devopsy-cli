@@ -677,9 +677,10 @@ each on the project's own: `docker images`, `docker exec` or `docker
 logs` are refused, where `docker compose images`, `exec` and `logs` work
 on its own services.
 
-Its `--activity` shows its own project's lines of the server's activity
-log, and nothing of another project's or the server's own ([A project
-user's `--activity`](activity.md#a-project-users---activity)).
+What the door does for a project user is written to the project's own
+activity file, which the server's admin reads with the server's
+activity log ([Behind the door](activity.md#behind-the-door)). A
+project user's `--activity` is refused.
 
 In a release, devopsy sets `DEVOPSY_PROJECT_ID` to the project's id
 ([Setting up a server](#setting-up-a-server)), over any value of the
@@ -852,16 +853,14 @@ under way, and cuts it. The start after a shutdown leaves a project
 user's project down where `--status` shows an operation cut
 ([Shutdown](servers.md#shutdown)).
 
-`activity-lines` is how many lines an hour the activity log takes for
-what the door does for the project user, 200 by default
-([Behind the door](activity.md#behind-the-door)), and as many again
-for the lines the project user's devopsy asks the door to write
-([A project user's devopsy](activity.md#a-project-users-devopsy)). Reaching that number
-never refuses a request. The door refuses for now a request that
-starts something or gives access when the log does not take the
-request's line, as that section says. A `stop` or a `down` given a time
-(`-t`, `--timeout`) is such a request, and so is a `stop`, a `down` or
-an `rm -s` when a service in the compose file has a `pre_stop` hook.
+`activity-lines` is how many lines an hour the door writes to the
+project's activity file, 200 by default. Reaching that number never
+refuses a request: the lines past it are left out. What the door does
+refuse, for now, is a request that starts something or gives access
+when the file does not take the request's line. A `stop` or a `down`
+given a time (`-t`, `--timeout`) is such a request, and so is a `stop`,
+a `down` or an `rm -s` when a service in the compose file has a
+`pre_stop` hook ([Behind the door](activity.md#behind-the-door)).
 
 devopsy knows no URL, so it cannot tell whether a Traefik label routes
 another project's domain. A program of the server's own can: `vets` in

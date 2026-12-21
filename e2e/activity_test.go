@@ -31,7 +31,8 @@ func activityLogOn(t *testing.T, name string, run func(*testing.T, string) (stri
 	t.Helper()
 	setupRecordOn(t, run)
 	t.Cleanup(func() { asRoot(t, name, "rm -rf "+activityDir) })
-	if out, code := asRoot(t, name, "install -d -m 0751 -o root -g devopsy "+activityDir+" && install -m 0640 -o devopsy -g devopsy /dev/null "+activity.Path); code != 0 {
+	if out, code := asRoot(t, name, "install -d -m 0751 -o root -g devopsy "+activityDir+" && install -m 0640 -o devopsy -g devopsy /dev/null "+activity.Path+
+		" && install -d -m 0700 -o devopsy -g devopsy "+activity.ProjectsDir); code != 0 {
 		t.Fatalf("the activity log (%d): %s", code, out)
 	}
 }

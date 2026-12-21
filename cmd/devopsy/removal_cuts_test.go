@@ -77,8 +77,6 @@ func newRemovalCutIn(t *testing.T, home string) *removalCut {
 	write(t, c.entry, "project: shop\n", 0o600)
 	c.id = door.ProjectIDFileOf(doorDir, "shop")
 	write(t, c.id, "00000000000000aa\n", 0o600)
-	// Its reads' lock, which the flush of its turns leaves.
-	write(t, doorReadLockOf(turnsUnder(doorDir, "00000000000000aa")), "", 0o600)
 	write(t, door.LiveUsersOf(doorDir), who+" shop 00000000000000aa\n", 0o600)
 	write(t, door.GenerationCounterOf(doorDir, "shop"), "2\n", 0o600)
 	write(t, door.GenerationLockOf(doorDir, "shop", 2), "", 0o600)
@@ -460,8 +458,7 @@ func (c *removalCut) destroyedLeft(s *destroyServer) []string {
 	}
 	for name, f := range map[string]string{"its entry": c.entry, "its id": c.id, "its sync keys": c.syncKeys, "its logins": c.logins, "its record": c.record,
 		"its end's mark": c.ending, "its removal's mark": c.removing, "its destroy's mark": c.destroying,
-		"its reads' lock": doorReadLockOf(turnsUnder(filepath.Dir(filepath.Dir(c.id)), "00000000000000aa")),
-		"its keys' lock":  filepath.Join(filepath.Dir(c.keys), ".devopsy-shop.lock"), "its sync keys' lock": filepath.Join(filepath.Dir(c.syncKeys), ".devopsy-shop.lock"),
+		"its keys' lock": filepath.Join(filepath.Dir(c.keys), ".devopsy-shop.lock"), "its sync keys' lock": filepath.Join(filepath.Dir(c.syncKeys), ".devopsy-shop.lock"),
 		"its tree": s.tree, "its home": s.home, "its Unix user": filepath.Join(s.state, "users", "devopsy-shop"),
 		"its mnt": filepath.Join(c.space, "mnt", "shop-prod"), "its mnt with no claim": filepath.Join(c.space, "mnt", "shop-stage"),
 		"its sealed copies": filepath.Join(c.space, "sealed", "shop"), "its clones": filepath.Join(c.space, "clones", "shop"), "its work": filepath.Join(c.space, "work", "shop-1")} {
