@@ -197,14 +197,46 @@ func TestUpgradeWritesItsLine(t *testing.T) {
 // --server-info shows the log's size, and W0016 while lines are counted, with the setup's fix,
 // the log gone included (W0016's first cause); the fix puts the log back and writes its line,
 // which ends the warning, and never a project's file's, which only that file's next line ends.
+// It counts the last day's errors and warnings by their syslog copy as info, the server's log's
+// and a project's file's, with --activity as its hint, and says nothing of a day with none.
 func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
 		t.Fatalf("(%d):\n%s", code, out)
 	}
+	// Its exit as it is with no count (3 where the machine lacks a tool, as macOS does), which
+	// the count, info, leaves as it is.
+	out, was := s.run(nil, "@devopsy@one:", "--server-info")
+	if strings.Contains(out, "in the last day") {
+		t.Errorf("a day of info lines alone (%d):\n%s", was, out)
+	}
+	at := func(ago time.Duration) string { return activity.Time(time.Now().Add(-ago)) }
+	appendTo := func(path string, lines ...string) {
+		t.Helper()
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if _, err := f.WriteString(strings.Join(lines, "\n") + "\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendTo(filepath.Join(host, activity.Path),
+		`{"t":"`+at(48*time.Hour)+`","kind":"release","phase":"end","env":"shop/prod","result":"failed"}`,
+		`{"t":"`+at(time.Hour)+`","kind":"release","phase":"end","env":"shop/prod","result":"failed"}`,
+		`{"t":"`+at(time.Hour)+`","kind":"rollback","phase":"end","env":"shop/prod","result":"ok"}`,
+		`{"t":"`+at(time.Minute)+`","kind":"sync","phase":"end","env":"shop/dev","result":"cut"}`)
+	appendTo(filepath.Join(host, activity.ProjectsDir, "shop1.log"),
+		`{"t":"`+at(time.Minute)+`","as":"shop1","kind":"door-refused","phase":"note","asked":"up","code":"W0013"}`)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-info"); code != was ||
+		!strings.Contains(strings.Join(strings.Fields(out), " "), "activity log: 1 error and 2 warnings in the last day") ||
+		!strings.Contains(out, "devopsy @devopsy@one: --activity") {
+		t.Errorf("a day with an error and two warnings (%d):\n%s", code, out)
+	}
 	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "x", 0o600)
-	out, _ := s.run(nil, "@devopsy@one:", "--server-info")
+	out, _ = s.run(nil, "@devopsy@one:", "--server-info")
 	if !strings.Contains(out, "activity log /var/lib/devopsy/activity.log, ") || !strings.Contains(out, "W0016: an activity file on the server does not take devopsy's lines") ||
 		!strings.Contains(out, "lines of devopsy's not taken since the last one it took: 1,") {
 		t.Errorf("%s", out)

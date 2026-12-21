@@ -71,6 +71,10 @@ Under the view, the last release, rollback or restore that did not go
 live cleanly is named with the `--log` command that shows why, until a
 later one goes live in its environment.
 
+[`--server-info`](servers.md#--server-info) counts the last day's errors
+and warnings, by the severity their [syslog copies](#the-syslog-copy)
+get, and offers `--activity` to see them.
+
 `--json` prints the lines as they are, one JSON object a line, for
 agents and log shippers, an operation still open as `{"open":<its
 start>,"state":"running"}` (or `"cut"`) after them. A

@@ -51,6 +51,23 @@ func Severity(l Line) int {
 	return s
 }
 
+// Troubles counts the lines of es that are errors and warnings by their copy's severity
+// (Severity), a line that does not parse counted as neither: --server-info's count of a day.
+func Troubles(es []Entry) (errs, warns int) {
+	for _, e := range es {
+		if !e.Parsed {
+			continue
+		}
+		switch Severity(e.Line) {
+		case SeverityErr:
+			errs++
+		case SeverityWarning:
+			warns++
+		}
+	}
+	return errs, warns
+}
+
 // SaysCode says whether l says a code for the server's admin: an admin-code note, or a door's
 // refusal that said one.
 func SaysCode(l Line) bool {
