@@ -194,7 +194,9 @@ func (w *doorLines) note(l activity.Line) {
 // its wait announced once it goes on (doorLockQuiet) and bounded (doorLockWait, within the
 // request's bound, shared by its tries): the door's output is held while the lock is (lockHold,
 // heldOut) and said after it is let go, since a caller that does not read its pipe would hold
-// the door there. A file rotated by the turn is taken again, within the same bound. A wait that
+// the door there. A file rotated by the turn is taken again whatever is left of the bound, which
+// still bounds the wait for the new file's lock: a rotation is the turn's own work, never a wait,
+// and leaves an empty file, which a turn rotates again only once it is past max_size. A wait that
 // ran out is l's error (turnRanOut), counted in no file of the server's: a project user's own
 // lock is no condition of the server's. A lock or a turn that fails otherwise is counted
 // unwritten (W0016) and is l's error (lineUnwritten). waited says the lock was not free at
@@ -226,7 +228,7 @@ func (w *doorLines) take(l activity.Line) (waited bool, err error) {
 		lock.Close()
 		held.let()
 		switch {
-		case errors.Is(err, activity.ErrRotated) && time.Now().Before(bound.deadline):
+		case errors.Is(err, activity.ErrRotated):
 			continue
 		case err != nil:
 			return waited, lineUnwritten(err)

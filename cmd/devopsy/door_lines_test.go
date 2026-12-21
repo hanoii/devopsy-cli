@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -278,6 +279,41 @@ func TestDoorTakesTheFileThatReplacedItsLock(t *testing.T) {
 			}
 			if ls := activityLinesAt(t, log); len(ls) != 1 || ls[0].Verb != "up" {
 				t.Errorf("its line: %+v", ls)
+			}
+		})
+	}
+}
+
+// A line whose turn rotated its project's file (activity.ErrRotated) is written to the new file
+// whatever is left of the request's bound, which still bounds the wait for that file's lock: a
+// rotation is the turn's own work, never a wait, and a line said not taken would refuse a start
+// and leave the project its rotated file alone. With none left, the bound leaves the line a
+// millisecond (sharedBound.within), and reading back the file's lines, ones cut short, takes the
+// turn past it.
+func TestDoorWritesTheLineThatRotatedItsFile(t *testing.T) {
+	t.Parallel()
+	for _, left := range []string{"time left", "none left"} {
+		t.Run(left, func(t *testing.T) {
+			t.Parallel()
+			file := filepath.Join(t.TempDir(), "shop.log")
+			old := strings.Repeat(`{"t":"x`+"\n", 16<<10)
+			write(t, file, old, 0o600)
+			bound := newSharedBound(time.Minute)
+			if left == "none left" {
+				bound = newSharedBound(-time.Second)
+			}
+			w := newDoorLines(activity.Log{Path: file}, activity.Project{Path: file, Lines: 1024, MaxSize: 1}, "devopsy-shop", "shop", testProjectID, testOp, "up", bound)
+			w.say = report.New(io.Discard, false, 0)
+			l := w.line(activity.KindCompose)
+			l.Verb = "up"
+			if _, err := w.fact(l); err != nil {
+				t.Fatalf("a line whose turn rotated its file: %v, the file left %q, want it written to the new file", err, readString(file))
+			}
+			if ls := activityLinesAt(t, file); len(ls) != 1 || ls[0].Verb != "up" {
+				t.Errorf("the new file's lines: %+v, want the one line", ls)
+			}
+			if readString(file+".1") != old {
+				t.Errorf("the rotated file does not hold the lines before the rotation")
 			}
 		})
 	}
