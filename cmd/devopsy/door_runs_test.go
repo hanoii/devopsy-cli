@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,30 +270,42 @@ func TestARunUnrecordedRefusesItsStarts(t *testing.T) {
 }
 
 // A record whose write fails leaves no file behind (recordDoorRun), here under a file size limit
-// of none, which takes the file and none of its bytes as a full disk would.
-//
-// Not parallel: it sets the process's file size limit.
+// of none, which takes the file and none of its bytes as a full disk would. In a helper process
+// (recordRunHelper): under that limit in the test's own, go test's log of the run fails to write
+// and fails the package however its tests went.
 func TestARunUnrecordedLeavesNoFile(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("a run is recorded by its start, read from /proc")
 	}
-	var was unix.Rlimit
-	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &was); err != nil {
-		t.Fatal(err)
+	cmd := exec.Command(os.Args[0], "-test.run", "^$")
+	cmd.Env = append(os.Environ(), "DEVOPSY_TEST_RECORD_RUN="+filepath.Join(t.TempDir(), "runs"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Errorf("a record under no file size: %v\n%s", err, out)
 	}
-	dir := filepath.Join(t.TempDir(), "runs")
-	none := unix.Rlimit{Cur: 0, Max: was.Max}
-	if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &none); err != nil {
-		t.Fatal(err)
+}
+
+// recordRunHelper records its own run in dir under a file size limit of none, for
+// TestARunUnrecordedLeavesNoFile, exiting 1 with what went wrong: a record written, or its file
+// left behind.
+func recordRunHelper(dir string) {
+	var l unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &l); err != nil {
+		fmt.Println(err)
+		os.Exit(1)
 	}
-	_, err := recordDoorRun(dir, os.Getpid())
-	if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &was); err != nil {
-		t.Fatal(err)
+	l.Cur = 0
+	if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &l); err != nil {
+		fmt.Println(err)
+		os.Exit(1)
 	}
-	if err == nil {
-		t.Fatal("a record past the file size limit was written")
+	if _, err := recordDoorRun(dir, os.Getpid()); err == nil {
+		fmt.Println("a record past the file size limit was written")
+		os.Exit(1)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, strconv.Itoa(os.Getpid()))); err == nil {
-		t.Error("a record whose write failed left its file")
+		fmt.Println("a record whose write failed left its file")
+		os.Exit(1)
 	}
+	os.Exit(0)
 }
