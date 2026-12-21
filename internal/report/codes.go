@@ -73,7 +73,8 @@ var DoorRecordsUnwritten = Code{"W0015", "the server could not update its record
 
 // ActivityUnwritten: the server's activity log did not take devopsy's last lines (its file gone
 // from its directory, a disk full, an owner or a mode changed), counted beside the deploy
-// user's server.yaml until a line goes through.
+// user's server.yaml until a line goes through, or a project's file its project's lines, counted
+// apart until that file takes one.
 var ActivityUnwritten = Code{"W0016", "the server's activity log does not take devopsy's lines"}
 
 // ShutdownLeft: the server's last shutdown stopped containers in order, and no start after

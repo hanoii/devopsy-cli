@@ -510,9 +510,10 @@ deploy user's next operation, its `.1` with it, so a removed project
 user's lines stay until then.
 
 When the door cannot write a request's line (the disk is full, a write
-fails, or the project's file cannot be opened), it counts the line as
-one the log did not take (`W0016`, [Codes](codes.md#w0016)). What
-happens to the request depends on what it does:
+fails, or the project's file cannot be opened), it counts the line in
+the project's own count (`W0016`, [Codes](codes.md#w0016)), which only
+the project's next line taken ends. What happens to the request depends
+on what it does:
 
 - a request that starts something or gives access is refused for now,
   with nothing changed, and the door tells the project user to report
@@ -605,7 +606,10 @@ hour, and the same again in that hour is left out
   ([Behind the door](#behind-the-door)). The line is counted, and `--server-info` and `--server-setup` warn with `W0016`
   ([Codes](codes.md#w0016)) until a line goes through: `--server-setup`
   then applies, if only to write its own line, which ends the warning
-  once the log takes it. On a server
+  once the log takes it. A project's file has a count of its own,
+  which `--server-info` names by the project and only a line that file
+  takes ends: once the cause is fixed, the project's next request ends
+  it, and a count nothing adds to for `max_age` is removed. On a server
   `--server-setup` never set up, nothing is written or counted.
 - Lines are removed by their age only; devopsy has no command that
   removes or edits them.

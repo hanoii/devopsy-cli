@@ -71,10 +71,22 @@ type ActivityFact struct {
 	// an apply's own line shows taken again or counts once more (report.ActivityUnwritten).
 	Size      int64 `json:"size,omitempty"`
 	Unwritten int64 `json:"unwritten,omitempty"`
+	// ProjectsUnwritten are the projects' files that did not take lines since they last took
+	// one, each its own count, which only a line that file takes ends: no apply's line does.
+	ProjectsUnwritten []ProjectUnwritten `json:"projects_unwritten,omitempty"`
 	// ProjectsMissing: no projects' files' directory (activity.ProjectsDir); ProjectsWrong: its
 	// owner, group or mode not devopsy's.
 	ProjectsMissing bool `json:"projects_missing,omitempty"`
 	ProjectsWrong   bool `json:"projects_wrong,omitempty"`
+}
+
+// ProjectUnwritten is a project's file's count of lines it did not take (ActivityFact).
+type ProjectUnwritten struct {
+	// Project is the project's name, else its file's (its id, or its user's login).
+	Project string `json:"project"`
+	// Count is the lines not taken, and File the count's file.
+	Count int64  `json:"count"`
+	File  string `json:"file"`
 }
 
 // Changes says whether an apply changes something of the log, or writes the line that shows

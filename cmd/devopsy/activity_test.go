@@ -196,7 +196,7 @@ func TestUpgradeWritesItsLine(t *testing.T) {
 
 // --server-info shows the log's size, and W0016 while lines are counted, with the setup's fix,
 // the log gone included (W0016's first cause); the fix puts the log back and writes its line,
-// which ends the warning.
+// which ends the warning, and never a project's file's, which only that file's next line ends.
 func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
@@ -221,11 +221,18 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Contains(out, "W0016") {
 		t.Errorf("W0016 after its fix, on a log that takes lines:\n%s", out)
 	}
-	// A count alone: the fix writes its line and says the log takes lines again.
+	// A count alone: the fix writes its line and says the log takes lines again. A project's
+	// file's count is its own, named by its project, and the server's log taking a line leaves it.
 	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)
+	project := filepath.Join(filepath.Dir(s.root), "home", activityUnwritten+"-shop1")
+	write(t, project, "xxx", 0o600)
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "it takes devopsy's lines again, 2 of them lost before it") {
 		t.Errorf("its fix of a count alone (%d):\n%s", code, out)
 	}
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Count(out, "W0016") != 1 || !strings.Contains(out, "project shop1's") || !strings.Contains(out, activityUnwritten+"-shop1;") {
+		t.Errorf("a project's count after the server's log took a line, want it alone warned:\n%s", out)
+	}
+	os.Remove(project)
 	// A log that takes no line still (here a pipe, which it refuses, with the sysctl file to
 	// put back so the apply runs): the fix says W0016 stands, its own line not taken either.
 	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "xx", 0o600)

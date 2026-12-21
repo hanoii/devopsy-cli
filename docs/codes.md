@@ -178,7 +178,9 @@ A line not taken fails no operation, except a project user's request
 that starts something or gives access: the door refuses that request
 for now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
 
-devopsy counts the lines not taken in `activity-unwritten` beside the
-deploy user's `server.yaml`, and removes the count once a line goes
-through: `--server-info` warns while the count is there. What ends the
-warning is in [The file](activity.md#the-file).
+devopsy counts the lines the log did not take in `activity-unwritten`
+beside the deploy user's `server.yaml`, and a project's file's in
+`activity-unwritten-<project id>` beside it. A count is removed once its
+own file takes a line: `--server-info` warns while a count is there,
+naming the project for a project's count. What ends the warning is in
+[The file](activity.md#the-file).

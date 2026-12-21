@@ -16,6 +16,7 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
+	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/howto"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -61,6 +62,59 @@ const activityUnwritten = "activity-unwritten"
 
 // activityUnwrittenFile is that file's path, "" with no home for it.
 func activityUnwrittenFile() string { return besideServerYAML(activityUnwritten) }
+
+// activityUnwrittenOf is the count beside server.yaml of the lines the project's file named name
+// (activity.ProjectFile) did not take, "" with no home for it: each project's file its own count,
+// ended only by a line that file takes, so one project's lines taken never hide another's lost.
+func activityUnwrittenOf(name string) string {
+	if f := activityUnwrittenFile(); f != "" {
+		return f + "-" + name
+	}
+	return ""
+}
+
+// projectsUnwritten are the projects' files' counts of lines not taken (activityUnwrittenOf),
+// each by its project's name where the door's settings name its user, else by its file's.
+func projectsUnwritten() []setup.ProjectUnwritten {
+	base := activityUnwrittenFile()
+	if base == "" {
+		return nil
+	}
+	des, err := os.ReadDir(filepath.Dir(base))
+	if err != nil {
+		return nil
+	}
+	var out []setup.ProjectUnwritten
+	var names map[string]string
+	for _, de := range des {
+		name, ok := strings.CutPrefix(de.Name(), activityUnwritten+"-")
+		file := filepath.Join(filepath.Dir(base), de.Name())
+		n := activity.UnwrittenCount(file)
+		if !ok || n == 0 {
+			continue
+		}
+		if names == nil {
+			names = doorProjectFiles()
+		}
+		out = append(out, setup.ProjectUnwritten{Project: cmp.Or(names[name], name), Count: n, File: file})
+	}
+	return out
+}
+
+// doorProjectFiles are the door's users' projects by their file's name (doorProject): their
+// project's id, else their login.
+func doorProjectFiles() map[string]string {
+	names := map[string]string{}
+	d, err := remote.ServerDoor()
+	if err != nil || d == nil {
+		return names
+	}
+	for login, u := range d.Users {
+		id, _, _ := readProjectID(door.ProjectIDFileOf(remote.DoorDir(), u.Project))
+		names[cmp.Or(id, login)] = u.Project
+	}
+	return names
+}
 
 // activityLine is a line of kind and phase with what every line of this devopsy carries: the
 // invocation's id (its session's, else its own), the login, what the session claims of who runs
@@ -314,6 +368,7 @@ func activityRead(h setupHost, me login, r remote.Releases) (*setup.ActivityFact
 		a.ProjectsWrong = !owned(fi, me.uid, strconv.Itoa(os.Getgid()), os.ModeDir|setup.ProjectsDirMode)
 	}
 	a.Unwritten = activity.UnwrittenCount(activityUnwrittenFile())
+	a.ProjectsUnwritten = projectsUnwritten()
 	user := cmp.Or(me.name, strconv.Itoa(me.uid))
 	text := setup.LogrotateText(user, a.Group, r.Activity.MaxSize, r.Activity.MaxDays)
 	rotation := rotationRead{fileFact(h, setup.ItemRotation, setup.LogrotateFile, text), text}

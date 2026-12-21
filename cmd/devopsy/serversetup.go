@@ -463,6 +463,11 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 			}
 			es = append(es, e)
 		}
+		// A project's file's count, its own: no apply's line ends it, only one that file takes.
+		for _, p := range a.ProjectsUnwritten {
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemActivity), Lines: []string{report.ActivityUnwritten.Msg(),
+				fmt.Sprintf("lines of project %s's requests not taken by its file since the last one it took: %d, counted in %s; its next line taken ends it", p.Project, p.Count, p.File)}})
+		}
 		if a.Flag == setup.FlagUnsupported {
 			entry(remote.StatusInfo, setup.ItemActivity, activity.Path+" is not append-only: the server keeps no such flag (its filesystem has none, or its root is a user namespace's)")
 		}

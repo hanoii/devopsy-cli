@@ -60,17 +60,25 @@ const doorLockQuiet = 2 * time.Second
 // activity: max_size, the server's settings runDoor read.
 func doorProject(settings remote.Releases, as, id string, lines int) activity.Project {
 	return activity.Project{Path: activity.ProjectFile(deployUserHost().path(activity.ProjectsDir), cmp.Or(id, as)), Lines: lines,
-		MaxSize: settings.Activity.MaxSize, Unwritten: activityUnwrittenFile()}
+		MaxSize: settings.Activity.MaxSize, Unwritten: activityUnwrittenOf(cmp.Or(id, as))}
 }
 
 // sweepProjects removes the projects' files not written for the server's activity: max_age
-// (activity.SweepProjects), each under its lock tried once.
+// (activity.SweepProjects), each under its lock tried once, and their counts of lines not taken
+// (activityUnwrittenOf) not counted to for as long: a project that asked nothing since, its user
+// dropped included, has nothing left to warn of.
 func sweepProjects() {
 	settings, err := remote.ReleaseSettings()
 	if err != nil {
 		return
 	}
-	activity.SweepProjects(deployUserHost().path(activity.ProjectsDir), time.Duration(settings.Activity.MaxDays)*24*time.Hour, time.Now(),
+	maxAge := time.Duration(settings.Activity.MaxDays) * 24 * time.Hour
+	for _, p := range projectsUnwritten() {
+		if fi, err := os.Stat(p.File); maxAge > 0 && err == nil && time.Since(fi.ModTime()) > maxAge {
+			_ = os.Remove(p.File)
+		}
+	}
+	activity.SweepProjects(deployUserHost().path(activity.ProjectsDir), maxAge, time.Now(),
 		func(path string) (func(), bool) {
 			l, err := pathlock.Open(path)
 			if err != nil {
