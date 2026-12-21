@@ -357,7 +357,7 @@ func TestDoorRefusesAStartItCannotWrite(t *testing.T) {
 		t.Helper()
 		code, out := run(false, verb)
 		if code == 0 || strings.Contains(out, "ARGS: compose ") ||
-			!strings.Contains(out, "devopsy: error: refused for now: the server could not log this request: try again\n") ||
+			!strings.Contains(out, "devopsy: error: refused: the server could not log this request\n") ||
 			!strings.Contains(out, report.ActivityUnwritten.ID) {
 			t.Errorf("%s with its line not taken (%d), want it refused for now:\n%s", verb, code, out)
 		}

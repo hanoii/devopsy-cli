@@ -279,7 +279,8 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 	// What the door could not keep (a line the log did not take, its run unrecorded): the
 	// admin's to fix, said with its code.
 	var u unkept
-	unwritten := errors.As(err, &u) && adminCode == ""
+	isUnkept := errors.As(err, &u)
+	unwritten := isUnkept && adminCode == ""
 	if unwritten {
 		adminCode = u.code.ID
 	}
@@ -295,18 +296,22 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 		}
 	}
 	// A wait for the project's turn that ran out writes no line, which would wait for it again.
-	// What the door could not keep is refused for now, as its words say, though said as a wait.
+	// What the door could not keep is refused for now in its line, and exits as a wait (exitOf).
 	kind := doorKindOf(err)
-	if errors.As(err, new(unkept)) {
+	if isUnkept {
 		kind = refusedForNow
 	}
 	doorRefuse(refusalLine{kind: kind, code: adminCode, none: errors.As(err, new(turnRanOut))}, what, func() {
 		sayVetWords(l, words)
-		if doorKindOf(err) == waitRanOut {
+		switch {
+		case isUnkept:
+			// The admin's to fix, said with its code: trying again changes nothing until then.
+			l.Error(unkeptLine(u.words))
+		case doorKindOf(err) == waitRanOut:
 			var ended waitEnded
 			errors.As(err, &ended)
 			l.Error(waitLine(string(ended)))
-		} else {
+		default:
 			l.Fail(err)
 		}
 		if unwritten {
@@ -350,6 +355,10 @@ func (s *doorSide) refused(err error) int { return doorRefused(s.exitOf(err), er
 // vet the request's time cut short): of the moment, so it says to try again, the next try
 // having its whole time.
 func waitLine(what string) string { return "refused for now: " + what + ": try again" }
+
+// unkeptLine is the door's one line for what it could not keep of a request (unkept), what its
+// words: the admin's to fix, so it says no "try again".
+func unkeptLine(what string) string { return "refused: " + what }
 
 // refusalLine is what a refusal's door-refused line says (doorRecord): its kind, whether a vet's
 // verdict refused it, and the id of a code said for the admin with it.
