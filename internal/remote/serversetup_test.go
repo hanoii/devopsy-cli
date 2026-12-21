@@ -381,6 +381,57 @@ exec "`+chmod+`" "$@"
 	}
 }
 
+// The projects' files' directory is made the deploy user's alone (0700), given back where it is
+// there with another mode, and refused, said, where its name is a link.
+func TestActivityRootScriptMakesTheProjectsDirectory(t *testing.T) {
+	t.Parallel()
+	// The path as it is, no link in it (macOS's /var), so safe_path takes it.
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := filepath.Join(tmp, "host")
+	if err := os.MkdirAll(filepath.Join(host, "var", "lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(host, activity.ProjectsDir)
+	owner := strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid())
+	run := func() (string, error) {
+		c := exec.Command("sh", "-c", ActivityRootScript, "sh", host, owner, "deploy", "", "", "dir log projects")
+		// chown is in /usr/sbin on macOS.
+		c.Env = append(os.Environ(), "PATH="+os.Getenv("PATH")+":/usr/sbin:/sbin")
+		out, err := c.Output()
+		return string(out), err
+	}
+	mode := func() os.FileMode {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Mode()
+	}
+	if out, err := run(); err != nil || !slices.Contains(strings.Split(out, "\n"), ActivityMadeProjects) || mode() != os.ModeDir|setup.ProjectsDirMode {
+		t.Errorf("made (%v, %v):\n%s", err, mode(), out)
+	}
+	if err := os.Chmod(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err != nil || !slices.Contains(strings.Split(out, "\n"), ActivityOwnedProjects) || mode() != os.ModeDir|setup.ProjectsDirMode {
+		t.Errorf("given back (%v, %v):\n%s", err, mode(), out)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(tmp, p); err != nil {
+		t.Fatal(err)
+	}
+	out, err := run()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != RootSaid || !slices.Contains(strings.Split(out, "\n"), ActivityLogFailed) || mode()&os.ModeSymlink == 0 {
+		t.Errorf("a link refused (%v):\n%s", err, out)
+	}
+}
+
 // A failure inside the log's step (here its directory not made, /var/lib taking no new name)
 // leaves the rest of that step, said, and the rotation, a step of its own, is still put; the
 // run exits RootSaid.

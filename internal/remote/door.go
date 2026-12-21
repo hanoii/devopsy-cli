@@ -61,8 +61,8 @@ type DoorUser struct {
 	// ShutdownPriority is the shutdown priority it was given (shutdown.PriorityLabel), none
 	// when nil: the only one its labels may say, and the one a server's shutdown takes for it.
 	ShutdownPriority *int `yaml:"shutdown-priority"`
-	// ActivityLines is the lines of the door's facts the activity log takes of it in an hour,
-	// its caps following in proportion (activity.DoorCapsOf); the default when nil.
+	// ActivityLines is the lines of the door's facts its project's file takes in an hour
+	// (activity.Project.Lines); activity.DoorLines when nil.
 	ActivityLines *int `yaml:"activity-lines"`
 	// Space, Vets, Labels, Others and Users are the server's, filled in by DoorSettingsOf.
 	Space  string    `yaml:"-"`

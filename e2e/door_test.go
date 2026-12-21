@@ -18,7 +18,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/remote"
-	"github.com/hanoii/devopsy-cli/internal/setup"
 	"github.com/hanoii/devopsy-cli/internal/uids"
 )
 
@@ -320,11 +319,9 @@ func doorUserOn(t *testing.T, alias, project string) string {
 
 // A project user added and removed on a real server writes the server's own lines, by its
 // project: the add's start and end, ok, and the removal's, ok, on no environment. A project
-// user's requests write the door's own lines, capped by the hour, and its devopsy's release
-// asks the door for its own lines, written as claims. A project user reads its own project's
-// lines alone, the rotated files' included, read through real sudo as the deploy user in adm,
-// another project user none of them, and a user made anew under the same name none of its
-// former tenant's; its --follow is refused.
+// user's requests write the door's own lines to its project's file, the deploy user's alone,
+// capped by the hour, which the admin's --activity reads with the server's log; the project
+// user's own --activity is refused before anything is read, and a removed user's lines stay.
 func TestDoorActivityE2E(t *testing.T) {
 	const project = "dooract"
 	name := doorServer(t)
@@ -357,14 +354,14 @@ func TestDoorActivityE2E(t *testing.T) {
 	}
 
 	// A project user's release and compose words through the door write the door's lines, its
-	// user's and project's, with the invocation's id, a read none; past its cap (3 lines of one
-	// kind on one environment, at activity-lines 20) a not-written line stands for the rest.
+	// user's and project's, with the invocation's id, a read none; past its cap (activity-lines
+	// 3) a not-written line stands for the rest.
 	const capped = "dooractcap"
 	recordDeployUser(t, name, "devopsy")
 	dir := doorProject(t, capped, "services:\n  web:\n"+doorService+"    command: [sleep, infinity]\n", nil)
 	user := "devopsy-" + capped
 	entry := "/home/devopsy/.config/devopsy/door/users/" + user + ".yaml"
-	if out, code := execIn(t, []string{"-w", "/", name}, `echo 'activity-lines: 20' >>`+entry); code != 0 {
+	if out, code := execIn(t, []string{"-w", "/", name}, `echo 'activity-lines: 3' >>`+entry); code != 0 {
 		t.Fatalf("the entry (%d): %s", code, out)
 	}
 	t.Cleanup(func() { op(t, dir, "devopsy @prod down") })
@@ -379,160 +376,54 @@ func TestDoorActivityE2E(t *testing.T) {
 	if out, code := op(t, dir, "devopsy @prod ps"); code != 0 {
 		t.Fatalf("ps (%d):\n%s", code, out)
 	}
-	var compose, over, reads int
+	var written, over, reads int
+	capID := ""
 	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
 		l := e.Line
-		// A count not yet written is a pending row, no line.
-		if l.As != user || e.Pending != "" {
+		if l.As != user {
 			continue
 		}
+		capID = l.Project
 		switch {
-		// A count's line stands for many requests and names none's op or login.
-		case l.Count > 0 && (l.Project == "" || !strings.HasPrefix(l.Env, capped+"/")):
-			t.Errorf("a door count's line without its project or environment: %+v", l)
-		case l.Count > 0:
+		// A not-written line stands for many requests and names none's op.
+		case l.Kind == activity.KindNotWritten && (l.Project == "" || l.Env != capped+"/"):
+			t.Errorf("a not-written line without its project or on another level: %+v", l)
+		case l.Kind == activity.KindNotWritten:
+			over++
 		case l.Project == "" || l.Op == "" || l.User != "devopsy" || !strings.HasPrefix(l.Env, capped+"/"):
 			t.Errorf("a door line without its project, op, login or environment: %+v", l)
 		case l.Kind == activity.KindCompose && l.Verb == "ps":
 			reads++
-		case l.Kind == activity.KindCompose:
-			compose++
-		case l.Kind == activity.KindNotWritten && l.Capped == activity.KindCompose:
-			over++
+		default:
+			written++
 		}
 	}
-	// The control: the cap's lines are written, the rest only counted behind a line of their
-	// verb (the release's pull and up among them).
-	if compose != 3 || over < 1 || reads != 0 {
-		t.Errorf("compose lines written %d (want 3), not-written lines %d (want 1 or more), reads written %d (want 0)", compose, over, reads)
+	// The control: the cap's lines are written, the rest behind a line of their kind and verb.
+	if written != 3 || over < 1 || reads != 0 {
+		t.Errorf("lines written %d (want 3), not-written lines %d (want 1 or more), reads written %d (want 0)", written, over, reads)
+	}
+	// Its file is the deploy user's alone, under the projects' directory.
+	file := activity.ProjectFile(activity.ProjectsDir, capID)
+	if out, code := asRoot(t, name, "stat -c '%U %a' "+activity.ProjectsDir+" "+file+" 2>&1"); code != 0 || strings.TrimSpace(out) != "devopsy 700\ndevopsy 600" {
+		t.Errorf("the projects' directory and %s's file (%d): %s", user, code, out)
 	}
 
-	// The project user's own devopsy asked the door for its release's lines: claims, its user's
-	// and project's, written by the door as the deploy user; none of a compose word, the door's
-	// facts being those.
-	var claimed []string
-	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
-		l := e.Line
-		if !l.Claim || e.Pending != "" {
-			continue
-		}
-		if l.As != user || l.Project == "" || l.User != "devopsy" || l.Env != capped+"/prod" || l.Kind == activity.KindCompose {
-			t.Errorf("a claim not its user's, or of a compose word: %+v", l)
-		}
-		claimed = append(claimed, l.Kind+" "+l.Phase+" "+l.Result)
+	// A project user's own --activity is refused before anything is read.
+	if out, code := op(t, "/", "devopsy @"+user+"@doorsrv: --activity --json 2>/dev/null"); code != 1 || strings.TrimSpace(out) != "" {
+		t.Errorf("%s's --activity (%d):\n%s", user, code, out)
 	}
-	for _, want := range []string{activity.KindRelease + " start ", activity.KindUpload + " note ", activity.KindSwitch + " note ", activity.KindRelease + " end ok"} {
-		if !slices.Contains(claimed, want) {
-			t.Errorf("the release's claims %q, want %q among them", claimed, want)
-		}
-	}
-
-	// A project user's own --activity, which the door reads for it: its project's lines alone,
-	// by its id, never the server's, another project's or the admin's session; the control, the
-	// admin's read above, holds all of them.
-	capID := ""
-	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
-		if e.Line.As == user && e.Line.Project != "" {
-			capID = e.Line.Project
-		}
-	}
-	// ownRead is who's read, every line of it its one project's.
-	ownRead := func(who string) []activity.Entry {
-		t.Helper()
-		// Its stdout alone: the door's notices are on stderr.
-		out, code := op(t, "/", "devopsy @"+who+"@doorsrv: --activity --json 2>/dev/null")
-		if code != 0 {
-			t.Fatalf("%s's --activity --json (%d):\n%s", who, code, out)
-		}
-		var es []activity.Entry
-		for _, raw := range strings.Split(strings.TrimSpace(out), "\n") {
-			if e := activity.Parse(raw); raw != "" {
-				if !e.Parsed || e.Line.Project == "" || len(es) > 0 && e.Line.Project != es[0].Line.Project {
-					t.Errorf("%s's read: a line of no project or of another: %q", who, raw)
-				}
-				es = append(es, e)
-			}
-		}
-		return es
-	}
-	mine := 0
-	for _, e := range ownRead(user) {
-		l := e.Line
-		if l.Project != capID || l.Held != "" || l.Comment != "" || l.As == "" && (l.By != "" || l.From != "" || l.Run != "" || l.Pid != 0) {
-			t.Errorf("%s's read shows what it never shows: %+v", user, l)
-		}
-		if e.Pending == "" && e.Open == "" && l.As == user && l.Kind == activity.KindCompose && l.Count == 0 {
-			mine++
-		}
-	}
-	if capID == "" || mine != 3 {
-		t.Errorf("%s's read shows %d of its 3 compose lines (its id %q)", user, mine, capID)
-	}
-	// The log rotated as --server-setup rotates it, by logrotate through real sudo: the rotated
-	// files root's, group adm, 0640, which the door reads as the deploy user in adm. Its lines go
-	// to .1, then to .2.gz once another user's add fills the log again and it rotates again.
-	conf := setup.LogrotateText("devopsy", setup.AdmGroup, 10<<20, 366)
-	rotate := func() {
-		t.Helper()
-		if out, code := asRoot(t, name, "logrotate -f -s /tmp/devopsy-e2e-logrotate.state /tmp/devopsy-e2e-logrotate 2>&1"); code != 0 {
-			t.Fatalf("logrotate (%d): %s", code, out)
-		}
-	}
-	if out, code := asRoot(t, name, "usermod -aG "+setup.AdmGroup+" devopsy && printf '%s' "+quote(conf)+" >/tmp/devopsy-e2e-logrotate"); code != 0 {
-		t.Fatalf("the rotation's setup (%d): %s", code, out)
-	}
-	t.Cleanup(func() { asRoot(t, name, "rm -f /tmp/devopsy-e2e-logrotate /tmp/devopsy-e2e-logrotate.state") })
-	rotate()
-	// Another project user reads none of it.
-	other := doorUser(t, "dooractother")
-	t.Cleanup(func() { op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove dooractother") })
-	rotate()
-	if out, code := asRoot(t, name, "stat -c '%n %U:%G %a' "+activity.Path+".1 "+activity.Path+".2.gz 2>&1"); code != 0 ||
-		strings.TrimSpace(out) != activity.Path+".1 root:adm 640\n"+activity.Path+".2.gz root:adm 640" {
-		t.Fatalf("the rotated files (%d): %s", code, out)
-	}
-	otherShown := false
-	for _, e := range ownRead(other) {
-		if l := e.Line; l.Project == capID || l.As == user || l.For == project {
-			t.Errorf("%s's read shows another project's line: %+v", other, l)
-		}
-		otherShown = otherShown || e.Line.Kind == activity.KindProjectUserAdd
-	}
-	// Its add, in .1 now, and the compose lines in .2.gz: a door that does not read them (sudo
-	// with no adm in its groups) shows neither, and says W0018.
-	rotated := 0
-	for _, e := range ownRead(user) {
-		if e.Pending == "" && e.Open == "" && e.Line.As == user && e.Line.Kind == activity.KindCompose && e.Line.Count == 0 {
-			rotated++
-		}
-	}
-	if !otherShown || rotated != 3 {
-		said, _ := op(t, "/", "devopsy @"+user+"@doorsrv: --activity 2>&1 >/dev/null")
-		t.Errorf("the reads of the rotated files: %s's add shown %v, %s's compose lines %d of 3; the door said:\n%s", other, otherShown, user, rotated, said)
-	}
-	// --follow is refused before anything is read, never a read with no end.
-	if out, code := op(t, "/", "timeout 60 devopsy @"+user+"@doorsrv: --activity --follow 2>&1"); code != 1 {
-		t.Errorf("%s's --activity --follow (%d):\n%s", user, code, out)
-	}
-	// A user made anew under the same name reads nothing of the one before it, whose lines the
-	// log keeps.
+	// A user removed: the admin still reads its lines.
 	if out, code := op(t, "/", "devopsy @devopsy@doorsrv: --project-users remove "+capped+" --destroy --yes 2>&1"); code != 0 {
 		t.Fatalf("--project-users remove --destroy (%d):\n%s", code, out)
 	}
-	doorUser(t, capped)
 	kept := 0
 	for _, e := range activityJSON(t, "/", "@devopsy@doorsrv:") {
-		if e.Line.Project == capID {
+		if capID != "" && e.Line.Project == capID {
 			kept++
 		}
 	}
-	for _, e := range ownRead(user) {
-		if e.Line.Project == capID {
-			t.Errorf("%s made anew reads its former tenant's line: %+v", user, e.Line)
-		}
-	}
 	if kept == 0 {
-		t.Errorf("the log holds no line of the former %s's", user)
+		t.Errorf("no line of the former %s's is read", user)
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,10 +23,12 @@ import (
 
 // doorLines is the door's writer of the activity log's lines for one request
 // (internals/activity.md): what the door let through (fact) and what it refused, gave up or
-// said (note), each line the door's own, its fields filled by fill, never a caller's word.
-// begin makes it once it read the user's id; nil where the server writes no log.
+// said (note), each line the door's own, its fields filled by fill, never a caller's word,
+// written to its project's file (activity.Project), never the server's log. begin makes it once
+// it read the user's id; nil where the server writes no log.
 type doorLines struct {
-	log activity.Log
+	// file is the project's file, its cap and its rotation.
+	file activity.Project
 	// user is the deploy user's login; as the project user's, and project its id, "" while
 	// it has none.
 	user, as, project string
@@ -41,222 +42,77 @@ type doorLines struct {
 	asked, env string
 	pid        int
 	boot       string
-	// turns is the directory of the project's turns (doorTurns), "" for none: each line is then
-	// appended as it is (a test's writer).
-	turns doorTurns
-}
-
-// doorTurns is where a writer's lines take their turn (activity.Log.DoorTurn): the project's
-// directory under the door's (doorTurnsDir), whose lines it counts (who) under which caps; the
-// lock tried once and never waited for (once, the server's own), else waited for within the
-// request's bound, said through say.
-type doorTurns struct {
-	dir   string
-	who   activity.DoorWho
-	caps  activity.DoorCaps
-	once  bool
+	// bound is the request's (nil for none), within which the lock's wait is bounded, and say
+	// what the wait is said on (the default logger for nil).
 	bound *sharedBound
 	say   *report.Logger
 }
 
-// doorTurnWait bounds a wait for a project's turn: a turn is a millisecond's work.
-const doorTurnWait = 10 * time.Second
+// doorLockWait bounds a wait for a project's file's lock: a turn is a millisecond's work.
+const doorLockWait = 10 * time.Second
 
-// doorTurnQuiet is how long a wait for a project's turn goes on before the door says it waits:
-// most end within milliseconds.
-const doorTurnQuiet = 2 * time.Second
+// doorLockQuiet is how long a wait for a project's file's lock goes on before the door says it
+// waits: most end within milliseconds.
+const doorLockQuiet = 2 * time.Second
 
-// doorTurnsDir is the directory of the turns of the project user as, by its id (its name while
-// it has none, which never reads as an id), under the door's: the deploy user's, which no
-// project user reaches; the server's own lines' under .server, a name no user's can be.
-func doorTurnsDir(as, id string) string {
-	if d := remote.DoorDir(); d != "" {
-		return turnsUnder(d, cmp.Or(id, as, activity.DoorServerTurns))
-	}
-	return ""
+// doorProject is the file of the project user as's lines, by its project's id id (its login
+// while it has none), as the door writes it: lines at most an hour, rotated past settings'
+// activity: max_size, the server's settings runDoor read.
+func doorProject(settings remote.Releases, as, id string, lines int) activity.Project {
+	return activity.Project{Path: activity.ProjectFile(deployUserHost().path(activity.ProjectsDir), cmp.Or(id, as)), Lines: lines,
+		MaxSize: settings.Activity.MaxSize, Unwritten: activityUnwrittenOf(cmp.Or(id, as))}
 }
 
-// turnsUnder is the turns' directory name (an id, a login, the server's) under the door's
-// directory doorDir.
-func turnsUnder(doorDir, name string) string { return filepath.Join(doorDir, "activity", name) }
-
-// doorFlushSweep bounds the flush a sweep runs: a sweep runs at most operations' starts.
-const doorFlushSweep = 2 * time.Second
-
-// flushDoorTurns writes what the projects' states under doorDir, the door's directory, owe the
-// log (activity.Log.FlushDoorTurns), until until (none for the zero time), only's directory alone
-// where set, each as its owner's (doorOwners): the turns' directory of a user the live users'
-// list does not name removed once it owes nothing. Nothing where the server has no door or
-// writes no log, or where the list or the config does not read, which would take every
-// directory for a user gone.
-func flushDoorTurns(doorDir string, until time.Time, only string) {
-	if doorDir == "" {
-		return
-	}
-	d, err := remote.ServerDoor()
+// sweepProjects removes the projects' files not written for the server's activity: max_age
+// (activity.SweepProjects), each under its lock tried once, and their counts of lines not taken
+// (activityUnwrittenOf) not counted to for as long: a project that asked nothing since, its user
+// dropped included, has nothing left to warn of.
+func sweepProjects() {
+	settings, err := remote.ReleaseSettings()
 	if err != nil {
 		return
 	}
-	owners, err := doorOwners(d, doorDir)
-	if err != nil {
-		return
-	}
-	flushDoorTurnsOf(doorDir, owners, until, only)
-}
-
-// flushDoorTurnsOf is flushDoorTurns with the owners read already (a drop's, read before it
-// removes the user, its user named as gone).
-func flushDoorTurnsOf(doorDir string, owners map[string]activity.DoorOwner, until time.Time, only string) {
-	user := currentLogin().name
-	stamp := func(l *activity.Line) { l.User = user }
-	doorActivityLog().FlushDoorTurns(filepath.Join(doorDir, "activity"), ownersOf(owners), stamp, only, until)
-}
-
-// ownersOf is owners as activity.DoorOwners.
-func ownersOf(owners map[string]activity.DoorOwner) activity.DoorOwners {
-	return func(name string) (activity.DoorOwner, bool) {
-		o, ok := owners[name]
-		return o, ok
-	}
-}
-
-// doorTurnsRead is what the door's turns' directory under doorDir says for W0016, as the deploy
-// user reads it: the directory, the project users whose sign is there (activity.DoorSigns), by
-// login as activity.DoorOwnerOf names their owner (the live users' list, d, the door's config,
-// or the state's last owner), and what keeps the nearest directory there is, the turns' or the
-// door's own, from taking a file (activity.DoorTakesFiles); nothing where the server has no door.
-func doorTurnsRead(d *remote.Door, doorDir string) (dir string, users []string, refused string) {
-	if doorDir == "" {
-		return "", nil, ""
-	}
-	if fi, err := os.Stat(doorDir); err != nil || !fi.IsDir() {
-		return "", nil, ""
-	}
-	dir = filepath.Join(doorDir, "activity")
-	probed := dir
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		// Never made: the disk that kept it from being made refuses the door's own directory too.
-		probed = doorDir
-	}
-	owners, _ := doorOwners(d, doorDir)
-	for _, name := range activity.DoorSigns(dir) {
-		// The server's own lines from the door refuse nothing.
-		if name == activity.DoorServerTurns {
-			continue
+	maxAge := time.Duration(settings.Activity.MaxDays) * 24 * time.Hour
+	for _, p := range projectsUnwritten() {
+		if fi, err := os.Stat(p.File); maxAge > 0 && err == nil && time.Since(fi.ModTime()) > maxAge {
+			_ = os.Remove(p.File)
 		}
-		if o, _, known := activity.DoorOwnerOf(dir, name, ownersOf(owners)); known {
-			name = o.Who.As
-		}
-		users = append(users, name)
 	}
-	if err := activity.DoorTakesFiles(probed); err != nil {
-		refused = err.Error()
-	}
-	if len(users) == 0 && refused == "" {
-		return "", nil, ""
-	}
-	return probed, users, refused
-}
-
-// doorNoRoom are those of the door's turns' directory, turns, and the log's directory, logDir
-// (activity.Dir as the host has it), whose disk has no room by room, the log's named as
-// activity.Dir; none where turns is "", the door having nothing to say.
-func doorNoRoom(turns, logDir string, room func(string) bool) []string {
-	if turns == "" {
-		return nil
-	}
-	var full []string
-	if !room(turns) {
-		full = append(full, turns)
-	}
-	if !room(logDir) {
-		full = append(full, activity.Dir)
-	}
-	return full
-}
-
-// doorOwners are the live project users' turns' directories' owners, by the directory's name
-// (doorTurnsDir): a "<user> <project> <id>" line of the live users' list each, by its id, and a
-// user of the deploy user's config with no id yet by its login, each under its entry's caps and
-// at its project's level: whose a directory is comes from what names it, never from the
-// directory. d is the deploy user's config's door, nil for none.
-func doorOwners(d *remote.Door, doorDir string) (map[string]activity.DoorOwner, error) {
-	capsOf := func(user string) activity.DoorCaps {
-		lines := 0
-		if d != nil {
-			if u, ok := d.Users[user]; ok && u.ActivityLines != nil {
-				lines = *u.ActivityLines
+	activity.SweepProjects(deployUserHost().path(activity.ProjectsDir), maxAge, time.Now(),
+		func(path string) (func(), bool) {
+			l, err := pathlock.Open(path)
+			if err != nil {
+				return nil, false
 			}
-		}
-		return activity.DoorCapsOf(lines)
-	}
-	owners := map[string]activity.DoorOwner{}
-	if d != nil {
-		for user, u := range d.Users {
-			owners[user] = activity.DoorOwner{Who: activity.DoorWho{As: user}, Caps: capsOf(user), Level: door.ProjectLevel(u.Project)}
-		}
-	}
-	lines, err := liveLines(door.LiveUsersOf(doorDir))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	for _, l := range lines {
-		user, project, id := l[0], l[1], l[2]
-		delete(owners, user)
-		owners[id] = activity.DoorOwner{Who: activity.DoorWho{As: user, Project: id}, Caps: capsOf(user), Level: door.ProjectLevel(project)}
-	}
-	return owners, nil
+			if ok, err := l.Try(syscall.LOCK_EX); err != nil || !ok {
+				l.Close()
+				return nil, false
+			}
+			return func() { l.Close() }, true
+		})
 }
 
-// turnRanOut is a wait for a project's turn that ran out: the request refuses by it (a fact's),
-// and its refusal writes no line, which would wait for the same lock (doorRecord).
+// turnRanOut is a wait for a project's file's lock that ran out: what starts something is
+// refused by it and what stops goes on (factFirst), and its refusal writes no line, which would
+// wait for the same lock (doorRecord).
 type turnRanOut struct{ ended waitEnded }
 
 func (t turnRanOut) Error() string { return t.ended.Error() }
 func (t turnRanOut) Unwrap() error { return t.ended }
-
-// errTurnHeld is a turn tried once (doorTurns.once) that found its lock held.
-var errTurnHeld = errors.New("held")
 
 // doorWriter is the request's writer (begin's), which the hooks with no request of their own
 // write through: a wait given up (noteGaveUp), a code said (doorCodeSaid), a refusal
 // (doorRecord). nil before begin read the id, and outside the door.
 var doorWriter *doorLines
 
-// doorOp is the invocation's id the door's client handed (doorEnvironment), which runDoor keeps
-// for the server's lines (doorCodeSaid), "" for none.
-var doorOp string
-
-// doorActivityLog is the log the door writes, its lines capped at activity.MaxDoorLine; none
-// where the server writes no log.
-func doorActivityLog() activity.Log {
-	g := serverActivityLog()
-	if g.Path == "" {
-		return activity.Log{}
-	}
-	g.Max = activity.MaxDoorLine
-	return g
-}
-
 // newDoorLines is the writer for a request of the project user as, of project (its name) and
-// id (its id, "" for none), asked its word and op the invocation's id; nil with no log.
-func newDoorLines(g activity.Log, as, project, id, op, asked string, turns doorTurns) *doorLines {
-	if g.Path == "" {
+// id (its id, "" for none), asked its word and op the invocation's id, to file; nil where the
+// server writes no log (g).
+func newDoorLines(g activity.Log, file activity.Project, as, project, id, op, asked string, bound *sharedBound) *doorLines {
+	if !g.On() {
 		return nil
 	}
-	turns.who = activity.DoorWho{As: as, Project: id}
-	return &doorLines{log: g, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost()), turns: turns}
-}
-
-// serverDoorLines is the writer of the server's own lines from the door (doorCodeSaid): no
-// user, its turn tried once, never waited for, every tenant's door taking it.
-func serverDoorLines() *doorLines {
-	g := doorActivityLog()
-	if g.Path == "" {
-		return nil
-	}
-	return &doorLines{log: g, user: currentLogin().name, op: doorOp, pid: os.Getpid(), boot: bootIDOf(deployUserHost()),
-		turns: doorTurns{dir: doorTurnsDir("", ""), who: activity.DoorWho{Server: true}, once: true}}
+	return &doorLines{file: file, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost()), bound: bound}
 }
 
 // askedWord is the request's word, "" for none or no writer.
@@ -309,42 +165,28 @@ func (w *doorLines) envOr(env string) string {
 }
 
 // fill sets what every door line carries, whatever its site set: its op where the site set none
-// (a sync's key carries its sync's, checked), the deploy user's
-// login, the project user and its id, the door's process and the boot; never a session's claims
-// (by, run, from), which the door's environment no longer holds. An env past
-// activity.MaxDoorEnv is the project's level (activity.DoorEnv).
+// (a sync's key carries its sync's, checked), the deploy user's login, the project user and its
+// id, the door's process and the boot; never a session's claims (by, run, from), which the
+// door's environment no longer holds. An env past activity.MaxDoorEnv is the project's level
+// (activity.DoorEnv).
 func (w *doorLines) fill(l *activity.Line) {
 	l.Op = cmp.Or(l.Op, w.op)
 	l.User, l.As, l.Project, l.Pid, l.Boot = w.user, w.as, w.project, w.pid, w.boot
-	l.By, l.Run, l.From, l.Claim = "", "", "", false
+	l.By, l.Run, l.From = "", "", ""
 	l.Env = activity.DoorEnv(w.envOr(l.Env))
 }
 
 // fact writes l, a line for what the door is about to do, before it does it: the site's change
 // comes after it, and a door ended between the two changed nothing. Its error is a wait that
-// ran out (turnRanOut) or a line the log or the project's state did not take (lineUnwritten),
-// which factFirst weighs, and waited whether the line waited for its turn, the site then asking
+// ran out (turnRanOut) or a line the project's file did not take (lineUnwritten), which
+// factFirst weighs, and waited whether the line waited for the lock, the site then asking
 // stillAsked again before its change.
 func (w *doorLines) fact(l activity.Line) (waited bool, err error) {
 	if w == nil {
 		return false, nil
 	}
 	w.fill(&l)
-	return w.take(&l)
-}
-
-// claim writes l, a line a project user's devopsy asked, built anew (activity.Claimed, its pid
-// checked): the door's own fields set as on every claim (activity.DoorClaim), what it claims kept
-// (its op, else the door's, by, run, from and pid), which takes its turn under the claims' caps.
-// Its error is the turn's (take).
-func (w *doorLines) claim(l activity.Line) error {
-	if w == nil {
-		return nil
-	}
-	l = activity.DoorClaim(l, activity.DoorWho{As: w.as, Project: w.project}, w.user, w.boot)
-	l.Op = cmp.Or(l.Op, w.op)
-	_, err := w.take(&l)
-	return err
+	return w.take(l)
 }
 
 // note writes l, a line about what was already refused, given up or said.
@@ -353,82 +195,54 @@ func (w *doorLines) note(l activity.Line) {
 		return
 	}
 	w.fill(&l)
-	_, _ = w.take(&l)
+	_, _ = w.take(l)
 }
 
-// take has l's turn (activity.Log.DoorTurn) under the project's lock, its wait announced once it
-// goes on (doorTurnQuiet) and bounded (doorTurnWait, within the request's bound, its own bound
-// shared by its tries): the door's output is held while the lock is (lockHold, heldOut) and said
-// after it is let go, since a caller that does not read its pipe would hold the door there. A
-// wait that ran out leaves the project's mark (activity.DoorGaveUp), which its next turn writes
-// as a lock-gave-up, and is l's error (turnRanOut); counted in no file of the server's, where a
-// project user that holds its own lock would raise W0016 at will. A directory the flush removed
-// while the wait went on is made again and the lock taken again, within the same bound. A lock,
-// a directory or a turn that fails otherwise counts l unwritten with the project's sign
-// (activity.Log.DoorUnwrote) and is l's error (lineUnwritten); a turn the server's lines find
-// held leaves its line out. waited says the lock was not free at first.
-func (w *doorLines) take(l *activity.Line) (waited bool, err error) {
-	t := w.turns
-	if t.dir == "" {
-		w.log.Append(*l)
-		return false, nil
-	}
-	state := filepath.Join(t.dir, "state")
-	say := cmp.Or(t.say, report.Default())
-	held := holdOn(say)
+// take writes l to the project's file under its lock, the file itself (activity.Project.Turn),
+// its wait announced once it goes on (doorLockQuiet) and bounded (doorLockWait, within the
+// request's bound, shared by its tries): the door's output is held while the lock is (lockHold,
+// heldOut) and said after it is let go, since a caller that does not read its pipe would hold
+// the door there. A file rotated by the turn is taken again whatever is left of the bound, which
+// still bounds the wait for the new file's lock: a rotation is the turn's own work, never a wait,
+// and leaves an empty file, which a turn rotates again only once it is past max_size. A wait that
+// ran out is l's error (turnRanOut), counted in no file of the server's: a project user's own
+// lock is no condition of the server's. A lock or a turn that fails otherwise is counted
+// unwritten (W0016) and is l's error (lineUnwritten). waited says the lock was not free at
+// first.
+func (w *doorLines) take(l activity.Line) (waited bool, err error) {
+	say := cmp.Or(w.say, report.Default())
+	bound := newSharedBound(w.bound.within(doorLockWait))
 	tries := 0
-	turn := newSharedBound(t.bound.within(doorTurnWait))
-	var lock *pathlock.Lock
 	for {
-		if err = os.MkdirAll(t.dir, 0o700); err != nil {
-			w.log.DoorUnwrote(state, 1)
-			return false, lineUnwritten(err)
-		}
-		wait := boundedWait{what: "another request's write to the server's activity log", bound: turn.within(doorTurnWait), every: 10 * time.Millisecond, quiet: doorTurnQuiet}
-		lock, err = pathlock.Take(filepath.Join(t.dir, "lock"), wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
-			counted := func() (bool, error) {
+		held := holdOn(say)
+		wait := boundedWait{what: "another request's write to this project's activity file", bound: bound.within(doorLockWait), every: 10 * time.Millisecond, quiet: doorLockQuiet}
+		lock, err := pathlock.Take(w.file.Path, wait.what, syscall.LOCK_EX, func(_ string, try func() (bool, error)) error {
+			return held.wait(context.Background(), wait, say, func() (bool, error) {
 				tries++
 				return try()
-			}
-			if t.once {
-				if ok, err := counted(); err != nil || ok {
-					return err
-				}
-				return errTurnHeld
-			}
-			return held.wait(context.Background(), wait, say, counted)
+			})
 		})
-		// Its directory removed under it by the flush: made again, while the bound lasts.
-		if !errors.Is(err, fs.ErrNotExist) || time.Now().After(turn.deadline) {
-			break
-		}
-	}
-	waited = tries > 1
-	if err != nil {
-		held.let()
-		var ended waitEnded
-		switch {
-		case errors.Is(err, errTurnHeld):
-			return waited, nil
-		case errors.As(err, &ended):
-			if f, err := os.OpenFile(filepath.Join(t.dir, activity.DoorGaveUp), os.O_CREATE|os.O_WRONLY|syscall.O_CLOEXEC, 0o600); err == nil {
-				f.Close()
+		waited = waited || tries > 1
+		if err != nil {
+			held.let()
+			var ended waitEnded
+			if errors.As(err, &ended) {
+				return waited, turnRanOut{ended}
 			}
-			return waited, turnRanOut{ended}
+			w.file.Unwrote()
+			return waited, lineUnwritten(err)
 		}
-		w.log.DoorUnwrote(state, 1)
-		return waited, lineUnwritten(err)
-	}
-	gaveUp := activity.DoorGaveUpLine(t.who)
-	gaveUp.Env = w.level
-	w.fill(&gaveUp)
-	if _, err := w.log.DoorTurn(state, t.who, t.caps, l, gaveUp, activity.DoorFlushMax, func() {
+		_, err = w.file.Turn(lock.File(), l)
 		lock.Close()
 		held.let()
-	}); err != nil {
-		return waited, lineUnwritten(err)
+		switch {
+		case errors.Is(err, activity.ErrRotated):
+			continue
+		case err != nil:
+			return waited, lineUnwritten(err)
+		}
+		return waited, nil
 	}
-	return waited, nil
 }
 
 // unkept is what the door could not keep of a request, for its cause (a disk full, a write that
@@ -457,31 +271,17 @@ func runUnrecorded(err error) unkept {
 	return unkept{"the server could not record this request", report.DoorRecordsUnwritten, err}
 }
 
-// doorServerCodes are the codes the door says for a condition of the server's, not a user's:
-// the firewall's load and the space's guard (refuseUnloaded, refuseUnguarded), the door's
-// settings (refuseSettings, startFailed) and its records (startFailed). Their lines are the
-// server's, with no as.
-var doorServerCodes = []string{report.FirewallNotLoaded.ID, report.SpaceUnguarded.ID, report.DoorConfigUnread.ID, report.DoorRecordsUnwritten.ID}
-
 // doorCodeSaid is the door's loggers' OnCode (runDoor): a code the door says for the admin, an
-// admin-code line (doorCodeSaidOn) through the request's writer (doorWriter), the server's log
-// for the server's own.
-func doorCodeSaid(c report.Code) { doorCodeSaidOn(serverDoorLines, doorWriter, c) }
+// admin-code line through the request's writer (doorWriter), a server's condition's too; none
+// before begin read the id, and none for W0016, the log's own, said for a line it did not take.
+func doorCodeSaid(c report.Code) { doorCodeSaidBy(doorWriter, c) }
 
-// doorCodeSaidOn writes c, a code the door said for the admin: the request's line through w
-// from begin on, and the server's line, with no as, for a code of the server's
-// (doorServerCodes) whenever it is said, on server's log; none for the door's verdicts before
-// begin read the id.
-func doorCodeSaidOn(server func() *doorLines, w *doorLines, c report.Code) {
-	l := activity.Line{Kind: activity.KindAdminCode, Phase: activity.PhaseNote, Code: c.ID}
+// doorCodeSaidBy writes c, a code the door said for the admin, through w, the request's writer.
+func doorCodeSaidBy(w *doorLines, c report.Code) {
 	if c.ID == report.ActivityUnwritten.ID {
-		// The log's own, said for a line it did not take: no line of its own.
 		return
 	}
-	if slices.Contains(doorServerCodes, c.ID) {
-		w = server()
-	}
-	w.note(l)
+	w.note(activity.Line{Kind: activity.KindAdminCode, Phase: activity.PhaseNote, Code: c.ID})
 }
 
 // doorGaveUp writes a wait the door gave up (noteGaveUp) through w, the request's writer: the
@@ -505,8 +305,15 @@ func (s *doorSide) factFirst(l activity.Line, facts ...string) error {
 		return s.unrecorded
 	}
 	waited, err := s.writer.fact(l)
-	if errors.As(err, new(unkept)) && gate == activity.DoorStops {
-		err = nil
+	if gate == activity.DoorStops {
+		// A stop let through after its lock's wait ran out leaves its trace in refused.log, which
+		// no project user's lock holds: a project user can hold its own file's lock.
+		if errors.As(err, new(turnRanOut)) {
+			doorRecord(refusalLine{none: true}, "the stop ran with no line written: "+err.Error())
+		}
+		if errors.As(err, new(unkept)) || errors.As(err, new(turnRanOut)) {
+			err = nil
+		}
 	}
 	if err != nil {
 		return err

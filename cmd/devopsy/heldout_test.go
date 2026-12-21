@@ -42,12 +42,10 @@ func TestDoorSaysNothingWhileItHoldsALockOthersTake(t *testing.T) {
 		path func(dir string) string
 		take func(dir string, log *report.Logger) error
 	}{
-		"a project's turn": {func(dir string) string { return filepath.Join(dir, "turns", "lock") }, func(dir string, log *report.Logger) error {
-			if err := os.WriteFile(filepath.Join(dir, "activity.log"), nil, 0o600); err != nil {
-				return err
-			}
-			w := newDoorLines(activity.Log{Path: filepath.Join(dir, "activity.log"), Max: activity.MaxDoorLine}, "devopsy-shop", "shop", testProjectID, testOp, "up",
-				doorTurns{dir: filepath.Join(dir, "turns"), caps: activity.DoorCapsOf(0), bound: newSharedBound(startWait), say: log})
+		"a project's file": {func(dir string) string { return filepath.Join(dir, "shop.log") }, func(dir string, log *report.Logger) error {
+			file := filepath.Join(dir, "shop.log")
+			w := newDoorLines(activity.Log{Path: file}, activity.Project{Path: file, Lines: activity.DoorLines}, "devopsy-shop", "shop", testProjectID, testOp, "up", newSharedBound(startWait))
+			w.say = log
 			l := w.line(activity.KindCompose)
 			l.Verb = "up"
 			_, err := w.fact(l)

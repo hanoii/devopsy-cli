@@ -249,8 +249,10 @@ func TestARunUnrecordedRefusesItsStarts(t *testing.T) {
 		return string(out), activityLinesAt(t, log)
 	}
 	out, ls := run("DEVOPSY_TEST_DOOR_VERB=up -d web", "DEVOPSY_TEST_DOOR_ASKED=up")
-	if strings.Contains(out, "ARGS: compose ") || len(ls) != 1 || !doorLineIs(ls[0], activity.KindDoorRefused, "shop/prod") || ls[0].Code != report.DoorRecordsUnwritten.ID {
-		t.Errorf("a start whose run is unrecorded: its lines %+v, want its refusal alone, with W0015, nothing run:\n%s", ls, out)
+	// Its refusal, then the code it said as a line of the project's.
+	if strings.Contains(out, "ARGS: compose ") || len(ls) != 2 || !doorLineIs(ls[0], activity.KindDoorRefused, "shop/prod") || ls[0].Code != report.DoorRecordsUnwritten.ID ||
+		ls[1].Kind != activity.KindAdminCode || ls[1].Code != report.DoorRecordsUnwritten.ID {
+		t.Errorf("a start whose run is unrecorded: its lines %+v, want its refusal and its code, W0015, nothing run:\n%s", ls, out)
 	}
 	if !strings.Contains(out, report.DoorRecordsUnwritten.ID) {
 		t.Errorf("a start whose run is unrecorded does not say W0015:\n%s", out)

@@ -21,22 +21,9 @@ import (
 // (startedStep's third argument).
 var stepSites = regexp.MustCompile(`\bact_ph=([a-z]+)|\bstep(?:Of)?\("([a-z]+)"|\bact_result failed ([a-z]+)|\bsync_step=([a-z]+)|\bact_fs=([a-z]+)|\bnot_live [^ \n]+ "[^"\n]*" ([a-z]+)|\bphase[A-Z][A-Za-z]* *= *"([a-z]+)"|\bstartedStep\([^,\n]+,[^,\n]+, "([a-z-]+)"`)
 
-// goStepSites are where a Go operation names the step its failed end carries (goOp.phase, which
-// resultOf makes its end's step) by a word of its own, no phase constant: an assignment, a
-// --gc's phase, a removal's part gone (wentPart); goStepLists the lists of such words (a
-// destroy's userDestroyStepIDs).
-var (
-	goStepSites = regexp.MustCompile(`\.phase = (?:true, )?"([a-z-]+)"|\.phase\("([a-z-]+)"\)|\bwentPart\([A-Za-z.]+, "([a-z-]+)"\)`)
-	goStepLists = regexp.MustCompile(`\buserDestroyStepIDs = \[\]string\{([^}\n]*)\}`)
-)
-
 // Steps is the closed list of every step a formed end carries, the scripts' and the phase
-// constants of the Go operations a claim may carry, and only those: a step added to a script
-// without it would be dropped from its end (Formed), and one listed but named nowhere would let
-// an ask claim a step nothing has. A Go operation's own end is written unformed, so a step it
-// names by a word of its own may be off the list only in an operation no claim carries (the
-// server's --gc, a project user's add, removal and destroy, each NeverAsked); one named in any
-// other operation would be dropped from its claim.
+// constants of the Go operations, and only those: a step added to a script without it would be
+// dropped from its end (Formed), and one listed but named nowhere is a form nothing needs.
 func TestStepsAreWhatAFormedEndNames(t *testing.T) {
 	t.Parallel()
 	var found []string
@@ -58,44 +45,6 @@ func TestStepsAreWhatAFormedEndNames(t *testing.T) {
 		if !slices.Contains(found, s) {
 			t.Errorf("Steps lists %q, which nothing names", s)
 		}
-	}
-	// The operations no claim carries, by the file that names their steps.
-	unasked := map[string][]string{
-		"cmd/devopsy/gc.go":           {KindGC},
-		"cmd/devopsy/projectusers.go": {KindProjectUserAdd, KindProjectUserRemove},
-		"cmd/devopsy/userdestroy.go":  {KindProjectUserDestroy},
-	}
-	for file, kinds := range unasked {
-		for _, k := range kinds {
-			if !slices.Contains(NeverAsked, k) {
-				t.Errorf("%s names steps off Steps, but its kind %s is asked by a project user", file, k)
-			}
-		}
-	}
-	words := 0
-	for _, f := range sources.Go(t, false) {
-		var named []string
-		for _, m := range goStepSites.FindAllSubmatch(f.Data, -1) {
-			for _, g := range m[1:] {
-				if len(g) > 0 {
-					named = append(named, string(g))
-				}
-			}
-		}
-		for _, m := range goStepLists.FindAllSubmatch(f.Data, -1) {
-			for _, w := range strings.Split(string(m[1]), ",") {
-				named = append(named, strings.Trim(strings.TrimSpace(w), `"`))
-			}
-		}
-		words += len(named)
-		for _, step := range named {
-			if _, ok := unasked[f.Path]; !ok && !Fits("step", step) {
-				t.Errorf("%s names step %q, off Steps, in an operation a claim may carry", f.Path, step)
-			}
-		}
-	}
-	if words < 5 {
-		t.Fatalf("the Go operations' steps found by their words: %d, the sites moved", words)
 	}
 }
 
@@ -141,28 +90,23 @@ func TestFormedDropsWhatIsOffItsForm(t *testing.T) {
 }
 
 // An env is an environment's directory form, <project>/[<instance>/]<environment>, or a level's,
-// <project>/ or <project>/<instance>/: a project's name alone is neither, and a claim of it is
-// refused whole, as one off the form is (claimedEnv).
+// <project>/ or <project>/<instance>/: a project's name alone is neither, and a line's env of it
+// is dropped (Formed).
 func TestAProjectsNameAloneIsNoEnv(t *testing.T) {
 	t.Parallel()
 	if EnvForm("shop") {
 		t.Error(`EnvForm("shop") takes a project's name alone`)
 	}
-	for _, ask := range []Line{
-		{Kind: KindRelease, Phase: PhaseStart, Env: "shop"},
-		{Kind: KindVarsSet, Phase: PhaseEnd, Result: ResultOK, Env: "shop"},
-	} {
-		if l, err := Claimed(ask, "shop"); err == nil {
-			t.Errorf("a %s claimed of env %q", ask.Kind, l.Env)
-		}
+	if l := Formed(Line{Kind: KindRelease, Phase: PhaseStart, Env: "shop"}); l.Env != "" {
+		t.Errorf("a release's env %q kept", l.Env)
 	}
 }
 
-// One ask is one line, each field in its form: a list past MaxList keeps its first names and
-// counts the rest in its count, and the count stays within its own form (listCount) whatever
-// order the forms are applied in, in the line the door then writes too (Encode at MaxDoorLine,
-// whose cuts count a list they drop).
-func TestOneAskIsOneLineWhateverTheFormsOrder(t *testing.T) {
+// One line is one line formed, each field in its form: a list past MaxList keeps its first
+// names and counts the rest in its count, and the count stays within its own form (listCount)
+// whatever order the forms are applied in, in a line cut to a door's cap too (Encode at
+// MaxDoorLine, whose cuts count a list they drop).
+func TestOneLineIsOneLineWhateverTheFormsOrder(t *testing.T) {
 	t.Parallel()
 	names := make([]string, MaxList+5)
 	for i := range names {
@@ -179,17 +123,14 @@ func TestOneAskIsOneLineWhateverTheFormsOrder(t *testing.T) {
 	} {
 		var counts []int
 		for range 300 {
-			l, err := Claimed(c.ask, "shop")
-			if err != nil {
-				t.Fatalf("%s: %v", c.name, err)
-			}
+			l := Formed(c.ask)
 			if n := c.count(l); !slices.Contains(counts, n) {
 				counts = append(counts, n)
 			}
 		}
 		slices.Sort(counts)
 		if len(counts) != 1 || counts[0] < 0 || counts[0] > listCount {
-			t.Errorf("%s: one ask claimed 300 times counts %v more, want one count, within %d", c.name, counts, listCount)
+			t.Errorf("%s: one line formed 300 times counts %v more, want one count, within %d", c.name, counts, listCount)
 		}
 	}
 	// A line past the door's cap: its list is dropped and counted (shrink), within the count's form.
@@ -197,9 +138,9 @@ func TestOneAskIsOneLineWhateverTheFormsOrder(t *testing.T) {
 	for i := range long {
 		long[i] = fmt.Sprintf("v%02d", i) + strings.Repeat("x", wordMax-3)
 	}
-	l, err := Claimed(Line{Kind: KindPruned, Phase: PhaseNote, Env: "shop/prod", Changed: long, More: listCount}, "shop")
-	if err != nil || len(l.Changed) != MaxList || l.More != listCount {
-		t.Fatalf("a list of MaxList names and a count at its most: %d names, %d more, %v", len(l.Changed), l.More, err)
+	l := Formed(Line{Kind: KindPruned, Phase: PhaseNote, Env: "shop/prod", Changed: long, More: listCount})
+	if len(l.Changed) != MaxList || l.More != listCount {
+		t.Fatalf("a list of MaxList names and a count at its most: %d names, %d more", len(l.Changed), l.More)
 	}
 	b, err := Encode(l, time.Now(), MaxDoorLine)
 	var got Line

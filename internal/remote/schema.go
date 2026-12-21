@@ -213,9 +213,8 @@ door:
       # the only one its labels may say. Default: none, its projects
       # stopping with those at 0 and never waited for.
       shutdown-priority: 100
-      # How many lines an hour the activity log takes of what the door
-      # does for it. Lines of one kind on one environment take 3 in 20 of
-      # them at most, and its syncs' keys as many more. Default: 200.
+      # How many lines an hour its project's activity file takes of what
+      # the door does for it. Default: 200.
       activity-lines: 400
 
 # Settings for releases landing on this machine: on a server, its own
@@ -253,13 +252,17 @@ firewall:
 
 # This server's activity log, /var/lib/devopsy/activity.log, rotated by
 # the system's logrotate as devopsy @<server> --server-setup sets it.
-# Never from a project.
+# The door reads these keys itself, at once, for the project users'
+# files under /var/lib/devopsy/projects/. Never from a project.
 activity:
   # The log is rotated past this size, at logrotate's daily run, and
-  # monthly anyway: bytes, or K, M or G. Default: 10M.
+  # monthly anyway. A project's file is rotated past it too, one older
+  # file kept, so the server keeps about twice this size of a project's
+  # lines. Bytes, or with K, M or G. Default: 10M.
   max_size: 10M
-  # Rotated files older than this go: a duration (36h) rounded up to
-  # whole days, or days (7d). Default: 366d.
+  # Rotated files older than this are removed, and a project's files
+  # not written for as long. A duration (36h), rounded up to whole days,
+  # or days (7d). Default: 366d.
   max_age: 366d
 
 # The ages devopsy @<server> --gc goes by, each a duration (36h, 90m) or

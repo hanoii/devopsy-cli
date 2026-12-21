@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
-	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -76,9 +74,6 @@ func runActivity(t *remote.Target, args []string) int {
 	if t == nil {
 		if refusedOffLinux("--activity", "the log of the Linux server it runs on") {
 			return 1
-		}
-		if follow && asProjectUser() {
-			return followRefused()
 		}
 		shown, rest, pos, code := activitySnapshot(since)
 		if code >= 0 {
@@ -246,9 +241,6 @@ func runActivityRead(args []string) int {
 	if _, err := remote.ParseAge(args[0]); err != nil {
 		return usage(nil, cli.UsageError{Flag: remote.ActivityReadFlag, Word: args[0], Usage: use})
 	}
-	if follow && asProjectUser() {
-		return followRefused()
-	}
 	shown, rest, pos, code := activitySnapshot(args[0])
 	if code >= 0 {
 		return code
@@ -276,22 +268,18 @@ func runActivityRead(args []string) int {
 
 // activitySnapshot is what --activity shows of this server's log since age (readActivity), its
 // operations still open after its lines (openRecords), then its counts not yet written
-// (activity.PendingLines, and the project users' activity.DoorPendingLines), read so that no operation shows "no end
+// (activity.PendingLines), read so that no operation shows "no end
 // written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
 // of which only the ends of starts read and not ended, or of records listed, are shown. A record is in place before its
 // start is written, and its taken name until its end is (Log.End), so a start read has its
 // record listed or its end in the rest. The rest's other lines, and where it ended, are Follow's;
 // a read with no follow leaves them to the next. An exit code (>= 0) where it reads none.
 func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Position, code int) {
-	if asProjectUser() {
-		shown, code := ownActivitySnapshot(age)
-		return shown, nil, pos, code
-	}
-	r, code := readActivity(age)
+	r, code := readActivity(deployUserHost(), age, asProjectUser())
 	if code >= 0 {
 		return nil, nil, pos, code
 	}
-	open := append(openRecords(), claimedRecords(r.Entries)...)
+	open := openRecords()
 	more, pos, err := activity.ReadOn(deployUserHost().path(activity.Path), r.Live)
 	if err != nil {
 		more, pos = nil, r.Live
@@ -327,16 +315,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 		}
 	}
 	// Then the counts not yet written, the running hour's among them, read with no lock.
-	pending := activity.PendingLines(activityLog().Counts)
-	if d := remote.DoorDir(); d != "" {
-		// The project users' too, from their states (activity.DoorPendingLines).
-		var owners map[string]activity.DoorOwner
-		if config, err := remote.ServerDoor(); err == nil {
-			owners, _ = doorOwners(config, d)
-		}
-		pending = append(pending, activity.DoorPendingLines(filepath.Join(d, "activity"), ownersOf(owners), append(r.Entries, more...))...)
-	}
-	for _, p := range pending {
+	for _, p := range activity.PendingLines(activityLog().Counts) {
 		shown = append(shown, activity.Parse(activity.PendingLine(p)))
 	}
 	return shown, rest, pos, -1
@@ -347,7 +326,7 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 // destroyRecordsRoot beside server.yaml, each as the reader prints it
 // (activity.OpenLine): running while its record's lock is held, cut once it is free (its
 // operation killed, the next lock-taker's sweep to end it), a taken one included (its end being
-// written); a new one is none. A project user's are its own to read (claimedRecords).
+// written); a new one is none.
 func openRecords() []activity.Entry {
 	settings, err := remote.ReleaseSettings()
 	if err != nil {
@@ -355,16 +334,15 @@ func openRecords() []activity.Entry {
 	}
 	bases, _ := deployEnvBases(settings.Root)
 	var es []activity.Entry
-	for _, line := range recordsOf(bases, 0) {
+	for _, line := range recordsOf(bases) {
 		es = append(es, activity.Parse(line))
 	}
 	return es
 }
 
 // recordsOf are the operations open under bases (environments' bases) and in this user's
-// destroys' records (destroyRecordsRoot), each as the reader prints it (activity.OpenLine), max
-// at most (none for 0): openRecords' and a project user's read for the admin (ownOpenRecords).
-func recordsOf(bases []string, max int) []string {
+// destroys' records (destroyRecordsRoot), each as the reader prints it (activity.OpenLine).
+func recordsOf(bases []string) []string {
 	if root := destroyRecordsRoot(); root != "" {
 		dirs, _ := filepath.Glob(filepath.Join(root, "*"))
 		bases = append(slices.Clip(bases), dirs...)
@@ -379,22 +357,24 @@ func recordsOf(bases []string, max int) []string {
 			}
 			if start, state, ok := activity.OpenRecord(path); ok {
 				lines = append(lines, activity.OpenLine(state, start))
-				if len(lines) == max {
-					return lines
-				}
 			}
 		}
 	}
 	return lines
 }
 
-// readActivity reads this server's activity log since age (ParseAge's form, read already),
-// saying the rotated files it could not read, where its live file's read ended with them; an exit
-// code (>= 0) where it reads none: on a server with no log. A project user's read is the door's
-// (ownActivitySnapshot).
-func readActivity(age string) (activity.Read, int) {
+// readActivity reads the activity log of h, this server, since age (ParseAge's form, read
+// already), with the projects' files, saying the files it could not read, where its live file's
+// read ended with them; an exit code (>= 0) where it reads none: for a project user (projectUser,
+// asProjectUser), refused before anything is read, and on a server with no log.
+func readActivity(h setupHost, age string, projectUser bool) (activity.Read, int) {
+	if projectUser {
+		report.Say(report.ErrorLevel, "only the server's admin reads the activity log: nothing read", []string{"ask the server's admin for this project's lines"})
+		return activity.Read{}, 1
+	}
 	d, _ := remote.ParseAge(age)
-	r, err := activity.ReadSince(deployUserHost().path(activity.Path), time.Now().Add(-d))
+	dir := h.path(activity.ProjectsDir)
+	r, err := activity.ReadAll(h.path(activity.Path), dir, time.Now().Add(-d))
 	if errors.Is(err, fs.ErrNotExist) {
 		report.Default().Say(report.ErrorLevel, "this server has no activity log ("+activity.Path+")", nil,
 			setupFix(report.Fix, sessionServer(), "run the server's setup, which makes it:"))
@@ -402,6 +382,21 @@ func readActivity(age string) (activity.Read, int) {
 	}
 	if err != nil {
 		return activity.Read{}, failErr(err)
+	}
+	// The projects' files said apart: the deploy user's own, which adm has nothing to do with.
+	var projects []string
+	r.Unread = slices.DeleteFunc(r.Unread, func(f string) bool {
+		in := f == dir || strings.HasPrefix(f, dir+"/")
+		if in {
+			projects = append(projects, f)
+		}
+		return in
+	})
+	if len(projects) > 0 {
+		report.Default().Say(report.WarnLevel, "these projects' activity files could not be read, their lines left out: "+strings.Join(projects, ", "),
+			[]string{"the directory and each file in it must be the deploy user's alone"},
+			setupFix(report.Fix, sessionServer(), "to give the directory back to the deploy user, run the server's setup:"),
+			report.Fix("for a damaged file, move it out of "+activity.ProjectsDir+"/"))
 	}
 	if len(r.Unread) > 0 {
 		detail := "move a damaged file out of " + filepath.Dir(activity.Path) + "/; the next rotation puts back an owner or mode changed by hand"
@@ -540,8 +535,8 @@ type activityOp struct {
 }
 
 // opKey pairs an operation's lines, only of one whose (whoseOf): a project user's never with
-// another's, a former tenant's under the same login, or the deploy user's, a claim never with a
-// fact, whatever op they carry.
+// another's, a former tenant's under the same login, or the deploy user's, whatever op they
+// carry.
 type opKey struct {
 	op, kind, env string
 	whose         whose
@@ -550,25 +545,22 @@ type opKey struct {
 
 func keyOf(l activity.Line) opKey { return opKey{l.Op, l.Kind, l.Env, whoseOf(l), l.Pid} }
 
-// whose is whose a line is: the project user it is of (as), its tenant (project), and whether it
-// is that user's claim or the door's fact; all empty for the deploy user's and the server's.
-type whose struct {
-	as, project string
-	claim       bool
-}
+// whose is whose a line is: the project user it is of (as) and its tenant (project); both empty
+// for the deploy user's and the server's.
+type whose struct{ as, project string }
 
 // whoseOf is l's whose. Its project names its writer only on a project user's line (its as, the
-// door's and the claims'); on the deploy user's it names the line's subject, a project user an
-// add gives an id while it runs (its end carrying the id, its start none), and is no whose.
+// door's); on the deploy user's it names the line's subject, a project user an add gives an id
+// while it runs (its end carrying the id, its start none), and is no whose.
 func whoseOf(l activity.Line) whose {
 	if l.As == "" {
-		return whose{claim: l.Claim}
+		return whose{}
 	}
-	return whose{l.As, l.Project, l.Claim}
+	return whose{l.As, l.Project}
 }
 
 // sameWhose says whether a note n may be placed under an operation whose line is l: only one of
-// the same whose, a claim never under a fact or another user's operation, whatever op it names.
+// the same whose, never under another user's operation, whatever op it names.
 func sameWhose(n, l activity.Line) bool { return whoseOf(n) == whoseOf(l) }
 
 // activityOps are es as --activity's rows, in the order of their first line: a start with
@@ -678,11 +670,11 @@ func openOnly(l activity.Line) bool {
 
 // rowAlone says whether e is always a row of its own, never under an operation of its op: a
 // line of what devopsy ran (PhaseExec), which a host shell's or a project command's op shares
-// with whatever else it ran; a line the door wrote (doorFact), whose op is its caller's word; a
+// with whatever else it ran; a line the door wrote (its as), whose op is its caller's word; a
 // counted line (its kind's count key in the registry), which stands
 // for every call of its key in its hour; and a count not yet written.
 func rowAlone(e activity.Entry) bool {
-	if e.Pending != "" || e.Line.Phase == activity.PhaseExec || doorFact(e.Line) {
+	if e.Pending != "" || e.Line.Phase == activity.PhaseExec || e.Line.As != "" {
 		return true
 	}
 	k, ok := activity.KindOf(e.Line.Kind)
@@ -738,10 +730,18 @@ func (op *activityOp) cells(loc *time.Location) []string {
 	return c
 }
 
+// placeOf is env as the view shows it: a project's level (<project>/) its project alone; an
+// instance's keeps its slash, which tells it from an environment.
+func placeOf(env string) string {
+	if p, ok := strings.CutSuffix(env, "/"); ok && !strings.Contains(p, "/") {
+		return p
+	}
+	return env
+}
+
 // lineCells are e's cells as a row of its own: its time in loc, the environment, its kind, its
 // result (else its phase, or an open record's state), took, who and its words, a count's times
-// in loc after them (activity.CountTimes), a claim's marked (claimedWords); a line that does
-// not parse, its text alone.
+// in loc after them (activity.CountTimes); a line that does not parse, its text alone.
 func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells := make([]string, 7)
 	if !e.Parsed {
@@ -754,7 +754,7 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	} else {
 		cells[0] = l.T
 	}
-	cells[1] = cmp.Or(l.Env, projectLevel(l), "(server)")
+	cells[1] = cmp.Or(placeOf(l.Env), "(server)")
 	cells[2] = l.Kind
 	cells[3] = l.Result
 	if l.Phase != activity.PhaseEnd {
@@ -769,59 +769,26 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	if e.Pending == activity.PendingSoFar {
 		cells[6] += ", so far"
 	}
-	// A project user's devopsy's line says it is a claim, never a fact of the door's.
-	if aClaim(l) {
-		cells[6] = claimedWords + cells[6]
-	}
 	for i := range cells {
 		cells[i] = report.Copyable(cells[i])
 	}
 	return cells
 }
 
-// claimedWords start a claim's words in the view: what a project user's devopsy says it did.
-const claimedWords = "claimed: "
-
-// aClaim says whether l is a project user's claim: claim set on any line but a not-written one,
-// the door's own, whose claim says the lines it stands for were claims.
-func aClaim(l activity.Line) bool { return l.Claim && l.Kind != activity.KindNotWritten }
-
-// projectLevel is the place of a door's line of no environment that names its project (for): its
-// project's level, <project>/, else none.
-func projectLevel(l activity.Line) string {
-	if l.As == "" || l.For == "" {
-		return ""
-	}
-	return l.For + "/"
-}
-
-// doorFact says whether l is a line the door wrote for a project user: its as, and no claim.
-func doorFact(l activity.Line) bool { return l.As != "" && !l.Claim }
-
-// whoOf is who a line is of: a project user's (as) by its name, what it claimed of who runs it
-// after it, marked as claimed, never in its place; else what the session claimed (by), else
-// the login.
-func whoOf(l activity.Line) string {
-	switch {
-	case l.As != "" && l.By != "":
-		return l.As + " (claims " + l.By + ")"
-	case l.As != "":
-		return l.As
-	}
-	return cmp.Or(l.By, l.User)
-}
+// whoOf is who a line is of: a project user's (as) by its name, else what the session claimed
+// (by), else the login.
+func whoOf(l activity.Line) string { return cmp.Or(l.As, l.By, l.User) }
 
 // activityHints offers why the last release in es that did not go live cleanly failed, only
 // where it is its environment's latest activation's end (a release, a rollback, a restore), none
 // once a later one went through: by its log on the environment of t's address, else at the
 // environment's address on the server, from its project's checkout (environmentAt).
-// A claim is never one: it is what a project user's devopsy says, never the admin's failure.
 func activityHints(t *remote.Target, es []activity.Entry) {
 	latest := map[string]*activity.Line{}
 	var order []string
 	for i := range es {
 		l := &es[i].Line
-		if !es[i].Parsed || l.Phase != activity.PhaseEnd || l.Release == "" || l.Claim {
+		if !es[i].Parsed || l.Phase != activity.PhaseEnd || l.Release == "" {
 			continue
 		}
 		switch l.Kind {
@@ -860,91 +827,4 @@ func releaseFailed(result string) bool {
 		return true
 	}
 	return false
-}
-
-// followRefused refuses --activity --follow for a project user, before anything is asked: each
-// follow would be a process of the deploy user's that never ends, behind the door's bounded
-// reads.
-func followRefused() int {
-	report.Default().Say(report.ErrorLevel, "only the server's deploy user follows the activity log: nothing read", nil,
-		report.Hint("to see the newest lines, run --activity without --follow, with --since to set how far back it reads"))
-	return 1
-}
-
-// ownActivitySnapshot is a project user's --activity since age: the door's answer
-// (readOwnActivity, its project's id, its lines and its counts not yet written), with its own
-// open operations listed before and after it (openRecords, read as itself; ownShown); an exit
-// code (>= 0) where it reads none.
-func ownActivitySnapshot(age string) ([]activity.Entry, int) {
-	before := openRecords()
-	id, es, code := readOwnActivity(age)
-	if code >= 0 {
-		return nil, code
-	}
-	me := currentLogin()
-	// The door's login, as the door's lines name it: the deploy user its sudo ran as.
-	login, _ := deployUser()
-	return ownShown(es, before, openRecords(), me.name, id, strconv.Itoa(me.uid), login), -1
-}
-
-// ownShown is what a project user's --activity shows: the door's answer es, its lines, then the
-// open operations of who (its login, its uid uid) listed before and after it, all of them, each
-// taken as the door takes a claim (claimedRecord) under id and login, the door's, its project's id as the door read
-// it, the later listing's state kept and one whose end the answer holds dropped, then its
-// counts not yet written.
-func ownShown(es, before, after []activity.Entry, who, id, uid, login string) []activity.Entry {
-	at := map[opKey]int{}
-	var recs []activity.Entry
-	for _, e := range slices.Concat(before, after) {
-		e, ok := claimedRecord(e, who, door.ProjectOfUser(who), id, uid, login)
-		if !ok {
-			continue
-		}
-		if i, ok := at[keyOf(e.Line)]; ok {
-			recs[i] = e
-			continue
-		}
-		at[keyOf(e.Line)] = len(recs)
-		recs = append(recs, e)
-	}
-	ended := map[opKey]bool{}
-	var lines, pending []activity.Entry
-	for _, e := range es {
-		switch {
-		case e.Pending != "":
-			pending = append(pending, e)
-			continue
-		case e.Parsed && e.Line.Phase == activity.PhaseEnd:
-			ended[keyOf(e.Line)] = true
-		}
-		lines = append(lines, e)
-	}
-	recs = slices.DeleteFunc(recs, func(e activity.Entry) bool { return ended[keyOf(e.Line)] })
-	return slices.Concat(lines, recs, pending)
-}
-
-// readOwnActivity is a project user's read of the activity log since age, the door's
-// (--door activity-read), one wait said as an ask's is (waitedFor): its project's id, the
-// answer's first line, and its lines as --activity reads the log, the door's notices said as the
-// door says them; an exit code (>= 0) where it reads none, the door's refusal said by the door,
-// its time run out said here.
-func readOwnActivity(age string) (string, []activity.Entry, int) {
-	out, err := waitedFor("the server's activity log", activityReadAsk, false, func() ([]byte, error) {
-		return doorAnswered(true, activityReadCap, activityReadAsk, doorActivityReadRequest, age)
-	})
-	var ee *exec.ExitError
-	switch {
-	case doorRefusedIt(err):
-		return "", nil, 1
-	case errors.As(err, &ee) && ee.ExitCode() == doorWaitRanOut:
-		return "", nil, failErr(errors.New("the door ended its read of the activity log after " + boundWords(activityReadStop)))
-	case err != nil:
-		return "", nil, failErr(fmt.Errorf("the door gave no lines of the activity log: %w", err))
-	}
-	first, rest, _ := strings.Cut(string(out), "\n")
-	id := ""
-	if activity.Fits("project", first) {
-		id = first
-	}
-	return id, activityEntries(rest), -1
 }

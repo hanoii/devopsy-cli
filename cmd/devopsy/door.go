@@ -156,10 +156,6 @@ const (
 	doorWaitRanOut   = 5
 )
 
-// doorNoLog is the door's exit, saying nothing, to an ask for a line (doorActivityRequest) where
-// the server writes no log: the asker's operation then goes on with none (askActivity).
-const doorNoLog = 6
-
 // doorKind is what a refusal of the door is, decided where its error is made, by the marks every
 // check uses (doorKindOf), and told to a judge's caller by its exit (doorExit).
 type doorKind int
@@ -228,7 +224,7 @@ func isJudge(args []string) bool { return len(args) > 0 && args[0] == "judge" }
 // (doorExit): a judge, and the uids every load of a release asks for, whose caller may be a
 // check run before anything changes, which exits busy for a wait (lockGaveUp).
 func answersByKind(args []string) bool {
-	return isJudge(args) || len(args) > 0 && (args[0] == "uids" || args[0] == doorActivityRequest)
+	return isJudge(args) || len(args) > 0 && args[0] == "uids"
 }
 
 // doorUntold is the exit of a request args the door refuses before it reads the request (its own
@@ -283,7 +279,8 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 	// What the door could not keep (a line the log did not take, its run unrecorded): the
 	// admin's to fix, said with its code.
 	var u unkept
-	unwritten := errors.As(err, &u) && adminCode == ""
+	isUnkept := errors.As(err, &u)
+	unwritten := isUnkept && adminCode == ""
 	if unwritten {
 		adminCode = u.code.ID
 	}
@@ -299,18 +296,22 @@ func doorRefusedSaying(l *report.Logger, code int, err error, adminCode string) 
 		}
 	}
 	// A wait for the project's turn that ran out writes no line, which would wait for it again.
-	// What the door could not keep is refused for now, as its words say, though said as a wait.
+	// What the door could not keep is refused for now in its line, and exits as a wait (exitOf).
 	kind := doorKindOf(err)
-	if errors.As(err, new(unkept)) {
+	if isUnkept {
 		kind = refusedForNow
 	}
 	doorRefuse(refusalLine{kind: kind, code: adminCode, none: errors.As(err, new(turnRanOut))}, what, func() {
 		sayVetWords(l, words)
-		if doorKindOf(err) == waitRanOut {
+		switch {
+		case isUnkept:
+			// The admin's to fix, said with its code: trying again changes nothing until then.
+			l.Error(unkeptLine(u.words))
+		case doorKindOf(err) == waitRanOut:
 			var ended waitEnded
 			errors.As(err, &ended)
 			l.Error(waitLine(string(ended)))
-		} else {
+		default:
 			l.Fail(err)
 		}
 		if unwritten {
@@ -354,6 +355,10 @@ func (s *doorSide) refused(err error) int { return doorRefused(s.exitOf(err), er
 // vet the request's time cut short): of the moment, so it says to try again, the next try
 // having its whole time.
 func waitLine(what string) string { return "refused for now: " + what + ": try again" }
+
+// unkeptLine is the door's one line for what it could not keep of a request (unkept), what its
+// words: the admin's to fix, so it says no "try again".
+func unkeptLine(what string) string { return "refused: " + what }
 
 // refusalLine is what a refusal's door-refused line says (doorRecord): its kind, whether a vet's
 // verdict refused it, and the id of a code said for the admin with it.
@@ -406,7 +411,7 @@ func doorAskedWord(args []string) string {
 }
 
 // doorRequests are the words a request of the door's starts with (doorSide.answer).
-var doorRequests = []string{"entries", "mnt", "entry", "clone", "mark", "compose", "judge", "down", "request", "sync-key", "firewall", "uids", "free", "uid-claims", doorActivityRequest, doorActivityReadRequest}
+var doorRequests = []string{"entries", "mnt", "entry", "clone", "mark", "compose", "judge", "down", "request", "sync-key", "firewall", "uids", "free", "uid-claims"}
 
 // inDoor is set by runDoor first thing: this devopsy serves a door's request, and writes no line
 // of the activity log (activityLog).
@@ -426,14 +431,6 @@ func runDoor(args []string) int {
 	defer flushDoorOut()
 	// What the door says, held while it holds a lock another's request or the deploy user takes.
 	report.SetDefault(report.Default().To(newHeldOut(report.Default().Writer(), report.Default().Color())))
-	asking := isActivityAsk(args)
-	if asking {
-		serveActivityAsk()
-	}
-	var readUntil time.Time
-	if isActivityRead(args) {
-		readUntil = serveActivityRead(activityReadStop, activityReadWait)
-	}
 	// Every refusal before the request is read kept the door from telling.
 	refusal := doorUntold(args)
 	// Before anything of the environment or a config is read: which user's config this is, is
@@ -455,10 +452,6 @@ func runDoor(args []string) int {
 	if err != nil {
 		return doorRefused(refusal, err)
 	}
-	doorOp = asked.Op
-	if asking && doorActivityLog().Path == "" {
-		return doorNoLog
-	}
 	// The caller's directory is its own, and none of the deploy user's business.
 	_ = os.Chdir(home)
 	// A rendered file holds the project's environment, so it goes first, whatever comes
@@ -473,11 +466,6 @@ func runDoor(args []string) int {
 		rendered, renderErr = takeFile(doorWho, args[1], nil)
 	case len(args) >= 3 && args[0] == "judge":
 		rendered, renderErr = takeFile(doorWho, args[2], bound)
-	}
-	var ask activity.Line
-	var askErr error
-	if asking {
-		ask, askErr = readAsk(os.Stdin, bound)
 	}
 	settings, err := remote.DoorSettingsOf(doorWho)
 	if err == nil {
@@ -524,14 +512,13 @@ func runDoor(args []string) int {
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
-	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), unrecorded: unrecorded, asked: asked, bound: bound, ask: ask, askErr: askErr, readUntil: readUntil}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), unrecorded: unrecorded, asked: asked, bound: bound}
 	lines := activity.DoorLines
 	if settings.ActivityLines != nil {
 		lines = *settings.ActivityLines
 	}
 	side.lines = func(id string) *doorLines {
-		turns := doorTurns{dir: doorTurnsDir(doorWho, id), caps: activity.DoorCapsOf(lines), bound: bound}
-		return newDoorLines(doorActivityLog(), doorWho, policy.Project, id, asked.Op, doorAskedWord(args), turns)
+		return newDoorLines(serverActivityLog(), doorProject(releases, doorWho, id, lines), doorWho, policy.Project, id, asked.Op, doorAskedWord(args), bound)
 	}
 	if code := side.begin(serverDoorUsers(), args); code != 0 {
 		return code
@@ -604,14 +591,10 @@ func (s *doorSide) startFailed(err error) int {
 
 // judgeBound is the one bound a request's waits share, from its start, for a judge (args its
 // words): an ask, its caller waiting doorAskWait at most, so every wait of its side, one after
-// another, shares waitBound; for an ask for a line, activityAskBound (its read of the line
-// included); nil for any other request, each wait its own bound.
+// another, shares waitBound; nil for any other request, each wait its own bound.
 func judgeBound(args []string) *sharedBound {
-	switch {
-	case isJudge(args):
+	if isJudge(args) {
 		return newSharedBound(waitBound)
-	case isActivityAsk(args):
-		return newSharedBound(activityAskBound)
 	}
 	return nil
 }
@@ -685,14 +668,6 @@ func (s *doorSide) answer(args []string, rendered map[string]any, renderErr erro
 	case "uid-claims":
 		if len(args) == 1 {
 			return s.uidClaims(os.Stdout)
-		}
-	case doorActivityRequest:
-		if len(args) == 1 {
-			return s.activity()
-		}
-	case doorActivityReadRequest:
-		if len(args) == 2 {
-			return s.activityRead(args[1], s.readUntil)
 		}
 	}
 	return s.refused(errors.New("refused: not a request: " + strings.Join(args[:min(1, len(args))], " ")))

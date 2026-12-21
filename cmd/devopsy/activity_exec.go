@@ -54,7 +54,7 @@ func execLine(plan *cli.Plan) {
 	}
 	d := plan.Did
 	g, l, ok := placedLine(plan.Dir, d.Kind)
-	if !ok || !execWrites(g, d.Kind) {
+	if !ok {
 		return
 	}
 	switch d.Kind {
@@ -87,13 +87,6 @@ func execLine(plan *cli.Plan) {
 		l.TTY = term.IsTerminal(int(os.Stdin.Fd()))
 	}
 	g.AppendCounted(l)
-}
-
-// execWrites says whether g takes a line of what devopsy execs of kind: all but a project
-// user's compose word and shell (g asks the door, Log.Ask), which reach Docker through the door,
-// whose facts are their lines.
-func execWrites(g activity.Log, kind string) bool {
-	return g.Ask == nil || kind != activity.KindCompose && kind != activity.KindShell
 }
 
 // goRead writes a read devopsy makes in Go (--env-trace, --debug env) as execLine writes its

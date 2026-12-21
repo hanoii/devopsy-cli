@@ -73,13 +73,9 @@ var DoorRecordsUnwritten = Code{"W0015", "the server could not update its record
 
 // ActivityUnwritten: the server's activity log did not take devopsy's last lines (its file gone
 // from its directory, a disk full, an owner or a mode changed), counted beside the deploy
-// user's server.yaml until a line goes through.
-var ActivityUnwritten = Code{"W0016", "the server's activity log does not take devopsy's lines"}
-
-// ActivityUnread: a rotated file of the server's activity log, or its directory, did not read
-// for a project user's --activity (the deploy user not in adm, a file damaged), whose read then
-// shows only what is newer.
-var ActivityUnread = Code{"W0018", "a file of the server's activity log cannot be read"}
+// user's server.yaml until a line goes through, or a project's file its project's lines, counted
+// apart until that file takes one: its words true of either file.
+var ActivityUnwritten = Code{"W0016", "an activity file on the server does not take devopsy's lines"}
 
 // ShutdownLeft: the server's last shutdown stopped containers in order, and no start after
 // Docker's took its record (the start's unit failed, was disabled, or Docker did not start), so
@@ -87,7 +83,7 @@ var ActivityUnread = Code{"W0018", "a file of the server's activity log cannot b
 var ShutdownLeft = Code{"W0017", "what the server's last shutdown stopped was not started again"}
 
 // Codes is the registry, every code once, which docs/codes.md lists.
-var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten, ActivityUnwritten, ShutdownLeft, ActivityUnread}
+var Codes = []Code{FirewallNotLoaded, SpaceUnguarded, OlderDevopsy, RebootNeeded, ClockUnsynced, KexecHandOver, SnapshotOnData, ToolMissing, NotDeployUser, DeployUserUnread, VetFailed, VetTimedOut, LabelUnchecked, DoorConfigUnread, DoorRecordsUnwritten, ActivityUnwritten, ShutdownLeft}
 
 // CodeOf is the registry's code by its ID.
 func CodeOf(id string) (Code, bool) {

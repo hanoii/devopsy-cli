@@ -277,9 +277,6 @@ func writeCounter(file string, n uint64) error {
 // liveProjects are the projects of the live users' list in file (door.LiveUsersOf).
 func liveProjects(file string) (map[string]bool, error) { return liveField(file, 1) }
 
-// liveIDs are the ids of the live users' list in file.
-func liveIDs(file string) (map[string]bool, error) { return liveField(file, 2) }
-
 // liveField is field i of each line of the live users' list in file: a "<user> <project> <id>"
 // line each.
 func liveField(file string, i int) (map[string]bool, error) {

@@ -101,14 +101,12 @@ const (
 type Line struct {
 	// T is the server's clock, UTC, in milliseconds (TimeFormat).
 	T string `json:"t"`
-	// As is the project user a line behind the door is about (sudo's SUDO_USER), Project that
-	// user's project's id where the server has one (on a line of the deploy user's about a project
-	// user too, For naming it), and Claim marks a line a project user's devopsy asked the door to
-	// write, history and never evidence: none of the three is ever a caller's word. They come
-	// first after T, so that a line cut short says whose it was in its first bytes.
+	// As is the project user a line behind the door is about (sudo's SUDO_USER), and Project
+	// that user's project's id where the server has one (on a line of the deploy user's about a
+	// project user too, For naming it): neither is ever a caller's word. They come first after T,
+	// so that a line cut short says whose it was in its first bytes.
 	As      string `json:"as,omitempty"`
 	Project string `json:"project,omitempty"`
-	Claim   bool   `json:"claim,omitempty"`
 	// Op is the invocation's id (OpPattern).
 	Op    string `json:"op,omitempty"`
 	Kind  string `json:"kind"`
@@ -211,7 +209,7 @@ type Line struct {
 	// Flags are a compose word's flags behind the door, by the names door.Verbs has them under,
 	// never a value; Image and Digest an image the door fetched for a project, the reference
 	// asked as door.Policy.Claimable took it and the digest of the manifest its registry served;
-	// Capped the kind a not-written line stands for (DoorLines' caps).
+	// Capped the kind a not-written line stands for (DoorLines).
 	Flags  []string `json:"flags,omitempty"`
 	Image  string   `json:"image,omitempty"`
 	Digest string   `json:"digest,omitempty"`
@@ -263,7 +261,7 @@ func downWords(l Line) string {
 }
 
 // named is a thing's words by its noun and its name ("release 20261201120000"), or the noun
-// alone ("a release") where the line names none: a claim's field the door dropped.
+// alone ("a release") where the line names none: a field its form dropped (Formed).
 func named(noun, name string) string {
 	if name == "" {
 		return "a " + noun
@@ -271,7 +269,7 @@ func named(noun, name string) string {
 	return noun + " " + name
 }
 
-// nameOr is name, or words where the line names none: a claim's field the door dropped.
+// nameOr is name, or words where the line names none: a field its form dropped (Formed).
 func nameOr(name, words string) string {
 	if name == "" {
 		return words
@@ -334,9 +332,6 @@ type Kind struct {
 	// nothing of the place it ran in: a destroy's, whose environment may be gone, and the
 	// server's, which run in none.
 	RecordCut bool
-	// Asked are the fields, by their JSON keys, an asked line of the kind may carry (Claimed),
-	// nil for a kind a project user's devopsy never asks (NeverAsked).
-	Asked []string
 }
 
 // The locks a wait gives up on (Line.Lock): an environment's release, snapshot and sync locks,
@@ -352,11 +347,10 @@ const (
 	LockUIDs         = "uids"
 	LockStart        = "start"
 	LockProjectUsers = "project-users"
-	LockActivity     = "activity"
 )
 
 // Locks are the locks' names, the only ones a line keeps.
-var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers, LockActivity}
+var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers}
 
 // MaxHeld caps a lock-gave-up's Held.
 const MaxHeld = 200
@@ -626,14 +620,10 @@ var Kinds = []Kind{
 	{Name: KindLockGaveUp, Phase: PhaseNote, OpenOnly: true, Words: func(l Line) string {
 		lock := "the " + l.Lock + " lock"
 		w := "gave up waiting for " + lock
-		// A project's activity lock is its turn: the door's lock of no one's operation.
-		if l.Lock == LockActivity {
-			w = "gave up waiting for the project's turn to write to the activity log"
-		}
 		held := l.Held
 		// The wait's words that name the lock themselves (the start lock of env:shop:prod) say
 		// it in its place, never after it.
-		if rest, ok := strings.CutPrefix(held, lock); ok && l.Lock != LockActivity {
+		if rest, ok := strings.CutPrefix(held, lock); ok {
 			w, held = "gave up waiting for "+lock+rest, ""
 		}
 		if l.Asked != "" {
@@ -715,8 +705,6 @@ var Kinds = []Kind{
 		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, TTY: l.TTY, By: l.By}, true
 	}},
 	{Name: KindShellHost, Phase: PhaseExec, Words: func(l Line) string {
-		// A project user's with no environment opens in its release root too, its claim's env its
-		// project's level.
 		if l.Env == "" || strings.HasSuffix(l.Env, "/") {
 			return "a shell opened on the host, in the release root"
 		}
@@ -757,7 +745,7 @@ var Kinds = []Kind{
 		}
 		return "said for the admin: " + l.Code
 	}, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Code: l.Code, As: l.As, Project: l.Project, Claim: l.Claim}, true
+		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Code: l.Code, As: l.As, Project: l.Project}, true
 	}},
 }
 
@@ -1194,7 +1182,7 @@ func removalWords(l Line) string {
 		case len(l.Changed) == 0 && l.More == 0:
 			return "no " + what + " removed: those asked were gone already"
 		case len(l.Changed) == 0:
-			// Its ids all dropped (a claim's off their form), counted alone.
+			// Its ids all dropped (off their form), counted alone.
 			return fmt.Sprintf("%d %s removed", l.More, what)
 		}
 		return what + " " + listWords(l) + " removed"
@@ -1624,7 +1612,7 @@ func KindOf(name string) (Kind, bool) {
 // has none, at most max bytes with its newline: a longer one has its Msg cut first, said in it,
 // then its lists counted, what was left as it was (Same) before what changed (Changed), then
 // the rest it can do without dropped (shrink), down to t, kind, phase, result, op, env, user,
-// as, project and claim, which a door's line (MaxDoorLine, its Env within MaxDoorEnv) always
+// as and project, which a door's line (MaxDoorLine, its Env within MaxDoorEnv) always
 // fits in: a caller choosing a field's length never unwrites its line. A kind not in the
 // registry is an error: a line of devopsy's own is always one.
 func Encode(l Line, now time.Time, max int) ([]byte, error) {

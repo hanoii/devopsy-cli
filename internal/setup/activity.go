@@ -36,10 +36,12 @@ const LogrotateTemp = "/etc/.devopsy-logrotate"
 const AdmGroup = "adm"
 
 // The log's modes: its directory root's, the deploy user's group's to enter and read; the log
-// the deploy user's, its group's to read.
+// the deploy user's, its group's to read; the projects' files' directory (activity.ProjectsDir)
+// the deploy user's alone, no project user's to enter.
 const (
 	ActivityDirMode  = 0o751
 	ActivityFileMode = 0o640
+	ProjectsDirMode  = 0o700
 )
 
 // What the log's append-only flag is (ActivityFact.Flag).
@@ -69,23 +71,28 @@ type ActivityFact struct {
 	// an apply's own line shows taken again or counts once more (report.ActivityUnwritten).
 	Size      int64 `json:"size,omitempty"`
 	Unwritten int64 `json:"unwritten,omitempty"`
-	// DoorTurns is the door's turns' directory where it has something to say, "" else;
-	// DoorUnwritten the project users whose last line the log or their state did not take
-	// (activity.DoorSigns), and DoorRefused what keeps that directory from taking a file, ""
-	// while it takes one: each W0016, the door refusing those users' starts for now, which no
-	// apply changes. DoorNoRoom are those of the door's turns' directory and the log's
-	// directory whose disk has no room (activity.HasRoom), read only while DoorTurns is set:
-	// W0016's fix is a disk's only for them.
-	DoorTurns     string   `json:"door_turns,omitempty"`
-	DoorUnwritten []string `json:"door_unwritten,omitempty"`
-	DoorRefused   string   `json:"door_refused,omitempty"`
-	DoorNoRoom    []string `json:"door_no_room,omitempty"`
+	// ProjectsUnwritten are the projects' files that did not take lines since they last took
+	// one, each its own count, which only a line that file takes ends: no apply's line does.
+	ProjectsUnwritten []ProjectUnwritten `json:"projects_unwritten,omitempty"`
+	// ProjectsMissing: no projects' files' directory (activity.ProjectsDir); ProjectsWrong: its
+	// owner, group or mode not devopsy's.
+	ProjectsMissing bool `json:"projects_missing,omitempty"`
+	ProjectsWrong   bool `json:"projects_wrong,omitempty"`
+}
+
+// ProjectUnwritten is a project's file's count of lines it did not take (ActivityFact).
+type ProjectUnwritten struct {
+	// Project is the project's name, else its file's (its id, or its user's login).
+	Project string `json:"project"`
+	// Count is the lines not taken, and File the count's file.
+	Count int64  `json:"count"`
+	File  string `json:"file"`
 }
 
 // Changes says whether an apply changes something of the log, or writes the line that shows
 // it takes lines again (Unwritten).
 func (a ActivityFact) Changes() bool {
-	return a.DirMissing || a.DirWrong || a.FileMissing || a.FileWrong || a.Flag == FlagUnset || a.Joins || a.Unwritten > 0
+	return a.DirMissing || a.DirWrong || a.FileMissing || a.FileWrong || a.Flag == FlagUnset || a.Joins || a.ProjectsMissing || a.ProjectsWrong || a.Unwritten > 0
 }
 
 // Differs are what of the log is not as devopsy makes it, in words, none when in sync.
@@ -105,6 +112,12 @@ func (a ActivityFact) Differs() []string {
 	}
 	if a.Flag == FlagUnset {
 		w = append(w, activity.Path+" is not append-only")
+	}
+	switch {
+	case a.ProjectsMissing:
+		w = append(w, activity.ProjectsDir+" does not exist")
+	case a.ProjectsWrong:
+		w = append(w, activity.ProjectsDir+" is not the deploy user's directory, mode "+fmt.Sprintf("%04o", ProjectsDirMode))
 	}
 	if a.Joins {
 		w = append(w, "the deploy user is not in the "+AdmGroup+" group, which reads the log's rotated files")

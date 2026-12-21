@@ -20,7 +20,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/images"
@@ -30,7 +29,7 @@ import (
 )
 
 // Every ask of the door is bounded, its wait for the answer ended at its within (doorAnswered,
-// doorAnswer): only doorAnswered, doorAsked (an ask for a line, askActivity) and the hand-over
+// doorAnswer): only doorAnswered and the hand-over
 // (doorHandOver), which becomes the command it runs and waits as long as the operator's
 // command, start the door (doorCommand). An ask
 // started anywhere else would wait as long as the door, which waits on locks a project user's
@@ -54,8 +53,8 @@ func TestDoorAsksAreBounded(t *testing.T) {
 					if c, ok := n.(*ast.CallExpr); ok {
 						if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "doorCommand" {
 							starts++
-							if fn.Name.Name != "doorAnswered" && fn.Name.Name != "doorAsked" && fn.Name.Name != "doorHandOver" {
-								t.Errorf("%s: %s starts the door itself, not through doorAnswered or doorAsked", fset.Position(c.Pos()), fn.Name.Name)
+							if fn.Name.Name != "doorAnswered" && fn.Name.Name != "doorHandOver" {
+								t.Errorf("%s: %s starts the door itself, not through doorAnswered", fset.Position(c.Pos()), fn.Name.Name)
 							}
 						}
 					}
@@ -64,8 +63,8 @@ func TestDoorAsksAreBounded(t *testing.T) {
 			}
 		}
 	}
-	if starts != 3 {
-		t.Errorf("the door started in %d places, want doorAnswered, doorAsked and doorHandOver", starts)
+	if starts != 2 {
+		t.Errorf("the door started in %d places, want doorAnswered and doorHandOver", starts)
 	}
 }
 
@@ -1363,116 +1362,5 @@ func TestCloneDirReadyPassesTheDoorsRefusalOn(t *testing.T) {
 	}
 	if want := "devopsy: warning: refused: bob is not a project user here\n"; said.String() != want {
 		t.Errorf("the ask went on and said:\n%s\nwant:\n%s", said.String(), want)
-	}
-}
-
-// A project user's line is asked of the door on its stdin (askActivity, doorAsked), its answer
-// read by exit alone: written (0), no door or no log to write it (sudo's own failure, 1, and
-// the door's doorNoLog) activity.ErrNoLog, anything else the ask's error. None of the door's
-// words or sudo's are said, proven or not; an ask that goes on past askQuiet is said as one wait
-// for the server's activity log, and its end with its time only where the line went in: a
-// stretch says its time once it went through, never on a failure.
-//
-// Not parallel: it sets PATH and the default logger.
-func TestProjectUserAsksTheDoorForALine(t *testing.T) {
-	bin := t.TempDir()
-	got, exit, proved, hold := filepath.Join(bin, "got"), filepath.Join(bin, "exit"), filepath.Join(bin, "proved"), filepath.Join(bin, "hold")
-	write(t, proved, "devopsy: waiting for another request's write to the server's activity log, up to 1 second\n", 0o644)
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\n"+testfile.Waits+"cat >\""+got+"\"\necho 'sudo: said something' >&2\necho 'devopsy: error: unproven' >&2\n"+doorSays(proved)+
-		"[ ! -e "+remote.Quote(hold)+" ] || waitGone "+remote.Quote(hold)+"\nexit \"$(cat \""+exit+"\")\"\n", 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	old := report.Default()
-	defer report.SetDefault(old)
-	said := &lockedBuffer{}
-	report.SetDefault(report.New(said, false, 0))
-	line := []byte(`{"kind":"switch","phase":"note","env":"shop/prod"}` + "\n")
-	for _, c := range []struct {
-		exit int
-		want func(error) bool
-	}{
-		{0, func(err error) bool { return err == nil }},
-		{doorNotHere, func(err error) bool { return errors.Is(err, activity.ErrNoLog) }},
-		{doorNoLog, func(err error) bool { return errors.Is(err, activity.ErrNoLog) }},
-		{doorAskRefused, func(err error) bool { return err != nil && !errors.Is(err, activity.ErrNoLog) }},
-		{doorWaitRanOut, func(err error) bool { return err != nil && !errors.Is(err, activity.ErrNoLog) }},
-	} {
-		write(t, exit, strconv.Itoa(c.exit), 0o644)
-		before := said.String()
-		err := askActivity(line)
-		if !c.want(err) || readString(got) != string(line) || said.String() != before {
-			t.Errorf("the door exits %d: %v, it read %q, said:\n%s", c.exit, err, readString(got), strings.TrimPrefix(said.String(), before))
-		}
-	}
-	// A door that answers past askQuiet: the ask's wait said, then its end with its time where
-	// the line went in, and none where it failed (lost).
-	const waiting, end, gaveUp = "devopsy: waiting for the server's activity log, up to ", "devopsy: done waiting for the server's activity log", "devopsy: went on without the server's activity log\n"
-	for _, code := range []int{0, doorWaitRanOut} {
-		write(t, exit, strconv.Itoa(code), 0o644)
-		write(t, hold, "", 0o644)
-		before := said.String()
-		done := make(chan error, 1)
-		go func() { done <- askActivity(line) }()
-		for start := time.Now(); !strings.Contains(strings.TrimPrefix(said.String(), before), waiting); time.Sleep(50 * time.Millisecond) {
-			if time.Since(start) > startWait {
-				t.Fatalf("an ask past its quiet time said:\n%s", said.String())
-			}
-		}
-		os.Remove(hold)
-		err := <-done
-		out := strings.TrimPrefix(said.String(), before)
-		if (err == nil) != (code == 0) || strings.Contains(out, end) != (code == 0) || strings.HasSuffix(out, gaveUp) == (code == 0) || strings.Contains(out, "another request") || strings.Contains(out, "sudo:") || strings.Contains(out, "unproven") {
-			t.Errorf("an ask past its quiet time the door exits %d: %v, said:\n%s", code, err, out)
-		}
-	}
-}
-
-// An ask ends within its bound (doorAskedBound) whatever the door does: one that never answers
-// is ended at its own bound, and says nothing within its quiet time.
-//
-// Not parallel: it sets PATH and the default logger.
-func TestAnAskEndsWithinItsBound(t *testing.T) {
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexec sleep 60\n", 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	old := report.Default()
-	defer report.SetDefault(old)
-	said := &lockedBuffer{}
-	report.SetDefault(report.New(said, false, 0))
-	within := 200 * time.Millisecond
-	start := time.Now()
-	_, err := doorAsked(strings.NewReader(""), 64, within, "the server's activity log", doorActivityRequest)
-	if took := time.Since(start); err == nil || took > doorAskedBound(within) || said.String() != "" {
-		t.Errorf("a door that never answers: %v after %s, said %q", err, took, said.String())
-	}
-}
-
-// A project user's read of the activity log is the door's (readOwnActivity): its answer's first
-// line the project's id, the rest read as --activity reads the log; a refusal the door said is
-// the read's exit, 1, nothing more said; a door its timer ended said as a read that ran out of
-// time; no door to answer (sudo's own failure) said as the read's failure.
-//
-// Not parallel: it sets PATH and the default logger.
-func TestAProjectUsersReadIsTheDoors(t *testing.T) {
-	bin := t.TempDir()
-	got, exit := filepath.Join(bin, "got"), filepath.Join(bin, "exit")
-	write(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nprintf '%s\\n' \"$@\" >\""+got+"\"\n"+
-		`printf '%s\n' `+testProjectID+` '{"t":"2026-12-01T14:02:11.412Z","kind":"switch","phase":"note","env":"shop/prod","msg":"switched"}'`+"\nexit \"$(cat \""+exit+"\")\"\n", 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	old := report.Default()
-	defer report.SetDefault(old)
-	said := &lockedBuffer{}
-	report.SetDefault(report.New(said, false, 0))
-	for _, c := range []struct {
-		exit, code int
-		lines      int
-		says       bool
-	}{{0, -1, 1, false}, {doorAskRefused, 1, 0, false}, {doorWaitRanOut, 1, 0, true}, {1, 1, 0, true}} {
-		write(t, exit, strconv.Itoa(c.exit), 0o644)
-		before := said.String()
-		id, es, code := readOwnActivity("2h")
-		asked := strings.Fields(readString(got))
-		if code != c.code || len(es) != c.lines || c.code < 0 && id != testProjectID || (said.String() != before) != c.says || !slices.Contains(asked, doorActivityReadRequest) || asked[len(asked)-1] != "2h" {
-			t.Errorf("the door exits %d: exit %d, %d lines, asked %q, said:\n%s", c.exit, code, len(es), asked, strings.TrimPrefix(said.String(), before))
-		}
 	}
 }

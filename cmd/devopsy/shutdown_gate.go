@@ -175,7 +175,7 @@ func runShutdownGate(args []string) int {
 // sayGateLeft says, through log, that the gate's wait gave up, err: what held it is W0017's (no
 // start after the shutdown ended), the admin's to fix, the deploy user's own way out, a project
 // user's (projectUser) to pass on (Logger.SayForAdmin), said as a code either way, so its line
-// (OnCode) is written or asked as every code's.
+// (OnCode) is written as every code's.
 func sayGateLeft(log *report.Logger, projectUser bool, err error) {
 	if projectUser {
 		log.SayForAdmin(report.ErrorLevel, report.ShutdownLeft, log.Words(err))

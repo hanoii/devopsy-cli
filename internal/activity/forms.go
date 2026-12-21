@@ -17,15 +17,13 @@ import (
 
 // What every field of a line may hold (internals/activity.md): one table, Forms, read by every
 // writer that takes a field from words it did not make itself (the scripts' writer,
-// --activity-write, and the door's claims, Claimed), and the closed lists some fields are one of
+// --activity-write), and the closed lists some fields are one of
 // (Steps, Places, Marks). A field off its form is dropped, the line still written.
 
 // Steps are every step a formed end can carry, where an operation failed: a script's (act_ph, a
 // snapshot take's steps, act_result's step, a sync's sync_step, act_fs and startedStep's) and
-// those of the Go operations a project user's devopsy asks the door to write as claims
-// (cmd/devopsy's phase* constants), held to this list by a test over the scripts and those
-// constants. A Go operation's own end is written unformed: a step of an operation no claim
-// carries (a --gc's, a project user's add's) is named there alone.
+// the Go operations' (cmd/devopsy's phase* constants), held to this list by a test over the
+// scripts and those constants.
 var Steps = []string{
 	// A script's.
 	"after", "before", "check", "data", "done", "finish", "images", "imported", "live",
@@ -112,7 +110,6 @@ var Forms = map[string]Form{
 	"t":         str(func(l *Line) *string { return &l.T }, timeForm(TimeFormat)),
 	"as":        str(func(l *Line) *string { return &l.As }, matchCap(loginForm, 32)),
 	"project":   str(func(l *Line) *string { return &l.Project }, matchCap(projectForm, 16)),
-	"claim":     none(),
 	"op":        str(func(l *Line) *string { return &l.Op }, matchCap(opForm, 32)),
 	"kind":      str(func(l *Line) *string { return &l.Kind }, func(s string) bool { _, ok := KindOf(s); return ok }),
 	"phase":     str(func(l *Line) *string { return &l.Phase }, oneOf([]string{PhaseStart, PhaseEnd, PhaseNote, PhaseExec})),
@@ -195,7 +192,7 @@ var Forms = map[string]Form{
 }
 
 // Formed is l with every field off its form dropped (Forms): what a writer takes from words it
-// did not make itself, a script's options or a project user's ask.
+// did not make itself, a script's options.
 func Formed(l Line) Line {
 	for _, name := range formOrder {
 		Forms[name].drop(&l)
@@ -333,7 +330,7 @@ func timeForm(layout string) func(string) bool {
 }
 
 // EnvForm takes an environment's directory form, <project>/[<instance>/]<environment>, or a
-// level's, <project>/ or <project>/<instance>/, each part a name, within envMax (a claim's name's
+// level's, <project>/ or <project>/<instance>/, each part a name, within envMax (a uid claim's name's
 // cap, uids.EnvOwner, which caps no part): a project's name alone is neither.
 func EnvForm(s string) bool {
 	if len(s) > envMax {
