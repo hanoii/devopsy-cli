@@ -248,3 +248,33 @@ func TestReadAll(t *testing.T) {
 		}
 	}
 }
+
+// Review round 1 of refactor/activity-door-facts, a bug: a project whose live file is gone with
+// its rotated one left (a door's rotation whose retry ran past its bound, or a door ended right
+// after the rename, the user then removed) has its rotated file's lines left out of the admin's
+// read: ReadProjects lists the live files alone (projectFiles), and ReadSince of a live file not
+// there is none. Its lines stay on disk until the sweep, unread by --activity.
+func TestReadAllReadsARotatedFileWithoutItsLiveOne(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path, projects := filepath.Join(dir, "activity.log"), filepath.Join(dir, "projects")
+	if err := os.MkdirAll(projects, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := func(min, op string) string {
+		return `{"t":"2026-12-01T14:0` + min + `:00.000Z","op":"` + op + `","kind":"upload","phase":"note"}` + "\n"
+	}
+	for name, body := range map[string]string{path: line("1", "s1"), ProjectFile(projects, "cc") + ".1": line("2", "c2")} {
+		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := ReadAll(path, projects, time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC))
+	var got []string
+	for _, e := range r.Entries {
+		got = append(got, e.Line.Op)
+	}
+	if err != nil || strings.Join(got, " ") != "s1 c2" {
+		t.Errorf("a rotated file with no live one beside it: %v, read %q, want s1 c2", err, got)
+	}
+}
