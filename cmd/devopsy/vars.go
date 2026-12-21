@@ -92,7 +92,7 @@ func runVars(t *remote.Target, flag string, args []string, values *cli.Env) int 
 			return usage(t, cli.UsageError{Flag: flag + " " + action, Word: args[0]})
 		}
 		var out bytes.Buffer
-		code, err := remote.Call{Target: t, Script: remote.VarsReadScript(t, level, action == "get" || show), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
+		code, err := remote.Call{Target: t, Script: remote.VarsReadScript(t, level), Stdin: bytes.NewReader(nil), Stdout: &out}.Run(context.Background())
 		if err != nil {
 			return failErr(err)
 		}

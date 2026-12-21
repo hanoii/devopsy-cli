@@ -15,9 +15,8 @@ import (
 )
 
 // A --vars edit through a session writes its one line on the environment, or its level's for
-// --vars-project, naming its keys and never a value; a read writes a read line, shown for get
-// and list --show, a masked list and a shown one two keys of the counter, a get and a list
-// --show one.
+// --vars-project, naming its keys and never a value; a read (a listing, a get, list --show)
+// writes none.
 func TestActivityOfVars(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -41,18 +40,11 @@ func TestActivityOfVars(t *testing.T) {
 	if l := last("@prod", "--vars-project", "set", "LOG_LEVEL"); l.Kind != activity.KindVarsSet || l.Env != "shop/" {
 		t.Errorf("--vars-project set's line: %+v", l)
 	}
-	for _, c := range []struct {
-		args  []string
-		shown bool
-	}{{[]string{"--vars"}, false}, {[]string{"--vars", "get", "LOG_LEVEL"}, true}} {
-		l := last(append([]string{"@prod"}, c.args...)...)
-		if l.Kind != activity.KindRead || l.What != activity.ReadVars || l.Env != "shop/prod" || l.Shown != c.shown {
-			t.Errorf("%v's read: %+v", c.args, l)
+	for _, args := range [][]string{{"--vars"}, {"--vars", "get", "LOG_LEVEL"}, {"--vars", "list", "--show"}} {
+		before := len(activityLines(t, host))
+		if out, code := s.run(nil, append([]string{"@prod"}, args...)...); code != 0 || len(activityLines(t, host)) != before {
+			t.Errorf("%v wrote lines (%d): %+v\n%s", args, code, activityLines(t, host)[before:], out)
 		}
-	}
-	before := len(activityLines(t, host))
-	if out, code := s.run(nil, "@prod", "--vars", "list", "--show"); code != 0 || len(activityLines(t, host)) != before {
-		t.Errorf("list --show after a get in the hour (%d): %+v\n%s", code, activityLines(t, host)[before:], out)
 	}
 	if l := last("@prod", "--vars", "unset", "LOG_LEVEL", "NO_KEY"); l.Kind != activity.KindVarsUnset || strings.Join(l.Changed, " ") != "LOG_LEVEL" || strings.Join(l.Same, " ") != "NO_KEY" {
 		t.Errorf("--vars unset's line: %+v", l)

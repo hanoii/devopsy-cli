@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -15,12 +14,10 @@ import (
 // past compose's global flags (an attached value and the hidden --workdir among them), its words
 // past its flags and their values (a short flag's = ending its cluster, the hidden and the
 // normalized value flags among them), exec's service alone and never its command's --dry-run,
-// and the redirecting globals before it by name; none for --dry-run or a word that only reads,
-// wait but with --down-project on; config and convert a read with --dry-run too, its values
-// shown but when it lists names or validates, by a listing flag that is on; a project command and
-// a capability by name, the env capability a read; --shell with its service, interactive with no
-// command after --, through the project's own shell capability with none; --env a read, shown
-// with --show.
+// and the redirecting globals before it by name; none for --dry-run or a word that only reads
+// (config and convert among them), wait but with --down-project on; a project command and a
+// capability by name, the env capability none; --shell with its service, interactive with no
+// command after --, through the project's own shell capability with none.
 func TestPlanDid(t *testing.T) {
 	t.Parallel()
 	root := project(t, "app", map[string]string{
@@ -52,17 +49,12 @@ func TestPlanDid(t *testing.T) {
 		{"ps", nil},
 		{"logs -f web", nil},
 		{"-- wait web", nil},
-		{"config", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
-		{"config --dry-run", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
-		{"config --services", &Did{Kind: activity.KindRead, What: activity.ReadConfig}},
-		{"config -q", &Did{Kind: activity.KindRead, What: activity.ReadConfig}},
-		{"config --quiet=false", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
-		{"config --services=false", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
-		{"config -q=false", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
-		{"-- convert", &Did{Kind: activity.KindRead, What: activity.ReadConfig, Shown: true}},
+		{"config", nil},
+		{"config --services", nil},
+		{"-- convert", nil},
 		{"deploy now", &Did{Kind: activity.KindCommand, Command: "deploy"}},
 		{"--capability x do a", &Did{Kind: activity.KindCapability, Command: "x do"}},
-		{"--capability env vars", &Did{Kind: activity.KindRead, What: activity.ReadCapability, Shown: true}},
+		{"--capability env vars", nil},
 		{"--shell", &Did{Kind: activity.KindShell, Service: "web", Interactive: true}},
 		{"--shell db --", &Did{Kind: activity.KindShell, Service: "db", Interactive: true}},
 		{"--shell db -- ls /", &Did{Kind: activity.KindShell, Service: "db"}},
@@ -74,12 +66,6 @@ func TestPlanDid(t *testing.T) {
 		}
 		if !reflect.DeepEqual(plan.Did, c.want) || plan.Did != nil && plan.Dir != filepath.Join(root, ProjectDirName) {
 			t.Errorf("%s: %+v in %s, want %+v", c.args, plan.Did, plan.Dir, c.want)
-		}
-	}
-	for args, shown := range map[string]bool{"--env": false, "--env --show": true} {
-		var out *Output
-		if _, err := build(root, strings.Fields(args), nil); !errors.As(err, &out) || !reflect.DeepEqual(out.Read, &Did{Kind: activity.KindRead, What: activity.ReadEnv, Shown: shown}) {
-			t.Errorf("%s: %v", args, err)
 		}
 	}
 	opened := project(t, "opened", map[string]string{"compose.yaml": minimalCompose, "capabilities/shell/open*": "#!/bin/sh\n"})

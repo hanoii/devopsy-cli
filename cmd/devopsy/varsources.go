@@ -10,7 +10,6 @@ import (
 
 	"github.com/compose-spec/compose-go/v2/dotenv"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -29,11 +28,6 @@ func runEnvTrace(cwd string, args []string) int {
 	out, err := cli.EnvTrace(cwd, os.Environ(), args)
 	if err != nil {
 		return failErr(err)
-	}
-	// Typed at a target, a read of every definition unmasked; the --vars scripts' own calls are
-	// nested and write none.
-	if projectDir, err := cli.FindProjectDir(cwd); err == nil {
-		goRead(projectDir, activity.ReadTrace, true)
 	}
 	fmt.Println(string(out))
 	return 0

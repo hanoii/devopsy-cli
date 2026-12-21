@@ -85,9 +85,8 @@ func activityArgs(word string, args []string, words int, names ...string) ([]str
 	return args[:words], opts, -1
 }
 
-// activityBools are the writer's options that take no value: a read's values shown unmasked,
-// a key's lines on stdin.
-var activityBools = []string{"shown", "key-line"}
+// activityBools are the writer's options that take no value: a key's lines on stdin.
+var activityBools = []string{"key-line"}
 
 // cutFlag is arg's name without its dashes when it is one of names.
 func cutFlag(arg string, names []string) (string, bool) {
@@ -274,20 +273,17 @@ func activityNote(args []string) int {
 }
 
 // activityOneLine is --activity-write line <kind> --env <env> --pid <pid> [--result <result>]
-// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>] [--what <what>
-// --child <address> --shown] [--key-line --for <project>]: a line alone, its phase the
-// registry's: an operation's one line (oneLines), an end with no start and no record, for an
-// operation that cannot be cut halfway (an --inherit's write, a --vars edit, a key's edit, one mv
-// under the lock), with its result; or a line of what devopsy ran or read that a script writes
-// (scriptLines: a --shell-host's, a read of the variables files or of a parent's for its
-// child), with none, through the counter. A --vars edit's and an --inherit's names are
-// variables' names, a name that is none dropped, and a read's what one a script reads
-// (scriptReads), else none. A key's edit (keyLines) takes --key-line: the authorized_keys lines
+// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>] [--key-line --for
+// <project>]: a line alone, its phase the registry's: an operation's one line (oneLines), an end
+// with no start and no record, for an operation that cannot be cut halfway (an --inherit's write,
+// a --vars edit, a key's edit, one mv under the lock), with its result; or a --shell-host's line,
+// the one way in that runs no devopsy after it, with none, through the counter. A --vars edit's
+// and an --inherit's names are variables' names, a name that is none dropped. A key's edit (keyLines) takes --key-line: the authorized_keys lines
 // on its stdin, one line written for each key sshd reads there (ParseAuthorizedKeys, an odd
 // line's key included), its fingerprint, comment and restrict derived from the line (keyFields), never the session's word for them, and one for each odd
 // line that holds no key, by its id, a project user's by its project (setFor).
 func activityOneLine(args []string) int {
-	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown", "key-line", "for")
+	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "key-line", "for")
 	if code >= 0 {
 		return code
 	}
@@ -297,22 +293,16 @@ func activityOneLine(args []string) int {
 	case ok && keys != (opts["key-line"] != ""):
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line " + words[0], Word: "--key-line", Usage: activityWriteUsage})
 	case ok && slices.Contains(oneLines, k.Name) && validResult(opts["result"]):
-	case ok && slices.Contains(scriptLines, k.Name) && opts["result"] == "":
+	case ok && k.Name == activity.KindShellHost && opts["result"] == "":
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(k.Name, k.Phase)
 	l.Env, l.Result = opts["env"], opts["result"]
-	setSides(&l, opts["parent"], opts["child"])
+	setSides(&l, opts["parent"], "")
 	if slices.Contains(varLines, k.Name) {
 		l.SetChanged(varNames(opts["changed"]))
 		l.SetSame(varNames(opts["same"]))
-	}
-	if k.Name == activity.KindRead {
-		if slices.Contains(scriptReads, opts["what"]) {
-			l.What = opts["what"]
-		}
-		l.Shown = opts["shown"] != ""
 	}
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
@@ -417,15 +407,6 @@ func varNames(s string) []string {
 	}
 	return names
 }
-
-// scriptLines are the kinds of what devopsy ran or read that a script writes, as one line with
-// no result: a --shell-host's, the one way in that runs no devopsy after it, and a read a
-// script makes itself (scriptReads).
-var scriptLines = []string{activity.KindShellHost, activity.KindRead}
-
-// scriptReads are the reads a script writes: the variables files (--vars list and get), a
-// parent's variables for its child's inherit.
-var scriptReads = []string{activity.ReadVars, activity.ReadInherit}
 
 // activitySweep is --activity-write sweep <base> [--self <record>], run by whatever takes an
 // environment's release lock exclusively, once it holds it, on its base (sweepHeld), its own

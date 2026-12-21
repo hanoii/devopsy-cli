@@ -328,7 +328,7 @@ what `config.yaml` sets.
   `--project-users setup` and `--upgrade`, project users added and removed,
   `--gc`'s removals, `--reboot`, the codes said for the admin, and what was
   typed on a target: compose's words, project
-  commands, shells, forwards, reads of the variables; `--vars` edits, by
+  commands, shells, forwards; `--vars` edits, by
   key and never a value; SSH keys added and removed, by fingerprint; lock
   waits that gave up; what the door let through or refused for each
   project user, capped by the hour), an operation a row

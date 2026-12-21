@@ -71,19 +71,17 @@ func TestAppendCounted(t *testing.T) {
 	g.appendCounted(Line{Kind: KindCompose, Phase: PhaseExec, Env: "shop/prod", Verb: "up"}, h.Add(7*time.Minute))
 	g.appendCounted(Line{Kind: KindShell, Phase: PhaseExec, Env: "shop/prod", Service: "web", Interactive: true}, h.Add(8*time.Minute))
 	g.appendCounted(Line{Kind: KindShell, Phase: PhaseExec, Env: "shop/prod", Service: "web", Interactive: true}, h.Add(8*time.Minute))
-	g.appendCounted(Line{Kind: KindRead, Phase: PhaseNote, Env: "shop/prod", What: ReadEnv}, h.Add(9*time.Minute))
-	g.appendCounted(Line{Kind: KindRead, Phase: PhaseNote, Env: "shop/prod", What: ReadEnv, Shown: true}, h.Add(9*time.Minute))
 	g.flush(h.Add(59 * time.Minute))
-	if got := len(lines()); got != 9 {
+	if got := len(lines()); got != 7 {
 		t.Fatalf("within the hour, %d lines: %+v", got, lines())
 	}
 	// The next hour: the web exec's count written by another key's call, then nothing more.
 	g.appendCounted(Line{Kind: KindForward, Phase: PhaseExec, Env: "shop/prod", Service: "db", Port: 5432}, h.Add(time.Hour+time.Minute))
 	ls := lines()
-	if len(ls) != 11 {
+	if len(ls) != 9 {
 		t.Fatalf("past the hour, %d lines: %+v", len(ls), ls)
 	}
-	count := ls[9]
+	count := ls[7]
 	if count.Kind != KindCompose || count.Service != "web" || count.Count != 2 || count.Hour != "2026-12-01T14:00:00Z" || count.Last != Time(h.Add(2*time.Minute)) || count.TTY || count.Op != "" || count.Pid != 0 {
 		t.Errorf("the count's line: %+v", count)
 	}
@@ -94,12 +92,12 @@ func TestAppendCounted(t *testing.T) {
 	if got := CountTimes(count, time.FixedZone("", -3*3600)); got != " between 11:00 and 12:00, the last at 11:02" {
 		t.Errorf("the count's times three hours west of UTC: %q", got)
 	}
-	if ls[10].Kind != KindForward || ls[10].Count != 0 {
-		t.Errorf("the next hour's first line: %+v", ls[10])
+	if ls[8].Kind != KindForward || ls[8].Count != 0 {
+		t.Errorf("the next hour's first line: %+v", ls[8])
 	}
 	g.flush(h.Add(2 * time.Hour))
-	if got := len(lines()); got != 11 {
-		t.Errorf("a key counted once wrote a count: %+v", lines()[11:])
+	if got := len(lines()); got != 9 {
+		t.Errorf("a key counted once wrote a count: %+v", lines()[9:])
 	}
 	// A clock set back: an entry from a later hour is no running one, flushed as any.
 	g.appendCounted(execOn("web", "", false), h.Add(3*time.Hour))
@@ -315,7 +313,7 @@ func TestKindsPhases(t *testing.T) {
 			t.Errorf("%s: its cut from its record alone %v", k.Name, k.RecordCut)
 		}
 	}
-	for _, name := range []string{KindCompose, KindShell, KindForward, KindRead, KindAdminCode} {
+	for _, name := range []string{KindCompose, KindShell, KindForward, KindAdminCode} {
 		if k, _ := KindOf(name); k.CountKey == nil {
 			t.Errorf("%s has no count key", name)
 		}

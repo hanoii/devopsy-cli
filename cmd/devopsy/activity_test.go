@@ -752,7 +752,7 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 // running or cut by its open record, else "no end written", and a record whose end the log
 // holds (written after the record was listed) is no row; an end whose start was not read,
 // and a note with no operation (an upload whose release stopped before its start), rows of
-// their own; a line of what devopsy ran, a read and a count not yet written rows of their own,
+// their own; a line of what devopsy ran and a count not yet written rows of their own,
 // never under an operation of their op and environment. A one-line end (its kind's phase in the
 // registry) owns the notes of its op and environment after it, the nearest of several, never one
 // before it nor one an operation with a start owns (an inherit inside a release); an end whose
@@ -777,7 +777,6 @@ func TestActivityViewPairs(t *testing.T) {
 		line("6.f", "restore", "start", "shop/prod", 60, ``),
 		// What a host shell ran on the environment of a restore it ran before: rows of their own.
 		line("6.f", "compose", "exec", "shop/prod", 61, `,"verb":"up"`),
-		line("6.f", "read", "note", "shop/prod", 62, `,"what":"env"`),
 		open("running", line("2.b", "release", "start", "shop/dev", 20, `,"release":"r2"`)),
 		open("cut", line("5.e", "rollback", "start", "shop/prod", 50, ``)),
 		open("running", line("7.g", "reload", "start", "shop/prod", 70, ``)),
@@ -837,7 +836,6 @@ func TestActivityViewPairs(t *testing.T) {
 		"shop/prod rollback cut",
 		"shop/prod restore " + noEnd,
 		"shop/prod compose exec",
-		"shop/prod read note",
 		"shop/prod reload running",
 		"(server) project-user-ended note",
 		"(server) ssh-key-removed ok  +project-user-ended",
@@ -861,6 +859,16 @@ func TestActivityViewPairs(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A line of a kind this devopsy no longer writes, from before (a read), shows by its own words.
+func TestActivityOldLinesShowByTheirWords(t *testing.T) {
+	t.Parallel()
+	es := activityEntries(`{"t":"2026-12-01T14:00:00.000Z","kind":"read","phase":"note","env":"shop/prod","what":"env","shown":true,"msg":"the environment's variables printed, values shown"}`)
+	ops := activityOps(es)
+	if len(ops) != 1 || ops[0].cells(time.UTC)[6] != "the environment's variables printed, values shown" {
+		t.Errorf("an old read: %+v", ops)
 	}
 }
 

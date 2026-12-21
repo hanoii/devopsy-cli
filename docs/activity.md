@@ -27,8 +27,9 @@ only once a prune removed some or it warned that some stays); `--reboot`
 writes a line as it asks for the reboot, and a note once the server is
 back. What is typed at a target or in a host shell writes a line as it
 runs ([What runs on a target](#what-runs-on-a-target)): compose's words,
-a project command, a capability, `--shell`, `--shell-host`, `--forward`,
-a `--destroy` in place, and the reads of an environment's variables.
+a project command, a capability, `--shell`, `--shell-host`, `--forward`
+and a `--destroy` in place. What only reads (`--vars`, `--env`,
+`--debug`, compose's `config`) writes nothing.
 
 ## Reading it
 
@@ -59,7 +60,7 @@ it yet; one whose end was never written says `no end written`. The
 projects' lines take their place among the server's by their time. An
 upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
-target and each read. A counted line not yet written (Counted lines)
+target. A counted line not yet written (Counted lines)
 is a row too, its result `so-far` while its hour runs and `due` once
 the hour is past. Under the view, the last release, rollback or restore
 that did not go live cleanly is named with the `--log` command that shows
@@ -98,7 +99,7 @@ Its keys come in this order, each where it has a value:
 | `project` | on a project user's lines, its project's id where the server keeps one |
 | `op` | the invocation's id, the same in every session one devopsy opens, and the sync's id: a sync's lines on both servers carry it |
 | `kind` | what it was, one of the kinds below |
-| `phase` | `start`, `end`, `note` (a line within an operation, or a read), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
+| `phase` | `start`, `end`, `note` (a line within an operation), or `exec` (what ran on a target, one line with no end); an operation of one line has its `end` alone |
 | `result` | on an end, below |
 | `step`, `exit`, `step_exit` | on an end that is not `ok`: the step that failed, devopsy's exit code, and the step's own exit code where it differs (for example a run step exits 78 and devopsy exits 1) |
 | `at` | on a `cut` end, and on a destroy's `ok` end as below: where it was cut off, `switch` (past its switch), `restart` (bringing the release before back after a failure), `live` (once live, what follows its switch, its after steps and the prune, left), `down` (a first release whose run step failed, cut off as it was taken down: nothing is current), `data` (its data left incomplete, an import's too), `wipe` (a reset in its wipe: only a reset completes it), `copied` (a sync or a reset past its complete copy, before its run step finished, which `--status` says), `stopped` (with what it stopped down), `tars` (a snapshot past its stopped pass, not yet in place: the next snapshot here finishes or removes it), `taken` (a snapshot in place, its pruning left) or `before` (before its switch, or before anything changed); a `--no-code` restore's is `data` or `stopped`, or none; a destroy's, by its own progress, `before` (before it took anything down: before its gate let it on, its lock waits included, or with no environment before it removed what was left of one), `destroying` (past its gate, before the environment's directory went: what it took down may be gone), `removing` (while it removed that directory, or with no environment what was left of one), `moved-aside` (the same, what was left of the directory still moved aside beside where it was) or `removed` (once it went, its uid's claim perhaps left); and on a destroy's `ok` end, `made-again` (the environment made again while it ran, a release since, which keeps its uid) |
@@ -121,8 +122,7 @@ Its keys come in this order, each where it has a value:
 | `interactive` | on a `--shell` line, a shell with no command |
 | `tty` | on an `exec` line, whether its stdin was a terminal |
 | `port` | on a forward's line, the service's port |
-| `what` | on a read, what it read: `vars` (`--vars` and `--vars get`, the environment's or a level's files), `inherit` (a parent's variables, read for its child's `--inherit`, sync or first release), `env` (`--env`), `trace` (`--env-trace`), `debug` (`--debug env`), `labels` (`--debug labels`), `imports` (`--debug imports`), `capability` (the env capability's output), `config` (compose's `config` or `convert`) |
-| `shown` | on a read, values shown unmasked: `--show`, `--vars get`, `--env-trace`, `--debug labels`, `--debug imports`, the env capability, and compose's config but when it lists names (`--services` and the like, `--hash`) or only validates (`-q`), not `--services=false`; for `--vars`, what the operator's devopsy says it will print |
+| `what` | on a door's line, the request's class ([Behind the door](#behind-the-door)) |
 | `code` | on an `admin-code` note, and on the end of an operation that said one, the code of a message for the server's admin ([Codes](codes.md)) |
 | `freed`, `left` | on a `gc` end, the bytes what it removed held, as its listing and Docker counted them, and how many things it left |
 | `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
@@ -381,7 +381,6 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `shell-host` | `exec`, a `--shell-host`, on its environment or on the server | `a shell opened on the host, in the environment`, or `in the release root` |
 | `forward` | `exec`, a `--forward` | `a forward opened to <service>'s port <port>` |
 | `destroy-in-place` | `exec`, a `--destroy` or `--destroy-data` typed in a release, before anything goes | `a destroy in place started, of this environment's containers, volumes, built images and data` |
-| `read` | a note of its own, an environment's variables read (`what`) | `the variables files read` (`the level's variables file read`), `the variables read for <child>'s inherit`, `the environment's variables printed`, `the variables' definitions printed`, `the variables' definitions printed by --debug env`, `the release's imported values printed by --debug labels`, `the imported values of the host's projects printed by --debug imports`, `the env capability's variables printed` or `compose's resolved config printed`, with `, values shown` |
 | `leftover-emptied` | a note, when `--destroy --purge` empties such a directory that stays, since the directory it is in is not the deploy user's, its `env` and `changed` as `leftover-removed`'s | `<level> emptied of its .env: no environment is left in it, and it stays, in a directory not this user's` |
 | `gc` | as a `--gc` starts and ends, on the server, when it has something to remove or could not read something (with build cache alone to remove, only once a prune removed some or it warned that some stays); its `changed` what went, counted by kind (`3 one-offs`, `the build cache of 2 builders`), its `freed` the bytes freed, its `left` how many things stay | `the server's clean-up started`, `removed <what> (<bytes>)` with `; <n> things stay, for the next --gc`, or how it ended and what it removed before |
 | `project-user-add` | as `--project-users add` starts and ends, on the server, `for` the user's project | `adding project <project>'s user started`, `project <project>'s user added`, or how it ended |
@@ -409,17 +408,14 @@ of another version.
 What is typed at a target (`devopsy @prod exec web sh`), in a
 `--shell-host` or in a plain `ssh` to the server writes its line on the
 server, right before it runs: compose's words but those that only read
-(`ps`, `logs`, `images`, `top`, `wait` but with `--down-project`, and
-the like), a project command, a
-capability, `--shell`, a forward, a read of the variables. A
-`--shell-host` writes its line as its shell opens.
+(`ps`, `logs`, `images`, `top`, `config`, `wait` but with
+`--down-project`, and the like), a project command, a capability,
+`--shell` and a forward. A `--shell-host` writes its line as its shell
+opens. What prints an environment's variables (`--vars`, `--vars get`,
+`--env`, `--env-trace`, `--debug`, the env capability) writes nothing,
+nor does a child's read of its parent's variables.
 
-`--vars` and `--vars get` (and `--vars-instance`, `--vars-project`)
-write a read before the server sends the files, on the environment or
-the level, with `shown` for a `get` and a `--show`. A child's
-`--inherit`, sync or first release reads its parent's variables, a read
-on the parent naming the child. A `--shell-host`'s line, these reads,
-and a key's lines ([Keys on a server](servers.md#keys-on-a-server)) are
+A `--shell-host`'s line and a key's lines ([Keys on a server](servers.md#keys-on-a-server)) are
 written only by a server's devopsy recent enough to write them, and
 never refuse what they log on an older one.
 

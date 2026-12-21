@@ -1320,20 +1320,6 @@ func TestSyncInherit(t *testing.T) {
 	if out, code := s.run(nil, "@a/prod", "--inherit"); code == 0 || !strings.Contains(out, "is not a child") {
 		t.Errorf("--inherit on prod (%d):\n%s", code, out)
 	}
-	// The parent's read for its child is a line on the parent, naming the child, counted: its
-	// first in the hour written.
-	reads := 0
-	for _, l := range activityLines(t, host) {
-		if l.Kind == activity.KindRead && l.What == activity.ReadInherit {
-			reads++
-			if l.Env != "shop/a/prod" || !strings.HasSuffix(l.Child, ":a/dev") || l.Shown {
-				t.Errorf("the parent's read for its child: %+v", l)
-			}
-		}
-	}
-	if reads != 1 {
-		t.Errorf("%d reads of the parent for its child, want the hour's first", reads)
-	}
 
 	// What the parent's current release names decides, never the
 	// checkout's: one naming another key of the parent's takes nothing

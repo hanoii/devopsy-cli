@@ -155,7 +155,6 @@ var Forms = map[string]Form{
 		}
 	}},
 	"what":       str(func(l *Line) *string { return &l.What }, matchCap(wordForm, 64)),
-	"shown":      none(),
 	"key":        str(func(l *Line) *string { return &l.Key }, matchCap(keyForm, 50)),
 	"comment":    str(func(l *Line) *string { return &l.Comment }, textCap(commentMax)),
 	"restricted": none(),

@@ -427,7 +427,7 @@ func TestActivityFollow(t *testing.T) {
 
 // endedOnce says what of the operations that started in the log's lines from to to (not
 // included) has no end, or more than one, in the whole log after from, and any line after from
-// of what devopsy ran or read (an operation's own calls are nested, and write none): "" when
+// of what devopsy ran (an operation's own calls are nested, and write none): "" when
 // each has one end and there is no such line.
 func endedOnce(t *testing.T, host string, from, to int) string {
 	t.Helper()
@@ -438,7 +438,7 @@ func endedOnce(t *testing.T, host string, from, to int) string {
 		if l.Phase == activity.PhaseEnd {
 			ends[keyOf(l)]++
 		}
-		if l.Phase == activity.PhaseExec || l.Kind == activity.KindRead {
+		if l.Phase == activity.PhaseExec {
 			bad = append(bad, fmt.Sprintf("a %s line on %s: %s", l.Kind, l.Env, l.Msg))
 		}
 	}

@@ -173,10 +173,9 @@ type Line struct {
 	Interactive bool     `json:"interactive,omitempty"`
 	TTY         bool     `json:"tty,omitempty"`
 	Port        int      `json:"port,omitempty"`
-	// What is what a read printed (ReadVars and the others); Shown that it printed values
-	// unmasked.
-	What  string `json:"what,omitempty"`
-	Shown bool   `json:"shown,omitempty"`
+	// What is a door's request's class (DoorClasses), and what a door-refused or not-written
+	// line stands for.
+	What string `json:"what,omitempty"`
 	// Key, Comment and Restricted are an SSH key's, as the server wrote it: its SHA256
 	// fingerprint, its comment (at most MaxComment bytes), and whether its options hold restrict,
 	// no other option (a command= or a from= is a value). For is the project a project user is
@@ -428,7 +427,7 @@ const (
 	KindLeftoverEmptied = "leftover-emptied"
 	// What devopsy ran on a target (PhaseExec): a compose word, a project command, a typed
 	// --capability, a --shell, a --shell-host, a --forward, a --destroy typed in place in a
-	// release; and a read of an environment's values (a note, a row of its own).
+	// release.
 	KindCompose        = "compose"
 	KindCommand        = "command"
 	KindCapability     = "capability"
@@ -436,7 +435,6 @@ const (
 	KindShellHost      = "shell-host"
 	KindForward        = "forward"
 	KindDestroyInPlace = "destroy-in-place"
-	KindRead           = "read"
 	// The server's own (Env empty): its clean-up (--gc), a project user added, removed and
 	// destroyed (--project-users), operations with their records beside server.yaml; the project
 	// users' setup and a reboot asked, one line alone; the server back on a new boot, and still
@@ -451,22 +449,6 @@ const (
 	KindRebooted           = "rebooted"
 	KindStillUp            = "still-up"
 	KindAdminCode          = "admin-code"
-)
-
-// What a read printed (Line.What): an environment's variables files (--vars), a child's read of
-// its parent's (inherit), its variables (--env, the env capability), their definitions
-// (--env-trace, --debug env), the imported values --debug labels and --debug imports print, and
-// compose's own resolved config.
-const (
-	ReadVars       = "vars"
-	ReadInherit    = "inherit"
-	ReadEnv        = "env"
-	ReadTrace      = "trace"
-	ReadCapability = "capability"
-	ReadDebug      = "debug"
-	ReadLabels     = "labels"
-	ReadImports    = "imports"
-	ReadConfig     = "config"
 )
 
 // CountedVerbs are the compose words counted per key and hour (AppendCounted): what enters or
@@ -717,9 +699,6 @@ var Kinds = []Kind{
 	}},
 	{Name: KindDestroyInPlace, Phase: PhaseExec, Words: func(Line) string {
 		return "a destroy in place started, of this environment's containers, volumes, built images and data"
-	}},
-	{Name: KindRead, Phase: PhaseNote, Words: readWords, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, What: l.What, Shown: l.Shown, Child: l.Child, By: l.By}, true
 	}},
 	{Name: KindGC, Phase: PhaseStart, RecordCut: true, Words: gcWords},
 	{Name: KindProjectUserAdd, Phase: PhaseStart, RecordCut: true, Words: projectUserWords},
@@ -1022,43 +1001,6 @@ func forWords(l Line) string {
 
 // MaxComment caps an SSH key's comment in a line, in bytes.
 const MaxComment = 100
-
-// readWords are a read's: what it printed, and whether values were shown unmasked.
-func readWords(l Line) string {
-	var w string
-	switch l.What {
-	case ReadVars:
-		w = "the variables files read"
-		if l.Env != "" && strings.HasSuffix(l.Env, "/") {
-			w = "the level's variables file read"
-		}
-	case ReadInherit:
-		w = "the variables read for " + other(l.Child) + "'s inherit"
-		if l.Child == "" {
-			w = "the variables read for a child's inherit"
-		}
-	case ReadEnv:
-		w = "the environment's variables printed"
-	case ReadTrace:
-		w = "the variables' definitions printed"
-	case ReadCapability:
-		w = "the env capability's variables printed"
-	case ReadDebug:
-		w = "the variables' definitions printed by --debug env"
-	case ReadLabels:
-		w = "the release's imported values printed by --debug labels"
-	case ReadImports:
-		w = "the imported values of the host's projects printed by --debug imports"
-	case ReadConfig:
-		w = "compose's resolved config printed"
-	default:
-		w = "the environment's values read"
-	}
-	if l.Shown {
-		return w + ", values shown"
-	}
-	return w
-}
 
 // destroyWords are the words of a destroy's start and end: the environment is the line's own.
 func destroyWords(l Line) string {

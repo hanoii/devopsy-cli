@@ -79,28 +79,9 @@ func execLine(plan *cli.Plan) {
 			l.Service = s[0]
 		}
 		l.Interactive = d.Interactive
-	case activity.KindRead:
-		l.What, l.Shown = d.What, d.Shown
 	}
-	// A person at a terminal and a job with none are told apart, a read's key aside.
-	if d.Kind != activity.KindRead {
-		l.TTY = term.IsTerminal(int(os.Stdin.Fd()))
-	}
-	g.AppendCounted(l)
-}
-
-// goRead writes a read devopsy makes in Go (--env-trace, --debug env) as execLine writes its
-// own: what printed, and whether values were shown unmasked; nothing nested, outside a
-// release or with no log.
-func goRead(projectDir, what string, shown bool) {
-	if nested {
-		return
-	}
-	g, l, ok := placedLine(projectDir, activity.KindRead)
-	if !ok {
-		return
-	}
-	l.What, l.Shown = what, shown
+	// A person at a terminal and a job with none are told apart.
+	l.TTY = term.IsTerminal(int(os.Stdin.Fd()))
 	g.AppendCounted(l)
 }
 

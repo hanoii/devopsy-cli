@@ -400,10 +400,6 @@ func run() int {
 	var output *cli.Output
 	switch {
 	case errors.As(err, &output):
-		// What prints an environment's values on a target is a read, written before it prints.
-		if output.Read != nil {
-			execLine(&cli.Plan{Did: output.Read, Dir: output.Dir})
-		}
 		fmt.Print(output.Text)
 		return 0
 	case errors.As(err, &exitErr):
