@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -164,7 +163,7 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 		return failErr(t.ParentErr)
 	}
 	p := t.ParentTarget
-	job := &syncJob{child: t, parent: p, kind: activity.KindInherit, projectName: projectName, parentName: p.ComposeName()}
+	job := &syncJob{child: t, parent: p, projectName: projectName, parentName: p.ComposeName()}
 	// The parent's names; the child's current release is the write's to check, which reads
 	// what it takes there.
 	var out bytes.Buffer

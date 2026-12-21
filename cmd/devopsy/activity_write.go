@@ -393,8 +393,7 @@ func activitySweep(args []string) int {
 	}
 	sweepHeld(words[0], opts["self"], false, "")
 	sweepDestroys(words[0], opts["self"])
-	// The server's own records, and a past hour's counts, written where nothing counted came
-	// since.
+	// The server's own records.
 	sweepServer(false)
 	return 0
 }
@@ -804,7 +803,6 @@ const (
 // client it runs holds it), its phase, which a failure carries as its step, and whether it
 // changed anything yet. One with no record (its start wrote nothing) ends nothing.
 type goOp struct {
-	kind    string
 	record  string
 	f       *os.File
 	phase   string
@@ -849,7 +847,7 @@ func startServerOp(kind string, set func(*activity.Line)) *goOp {
 // (opStopper). Nothing on a server writing no log. Called once its caller catches signals
 // (interruptible), so none kills it between its record and its start.
 func openOp(dir, env string, server bool, kind string, set func(*activity.Line)) *goOp {
-	op := &goOp{kind: kind}
+	op := &goOp{}
 	if !server {
 		opStopper = activity.RecordID(kind, os.Getpid())
 	}

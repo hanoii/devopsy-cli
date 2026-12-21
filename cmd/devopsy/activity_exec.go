@@ -12,8 +12,8 @@ import (
 	"golang.org/x/term"
 )
 
-// The lines devopsy writes for what it execs and reads on a target (internals/activity.md, "The
-// nested marker" and "What devopsy runs"): a devopsy that runs under another (remote.NestedEnv)
+// The lines devopsy writes for what it execs on a target (internals/activity.md, "The nested
+// marker" and "What devopsy runs"): a devopsy that runs under another (remote.NestedEnv)
 // writes none, so a script's own compose calls and a project command's inner calls add nothing
 // to the log, while what was typed at a target or in a host shell writes its line.
 
@@ -176,8 +176,8 @@ func releaseServices(projectDir string, names []string) []string {
 	return services
 }
 
-// forwardLine writes a forward's line, a relay into service's network on port, counted as
-// access is: written nested too, since --forward's own script runs this marked.
+// forwardLine writes a forward's line, a relay into service's network on port: written nested
+// too, since --forward's own script runs this marked.
 func forwardLine(cwd, service string, port int) {
 	projectDir, err := cli.FindProjectDir(cwd)
 	if err != nil {

@@ -81,7 +81,7 @@ func TestFormedDropsWhatIsOffItsForm(t *testing.T) {
 	switch {
 	case l.Step != "run", l.Exit == nil || *l.Exit != 3, l.StepExit != nil, l.At != "", l.Env != "shop/prod", l.Release != "20261201120000",
 		l.Prev != "", l.Mark != MarkCopy, len(l.Changed) != MaxList, l.More != 7, !slices.Equal(l.Down, []string{"web"}), l.DownMore != 1,
-		l.Comment != "", l.Asked != "--release", l.Code != "", l.Pid != 0, l.Boot != "", l.By != "ci@example.com", l.Run != "":
+		l.Comment != "", l.Asked != "", l.Code != "", l.Pid != 0, l.Boot != "", l.By != "ci@example.com", l.Run != "":
 		t.Errorf("formed:\n%+v", l)
 	}
 	if !Fits("step", "run") || Fits("step", "anything") || Fits("exit", "1") || !Fits("env", "shop/eu/prod") || Fits("env", "shop/a/b/c") {

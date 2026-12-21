@@ -546,7 +546,7 @@ func rootHolds(root string, d *remote.Door) bool {
 			return true
 		}
 	}
-	claims, err := claimsStore(root).List()
+	claims, err := claimsStoreUnder(root, nil).List()
 	return len(claims) > 0 || err != nil
 }
 

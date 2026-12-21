@@ -506,7 +506,7 @@ func runDoor(args []string) int {
 	if err != nil {
 		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
-	claims, err := projectClaims(claimsStore(releases.Root), policy.Project)
+	claims, err := projectClaims(claimsStoreUnder(releases.Root, nil), policy.Project)
 	if err != nil {
 		return doorRefused(refusal, fmt.Errorf("refused: the project's uid claims: %w", err))
 	}

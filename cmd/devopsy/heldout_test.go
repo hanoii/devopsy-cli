@@ -55,7 +55,7 @@ func TestDoorSaysNothingWhileItHoldsALockOthersTake(t *testing.T) {
 			return doorUsers{dir: dir, read: func() (*remote.Door, error) { return nil, nil }, log: log, wait: startWait}.rewrite()
 		}},
 		"the uid claims' lock": {func(dir string) string { return filepath.Join(dir, uids.DirName, ".lock") }, func(dir string, log *report.Logger) error {
-			_, _, err := claimsStore(dir).LookupPair(shop)
+			_, _, err := claimsStoreUnder(dir, nil).LookupPair(shop)
 			return err
 		}},
 		"a project's starts' record": {func(dir string) string { return door.GenerationMutexOf(dir, "shop") }, func(dir string, log *report.Logger) error {

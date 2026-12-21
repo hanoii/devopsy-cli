@@ -203,16 +203,6 @@ func TestRecordKeptFromOthers(t *testing.T) {
 	}
 }
 
-// matchLine says whether one of got's lines matches pattern (filepath.Match).
-func matchLine(got, pattern string) bool {
-	for _, l := range strings.Split(got, "\n") {
-		if ok, _ := filepath.Match(pattern, l); ok {
-			return true
-		}
-	}
-	return false
-}
-
 // act_try, the head's optional line: where the server lists the feature, the writer runs with
 // the words after it, its stdin /dev/null (but for --key-line, whose lines come on it) and the
 // script's fd 4 and 9 closed, its failure and its output dropped; where it does not, no writer

@@ -163,7 +163,7 @@ func (x *userDestroy) runOp() int {
 // newUserDestroy is project's destroy, its user who, its entry file entry, root the release
 // root, with the host's own ways to end, look up and run as root.
 func newUserDestroy(d *remote.Door, project, who, entry, root string) *userDestroy {
-	return &userDestroy{d: d, project: project, who: who, entry: entry, root: root, store: claimsStore(root), op: &goOp{}, ctx: context.Background(),
+	return &userDestroy{d: d, project: project, who: who, entry: entry, root: root, store: claimsStoreUnder(root, nil), op: &goOp{}, ctx: context.Background(),
 		mark: remote.DoorDestroyingFile(who), end: endUser, lookup: user.Lookup, projectUser: inDoorGroup, readAs: doorRead,
 		host: func(h hostRun, stdout io.Writer) error {
 			return h.run(stdout, func(err error) error { return fmt.Errorf("the host step failed: %w", err) })

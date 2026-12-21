@@ -218,7 +218,7 @@ func TestDoorFreeRefuses(t *testing.T) {
 func TestServerInfoListsUIDClaims(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	s := claimsStore(root)
+	s := claimsStoreUnder(root, nil)
 	for _, o := range []uids.Owner{{Project: "shop", Env: "prod"}, {Project: "blog", Env: "prod"}} {
 		if _, _, err := s.LookupPair(o); err != nil {
 			t.Fatal(err)
@@ -631,7 +631,7 @@ func TestReleaseRootMoveKeepsUIDs(t *testing.T) {
 	was := map[uids.Owner]uint32{}
 	for _, o := range []uids.Owner{first, second} {
 		write(t, filepath.Join(old, o.Project, o.Env, "releases", ".keep"), "", 0o644)
-		uid, _, err := claimsStore(old).LookupPair(o)
+		uid, _, err := claimsStoreUnder(old, nil).LookupPair(o)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -649,7 +649,7 @@ func TestReleaseRootMoveKeepsUIDs(t *testing.T) {
 		}
 	}
 	for _, o := range []uids.Owner{second, first} {
-		uid, _, err := claimsStore(moved).LookupPair(o)
+		uid, _, err := claimsStoreUnder(moved, nil).LookupPair(o)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -271,8 +271,8 @@ func releaseLock(shared, create bool) string {
 	return lockOn(lockFile, `"$base/.lock"`, mk, "the release running on ${env_on:-$base}", shared, true) + held
 }
 
-// lockOn takes the lock of file (a shell word) on fd 9, an environment's (activity.LockRelease:
-// its release lock, a level's or a plain directory's own), shared or exclusive, held the wait's
+// lockOn takes the lock of file (a shell word) on fd 9, an environment's (its
+// release lock, a level's or a plain directory's own), shared or exclusive, held the wait's
 // words for what holds it (lockWait), running mk first each time round. open is how file opens:
 // lockFile, made when missing, or lockDir, a directory locked itself, which makes nothing in it.
 // A lock taken on a file removed while it waited is no lock (whoever opens the path next locks

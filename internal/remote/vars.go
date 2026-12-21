@@ -168,7 +168,7 @@ func ReadVarsOutput(out string) (VarsOutput, error) {
 // devopsy sends it once the lock is held. What it sends stays in a shell variable, never
 // in a file. After the file's path, one VarsKey line per key says what the edit did to
 // it. mode is set or unset. Its activity is one line (oneLineEdit, armed before the lock, past
-// the prelude's refusals, which write none: a wait given up is its note, then the line busy), on the edited file's environment
+// the prelude's refusals, which write none: a wait given up is the line busy), on the edited file's environment
 // or level (varsEnv), right after the mv: the names it changed (added or changed, removed), and
 // those it left as they were (same, absent), never a value; at its exit before then, cancelled
 // for a session gone in the gated read, else by its exit.

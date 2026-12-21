@@ -397,7 +397,7 @@ type activityOp struct {
 	last *activity.Entry
 	runs int
 	// startAt and endAt are where its start and end are among the lines read, endAt -1 with
-	// no end read: whether it is open where a note is (noteOwner).
+	// no end read: whether it is open where a note is (serverOwner).
 	startAt, endAt int
 }
 

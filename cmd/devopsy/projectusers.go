@@ -609,7 +609,7 @@ func addUser(ctx context.Context, op *goOp, d *remote.Door, project, who, entry,
 	sayAdded(report.Default(), who, project, entry, ref, had, remote.KeysLeft(remote.DoorKeysFile(who)), gave)
 	if _, ok := d.Users[who]; !ok {
 		// A first add: what the deploy user's releases of the project left is its now.
-		if claims, err := projectClaims(claimsStore(r.Root), project); err == nil {
+		if claims, err := projectClaims(claimsStoreUnder(r.Root, nil), project); err == nil {
 			// With the release root elsewhere than the deploy user's home, the project's
 			// directory there is the user's tree now.
 			dirs := filepath.Join(r.Root, project)

@@ -26,9 +26,6 @@ import (
 // syncJob is a sync about to run.
 type syncJob struct {
 	child, parent *remote.Target
-	// kind is the job's: activity.KindSync, KindReset, KindRelease or KindInherit, set where the
-	// job is made.
-	kind string
 	// projectName and parentName are the compose projects of child and
 	// parent.
 	projectName, parentName string
@@ -180,7 +177,7 @@ func syncPreflight(c, p *remote.Target, projectName, kind string, child *remote.
 	}
 	// The sync's id is the invocation's (remote.Op): one invocation holds one sync, and both
 	// servers' activity lines then carry it.
-	job := &syncJob{child: c, parent: p, kind: kind, projectName: projectName, parentName: p.ComposeName(), id: remote.Op, reset: reset}
+	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: remote.Op, reset: reset}
 	job.sameHost = sameHost(c.Host, p.Host)
 	// Addresses that resolve apart may still be one machine: a marker the parent's check
 	// writes says so, once read back through the child's address (sameMachine).
@@ -767,7 +764,7 @@ func runSync(t *remote.Target, projectName string, reset bool, args []string) in
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, ID: job.id, Images: job.images, Reset: reset, Again: flag})
 	// --accept-image lets the child's images through the check against the
 	// parent's data (img sync-check), as it does a release's.
-	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, job.kind), false, rlog)
+	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, kind), false, rlog)
 
 	// The log goes with the release syncd into, after its own.
 	rlog.save(t, "sync", code, "", remote.SyncingInto, true)

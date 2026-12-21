@@ -1312,7 +1312,7 @@ func TestServerSetupNamesAVolumeThatHoldsReleases(t *testing.T) {
 	if got := readString(config); !strings.HasSuffix(got, "releases:\n  root: "+vol+"\n") {
 		t.Errorf("the config:\n%s", got)
 	}
-	if uid, err := claimsStore(vol).Lookup(owner); err != nil || uid != was {
+	if uid, err := claimsStoreUnder(vol, nil).Lookup(owner); err != nil || uid != was {
 		t.Errorf("%s is %d (%v) on the volume named, %d as its data is owned", owner, uid, err, was)
 	}
 	if fileExists(filepath.Join(home, uids.DirName)) {

@@ -210,7 +210,6 @@ func (a *activation) head() string {
 	// One stream: nothing an activation prints is a result, and on two
 	// pipes a line on stdout could reach the log after SwitchMarker on
 	// stderr and be cut from it.
-	// Its kind is what asked a lock wait its prelude gives up (basePrelude).
 	var s string
 	s += prelude(a.t, false) + "exec 1>&2\n" + NoExit255
 	// The activity's start, once the lock is held and before the watcher, which takes the record

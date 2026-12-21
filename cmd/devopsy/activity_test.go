@@ -748,8 +748,7 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 // never under an operation of their op and environment. A one-line end (its kind's phase in the
 // registry) owns the notes of its op and environment after it, the nearest of several, never one
 // before it nor one an operation with a start owns (an inherit inside a release); an end whose
-// start was not read, or of a kind not known, owns nothing. A lock given up hangs only under an
-// operation open around it, else is a row of its own. A project user's line (as) pairs with no
+// start was not read, or of a kind not known, owns nothing. A project user's line (as) pairs with no
 // one else's, and the door's is a row of its own.
 func TestActivityViewPairs(t *testing.T) {
 	t.Parallel()
