@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -589,5 +590,24 @@ func TestDoorClassesEveryStopItTakes(t *testing.T) {
 				t.Errorf("%s: %q with its line taken: compose run %v, lines %+v, want it through, its line last:\n%s", c.what, verb, ran, ls, out)
 			}
 		}
+	}
+}
+
+// Review round 1 of refactor/activity-door-facts, a bug: a writer with no project's file
+// (doorProject's answer where remote.ReleaseSettings fails, its Path "") appends the project
+// user's line to the server's log as it is, uncapped (take's "test's writer", which no test
+// uses), where no door writes the server's log; a fact it cannot write to the project's file is
+// one not taken, which refuses a start.
+func TestDoorWritesNoLineToTheServersLog(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "activity.log")
+	write(t, log, "", 0o600)
+	w := newDoorLines(activity.Log{Path: log}, activity.Project{}, "devopsy-shop", "shop", testProjectID, testOp, "up", nil)
+	l := w.line(activity.KindCompose)
+	l.Verb = "up"
+	_, err := w.fact(l)
+	if ls := activityLinesAt(t, log); len(ls) != 0 || !errors.As(err, new(unkept)) {
+		t.Errorf("a fact with no project's file: %v, the server's log %+v, want no line there and the fact not taken", err, ls)
 	}
 }
