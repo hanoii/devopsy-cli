@@ -27,10 +27,8 @@ import (
 // written to its project's file (activity.Project), never the server's log. begin makes it once
 // it read the user's id; nil where the server writes no log.
 type doorLines struct {
-	// file is the project's file, its cap and its rotation; its Path "" for none, each line then
-	// appended to log as it is (a test's writer).
+	// file is the project's file, its cap and its rotation.
 	file activity.Project
-	log  activity.Log
 	// user is the deploy user's login; as the project user's, and project its id, "" while
 	// it has none.
 	user, as, project string
@@ -58,13 +56,9 @@ const doorLockWait = 10 * time.Second
 const doorLockQuiet = 2 * time.Second
 
 // doorProject is the file of the project user as's lines, by its project's id id (its login
-// while it has none), as the door writes it: lines at most an hour, rotated past the server's
-// activity: max_size; none (its Path "") where the server keeps no projects' files.
-func doorProject(as, id string, lines int) activity.Project {
-	settings, err := remote.ReleaseSettings()
-	if err != nil {
-		return activity.Project{}
-	}
+// while it has none), as the door writes it: lines at most an hour, rotated past settings'
+// activity: max_size, the server's settings runDoor read.
+func doorProject(settings remote.Releases, as, id string, lines int) activity.Project {
 	return activity.Project{Path: activity.ProjectFile(deployUserHost().path(activity.ProjectsDir), cmp.Or(id, as)), Lines: lines,
 		MaxSize: settings.Activity.MaxSize, Unwritten: activityUnwrittenFile()}
 }
@@ -110,7 +104,7 @@ func newDoorLines(g activity.Log, file activity.Project, as, project, id, op, as
 	if g.Path == "" {
 		return nil
 	}
-	return &doorLines{file: file, log: g, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost()), bound: bound}
+	return &doorLines{file: file, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost()), bound: bound}
 }
 
 // askedWord is the request's word, "" for none or no writer.
@@ -206,10 +200,6 @@ func (w *doorLines) note(l activity.Line) {
 // unwritten (W0016) and is l's error (lineUnwritten). waited says the lock was not free at
 // first.
 func (w *doorLines) take(l activity.Line) (waited bool, err error) {
-	if w.file.Path == "" {
-		w.log.Append(l)
-		return false, nil
-	}
 	say := cmp.Or(w.say, report.Default())
 	bound := newSharedBound(w.bound.within(doorLockWait))
 	tries := 0

@@ -593,11 +593,8 @@ func TestDoorClassesEveryStopItTakes(t *testing.T) {
 	}
 }
 
-// Review round 1 of refactor/activity-door-facts, a bug: a writer with no project's file
-// (doorProject's answer where remote.ReleaseSettings fails, its Path "") appends the project
-// user's line to the server's log as it is, uncapped (take's "test's writer", which no test
-// uses), where no door writes the server's log; a fact it cannot write to the project's file is
-// one not taken, which refuses a start.
+// A writer whose project's file has no path writes no line anywhere, the server's log included,
+// and its fact is one not taken (unkept), which refuses a start: no door writes the server's log.
 func TestDoorWritesNoLineToTheServersLog(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

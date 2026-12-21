@@ -509,7 +509,7 @@ func runDoor(args []string) int {
 		lines = *settings.ActivityLines
 	}
 	side.lines = func(id string) *doorLines {
-		return newDoorLines(serverActivityLog(), doorProject(doorWho, id, lines), doorWho, policy.Project, id, asked.Op, doorAskedWord(args), bound)
+		return newDoorLines(serverActivityLog(), doorProject(releases, doorWho, id, lines), doorWho, policy.Project, id, asked.Op, doorAskedWord(args), bound)
 	}
 	if code := side.begin(serverDoorUsers(), args); code != 0 {
 		return code
