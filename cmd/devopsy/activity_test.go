@@ -262,8 +262,8 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-// --server-info says what becomes of the log's copy to syslog, by what is at the host's
-// /dev/log: copied to a datagram socket, not copied with nothing there or a stream socket there,
+// --server-info says what becomes of the log's copy to syslog, on a server set up (one never
+// set up writes no log, and has no copy to speak of), by what is at the host's /dev/log: copied to a datagram socket, not copied with nothing there or a stream socket there,
 // or with activity: syslog false; a socket nothing listens on is W0019, in --server-setup too,
 // with its fix. A host root too long for a socket's address is one with nothing there, never
 // W0019. The host is reached through a link in a short directory of the test's own:
@@ -271,9 +271,6 @@ func shortDir(t *testing.T) string {
 func TestServerInfoSaysTheSyslogCopy(t *testing.T) {
 	t.Parallel()
 	s, host := setupServer(t)
-	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
-		t.Fatalf("(%d):\n%s", code, out)
-	}
 	short := shortDir(t)
 	for _, name := range []string{"h", strings.Repeat("x", 120)} {
 		if err := os.Symlink(host, filepath.Join(short, name)); err != nil {
@@ -292,6 +289,19 @@ func TestServerInfoSaysTheSyslogCopy(t *testing.T) {
 		return strings.Join(strings.Fields(out), " ")
 	}
 	const w0019 = "W0019: nothing listens at /dev/log, so the activity log is not copied to syslog"
+	// Never set up, the server writes no log: no copy to speak of, a dead socket there or not.
+	dead, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: sock, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead.Close()
+	if out := info(at); !strings.Contains(out, "never set up by devopsy") || strings.Contains(out, "syslog") || strings.Contains(out, "W0019") {
+		t.Errorf("never set up:\n%s", out)
+	}
+	os.Remove(sock)
+	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes", "--root", s.root); code != 0 {
+		t.Fatalf("(%d):\n%s", code, out)
+	}
 	if out := info(at); !strings.Contains(out, "activity log not copied to syslog: no socket at /dev/log") || strings.Contains(out, "W0019") {
 		t.Errorf("nothing there:\n%s", out)
 	}

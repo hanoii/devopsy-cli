@@ -1631,6 +1631,12 @@ func setupInfoEntries(f setup.Facts, d remote.DockerFacts, ref string) []remote.
 	line := func(level, msg string, fixes ...report.Remedy) {
 		es = append(es, remote.StatusEntry{Level: level, Key: "setup", Lines: []string{msg}, Remedies: fixes})
 	}
+	if f.Record == "" && f.Activity != nil {
+		// No copy to speak of (its line, W0019) where the server writes no log, never set up
+		// (activityLog), whatever is at /dev/log.
+		a := *f.Activity
+		a.Syslog, f.Activity = "", &a
+	}
 	if f.Record == "" {
 		line(remote.StatusWarning, "never set up by devopsy: --upgrade applies nothing here", fix)
 	} else {
