@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/door"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -174,7 +173,7 @@ func (u doorUsers) writeUnderLock(file string) error {
 		return err
 	}
 	// Every tenant's every request takes it: its wait's words held while it is held.
-	lock, err := takeHeldLock(context.Background(), file+".lock", syscall.LOCK_EX, boundedWait{what: "another rewrite of the live project users' list", lock: activity.LockProjectUsers, bound: u.bound.within(cmp.Or(u.wait, liveUsersWait))}, u.log)
+	lock, err := takeHeldLock(context.Background(), file+".lock", syscall.LOCK_EX, boundedWait{what: "another rewrite of the live project users' list", bound: u.bound.within(cmp.Or(u.wait, liveUsersWait))}, u.log)
 	if err != nil {
 		return err
 	}

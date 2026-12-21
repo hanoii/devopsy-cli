@@ -291,7 +291,7 @@ type Environment struct {
 // ServerInfoScript runs ServerFactsFlag on the server, after the
 // prelude's checks: a server without it refuses, naming the upgrade.
 func ServerInfoScript(t *Target) string {
-	return "set -eu\n" + serverPrelude(t, "--server-info") + devopsyCall("", []string{ServerFactsFlag}, true) + "\n"
+	return "set -eu\n" + serverPrelude(t) + devopsyCall("", []string{ServerFactsFlag}, true) + "\n"
 }
 
 // ActivityScript prints the server's activity log since age (--activity's, ParseAge's form),
@@ -305,7 +305,7 @@ func ActivityScript(t *Target, age string, follow bool) string {
 		args = append(args, "--follow")
 		env = "export " + SyncWatchEnv + "=1\n"
 	}
-	return "set -eu\n" + serverPrelude(t, "--activity") + env + devopsyCall("", args, true) + "\n"
+	return "set -eu\n" + serverPrelude(t) + env + devopsyCall("", args, true) + "\n"
 }
 
 // UIDClaim is one entry of the uid claims: its owner (env:<project>[:<instance>]:<environment>,

@@ -187,14 +187,11 @@ type Line struct {
 	// one by), on its removal's line, which has no Key.
 	KeysLine string `json:"line,omitempty"`
 	For      string `json:"for,omitempty"`
-	// Lock, Held and Asked are a lock wait's that gave up: the lock, by its fixed name (Locks);
-	// the wait's own words for what held it, at most MaxHeld bytes; what asked for it, an
-	// operation's kind, devopsy's own flag or a compose verb, never an argument.
-	Lock  string `json:"lock,omitempty"`
-	Held  string `json:"held,omitempty"`
+	// Asked is what a door-refused line's request asked: a compose verb or the door's request
+	// word, never an argument.
 	Asked string `json:"asked,omitempty"`
 	// Code is a message for the server's admin said (report.Code's id): an admin-code note's, and
-	// an operation's end that said one. Freed and Left are --gc's: the bytes what it removed
+	// a door-refused line's that said one. Freed and Left are --gc's: the bytes what it removed
 	// held, as its listing and Docker counted them, and how many things it left.
 	Code  string `json:"code,omitempty"`
 	Freed int64  `json:"freed,omitempty"`
@@ -319,36 +316,11 @@ type Kind struct {
 	// line is written each time; nil for a kind always written. The server's log writes every
 	// line.
 	CountKey func(Line) (Line, bool)
-	// OpenOnly is a note's that belongs only to an operation still open where it is (its start
-	// before it, its end after it or not there), else is a row of its own: a lock wait given up
-	// happens inside the operation that waits, or in none.
-	OpenOnly bool
 	// RecordCut is an operation's whose cut its sweep words from its record alone, reading
 	// nothing of the place it ran in: a destroy's, whose environment may be gone, and the
 	// server's, which run in none.
 	RecordCut bool
 }
-
-// The locks a wait gives up on (Line.Lock): an environment's release, snapshot and sync locks,
-// the server's images', a keys file's, the server's setup's, the uid claims', a start lock, the
-// project users' records'.
-const (
-	LockRelease      = "release"
-	LockSnapshot     = "snapshot"
-	LockSync         = "sync"
-	LockImages       = "images"
-	LockKeys         = "keys"
-	LockSetup        = "setup"
-	LockUIDs         = "uids"
-	LockStart        = "start"
-	LockProjectUsers = "project-users"
-)
-
-// Locks are the locks' names, the only ones a line keeps.
-var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers}
-
-// MaxHeld caps a lock-gave-up's Held.
-const MaxHeld = 200
 
 // The kinds.
 const (
@@ -385,8 +357,6 @@ const (
 	KindSSHKeyAdded      = "ssh-key-added"
 	KindSSHKeyRemoved    = "ssh-key-removed"
 	KindProjectUserEnded = "project-user-ended"
-	// A lock wait that gave up, a note under the operation open around it, else a row alone.
-	KindLockGaveUp = "lock-gave-up"
 	// Notes of what marks and settles an environment: a mark written and removed, services an
 	// operation cut off left stopped started again, an import's writer left running ended.
 	KindMarked       = "marked"
@@ -595,23 +565,6 @@ var Kinds = []Kind{
 	{Name: KindSSHKeyRemoved, Phase: PhaseEnd, Words: keyWords},
 	{Name: KindProjectUserEnded, Phase: PhaseNote, Words: func(l Line) string {
 		return "the processes of " + forWords(l) + " ended"
-	}},
-	{Name: KindLockGaveUp, Phase: PhaseNote, OpenOnly: true, Words: func(l Line) string {
-		lock := "the " + l.Lock + " lock"
-		w := "gave up waiting for " + lock
-		held := l.Held
-		// The wait's words that name the lock themselves (the start lock of env:shop:prod) say
-		// it in its place, never after it.
-		if rest, ok := strings.CutPrefix(held, lock); ok {
-			w, held = "gave up waiting for "+lock+rest, ""
-		}
-		if l.Asked != "" {
-			w = l.Asked + " " + w
-		}
-		if held != "" {
-			w += " (" + held + ")"
-		}
-		return w
 	}},
 	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
 	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
@@ -1571,8 +1524,8 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// codeWords is the message for the admin an operation said (Code), after its words: an
-// admin-code note's words say it already.
+// codeWords is the message for the admin a door-refused line carries (Code), after its words:
+// an admin-code note's words say it already.
 func codeWords(l Line) string {
 	if l.Code == "" || l.Kind == KindAdminCode {
 		return ""

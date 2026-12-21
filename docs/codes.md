@@ -13,9 +13,8 @@ devopsy: | report W0001 to the server's admin
 ```
 
 The server's [activity log](activity.md) keeps only the code of each
-coded message the deploy user's devopsy says: on the line of the
-operation that said it, else in an `admin-code` note. The door's codes
-are `admin-code` notes too, counted by the hour
+coded message the deploy user's devopsy says, in an `admin-code` note.
+The door's codes are `admin-code` notes too, written once an hour
 ([Behind the door](activity.md#behind-the-door)).
 
 | Code | Says | What the admin does |

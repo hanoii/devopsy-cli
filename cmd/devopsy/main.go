@@ -5,7 +5,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -452,9 +451,6 @@ func run() int {
 	}
 	// A project user's start takes its locks at the door, which holds the claims.
 	var startLocks []*uids.Lock
-	if d := plan.Did; d != nil {
-		askedDid = cmp.Or(d.Verb, d.Kind)
-	}
 	if plan.StartsUIDs && !behindDoor() {
 		if startLocks, err = holdStartLocks(plan); err != nil {
 			return failErr(err)

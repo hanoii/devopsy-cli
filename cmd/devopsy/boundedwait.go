@@ -29,18 +29,15 @@ const waitEvery = 100 * time.Millisecond
 // bound is waitBound, a zero every waitEvery. quiet, for a wait that most often ends soon (a
 // vet's run), is how long it goes on saying nothing, within its bound. done, for what can say
 // it ended (a process waited for), makes the wait try again the moment it is closed, never
-// later by every. lock, for a wait on a lock (activity.Locks), names it: its bound ending the
-// wait writes a lock-gave-up note first (noteGaveUp), before anything is said or returned, on
-// env, the environment the wait is for where its site knows it (an activity line's env), else
-// the release this devopsy runs in.
+// later by every.
 //
 // heldBy, where what holds it changes while it waits (the image lock's holders), is held read
-// when it is said: the first line, the note and the last.
+// when it is said: the first line and the last.
 type boundedWait struct {
-	heldBy                func() string
-	what, held, lock, env string
-	bound, every, quiet   time.Duration
-	done                  <-chan struct{}
+	heldBy              func() string
+	what, held          string
+	bound, every, quiet time.Duration
+	done                <-chan struct{}
 }
 
 // wait goes through try, which says whether what is waited for is done (a lock taken): at
@@ -101,9 +98,6 @@ func (w boundedWait) wait(ctx context.Context, log *report.Logger, try func() (b
 		if time.Now().After(deadline) {
 			if w.heldBy != nil {
 				w.held = w.heldBy()
-			}
-			if w.lock != "" {
-				noteGaveUp(w.lock, cmp.Or(w.held, w.what), w.env)
 			}
 			say()
 			return w.ended(bound)

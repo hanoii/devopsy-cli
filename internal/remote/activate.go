@@ -212,7 +212,7 @@ func (a *activation) head() string {
 	// stderr and be cut from it.
 	// Its kind is what asked a lock wait its prelude gives up (basePrelude).
 	var s string
-	s += prelude(a.t, a.kind.word(), false) + "exec 1>&2\n" + NoExit255
+	s += prelude(a.t, false) + "exec 1>&2\n" + NoExit255
 	// The activity's start, once the lock is held and before the watcher, which takes the record
 	// when it takes the session for gone.
 	s += activityHelpers(a.kind.word(), a.t.Path)

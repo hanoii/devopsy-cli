@@ -329,8 +329,8 @@ what `config.yaml` sets.
   `--gc`'s removals, `--reboot`, the codes said for the admin, and what was
   typed on a target: compose's words, project
   commands, shells, forwards; `--vars` edits, by
-  key and never a value; SSH keys added and removed, by fingerprint; lock
-  waits that gave up; what the door let through or refused for each
+  key and never a value; SSH keys added and removed, by fingerprint; what
+  the door let through or refused for each
   project user, capped by the hour), an operation a row
   with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--follow` then each
   line of the server's log as it is written, `--json` the lines as they are; an environment's

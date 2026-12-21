@@ -19,7 +19,7 @@ const ProjectUsersFlag = "--project-users-step"
 // ProjectUsersScript runs ProjectUsersFlag with args on the server, after the prelude's checks,
 // refusing a project user (askedAsProjectUser): project users are their deploy user's.
 func ProjectUsersScript(t *Target, args []string) string {
-	return "set -eu\n" + serverPrelude(t, "--project-users") + askedAsProjectUser + devopsyCall("", append([]string{ProjectUsersFlag}, args...), true) + "\n"
+	return "set -eu\n" + serverPrelude(t) + askedAsProjectUser + devopsyCall("", append([]string{ProjectUsersFlag}, args...), true) + "\n"
 }
 
 // DoorSSHDropIn, DoorKeysCommand and DoorSudoers are what devopsy puts on a host for its

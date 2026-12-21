@@ -733,7 +733,7 @@ func runRemoteRelease(cwd string, t *remote.Target, projectName, projectDir stri
 	}
 	upNeeds := append(remote.NeedsOf(remote.ActivateScript(t, "0", projectName, phases, syncOpts)), projectNeeds...)
 	// Its stderr alone is logged: its stdout is the server's answer, a result.
-	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, activity.KindRelease, job != nil), Stdin: pr, Stdout: &idOut, Stderr: report.Sinks(progress.before(errOut), rlog),
+	code, err := remote.Call{Target: t, Script: remote.UploadScript(t, job != nil), Stdin: pr, Stdout: &idOut, Stderr: report.Sinks(progress.before(errOut), rlog),
 		AlsoNeeds: upNeeds, Gate: true, GateOpened: gate, NoInterrupt: true}.Run(upCtx)
 	id := strings.TrimSpace(idOut.String())
 	pr.Close()

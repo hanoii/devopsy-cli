@@ -793,13 +793,7 @@ func TestActivityViewPairs(t *testing.T) {
 		line("9.i", "release", "start", "shop/qa", 90, ``),
 		line("9.i", "inherit", "end", "shop/qa", 90, `,"result":"ok"`),
 		line("9.i", "switch", "note", "shop/qa", 90, ``),
-		line("9.i", "lock-gave-up", "note", "shop/qa", 90, `,"lock":"images"`),
 		line("9.i", "release", "end", "shop/qa", 90, `,"result":"ok"`),
-		// Its wait given up after its end, and a --vars set's before and after its line.
-		line("9.i", "lock-gave-up", "note", "shop/qa", 91, `,"lock":"start"`),
-		line("10.j", "lock-gave-up", "note", "shop/qa", 100, `,"lock":"release"`),
-		line("10.j", "vars-set", "end", "shop/qa", 100, `,"result":"busy"`),
-		line("10.j", "lock-gave-up", "note", "shop/qa", 100, `,"lock":"release"`),
 		// An end whose start was not read, and one of a kind not known: they own nothing.
 		line("11.k", "release", "end", "shop/x", 110, `,"result":"ok"`),
 		line("11.k", "switch", "note", "shop/x", 110, ``),
@@ -814,7 +808,7 @@ func TestActivityViewPairs(t *testing.T) {
 		// A project user's lines under the deploy user's op: none pairs with the deploy user's, and
 		// a door's note is a row of its own, never under the operation of its op.
 		line("14.n", "release", "start", "shop/qa", 140, ``),
-		line("14.n", "lock-gave-up", "note", "shop/qa", 140, `,"lock":"images","as":"devopsy-shop"`),
+		line("14.n", "admin-code", "note", "shop/qa", 140, `,"code":"W0012","as":"devopsy-shop"`),
 		line("14.n", "release", "end", "shop/qa", 140, `,"result":"ok","as":"devopsy-shop"`),
 	}, "\n"))
 	var got []string
@@ -838,12 +832,8 @@ func TestActivityViewPairs(t *testing.T) {
 		"(server) project-user-ended note",
 		"(server) ssh-key-removed ok  +project-user-ended",
 		"(server) ssh-key-removed ok  +project-user-ended",
-		"shop/qa release ok  +switch +lock-gave-up",
+		"shop/qa release ok  +switch",
 		"shop/qa inherit ok",
-		"shop/qa lock-gave-up note",
-		"shop/qa lock-gave-up note",
-		"shop/qa vars-set busy",
-		"shop/qa lock-gave-up note",
 		"shop/x release ok",
 		"shop/x switch note",
 		"shop/x future-kind ok",
@@ -851,7 +841,7 @@ func TestActivityViewPairs(t *testing.T) {
 		"(server) gc ok  +snapshot-pruned",
 		"shop/qa snapshot-pruned note",
 		"shop/qa release " + noEnd,
-		"shop/qa lock-gave-up note",
+		"shop/qa admin-code note",
 		"shop/qa release ok",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -859,13 +849,14 @@ func TestActivityViewPairs(t *testing.T) {
 	}
 }
 
-// A line this devopsy no longer writes, from before (a read, a counted line), shows by its own
-// words.
+// A line this devopsy no longer writes, from before (a read, a counted line, a lock wait given
+// up), shows by its own words.
 func TestActivityOldLinesShowByTheirWords(t *testing.T) {
 	t.Parallel()
 	for raw, words := range map[string]string{
-		`{"t":"2026-12-01T14:00:00.000Z","kind":"read","phase":"note","env":"shop/prod","what":"env","shown":true,"msg":"the environment's variables printed, values shown"}`: "the environment's variables printed, values shown",
-		`{"t":"2026-12-01T15:00:00.000Z","kind":"compose","phase":"exec","env":"shop/prod","verb":"exec","count":2,"hour":"2026-12-01T14:00:00Z","msg":"compose exec ran on web, 2 more"}`: "compose exec ran on web, 2 more",
+		`{"t":"2026-12-01T14:00:00.000Z","kind":"read","phase":"note","env":"shop/prod","what":"env","shown":true,"msg":"the environment's variables printed, values shown"}`:                                  "the environment's variables printed, values shown",
+		`{"t":"2026-12-01T15:00:00.000Z","kind":"compose","phase":"exec","env":"shop/prod","verb":"exec","count":2,"hour":"2026-12-01T14:00:00Z","msg":"compose exec ran on web, 2 more"}`:                     "compose exec ran on web, 2 more",
+		`{"t":"2026-12-01T16:00:00.000Z","kind":"lock-gave-up","phase":"note","env":"shop/prod","lock":"release","held":"the release running on @prod","msg":"vars-set gave up waiting for the release lock"}`: "vars-set gave up waiting for the release lock",
 	} {
 		if ops := activityOps(activityEntries(raw)); len(ops) != 1 || ops[0].cells(time.UTC)[6] != words {
 			t.Errorf("%s: %+v", raw, ops)

@@ -51,9 +51,7 @@ notes on its environment (the upload, the switch, a role, a mark
 written or cleared) follow it, indented, with no environment of their
 own; `--json` gives each line's. An operation of one line (a `--vars`
 edit, a key's) takes the notes its own command wrote after it, such as the
-`project-user-ended` of the key that ended them. A `lock-gave-up`
-follows only an operation still open where it was written, and is
-otherwise a row of its own. An
+`project-user-ended` of the key that ended them. An
 operation with no end yet is `running` while it runs, or `cut` when it
 was killed and the next command to lock its environment has not ended
 it yet; one whose end was never written says `no end written`. The
@@ -123,9 +121,8 @@ Its keys come in this order, each where it has a value:
 | `tty` | on an `exec` line, whether its stdin was a terminal |
 | `port` | on a forward's line, the service's port |
 | `what` | on a door's line, the request's class ([Behind the door](#behind-the-door)) |
-| `code` | on an `admin-code` note, and on the end of an operation that said one, the code of a message for the server's admin ([Codes](codes.md)) |
+| `code` | on an `admin-code` note, the code of a message for the server's admin ([Codes](codes.md)) |
 | `freed`, `left` | on a `gc` end, the bytes what it removed held, as its listing and Docker counted them, and how many things it left |
-| `lock`, `held`, `asked` | on a `lock-gave-up`, the lock (`release`, `snapshot`, `sync`, `images`, `keys`, `setup`, `uids`, `start`, `project-users`), the wait's words for what held it (at most 200 bytes), and what asked for it: the operation's kind, devopsy's own flag or the compose word, never an argument |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
 | `for` | on a project user's lines, the user's project by name |
@@ -171,10 +168,8 @@ the operation itself on any exit; the session's watcher, `cancelled`,
 when the session drops before the switch; or, for one killed outright,
 the next command that locks the environment, `cut`. A refusal before the
 lock (another release running, a wait for it given up) writes no
-operation: a release that stops there has its upload's note and, for a
-wait given up, its `lock-gave-up` note alone; its holder's wait given
-up ends it `busy`; the wait of its inherited variables' write, before
-it, writes its note alone (exit 75). In the rare case
+operation: a release that stops there has its upload's note alone; its
+holder's wait given up ends it `busy`. In the rare case
 of a writer killed while it writes the end, the operation keeps its
 `start` and no end, which the view says.
 
@@ -233,17 +228,12 @@ one line, `vars-set` or `vars-unset`, written as its file is in place,
 value; whatever fails after it (the hints, the session gone) leaves it
 `ok`. Before that it ends `cancelled` when its session went before its
 values came, else `failed`, nothing changed. A refusal before its lock
-writes no line, and a wait for its lock given up (exit 75) its
-`lock-gave-up` note, then its line `busy`, as an `--inherit`'s does.
+writes no line, and a wait for its lock given up (exit 75) its line
+`busy`, as an `--inherit`'s does.
 
-A wait for a lock that gave up (`waiting for ..., up to 10 minutes`,
-then `... did not end`) is a `lock-gave-up` note, written before the
-error: which lock, what held it in the wait's words, and what asked
-for it (the operation's kind, devopsy's own flag or the compose word).
-The view shows it under the operation still open around it, and as a
-row of its own where none is (a `--vars set` or a typed `up` that
-waited for a release, a setup waiting for another). A wait that
-Ctrl-C or the session's end cut short writes none.
+A wait for a lock that gave up writes nothing of its own: what it
+gave up on is in its error, and the operation around it, where there
+is one, ends `busy`.
 
 A key's edit (`--ssh-keys add`, `remove`, `--for`) writes a line for
 each key it added or removed, on the server, once the keys file is in
@@ -350,7 +340,6 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `vars-unset` | one line, as a `--vars unset` ends, on the same | `variables removed: <keys>`, with `; <keys> not there`, `nothing changed`, or how it ended |
 | `ssh-key-added` | one line, as `--ssh-keys add` (or `--ssh-keys-generate` on a server) authorizes a key, on the server, `for` a project user's | `key <fingerprint> (<comment>) authorized`, `for project <project>'s user`, `, restricted` |
 | `ssh-key-removed` | one line for each line of the keys file `--ssh-keys remove` dropped | `key <fingerprint> (<comment>) removed`, as above, or `line <id> removed` for a line that holds no key |
-| `lock-gave-up` | a note, where a wait for a lock gave up, before its error | `<asked> gave up waiting for the <lock> lock (<held>)` |
 | `project-user-ended` | a note, once a project user's processes were ended, after a key of its removed or by `--project-users remove` | `the processes of project <project>'s user ended` |
 | `marked` | a note, when an environment's data is marked as not complete | `marked: <why>`, for example `the copy from <parent> did not complete` |
 | `cleared` | a note, when that mark is removed | `mark cleared: <why it was there>` |
@@ -389,7 +378,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `reboot` | one line, as `--reboot` asks systemd for the reboot, or is refused or fails before it | `the reboot asked, systemd took it`, or how it ended: `the server did not reboot` |
 | `rebooted` | a note, once the server answers on a new boot after `--reboot` | `the server came back, on a new boot` |
 | `still-up` | a note, when the server is still up when `--reboot` stops waiting for it to go down | `the server was still up when --reboot stopped waiting for it to go down` |
-| `admin-code` | a note of its own, a message for the server's admin said ([Codes](codes.md)) where no operation is open; one an operation says goes in its end's `code` | `said for the admin: <code>: <its description>` |
+| `admin-code` | a note, a message for the server's admin said ([Codes](codes.md)) | `said for the admin: <code>: <its description>` |
 | `door-request` | `exec`, a request of a project user's other than compose that the door let through and that changes something, before it runs, its `what` the request's class, once an hour for each ([Behind the door](#behind-the-door)) | `a container removed`, or its class's words, or `a util container ran: <form>` |
 | `image-fetch` | a note, as the door starts to fetch an image from its registry for a project user, its `image` and `digest` | `fetching <image> from its registry (<digest>)` |
 | `sync-key-added` | one line, as the door authorizes a sync's key for a project user's login, before the key is in place, its `env` the child's, its `op` the sync's | `a sync's key <fingerprint> authorized for <env>` |

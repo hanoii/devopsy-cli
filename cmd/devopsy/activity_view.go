@@ -640,7 +640,7 @@ func activityOps(es []activity.Entry) []*activityOp {
 				rows = append(rows, &activityOp{start: e})
 				continue
 			}
-			if op := noteOwner(started[e.Line.Op], *e, i); op != nil {
+			if op := noteOwner(started[e.Line.Op], *e); op != nil {
 				op.notes = append(op.notes, *e)
 				continue
 			}
@@ -650,7 +650,7 @@ func activityOps(es []activity.Entry) []*activityOp {
 			}
 			// A one-line end owns only the notes of its own process: an op may be a whole host
 			// shell, each command typed there a process of its own.
-			if op := oneLine[oneLineKey{e.Line.Op, e.Line.Env, whoseOf(e.Line)}]; op != nil && op.end.Line.Pid == e.Line.Pid && !openOnly(e.Line) {
+			if op := oneLine[oneLineKey{e.Line.Op, e.Line.Env, whoseOf(e.Line)}]; op != nil && op.end.Line.Pid == e.Line.Pid {
 				op.notes = append(op.notes, *e)
 				continue
 			}
@@ -658,13 +658,6 @@ func activityOps(es []activity.Entry) []*activityOp {
 		}
 	}
 	return rows
-}
-
-// openOnly says whether l is a note that belongs only to an operation open where it is (its
-// kind's OpenOnly in the registry: a lock wait given up).
-func openOnly(l activity.Line) bool {
-	k, ok := activity.KindOf(l.Kind)
-	return ok && k.OpenOnly
 }
 
 // rowAlone says whether e is always a row of its own, never under an operation of its op: a
@@ -675,16 +668,10 @@ func rowAlone(e activity.Entry) bool {
 }
 
 // noteOwner is the operation among ops (one invocation's, by its op, each with a start) the note
-// e, the i-th line read, belongs to: the first on its environment, and for an open-only note
-// (openOnly) the first there open where it is, its start before it and its end after it or not
-// read; else none. Only one of its whose (sameWhose).
-func noteOwner(ops []*activityOp, e activity.Entry, i int) *activityOp {
-	only := openOnly(e.Line)
+// e belongs to: the first on its environment of its whose (sameWhose), else none.
+func noteOwner(ops []*activityOp, e activity.Entry) *activityOp {
 	for _, op := range ops {
-		if op.start.Line.Env != e.Line.Env || !sameWhose(e.Line, op.start.Line) {
-			continue
-		}
-		if !only || op.startAt < i && (op.endAt < 0 || op.endAt > i) {
+		if op.start.Line.Env == e.Line.Env && sameWhose(e.Line, op.start.Line) {
 			return op
 		}
 	}

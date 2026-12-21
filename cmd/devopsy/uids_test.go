@@ -75,7 +75,7 @@ func TestParseUIDsAnswer(t *testing.T) {
 
 // busyStore is a store whose waits give up at once, to see whether a lock is held.
 func busyStore(dir string) uids.Store {
-	return uids.Store{Dir: dir, Wait: func(_, _ string, try func() (bool, error)) (func(), error) {
+	return uids.Store{Dir: dir, Wait: func(_ string, try func() (bool, error)) (func(), error) {
 		if ok, err := try(); ok || err != nil {
 			return nil, err
 		}
@@ -139,7 +139,7 @@ func TestFreeUIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gaveUp := uids.Store{Dir: s.Dir, Wait: func(_, what string, try func() (bool, error)) (func(), error) {
+	gaveUp := uids.Store{Dir: s.Dir, Wait: func(what string, try func() (bool, error)) (func(), error) {
 		if ok, err := try(); ok || err != nil {
 			return nil, err
 		}

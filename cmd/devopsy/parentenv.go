@@ -23,12 +23,12 @@ type parentVars struct {
 
 // readParent reads p's parentVars in one session: it runs p's devopsy, env capability included,
 // and needs its current release.
-func readParent(ctx context.Context, p *remote.Target, asked string) (parentVars, error) {
+func readParent(ctx context.Context, p *remote.Target) (parentVars, error) {
 	var out bytes.Buffer
 	// A parent out of reach fails in seconds (SSHOptions' connect
 	// timeout).
 	var seen atomic.Bool
-	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p, asked), Stdin: bytes.NewReader(nil), Stdout: &out, ErrorSeen: &seen}.Run(ctx)
+	code, err := remote.Call{Target: p, Script: remote.ParentReadScript(p), Stdin: bytes.NewReader(nil), Stdout: &out, ErrorSeen: &seen}.Run(ctx)
 	if err != nil {
 		return parentVars{}, err
 	}
@@ -90,7 +90,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	var read parentVars
 	if len(job.inherit) > 0 {
 		var err error
-		if read, err = readParent(ctx, p, job.asked); err != nil {
+		if read, err = readParent(ctx, p); err != nil {
 			return err
 		}
 	}
@@ -124,7 +124,7 @@ func inheritVars(ctx context.Context, job *syncJob, rlog *releaseLog, pending bo
 	// Its code kept: a wait for the child's lock that gave up, the first wait of every sync,
 	// exits remote.LockGaveUpExit, nothing changed.
 	cut.failed = fmt.Sprintf("could not write @%s's inherited variables", targetRef(c))
-	if _, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID, p.Address, job.asked), strings.NewReader(remote.GatedInput(lines.String())), &res, cut); err != nil {
+	if _, err := gatedSession(c, remote.InheritWriteScript(c, takes, pendingID, p.Address), strings.NewReader(remote.GatedInput(lines.String())), &res, cut); err != nil {
 		return err
 	}
 	takes, shadowed := remote.ParseInheritWritten(res.String())
@@ -164,11 +164,11 @@ func runInherit(t *remote.Target, projectName string, args []string) int {
 		return failErr(t.ParentErr)
 	}
 	p := t.ParentTarget
-	job := &syncJob{child: t, parent: p, asked: activity.KindInherit, projectName: projectName, parentName: p.ComposeName()}
+	job := &syncJob{child: t, parent: p, kind: activity.KindInherit, projectName: projectName, parentName: p.ComposeName()}
 	// The parent's names; the child's current release is the write's to check, which reads
 	// what it takes there.
 	var out bytes.Buffer
-	if err := parentCheck(p, remote.ParentInheritScript(p, job.asked), &out); err != nil {
+	if err := parentCheck(p, remote.ParentInheritScript(p), &out); err != nil {
 		return failErr(err)
 	}
 	if !remote.ParseCurrent(out.String()).Current {

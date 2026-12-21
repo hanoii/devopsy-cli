@@ -2,17 +2,12 @@ package remote
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
@@ -271,103 +266,9 @@ func TestActTry(t *testing.T) {
 	if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", "line ssh-key-added --key-line"); !strings.HasPrefix(got, ActivityWriteFlag+"|line|ssh-key-added|--key-line|stdin(a session's input) \n") {
 		t.Errorf("--key-line's stdin: %q", got)
 	}
-	// act_gave_up: its lock and words, what asked (the script's AskedEnv, its prelude's, whatever
-	// kind its helpers set after) and the environment, each left out when empty.
-	gaveUp := "server_features=' " + ActivityAccessFeature + " '\nact_env=shop/prod " + AskedEnv + "=vars-set\n"
-	if got := run(t, gaveUp+"act_kind=inherit\n", "line shell-host\nact_gave_up release 'the release running on @prod'"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|release|--held|the release running on @prod|--asked|vars-set|--env|shop/prod|--pid|*|") {
-		t.Errorf("act_gave_up under an operation: %q", got)
-	}
-	if got := run(t, gaveUp+"act_env= "+AskedEnv+"=--ssh-keys\n", "line shell-host\nact_gave_up keys"); !matchLine(got, ActivityWriteFlag+"|note|lock-gave-up|--lock|keys|--asked|--ssh-keys|--pid|*|") {
-		t.Errorf("act_gave_up with none: %q", got)
-	}
 	if _, err := exec.LookPath("timeout"); err == nil {
 		if got := run(t, "server_features=' "+ActivityExecFeature+" '\n", line, "FAKE_HANG=1"); !strings.HasPrefix(got, ActivityWriteFlag) {
 			t.Errorf("a writer that hangs: %q", got)
-		}
-	}
-}
-
-// Every script devopsy sends runs here on a released environment with a lock always held: each
-// note a wait given up writes names what asked, set once where the script's prelude is built
-// (basePrelude's AskedEnv), before any wait: a wait that gives up before an operation's helpers
-// writes no operation, and its note is all the log holds of it. A script a job builds names
-// the job's kind, whichever job it is part of (a sync's, a reset's, a release's, an
-// --inherit's): the job passes it to each.
-func TestEveryLockGaveUpNoteNamesWhatAsked(t *testing.T) {
-	t.Parallel()
-	bin := t.TempDir()
-	// A lock always held: every wait for it gives up at once.
-	write(t, filepath.Join(bin, "flock"), "#!/bin/sh\nexit 1\n")
-	write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\n"+sayCase()+"[ \"$1\" != --stdin-guard ] || exec cat\n"+
-		"[ \"$1\" != --release-settings ] || printf 'root=%s\\nimages=%s\\nkeep=5\\nmax_keep=5\\nfeatures=%s\\n' \"$FAKE_ROOT\" \"$FAKE_ROOT\" \""+FeaturesList()+"\"\n")
-	for _, f := range []string{"flock", "devopsy"} {
-		if err := os.Chmod(filepath.Join(bin, f), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	note := regexp.MustCompile(`^note ` + activity.KindLockGaveUp + ` .* --asked ([a-z-]+) `)
-	// asked runs script on allScripts' target, released, with a snapshot: the word each note
-	// names, "" for a note that names none.
-	asked := func(script string) []string {
-		root := t.TempDir()
-		base := filepath.Join(root, "it's app", "prod")
-		for _, d := range []string{"releases/20261005120000/code/.devopsy", "shared", "snapshots/20261025120000"} {
-			if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.Symlink("releases/20261005120000/code", filepath.Join(base, "current")); err != nil {
-			t.Fatal(err)
-		}
-		lines := filepath.Join(root, "lines")
-		ctx, cancel := context.WithTimeout(context.Background(), startWait)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "sh", "-c", proofHead(true)+script)
-		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "HOME=" + root, "FAKE_ROOT=" + root, "FAKE_ACTIVITY=" + lines}
-		cmd.Stdin = strings.NewReader("")
-		cmd.WaitDelay = time.Second
-		_ = cmd.Run()
-		var words []string
-		for _, l := range strings.Split(readFile(lines), "\n") {
-			if strings.HasPrefix(l, "note "+activity.KindLockGaveUp+" ") {
-				m := note.FindStringSubmatch(l + " ")
-				words = append(words, append(m, "", "")[1])
-			}
-		}
-		return words
-	}
-	scripts := allScripts()
-	var names []string
-	for name := range scripts {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	notes := 0
-	for _, name := range names {
-		for _, w := range asked(scripts[name]) {
-			notes++
-			if w == "" {
-				t.Errorf("%s: its wait given up names nothing that asked", name)
-			}
-		}
-	}
-	// Most scripts start by a wait: fewer notes is a harness that ran none of them.
-	if notes < 30 {
-		t.Errorf("%d notes of %d scripts", notes, len(names))
-	}
-	tg := &Target{Name: "prod", Host: "h", Path: "it's app/prod", Mode: ModeImage}
-	for _, job := range []string{activity.KindSync, activity.KindReset, activity.KindRelease, activity.KindInherit} {
-		built := map[string]string{
-			"inherit write":   InheritWriteScript(tg, nil, "", "vm1:prod", job),
-			"inherit pending": InheritWriteScript(tg, nil, "1.2", "vm1:prod", job),
-			"inherit first":   InheritWriteScript(tg, []string{"A"}, "", "vm1:prod", job),
-			"holder":          HolderScript(tg, "app-prod", &SyncOptions{From: "vm1:prod", ID: "1.2", Reset: job == activity.KindReset}, job),
-			"upload":          UploadScript(tg, job, true),
-		}
-		for name, script := range built {
-			if got := asked(script); len(got) == 0 || slices.ContainsFunc(got, func(w string) bool { return w != job }) {
-				t.Errorf("a %s's %s: its waits given up name %q", job, name, got)
-			}
 		}
 	}
 }

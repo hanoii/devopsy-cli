@@ -84,7 +84,7 @@ func TestActivityWriteAnOperation(t *testing.T) {
 		{"end", "--record", record, "--result", activity.ResultFailed, "--step", "prepare", "--exit", "3", "--prev", "yesterday", "--down", "web db;rm"},
 		{"end", "--record", record, "--result", activity.ResultCut},
 		// A field off its form is dropped, the line still written (activity.Forms).
-		{"note", activity.KindLockGaveUp, "--env", "shop/prod", "--pid", "4242", "--lock", activity.Locks[0], "--asked", "--" + strings.Repeat("a", 70)},
+		{"note", activity.KindMarked, "--env", "shop/prod", "--pid", "4242", "--mark", "no-such-mark"},
 	}
 	for _, args := range steps {
 		if out, code := activityWrite(t, env, args...); code != 0 || out != "" {
@@ -95,7 +95,7 @@ func TestActivityWriteAnOperation(t *testing.T) {
 	if len(ls) != 3 || ls[0].Phase != activity.PhaseStart || ls[0].Pid != 4242 || ls[0].Op != "1764597611.3fa2c1" || ls[0].V != binaryVersion(t) ||
 		ls[1].Phase != activity.PhaseEnd || ls[1].Result != activity.ResultFailed || ls[1].Release != "20261201140023" || ls[1].Step != "prepare" ||
 		ls[1].Exit == nil || *ls[1].Exit != 3 || ls[1].Pid != 4242 || ls[1].Took == nil || ls[1].Prev != "" || !slices.Equal(ls[1].Down, []string{"web"}) ||
-		ls[2].Kind != activity.KindLockGaveUp || ls[2].Asked != "" {
+		ls[2].Kind != activity.KindMarked || ls[2].Mark != "" {
 		t.Errorf("%+v", ls)
 	}
 	if entries, _ := os.ReadDir(base); len(entries) != 0 {

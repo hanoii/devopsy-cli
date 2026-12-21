@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +23,6 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/report"
 	"github.com/hanoii/devopsy-cli/internal/sources"
 	"github.com/hanoii/devopsy-cli/internal/testfile"
-	"github.com/hanoii/devopsy-cli/internal/uids"
 	"github.com/hanoii/devopsy-cli/internal/vocab"
 	"github.com/klauspost/compress/zstd"
 )
@@ -84,25 +82,6 @@ func TestMain(m *testing.M) {
 			_, err = f.WriteString(who + "\n")
 			return err
 		}))
-	}
-	// A wait in Go that never gets what it waits for, on the lock named in DEVOPSY_TEST_GAVE_UP
-	// ("-" for none), its bound a millisecond, its context cancelled first with
-	// DEVOPSY_TEST_GAVE_UP_CANCEL: an interrupt (TestGoWaitGaveUpNote).
-	if lock := os.Getenv("DEVOPSY_TEST_GAVE_UP"); lock != "" {
-		ctx, cancel := context.WithCancel(context.Background())
-		if os.Getenv("DEVOPSY_TEST_GAVE_UP_CANCEL") != "" {
-			cancel()
-		}
-		w := boundedWait{what: "another edit", lock: strings.TrimPrefix(lock, "-"), bound: time.Millisecond, every: 50 * time.Millisecond}
-		// The claims' wait of a caller that knows its environment (claimsStoreOn), given as
-		// <project>/<instance>/<env>.
-		if on := strings.Split(os.Getenv("DEVOPSY_TEST_GAVE_UP_ON"), "/"); len(on) == 3 {
-			w.env = claimsWait(w.lock, uids.Owner{Project: on[0], Instance: on[1], Env: on[2]}).env
-		}
-		err := w.wait(ctx, report.Default(), func() (bool, error) { return false, nil })
-		cancel()
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
 	}
 	// A claim's guard ended with a signal already waiting (TestDoorClaimEndKeepsALateSignal).
 	if space := os.Getenv("DEVOPSY_TEST_CLAIM_END"); space != "" {

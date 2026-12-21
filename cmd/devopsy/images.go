@@ -535,7 +535,7 @@ func (l imagesLock) take(ctx context.Context, log *report.Logger) (unlock func()
 			return nil, errImagesBusy
 		}
 		h.taken()
-	} else if err := h.wait(ctx, boundedWait{what: "the server's images", heldBy: func() string { return imageHolders(l.root, time.Now()) }, lock: activity.LockImages, bound: l.bound}, log, try); err != nil {
+	} else if err := h.wait(ctx, boundedWait{what: "the server's images", heldBy: func() string { return imageHolders(l.root, time.Now()) }, bound: l.bound}, log, try); err != nil {
 		return nil, err
 	}
 	locked := unlock

@@ -62,8 +62,8 @@ var (
 	// commandForm is a project command's name, or a capability's name and action
 	// (cmd/devopsy's commandName).
 	commandForm = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}( [A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$`)
-	// askedForm is what asked a lock wait: an operation's kind, a compose verb or one of
-	// devopsy's flags, by name, at most wordMax bytes.
+	// askedForm is a compose verb or a word of the door's, by name (a verb's and a door-refused
+	// line's asked).
 	askedForm = regexp.MustCompile(`^(--)?[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 	// flagForm is a compose flag's name.
 	flagForm = regexp.MustCompile(`^--?[A-Za-z0-9][A-Za-z0-9-]*$`)
@@ -160,8 +160,6 @@ var Forms = map[string]Form{
 	"restricted": none(),
 	"line":       str(func(l *Line) *string { return &l.KeysLine }, matchCap(keysLineForm, 64)),
 	"for":        str(func(l *Line) *string { return &l.For }, matchCap(nameForm, envMax)),
-	"lock":       str(func(l *Line) *string { return &l.Lock }, oneOf(Locks)),
-	"held":       str(func(l *Line) *string { return &l.Held }, textCap(MaxHeld)),
 	"asked":      str(func(l *Line) *string { return &l.Asked }, matchCap(askedForm, 64)),
 	"code":       str(func(l *Line) *string { return &l.Code }, func(s string) bool { _, ok := report.CodeOf(s); return ok }),
 	"freed": {drop: func(l *Line) {

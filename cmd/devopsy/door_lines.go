@@ -101,8 +101,7 @@ func (t turnRanOut) Error() string { return t.ended.Error() }
 func (t turnRanOut) Unwrap() error { return t.ended }
 
 // doorWriter is the request's writer (begin's), which the hooks with no request of their own
-// write through: a wait given up (noteGaveUp), a code said (doorCodeSaid), a refusal
-// (doorRecord). nil before begin read the id, and outside the door.
+// write through: a code said (doorCodeSaid), a refusal (doorRecord). nil before begin read the id, and outside the door.
 var doorWriter *doorLines
 
 // newDoorLines is the writer for a request of the project user as, of project (its name) and
@@ -113,14 +112,6 @@ func newDoorLines(g activity.Log, file activity.Project, as, project, id, op, as
 		return nil
 	}
 	return &doorLines{file: file, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost()), bound: bound}
-}
-
-// askedWord is the request's word, "" for none or no writer.
-func (w *doorLines) askedWord() string {
-	if w == nil {
-		return ""
-	}
-	return w.asked
 }
 
 // setEnv is the environment the request is on, o, read by its site (door.EnvOfDir, envOfName):
@@ -282,15 +273,6 @@ func doorCodeSaidBy(w *doorLines, c report.Code) {
 		return
 	}
 	w.note(activity.Line{Kind: activity.KindAdminCode, Phase: activity.PhaseNote, Code: c.ID})
-}
-
-// doorGaveUp writes a wait the door gave up (noteGaveUp) through w, the request's writer: the
-// lock by its name, the wait's words, what was asked, on env where the wait's site named one,
-// else the request's.
-func doorGaveUp(w *doorLines, lock, held, env string) {
-	if l, ok := gaveUpLine(env, lock, held, w.askedWord()); ok {
-		w.note(l)
-	}
 }
 
 // factFirst writes l through the request's writer before its site's change (doorLines.fact): a

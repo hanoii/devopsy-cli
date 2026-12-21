@@ -1221,10 +1221,10 @@ var trimSyncLog = fmt.Sprintf(`{ [ ! -f "$base/.devopsy-sync.log" ] || [ "$(wc -
 // parent's address). Its activity is the sync's or the reset's, its
 // parent o.From, written into the script (SyncFromTargetEnv is exported
 // only once it is disarmed), started before its lock: a lock given up is
-// busy. kind is the job's (activity.KindSync or KindReset), what asked its waits too.
+// busy. kind is the job's (activity.KindSync or KindReset).
 func HolderScript(t *Target, projectName string, o *SyncOptions, kind string) string {
 	refuse := `{ act_checked $?; ` + saidOutcome("nothing changed") + `; exit "$act_cx"; }`
-	s := "set -eu\n" + NoExit255 + basePrelude(t, kind) + `if ` + plainDir + `; then
+	s := "set -eu\n" + NoExit255 + basePrelude(t) + `if ` + plainDir + `; then
   devopsy --say error "$base is a plain devopsy directory, not managed with releases: nothing to sync into"
   exit 1
 fi
@@ -1378,7 +1378,7 @@ func PushScript(p *Target, projectName string, env map[string]string) string {
 	}
 	// Its refusals before anything is written say why and exit PushRefusedExit, as pushChecks'.
 	refused := fmt.Sprint("exit ", PushRefusedExit)
-	return "set -eu\n" + basePrelude(p, activity.KindPush) + clear + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "the parent $base has no current release"; ` + refused + `; }
+	return "set -eu\n" + basePrelude(p) + clear + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "the parent $base has no current release"; ` + refused + `; }
 ` + syncSourceLock() + markRefusal(p, "nothing synced from it", syncFixes(p), "", refused) + `if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
   devopsy --say error "the parent $base holds data from a sync that did not complete" ` + sayRemedies(report.Fix("sync it first:", "devopsy @"+HintAddress(p)+" --sync")) + `
   ` + refused + `
@@ -1393,7 +1393,7 @@ export` + exports + "\n" + own + devopsyCall(projectName, push, true) + "\n"
 // lock: a push from this environment stops and restores services as an
 // export does.
 func ExportScript(t *Target, projectName, service string) string {
-	return "set -eu\n" + basePrelude(t, activity.KindExport) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to export"; exit 1; }
+	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to export"; exit 1; }
 if [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; then
   # A sync's holder killed before it decided left its files: settled into
   # a mark first, which needs the lock exclusively, so the export warns
@@ -1426,7 +1426,7 @@ func ImportScript(t *Target, projectName, service, end, accept string) string {
 	if accept != "" {
 		acceptLine = "export " + ImagesAcceptEnv + "=" + Quote(accept) + "\n"
 	}
-	return "set -eu\n" + basePrelude(t, activity.KindImport) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "") + `; exit 1; }
+	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release" ` + releaseFirst(t, "") + `; exit 1; }
 ` + releaseLock(false, false) + lockedGate(false, "") + `cd "$base/current"
 : >"$base/` + SyncImportingFile + `"
 trap 'rm -f "$base/` + SyncImportingFile + `"' EXIT
@@ -1477,7 +1477,7 @@ var settleNeeded = `{ [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + 
 // record's stop lines as "stop <service>" (SyncStateFile), for the operator's
 // prompt. It never waits for the lock.
 func ResolvedCheckScript(t *Target) string {
-	return "set -eu\n" + basePrelude(t, "") + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to resolve"; exit 1; }
+	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to resolve"; exit 1; }
 if ` + ImportRunning + `; then echo importing; fi
 if { [ -e "$base/` + SyncStartedFile + `" ] || [ -e "$base/` + SyncTakenFile + `" ]; } && ! ` + LockBusy + `; then echo settle; fi
 if [ -e "$base/` + SyncIncompleteFile + `" ]; then printf 'mark\t%s\n' "$(cat "$base/` + SyncIncompleteFile + `")"; fi
@@ -1492,7 +1492,7 @@ awk '$1 == "stop" && NF == 3 { print "stop " $2 }' "$base/` + SyncStateFile + `"
 // devopsy left, starts what the import kept down and only then removes
 // the mark and the record.
 func ResolvedScript(t *Target, projectName, service string) string {
-	return "set -eu\n" + basePrelude(t, activity.KindImportResolved) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to resolve"; exit 1; }
+	return "set -eu\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to resolve"; exit 1; }
 ` + releaseLock(false, false) + `cd "$base/current"
 ` + settleSync(projectName) + `rv_status=0
 ` + devopsyCall(projectName, []string{"--import", service, "--resolved", "--yes"}, false) + ` || rv_status=$?
@@ -1523,17 +1523,11 @@ const SyncStateFile = ".devopsy-sync.services"
 // uploading, and one that syncs on a server without it). extra are needs
 // to check besides the script's own (the push's, for a parent).
 func CurrentExistsScript(t *Target, extra []string) string {
-	return currentExists(t, "", extra)
-}
-
-// currentExists is CurrentExistsScript, asked by asked (basePrelude): a script built on it that
-// waits names what asked.
-func currentExists(t *Target, asked string, extra []string) string {
 	needs := ""
 	if len(extra) > 0 {
 		needs = needsEnv + `="${` + needsEnv + `:-} ` + strings.Join(extra, " ") + `"` + "\n"
 	}
-	return "set -eu\n" + needs + basePrelude(t, asked) + `if [ -d "$base/current/.devopsy" ]; then echo current; else echo none; fi
+	return "set -eu\n" + needs + basePrelude(t) + `if [ -d "$base/current/.devopsy" ]; then echo current; else echo none; fi
 ` + IncompleteCheck + `
 if ` + WipingCut + `; then echo wiping; fi
 if ` + ImportRunning + `; then echo importing; fi
@@ -1546,9 +1540,9 @@ if id -nG | tr ' ' '\n' | grep -qx ` + DoorGroup + `; then echo projectuser; fi
 // ParentCheckScript is CurrentExistsScript for a sync's parent, then its
 // data's windows (images.Set.ParentData: lines starting data and ran),
 // which the child's side checks and takes over (images.SyncImagesEnv),
-// and the keys its inherit: names (inheritKeys). asked is the job's kind (basePrelude).
-func ParentCheckScript(t *Target, projectName, asked string, extra []string) string {
-	return currentExists(t, asked, extra) + releaseImages(projectName, t) + `if [ -d "$base/current/.devopsy" ]; then
+// and the keys its inherit: names (inheritKeys).
+func ParentCheckScript(t *Target, projectName string, extra []string) string {
+	return CurrentExistsScript(t, extra) + releaseImages(projectName, t) + `if [ -d "$base/current/.devopsy" ]; then
   pc_rel=$(readlink "$base/current")
   img data "$base" "$base/${pc_rel%/` + CodeDir + `}"
 fi
@@ -1556,9 +1550,9 @@ fi
 }
 
 // ParentInheritScript is CurrentExistsScript for --inherit's parent, then
-// the keys its inherit: names (inheritKeys). asked is the job's kind (basePrelude).
-func ParentInheritScript(t *Target, asked string) string {
-	return currentExists(t, asked, nil) + inheritKeys
+// the keys its inherit: names (inheritKeys).
+func ParentInheritScript(t *Target) string {
+	return CurrentExistsScript(t, nil) + inheritKeys
 }
 
 // InheritTakesWord is --release-inherit's word for the keys a release takes from its parent

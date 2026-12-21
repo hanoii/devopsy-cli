@@ -2,8 +2,6 @@ package remote
 
 import (
 	"strconv"
-
-	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
 // ForwardServeFlag is the hidden flag a forward's session runs on the server, in the target's
@@ -17,7 +15,7 @@ const ForwardServeFlag = "--forward-serve"
 // its stdout, which carry the relay's frames: what runs first has stdin from /dev/null and its
 // stdout on stderr.
 func ForwardScript(t *Target, projectName, service string, port int) string {
-	return "set -eu\n{\n" + basePrelude(t, activity.KindForward) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to forward"; exit 1; }
+	return "set -eu\n{\n" + basePrelude(t) + `[ -d "$base/current/.devopsy" ] || { devopsy --say error "$base has no current release: nothing to forward"; exit 1; }
 cd "$base/current"
 } </dev/null >&2
 ` + devopsyCall(projectName, []string{ForwardServeFlag, service, strconv.Itoa(port)}, true) + "\n"

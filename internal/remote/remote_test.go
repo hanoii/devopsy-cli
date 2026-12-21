@@ -524,9 +524,9 @@ func TestQuote(t *testing.T) {
 func allScripts() map[string]string {
 	tg := &Target{Name: "prod", Host: "h", Path: "it's app/prod", Mode: ModeImage}
 	return map[string]string{
-		"upload":          UploadScript(tg, activity.KindRelease, false),
+		"upload":          UploadScript(tg, false),
 		"rebooted":        RebootedScript(tg, 4242),
-		"upload sync":     UploadScript(tg, activity.KindRelease, true),
+		"upload sync":     UploadScript(tg, true),
 		"activate":        ActivateScript(tg, "20261005120000", "", Phases{Run: []string{"deploy"}}, nil),
 		"activate+cmd":    ActivateScript(tg, "20261005120000", "app", Phases{Before: [][]string{{"x"}}, Prepare: [][]string{{"secrets"}}, Run: []string{"deploy", "a b"}, After: [][]string{{"warm"}}}, nil),
 		"rollback":        RollbackScript(tg, ""),
@@ -537,11 +537,11 @@ func allScripts() map[string]string {
 		"vars":            VarsReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}, nil),
 		"vars set":        VarsSetScript(tg, nil, []string{"A", "B"}),
 		"vars unset":      VarsUnsetScript(tg, &Level{Name: "project", Dir: "app"}, []string{"A"}),
-		"parent read":     ParentReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}, activity.KindInherit),
-		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, "", "vm1:prod", activity.KindSync),
-		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2", "vm1:prod", activity.KindSync),
-		"inherit current": InheritWriteScript(tg, nil, "1.2", "vm1:prod", activity.KindSync),
-		"inherit only":    InheritWriteScript(tg, nil, "", "vm1:prod", activity.KindInherit),
+		"parent read":     ParentReadScript(&Target{Path: "app/a/prod", Levels: []Level{{Name: "project", Dir: "app"}, {Name: "instance", Dir: "app/a"}}}),
+		"inherit write":   InheritWriteScript(tg, []string{"A", "B"}, "", "vm1:prod"),
+		"inherit pending": InheritWriteScript(tg, []string{"A", "B"}, "1.2", "vm1:prod"),
+		"inherit current": InheritWriteScript(tg, nil, "1.2", "vm1:prod"),
+		"inherit only":    InheritWriteScript(tg, nil, "", "vm1:prod"),
 		"keys read":       KeysReadScript("", ""),
 		"status":          StatusScript(tg),
 		"server info":     ServerInfoScript(&Target{Host: "h"}),
@@ -572,7 +572,7 @@ func allScripts() map[string]string {
 		"push keyed":      PushScript(tg, "app-prod", map[string]string{SyncToEnv: "devopsy@h2", SyncToDirEnv: "/srv/it's/current/.devopsy", SyncKeyedEnv: "1", SyncResetEnv: "1"}),
 		"current":         CurrentExistsScript(tg, nil),
 		"current parent":  CurrentExistsScript(tg, []string{"sync-push", DataCopyFeature}),
-		"parent check":    ParentCheckScript(tg, "app-prod", activity.KindSync, []string{"sync-push"}),
+		"parent check":    ParentCheckScript(tg, "app-prod", []string{"sync-push"}),
 		"receive claim":   SyncClaimScript("/srv/it's", "1.2", "dbdata", "it's-dev", ""),
 		"receive reset":   SyncClaimScript("/srv/it's", "1.2", "", "app-dev", SyncExecScript("/srv/it's/current/.devopsy", "app-dev", nil, []string{"--sync-services", "wipe"})),
 		"receive shim":    ReceiveShim,
@@ -602,7 +602,7 @@ func allScripts() map[string]string {
 		"log read":        LogReadScript(tg, "2026"),
 		"log save":        LogSaveScript(tg, "20261005120000", false),
 		"log append":      LogSaveScript(tg, "20261005120000", true),
-		"parent inherit":  ParentInheritScript(tg, activity.KindInherit),
+		"parent inherit":  ParentInheritScript(tg),
 		"prepare":         PrepareScript,
 		"users setup":     ProjectUsersSetupScript,
 		"reboot":          RebootScript(&Target{Host: "h"}, "look"),
@@ -1091,7 +1091,7 @@ func TestSayFeatures(t *testing.T) {
 	if got := Needs(ActivateScript(tg, "1", "app-prod", Phases{Run: []string{"deploy"}}, nil)); !slices.Contains(got, SaySinceFeature) || !slices.Contains(got, SayRemediesFeature) {
 		t.Errorf("an activation's needs: %v", got)
 	}
-	if got := Needs(UploadScript(tg, activity.KindRelease, false)); !slices.Contains(got, SayRemediesFeature) {
+	if got := Needs(UploadScript(tg, false)); !slices.Contains(got, SayRemediesFeature) {
 		t.Errorf("an upload's needs: %v", got)
 	}
 	if got := Needs("devopsy --say info 'x'\ndevopsy --say error \"use --fix later\"\n"); slices.Contains(got, SaySinceFeature) || slices.Contains(got, SayRemediesFeature) {
@@ -1128,15 +1128,14 @@ func TestScriptsOfferCommandsAsRemedies(t *testing.T) {
 }
 
 // A lock wait says its time once it ends, and nothing when there was no
-// wait, or when the wait gave up, which says its error after its note
-// (act_gave_up, the lock by its name and the wait's words), exiting 75; a wait a
-// signal ended writes no note, says nothing and exits 130 (waitEnded).
+// wait, or when the wait gave up, which says its error, exiting 75; a wait a signal ended says
+// nothing and exits 130 (waitEnded).
 func TestLockWaitSaysItsTime(t *testing.T) {
 	t.Parallel()
 	code := 0
 	run := func(flock string) string {
 		t.Helper()
-		cmd := exec.Command("sh", "-c", "set -eu\ndevopsy() { echo \"$*\"; }\nact_gave_up() { echo \"gave up $*\"; }\nflock() { "+flock+"; }\n"+lockWait(9, activity.LockRelease, false, "x"))
+		cmd := exec.Command("sh", "-c", "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { "+flock+"; }\n"+lockWait(9, false, "x"))
 		out, _ := cmd.CombinedOutput()
 		code = cmd.ProcessState.ExitCode()
 		return string(out)
@@ -1148,7 +1147,7 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 	if out := run(`[ "$1" != -n ]`); !waited.MatchString(out) {
 		t.Errorf("a wait that ended said:\n%s", out)
 	}
-	if out := run("false"); out != "--say info waiting for x, up to 10 minutes\ngave up release x\n--say error x did not end in 10 minutes\n" || code != LockGaveUpExit {
+	if out := run("false"); out != "--say info waiting for x, up to 10 minutes\n--say error x did not end in 10 minutes\n" || code != LockGaveUpExit {
 		t.Errorf("a wait that gave up said (%d):\n%s", code, out)
 	}
 	if out := run(`[ "$1" != -n ] || return 1; return 130`); out != "--say info waiting for x, up to 10 minutes\n" || code != 130 {
@@ -1157,7 +1156,7 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 	// A wait on an environment's lock names it by the session's address, which the operator
 	// knows it by, else by its directory.
 	for address, want := range map[string]string{"prod": "waiting for a snapshot of @prod,", "": "waiting for a snapshot of /srv/shop/prod,"} {
-		script := "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { [ \"$1\" != -n ]; }\nbase=/srv/shop/prod\n" + AddressEnv + "=" + Quote(address) + "\n" + envOn + lockWait(6, activity.LockSnapshot, false, "a snapshot of ${env_on:-$base}")
+		script := "set -eu\ndevopsy() { echo \"$*\"; }\nflock() { [ \"$1\" != -n ]; }\nbase=/srv/shop/prod\n" + AddressEnv + "=" + Quote(address) + "\n" + envOn + lockWait(6, false, "a snapshot of ${env_on:-$base}")
 		if out, _ := exec.Command("sh", "-c", script).CombinedOutput(); !strings.Contains(string(out), want) {
 			t.Errorf("a wait, the session's address %q:\n%s", address, out)
 		}
@@ -1166,7 +1165,7 @@ func TestLockWaitSaysItsTime(t *testing.T) {
 
 // The activity's optional lines are gated by a feature the server lists (act_try's first word,
 // one FeaturesList names), and activity-access is a script's need only for a --vars edit: a read,
-// a key's edit, a lock wait's note or any other script is never refused for the log. A kind
+// a key's edit or any other script is never refused for the log. A kind
 // written through act_try anywhere is optional everywhere: no script writes it otherwise (a
 // writer's call, act_line, act_note), where a server's writer without it would fail the script.
 func TestActivityAccessGates(t *testing.T) {
@@ -1198,32 +1197,6 @@ func TestActivityAccessGates(t *testing.T) {
 		edit := name == "vars set" || name == "vars unset"
 		if slices.Contains(Needs(s), ActivityAccessFeature) != edit {
 			t.Errorf("%s: needs %v", name, Needs(s))
-		}
-	}
-}
-
-// Every lock wait of a script names its lock (activity.Locks) to act_gave_up: the release lock,
-// the snapshot and sync locks, the server's images, a keys file's; each through waitEnded, which
-// alone tells a wait a signal ended (130, no note) from one its bound ended (75).
-func TestScriptsNameTheirLocks(t *testing.T) {
-	t.Parallel()
-	gaveUp := regexp.MustCompile(`act_gave_up (\S+)`)
-	ended := "wait_rc=" + strconv.Itoa(LockGaveUpExit) + "; act_gave_up "
-	seen := map[string]bool{}
-	for name, s := range allScripts() {
-		if n, m := strings.Count(s, "act_gave_up "), strings.Count(s, ended); n != m {
-			t.Errorf("%s: %d notes of a wait given up, %d through waitEnded", name, n, m)
-		}
-		for _, m := range gaveUp.FindAllStringSubmatch(s, -1) {
-			if !slices.Contains(activity.Locks, m[1]) && m[1] != `"$1"` {
-				t.Errorf("%s: act_gave_up %s", name, m[1])
-			}
-			seen[m[1]] = true
-		}
-	}
-	for _, l := range []string{activity.LockRelease, activity.LockSnapshot, activity.LockSync, activity.LockImages, activity.LockKeys} {
-		if !seen[l] {
-			t.Errorf("no script gives up the %s lock with a note", l)
 		}
 	}
 }
@@ -1469,7 +1442,7 @@ func TestPlainDirectories(t *testing.T) {
 		t.Fatalf("plain run: %v\n%s", err, out)
 	}
 	for name, script := range map[string]string{
-		"upload":   UploadScript(tg, activity.KindRelease, false),
+		"upload":   UploadScript(tg, false),
 		"rollback": RollbackScript(tg, ""),
 		"releases": ReleasesScript(tg),
 	} {
@@ -2022,7 +1995,7 @@ exit 0
 	}
 
 	// A release takes the lock meanwhile (its prelude), then frees it.
-	release := exec.Command("sh", "-c", prelude(tg, activity.KindRelease, false)+"echo released\n")
+	release := exec.Command("sh", "-c", prelude(tg, false)+"echo released\n")
 	release.Env = env
 	if o, err := release.CombinedOutput(); err != nil || !strings.Contains(string(o), "released") {
 		t.Fatalf("the release's prelude (%v):\n%s", err, o)
@@ -3363,16 +3336,16 @@ func TestRebookmark(t *testing.T) {
 	}
 }
 
-// image_lock's wait given up is a lock-gave-up note with its holders, before its error; one a
-// signal ended none, returning 130.
-func TestImageLockGaveUpNote(t *testing.T) {
+// image_lock's wait given up says its holders in its error, returning 75; one a signal ended
+// says nothing, returning 130.
+func TestImageLockGivesUp(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	for s, want := range map[string]string{
-		"1":   "gave up images another release\n--say error the server's images are still held by another release after 10 minutes\nrc 75\n",
+		"1":   "--say error the server's images are still held by another release after 10 minutes\nrc 75\n",
 		"130": "rc 130\n",
 	} {
-		c := exec.Command("sh", "-c", "set -u\nroot=$R\nimages_dir=$R\nact_gave_up() { echo \"gave up $*\"; }\ndevopsy() { [ \"$2\" = info ] || echo \"$*\"; }\nflock() { [ \"$1\" != -n ] || return 1; return "+s+"; }\n"+
+		c := exec.Command("sh", "-c", "set -u\nroot=$R\nimages_dir=$R\ndevopsy() { [ \"$2\" = info ] || echo \"$*\"; }\nflock() { [ \"$1\" != -n ] || return 1; return "+s+"; }\n"+
 			releaseImages("shop", &Target{Name: "prod", Path: "shop/prod", Project: &Project{Name: "shop"}})+"image_lock shared fetching && echo took || echo \"rc $?\"\n")
 		c.Env = []string{"PATH=/usr/bin:/bin", "R=" + root}
 		if out, _ := c.CombinedOutput(); string(out) != want {
@@ -3548,12 +3521,12 @@ func TestImageLockDockerDownBehindTheDoor(t *testing.T) {
 func TestScriptsLockAndLinks(t *testing.T) {
 	t.Parallel()
 	tg := &Target{Name: "prod", Path: "app/prod", Mode: ModeImage, Project: &Project{Name: "app"}}
-	if s := UploadScript(tg, activity.KindRelease, false); !strings.Contains(s, `exec 9>"$base/.lock"`) {
+	if s := UploadScript(tg, false); !strings.Contains(s, `exec 9>"$base/.lock"`) {
 		t.Errorf("upload without the lock:\n%s", s)
 	}
 	// The upgrade hint names an alias whatever its source: --upgrade
 	// needs only a server.
-	if s := basePrelude(&Target{Name: "prod", Alias: "vm1-reg", Address: "vm1:prod", Host: "vm1"}, ""); !strings.Contains(s, "devopsy @vm1-reg --upgrade") {
+	if s := basePrelude(&Target{Name: "prod", Alias: "vm1-reg", Address: "vm1:prod", Host: "vm1"}); !strings.Contains(s, "devopsy @vm1-reg --upgrade") {
 		t.Errorf("upgrade hint without the alias:\n%s", s)
 	}
 	// Hints in scripts name the alias as typed.
@@ -3562,7 +3535,7 @@ func TestScriptsLockAndLinks(t *testing.T) {
 		t.Errorf("hint without the alias:\n%s", s)
 	}
 	// A release is pending until its switch, and cut uploads go.
-	if s := UploadScript(tg, activity.KindRelease, false); !strings.Contains(s, `: >"$rel.tmp/`+PendingFile+`"`) || !strings.Contains(s, `rm -rf "$base"/releases/*.tmp`) || !strings.Contains(s, `for st in .env.tmp inherit.env.tmp; do rm -f "$base/shared/$st"; done`) {
+	if s := UploadScript(tg, false); !strings.Contains(s, `: >"$rel.tmp/`+PendingFile+`"`) || !strings.Contains(s, `rm -rf "$base"/releases/*.tmp`) || !strings.Contains(s, `for st in .env.tmp inherit.env.tmp; do rm -f "$base/shared/$st"; done`) {
 		t.Errorf("upload without its pending marker or the stale uploads' cleanup:\n%s", s)
 	}
 	act := ActivateScript(tg, "1", "app-prod", Phases{Run: []string{"deploy"}}, &SyncOptions{From: "devopsy@one:prod"})
@@ -4162,7 +4135,7 @@ func TestImportMarkRefusals(t *testing.T) {
 		"devopsy: | to fix it, do one of these:\ndevopsy: | 1. import it again, a complete file on its stdin:\ndevopsy: |    $ devopsy @vm1:prod --import db\ndevopsy: | 2. go on with the data as it is",
 		"devopsy: |    $ devopsy @vm1:prod --import db --resolved"}
 	for name, script := range map[string]string{
-		"upload":   UploadScript(tg, activity.KindRelease, false),
+		"upload":   UploadScript(tg, false),
 		"activate": ActivateScript(tg, "1", "app-prod", Phases{Run: []string{"deploy"}}, nil),
 		"push":     PushScript(tg, "app-prod", nil),
 	} {
@@ -4182,10 +4155,10 @@ func TestImportMarkRefusals(t *testing.T) {
 	// On a child, a sync is a way out too; a release that syncs goes on to
 	// its upload.
 	child := &Target{Name: "prod", Address: "vm1:prod", Host: "vm1", Path: "app/prod", Parent: "live"}
-	if out, _ := run(UploadScript(child, activity.KindRelease, false), ""); !strings.Contains(out, "devopsy: | 2. sync it from its parent:\ndevopsy: |    $ devopsy @vm1:prod --sync") {
+	if out, _ := run(UploadScript(child, false), ""); !strings.Contains(out, "devopsy: | 2. sync it from its parent:\ndevopsy: |    $ devopsy @vm1:prod --sync") {
 		t.Errorf("a child's upload:\n%s", out)
 	}
-	if out, _ := run(UploadScript(tg, activity.KindRelease, true), ""); !strings.Contains(out, LockedMarker) {
+	if out, _ := run(UploadScript(tg, true), ""); !strings.Contains(out, LockedMarker) {
 		t.Errorf("an upload that syncs:\n%s", out)
 	}
 	// Imports: only db's own, before stdin is read.
@@ -4207,7 +4180,7 @@ func TestImportMarkRefusals(t *testing.T) {
 	if out, err := run(ImportScript(tg, "app-prod", "db", "END", ""), "data"); err == nil || strings.Contains(out, "ran: --import") || !strings.Contains(out, "only a sync completes it: nothing imported") || !strings.Contains(out, "$ devopsy @vm1:prod --sync") {
 		t.Errorf("an import over a sync's mark (%v):\n%s", err, out)
 	}
-	if out, err := run(UploadScript(tg, activity.KindRelease, false), ""); err == nil || !strings.Contains(out, "data is from a sync that did not complete") || !strings.Contains(out, "--sync") {
+	if out, err := run(UploadScript(tg, false), ""); err == nil || !strings.Contains(out, "data is from a sync that did not complete") || !strings.Contains(out, "--sync") {
 		t.Errorf("an upload over a sync's mark (%v):\n%s", err, out)
 	}
 
@@ -4982,7 +4955,7 @@ exit 0
 	for _, f := range append(slices.Clone(left), kept...) {
 		write(t, filepath.Join(base, f), "")
 	}
-	cmd := exec.Command("sh", "-c", prelude(tg, activity.KindRelease, false)+"echo released\n")
+	cmd := exec.Command("sh", "-c", prelude(tg, false)+"echo released\n")
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ROOT=" + root}
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "released") {
 		t.Fatalf("the prelude (%v):\n%s", err, out)

@@ -660,7 +660,7 @@ func takeProjectID(record, passwd, group string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return 0, err
 	}
-	lock, err := takeLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", lock: activity.LockProjectUsers, bound: time.Minute}, report.Default())
+	lock, err := takeLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", bound: time.Minute}, report.Default())
 	if err != nil {
 		return 0, err
 	}

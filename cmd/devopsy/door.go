@@ -395,7 +395,7 @@ func doorRecord(r refusalLine, what string) {
 
 var doorWho string
 
-// doorAskedWord is what a request's door-refused and lock-gave-up lines say was asked, args its
+// doorAskedWord is what a request's door-refused line says was asked, args its
 // words: the compose verb where it is one of door.Verbs, else the request's word where it is one
 // of the door's (doorRequests), else none, never a word of the caller's own.
 func doorAskedWord(args []string) string {
