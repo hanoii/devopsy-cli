@@ -297,8 +297,15 @@ func (s *doorSide) factFirst(l activity.Line, facts ...string) error {
 		return s.unrecorded
 	}
 	waited, err := s.writer.fact(l)
-	if gate == activity.DoorStops && (errors.As(err, new(unkept)) || errors.As(err, new(turnRanOut))) {
-		err = nil
+	if gate == activity.DoorStops {
+		// A stop let through after its lock's wait ran out leaves its trace in refused.log, which
+		// no project user's lock holds: a project user can hold its own file's lock.
+		if errors.As(err, new(turnRanOut)) {
+			doorRecord(refusalLine{none: true}, "the stop went on with no line in the project's activity file: "+err.Error())
+		}
+		if errors.As(err, new(unkept)) || errors.As(err, new(turnRanOut)) {
+			err = nil
+		}
 	}
 	if err != nil {
 		return err

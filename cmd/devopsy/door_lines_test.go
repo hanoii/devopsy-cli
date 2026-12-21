@@ -161,8 +161,8 @@ func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
 
 // A request's line waits for its project's file's lock, announced and bounded: held past the
 // bound, a fact's request that starts something is refused for now with nothing changed and no
-// line, its refusal in refused.log alone, a refusal's own line left out, a stop let through, and
-// none counted in the server's unwritten lines (W0016): a project's own lock is no condition of
+// line, its refusal in refused.log alone, a refusal's own line left out, a stop let through with
+// its line in refused.log alone, and none counted in the server's unwritten lines (W0016): a project's own lock is no condition of
 // the server's. Let go, the same request is served, and a request that waited says its wait only
 // once the lock is let go. In a helper process (doorComposeHelper), since the door execs compose.
 func TestDoorWaitsForItsFile(t *testing.T) {
@@ -217,6 +217,11 @@ func TestDoorWaitsForItsFile(t *testing.T) {
 	}
 	if _, out, ls = run(nil, "DEVOPSY_TEST_DOOR_VERB=stop", "DEVOPSY_TEST_DOOR_ASKED=stop"); !strings.Contains(out, "ARGS: compose ") || len(ls) != 0 {
 		t.Errorf("a stop's lock held: lines %+v, want it through:\n%s", ls, out)
+	}
+	// The stop let through with no line leaves its trace in refused.log, the one file no project
+	// user's lock holds.
+	if b, _ := os.ReadFile(refused); strings.Count(string(b), "\n") != 3 {
+		t.Errorf("a stop's lock held: refused.log, want a third line, the stop's:\n%s", b)
 	}
 	if _, err := os.Stat(log + ".unwritten"); !os.IsNotExist(err) {
 		t.Errorf("a line left out for the project's own lock counted in the server's unwritten: %v", err)
