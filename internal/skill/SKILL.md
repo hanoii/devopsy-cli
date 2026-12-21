@@ -324,17 +324,18 @@ what `config.yaml` sets.
   `--upgrade` applies the setup once per devopsy version, asking nothing,
   and `--server-info` warns of what differs from devopsy's setup.
 - `devopsy @<server> --activity` lists what devopsy did on the server from
-  its activity log (releases, rollbacks, restores, reloads, `--server-setup`,
-  `--project-users setup` and `--upgrade`, project users added and removed,
-  `--gc`'s removals, `--reboot`, the codes said for the admin, and what was
-  typed on a target: compose's words, project
-  commands, shells, forwards; `--vars` edits, by
-  key and never a value; SSH keys added and removed, by fingerprint; what
-  the door let through or refused for each
-  project user, capped by the hour), an operation a row
-  with its result (`running` or `cut` for one with no end yet), `--since 7d` further back, `--json` the lines as they are; an environment's
-  address lists its lines and its project's and instance's. The door's lines are in a file per
-  project the admin's `--activity` reads with the log; a project user's `--activity` is refused.
+  its activity log, an operation a row with its result (`running` or `cut`
+  for one with no end yet). The log holds releases, rollbacks, restores,
+  reloads, `--server-setup`, `--project-users setup` and `--upgrade`,
+  project users added and removed, `--gc`'s removals, `--reboot`, the codes
+  said for the admin, what was typed on a target (compose's words, project
+  commands, shells, forwards), `--vars` edits (by key, never a value), SSH
+  keys added and removed (by fingerprint), and what the door let through or
+  refused for each project user (capped by the hour). `--since 7d` reaches
+  further back, and `--json` prints the lines as they are. An environment's
+  address lists that environment's lines and its project's and instance's.
+  The door's lines are in a file per project, which the admin's `--activity`
+  reads with the log; a project user's `--activity` is refused.
 - What a server keeps that nothing of devopsy removes (old exited one-off
   containers, unused build cache, release snapshots of releases gone,
   names a project's record left, old util images, dangling images) goes with

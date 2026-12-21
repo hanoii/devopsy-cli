@@ -41,28 +41,34 @@ devopsy @vm1: --activity --json        # the lines as the log holds them
 ```
 
 `--since` takes days (`7d`) or a duration (`36h`, `90m`); the default is
-a day. The view lists an operation a row, the oldest first: its time in
-the operator's zone, the environment (`(server)` for the server's own,
-the project alone, as in `shop`, for a line about all of a project's
-environments),
-the kind, its result, how long it took, who ran it and its words. Its
-notes on its environment (the upload, the switch, a role, a mark
-written or cleared) follow it, indented, with no environment of their
-own; `--json` gives each line's. An operation of one line (a `--vars`
-edit, a key's) takes the notes its own command wrote after it, such as the
-`project-user-ended` of the key that ended them. An
-operation with no end yet is `running` while it runs, or `cut` when it
-was killed and the next command to lock its environment has not ended
-it yet; one whose end was never written says `no end written`. The
-projects' lines take their place among the server's by their time. An
-upload whose release stopped before its start, waiting for another
+a day.
+
+The view lists one operation a row, the oldest first: its time in the
+operator's zone, its environment, its kind, its result, how long it
+took, who ran it and its words. The environment is `(server)` for a line
+about the server itself, and the project alone (for example `shop`) for
+a line about all of a project's environments. An operation's notes on
+its own environment (the upload, the switch, a role, a mark written or
+cleared) follow its row, indented, without the environment; `--json`
+gives each line's environment. An operation of one line (a `--vars`
+edit, an SSH key added or removed) takes the notes its command wrote
+after it, such as the `project-user-ended` note after a project user's
+key is removed.
+
+An operation with no end yet shows `running` while it runs, or `cut`
+once it was killed, until the next command that locks its environment
+ends it; one whose end was never written shows `no end written`. Lines
+from the projects' files take their place among the server's by time.
+An upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
-target. A run of rows next to each other that say the same thing but
-for their time (a job that runs `devopsy exec` every minute) is one
-row, which says how many there were and the last one's time; the log
-and `--json` keep every line. Under the view, the last release, rollback or restore
-that did not go live cleanly is named with the `--log` command that shows
-why, until a later one goes live in its environment: then nothing is named.
+target. Rows next to each other that differ only in their time (for
+example a job that runs `devopsy exec` every minute) show as one row,
+which says how many there were and the time of the last; the log and
+`--json` keep every line.
+
+Under the view, the last release, rollback or restore that did not go
+live cleanly is named with the `--log` command that shows why, until a
+later one goes live in its environment.
 
 `--json` prints the lines as they are, one JSON object a line, for
 agents and log shippers, an operation still open as `{"open":<its
@@ -116,7 +122,7 @@ Its keys come in this order, each where it has a value:
 | `interactive` | on a `--shell` line, a shell with no command |
 | `tty` | on an `exec` line, whether its stdin was a terminal |
 | `port` | on a forward's line, the service's port |
-| `what` | on a door's line, the request's class ([Behind the door](#behind-the-door)) |
+| `what` | on a line the door wrote, the request's class ([Behind the door](#behind-the-door)) |
 | `code` | on an `admin-code` note, the code of a message for the server's admin ([Codes](codes.md)) |
 | `freed`, `left` | on a `gc` end, the bytes what it removed held, as its listing and Docker counted them, and how many things it left |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
@@ -158,16 +164,18 @@ An end's `result` is one of:
 ## An operation's lines
 
 A release, a rollback, a restore and a reload write a `start` once they
-hold the environment's lock, a sync and a reset before they wait for it,
-and one `end`, whoever is left to write it:
-the operation itself on any exit; the session's watcher, `cancelled`,
-when the session drops before the switch; or, for one killed outright,
-the next command that locks the environment, `cut`. A refusal before the
-lock (another release running, a wait for it given up) writes no
-operation: a release that stops there has its upload's note alone; its
-holder's wait given up ends it `busy`. In the rare case
-of a writer killed while it writes the end, the operation keeps its
-`start` and no end, which the view says.
+hold the environment's lock; a sync and a reset write theirs before they
+wait for it. Each writes one `end`, by whoever is left to write it: the
+operation itself on any exit; the session's watcher, as `cancelled`,
+when the session drops before the switch; or, for an operation killed
+outright, the next command that locks the environment, as `cut`.
+
+A refusal before the lock (another release running, a wait for it given
+up) writes no operation, so a release that stops there has only its
+upload's note. A sync or a reset that gives up its wait already has its
+`start`, and ends `busy`. In the rare case of a writer killed while it
+writes the end, the operation keeps its `start` and no end, and the view
+shows `no end written`.
 
 While one runs, a file in the environment's directory,
 `.devopsy-activity.<kind>.<pid>`, holds its start's fields, locked for as
@@ -218,18 +226,19 @@ off is ended `cut` by its own script, in its write (`data`) where its
 mark is there, else with what it stopped left down or before it stopped
 anything.
 
-A `--vars set` or `unset` (and `--vars-instance`, `--vars-project`) is
-one line, `vars-set` or `vars-unset`, written as its file is in place,
-`ok` with the keys it changed and those it left as they were, never a
-value; whatever fails after it (the hints, the session gone) leaves it
-`ok`. Before that it ends `cancelled` when its session went before its
-values came, else `failed`, nothing changed. A refusal before its lock
-writes no line, and a wait for its lock given up (exit 75) its line
-`busy`, as an `--inherit`'s does.
+A `--vars set` or `unset` (`--vars-instance` and `--vars-project` too)
+writes one line, `vars-set` or `vars-unset`, once the variables' file is
+in place: `ok`, with the keys it changed and the keys it left as they
+were, never a value. Whatever fails after that (the hints, the session
+gone) leaves the line `ok`. An edit that stops before the file is in
+place ends `cancelled` when its session went before its values came,
+else `failed`, with nothing changed. A refusal before the lock writes no
+line. A wait for the lock given up (exit 75) writes the line `busy`, as
+it does for an `--inherit`.
 
-A wait for a lock that gave up writes nothing of its own: what it
-gave up on is in its error, and the operation around it, where there
-is one, ends `busy`.
+A wait for a lock given up writes no line of its own: its error says
+what it gave up on, and the operation around it, where there is one,
+ends `busy`.
 
 A key's edit (`--ssh-keys add`, `remove`, `--for`) writes a line for
 each key it added or removed, on the server, once the keys file is in
@@ -374,7 +383,7 @@ by whatever takes the image lock next, is a `fetch-recovered` note.
 | `reboot` | one line, as `--reboot` asks systemd for the reboot, or is refused or fails before it | `the reboot asked, systemd took it`, or how it ended: `the server did not reboot` |
 | `rebooted` | a note, once the server answers on a new boot after `--reboot` | `the server came back, on a new boot` |
 | `still-up` | a note, when the server is still up when `--reboot` stops waiting for it to go down | `the server was still up when --reboot stopped waiting for it to go down` |
-| `admin-code` | a note, a message for the server's admin said ([Codes](codes.md)) | `said for the admin: <code>: <its description>` |
+| `admin-code` | a note, when devopsy says a message for the server's admin ([Codes](codes.md)) | `said for the admin: <code>: <its description>` |
 | `door-request` | `exec`, a request of a project user's other than compose that the door let through and that changes something, before it runs, its `what` the request's class, once an hour for each ([Behind the door](#behind-the-door)) | `a container removed`, or its class's words, or `a util container ran: <form>` |
 | `image-fetch` | a note, as the door starts to fetch an image from its registry for a project user, its `image` and `digest` | `fetching <image> from its registry (<digest>)` |
 | `sync-key-added` | one line, as the door authorizes a sync's key for a project user's login, before the key is in place, its `env` the child's, its `op` the sync's | `a sync's key <fingerprint> authorized for <env>` |
@@ -391,15 +400,15 @@ of another version.
 
 What is typed at a target (`devopsy @prod exec web sh`), in a
 `--shell-host` or in a plain `ssh` to the server writes its line on the
-server, right before it runs: compose's words but those that only read
-(`ps`, `logs`, `images`, `top`, `config`, `wait` but with
-`--down-project`, and the like), a project command, a capability,
-`--shell` and a forward. A `--shell-host` writes its line as its shell
-opens. What prints an environment's variables (`--vars`, `--vars get`,
-`--env`, `--env-trace`, `--debug`, the env capability) writes nothing,
-nor does a child's read of its parent's variables.
+server, right before it runs: a project command, a capability,
+`--shell`, `--forward`, and compose's words unless they only read
+(`ps`, `logs`, `images`, `top`, `config`, `wait` without
+`--down-project`, and the like). A `--shell-host` writes its line as its
+shell opens. What prints an environment's variables (`--vars`,
+`--vars get`, `--env`, `--env-trace`, `--debug`, the `env` capability)
+writes nothing, nor does a child's read of its parent's variables.
 
-A `--shell-host`'s line and a key's lines ([Keys on a server](servers.md#keys-on-a-server)) are
+A `--shell-host`'s line and an SSH key's lines ([Keys on a server](servers.md#keys-on-a-server)) are
 written only by a server's devopsy recent enough to write them, and
 never refuse what they log on an older one.
 
@@ -474,10 +483,10 @@ another number. Every line the door writes counts, a refusal's and the
 line of a command that finds nothing to do included. Reaching the cap
 never refuses a request.
 
-A `compose` line of `exec`, `run`, `cp`, `attach` or `export` and an
-`admin-code` note are written once an hour, as a `door-request` and a
-`door-refused` are: the same line again in that hour is neither written
-nor counted.
+The door writes each of these once an hour: a `compose` line of `exec`,
+`run`, `cp`, `attach` or `export`, an `admin-code` note, a
+`door-request` and a `door-refused`. The same line again in that hour is
+neither written nor counted.
 
 Past the cap, the door writes one `not-written` line for each kind that
 goes past it, a `compose` line by its verb and a `door-request` by its
