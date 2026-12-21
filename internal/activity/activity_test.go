@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -272,6 +273,46 @@ func TestKindsDocumented(t *testing.T) {
 	}
 	for name := range listed {
 		t.Errorf("docs/activity.md lists %s, which the registry has not", name)
+	}
+}
+
+// Every kind says its phase in the registry; only the operations worded from their record
+// alone cut from it, each a start; and a project's file counts only compose's counted verbs and
+// admin codes of devopsy's own kinds, never a shell or a forward.
+func TestKindsPhases(t *testing.T) {
+	t.Parallel()
+	for _, k := range Kinds {
+		switch k.Phase {
+		case PhaseStart, PhaseEnd, PhaseNote, PhaseExec:
+		default:
+			t.Errorf("%s: phase %q", k.Name, k.Phase)
+		}
+		// Worded from its record alone: a destroy's, whose environment may be gone, and the
+		// server's own operations, which run in none.
+		if want := slices.Contains([]string{KindDestroy, KindGC, KindProjectUserAdd, KindProjectUserRemove, KindProjectUserDestroy}, k.Name); k.RecordCut != want || k.RecordCut && k.Phase != PhaseStart {
+			t.Errorf("%s: its cut from its record alone %v", k.Name, k.RecordCut)
+		}
+	}
+	for _, c := range []struct {
+		l       Line
+		counted bool
+	}{
+		{Line{Kind: KindCompose, Verb: "exec"}, true},
+		{Line{Kind: KindCompose, Verb: "cp"}, true},
+		{Line{Kind: KindCompose, Verb: "up"}, false},
+		{Line{Kind: KindCompose}, false},
+		{Line{Kind: KindAdminCode, Code: "W0016"}, true},
+		{Line{Kind: KindShell, Service: "web"}, false},
+		{Line{Kind: KindForward, Service: "web", Port: 80}, false},
+	} {
+		k, _ := KindOf(c.l.Kind)
+		counted := false
+		if k.CountKey != nil {
+			_, counted = k.CountKey(c.l)
+		}
+		if counted != c.counted {
+			t.Errorf("%+v: counted %v", c.l, counted)
+		}
 	}
 }
 
