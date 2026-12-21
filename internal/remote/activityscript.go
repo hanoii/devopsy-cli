@@ -6,6 +6,15 @@ import (
 	"github.com/hanoii/devopsy-cli/internal/activity"
 )
 
+// activityWrite is a script's call of --activity-write, its stderr /dev/null at each site: no
+// token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
+const activityWrite = "command devopsy " + ActivityWriteFlag
+
+// StopperEnv is the operation a script's devopsy runs in, its record's id
+// (activity.RecordID), exported by activityHelpers: a step that stops a service names it on its
+// stop line (cmd/devopsy's stopper), unless it runs an operation of its own.
+const StopperEnv = "DEVOPSY_INTERNAL_STOPPER"
+
 // activityHelpers is the shell an operation's script writes its activity lines with
 // (internals/activity.md), for kind on the environment env (its directory form), defined once
 // the script holds the environment's lock: never in basePrelude, or every script would need
@@ -38,24 +47,6 @@ import (
 //     through with services left down (LeftDownExit): their names from LeftDownFile into
 //     act_down, which the end carries, and a left-down note at once; false for any other exit.
 //
-// act_kind is the kind, which a lock wait the script gives up names as what asked, and act_env the
-// environment, the note's (act_gave_up).
-//
-// activityWrite is a script's call of --activity-write, its stderr /dev/null at each site: no
-// token, as mutedDevopsyCall's, since it says nothing the session reads (TestScriptsDevopsyCalls).
-const activityWrite = "command devopsy " + ActivityWriteFlag
-
-// StopperEnv is the operation a script's devopsy runs in, its record's id
-// (activity.RecordID), exported by activityHelpers: a step that stops a service names it on its
-// stop line (cmd/devopsy's stopper), unless it runs an operation of its own.
-const StopperEnv = "DEVOPSY_INTERNAL_STOPPER"
-
-// AskedEnv is what asked for the script a devopsy runs in (an operation's kind, else devopsy's
-// flag), set and exported once where the script's prelude is built (basePrelude, keysPrelude),
-// before any wait: the word a lock-gave-up note names, a script's (act_gave_up) or its devopsy's
-// (cmd/devopsy's goAsked).
-const AskedEnv = "DEVOPSY_INTERNAL_ASKED"
-
 // act_ph is the phase the script is in, which a failure nothing named carries as its step.
 func activityHelpers(kind, env string) string {
 	return activityHelpersIn(kind, env, `"$base"`)
@@ -65,7 +56,7 @@ func activityHelpers(kind, env string) string {
 // base for every operation but a destroy, which removes it (DestroyScript): no directory there,
 // act_start writes nothing.
 func activityHelpersIn(kind, env, dir string) string {
-	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$ act_kind=` + kind + ` act_env=` + Quote(env) + `
+	return `act_rec=` + dir + `/` + activity.RecordPrefix + kind + `.$$
 ` + StopperEnv + `=` + kind + `.$$; export ` + StopperEnv + `
 act_started= act_r= act_step= act_prev= act_ph= act_left= act_down= act_at= act_sf=
 act_start() {
@@ -147,7 +138,7 @@ act_end() {
 // share, extra the writer's options of its own (shell words, each after a space): from where it
 // is set up, past the script's prelude and its refusals and before its lock, every exit writes
 // the line in act_pre_end (NoExit255), by act_result, else by state (actByState: a lock given
-// up busy, after its note), but one after ol_written, which the script runs right after its
+// up busy), but one after ol_written, which the script runs right after its
 // file's mv: the line ok, with the names in ol_changed and ol_same, set before it, never a value.
 // Whatever ends the script after it (a hint, its session gone) changes nothing of what it wrote.
 func oneLineEdit(extra string) string {

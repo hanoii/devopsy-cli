@@ -141,7 +141,7 @@ func TestComplete(t *testing.T) {
 		{[]string{"--ssh-keys-generate", "--restricted", "-"}, []string{"--out"}, nil, DirectiveNoFileComp},
 		{[]string{"--ssh-keys-generate", "--out", "-"}, nil, nil, DirectiveNoFileComp},
 		{[]string{"--activity", "--since", "-"}, nil, nil, DirectiveNoFileComp},
-		{[]string{"@prod", "--activity", "--follow", "--since", "-"}, nil, nil, DirectiveNoFileComp},
+		{[]string{"@prod", "--activity", "--json", "--since", "-"}, nil, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--ssh-keys-generate", "--for", "shop", "-"}, []string{"--restricted", "--out"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--release", ""}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"@prod", "--release-sync", "--"}, []string{"--accept-image", "--yes", "--help"}, nil, DirectiveNoFileComp},

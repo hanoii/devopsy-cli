@@ -32,9 +32,9 @@ func closeProject(project string) string {
 `
 }
 
-// prelude is basePrelude then releasePrelude: a script of t's release, asked by asked.
-func prelude(t *Target, asked string, create bool) string {
-	return "set -eu\n" + basePrelude(t, asked) + releasePrelude(t, create)
+// prelude is basePrelude then releasePrelude: a script of t's release.
+func prelude(t *Target, create bool) string {
+	return "set -eu\n" + basePrelude(t) + releasePrelude(t, create)
 }
 
 // releasePrelude is prelude past basePrelude.
@@ -174,10 +174,10 @@ func devopsyWith(env, projectName string, args []string, exec bool) string {
 	return env + "command devopsy " + quoteAll(args)
 }
 
-// lockWait takes the lock named lock (activity.Locks) on fd (shared with -s): at once, or saying
-// what it waits for, up to 10 minutes, then giving up with LockGaveUpExit.
-func lockWait(fd int, lock string, shared bool, what string) string {
-	return lockWaitOr(fd, lock, shared, what, lockGaveUpExit)
+// lockWait takes the lock on fd (shared with -s): at once, or saying what it waits for, up to 10
+// minutes, then giving up with LockGaveUpExit.
+func lockWait(fd int, shared bool, what string) string {
+	return lockWaitOr(fd, shared, what, lockGaveUpExit)
 }
 
 // lockGaveUpExit is lockWait's way out of a wait that ended, by its code (waitEnded).
@@ -186,23 +186,22 @@ var lockGaveUpExit = `exit "$wait_rc"`
 // lockWaitOr is lockWait running timeout when the wait ends (waitEnded): an
 // activation's not_live, so a release that waited in vain is failed, not
 // left pending.
-func lockWaitOr(fd int, lock string, shared bool, what, timeout string) string {
+func lockWaitOr(fd int, shared bool, what, timeout string) string {
 	opt := ""
 	if shared {
 		opt = "-s "
 	}
 	return fmt.Sprintf(`%s || { %sdevopsy --say info "waiting for %s, up to 10 minutes"; lw_s=0; flock %s-w 600 %d || lw_s=$?; [ "$lw_s" = 0 ] || { %s; }; %s}`, lockNow(fd, opt), timerStart("lw_t"), what, opt, fd,
-		waitEnded("lw_s", lock, what, `devopsy --say error "`+what+` did not end in 10 minutes"`, timeout), sayTook("lw_t", `"done waiting for `+what+`"`))
+		waitEnded("lw_s", `devopsy --say error "`+what+` did not end in 10 minutes"`, timeout), sayTook("lw_t", `"done waiting for `+what+`"`))
 }
 
 // waitEnded is what a script's lock wait that did not take its lock runs, flock's status in the
-// shell variable st: one a signal ended (above 128) is an interrupt, its code 130, with no note
-// and nothing said; one its bound ended writes its note (act_gave_up, lock by its name, held the
-// wait's words, in double quotes), then says say, its code LockGaveUpExit. Either sets $wait_rc
+// shell variable st: one a signal ended (above 128) is an interrupt, its code 130, with nothing
+// said; one its bound ended says say, its code LockGaveUpExit. Either sets $wait_rc
 // to its code, then runs out, which exits or returns by it: lockWaitOr, keysLock and image_lock
 // alike.
-func waitEnded(st, lock, held, say, out string) string {
-	return `if [ "$` + st + `" -gt 128 ]; then wait_rc=130; else wait_rc=` + strconv.Itoa(LockGaveUpExit) + `; act_gave_up ` + lock + ` "` + held + `"; ` + say + `; fi; ` + out
+func waitEnded(st, say, out string) string {
+	return `if [ "$` + st + `" -gt 128 ]; then wait_rc=130; else wait_rc=` + strconv.Itoa(LockGaveUpExit) + `; ` + say + `; fi; ` + out
 }
 
 // lockNow takes the lock on fd without waiting, opt its flock options (-s, shared, with
@@ -272,8 +271,8 @@ func releaseLock(shared, create bool) string {
 	return lockOn(lockFile, `"$base/.lock"`, mk, "the release running on ${env_on:-$base}", shared, true) + held
 }
 
-// lockOn takes the lock of file (a shell word) on fd 9, an environment's (activity.LockRelease:
-// its release lock, a level's or a plain directory's own), shared or exclusive, held the wait's
+// lockOn takes the lock of file (a shell word) on fd 9, an environment's (its
+// release lock, a level's or a plain directory's own), shared or exclusive, held the wait's
 // words for what holds it (lockWait), running mk first each time round. open is how file opens:
 // lockFile, made when missing, or lockDir, a directory locked itself, which makes nothing in it.
 // A lock taken on a file removed while it waited is no lock (whoever opens the path next locks
@@ -294,7 +293,7 @@ func lockOn(open, file, mk, held string, shared, gated bool) string {
   ` + mk + `
   exec 9` + open + file + `
   if [ /dev/fd/9 -ef ` + file + ` ]; then rl_check=1; else rl_check=; fi
-  ` + lockWait(9, activity.LockRelease, shared, held) + `
+  ` + lockWait(9, shared, held) + `
   if [ -n "$rl_check" ] && ! [ /dev/fd/9 -ef ` + file + ` ]; then continue; fi
 ` + then + `done
 `
@@ -343,16 +342,12 @@ const FeatureCheckEnv = "DEVOPSY_FEATURE_CHECK"
 // It exports the environment's directories for the images' rules only
 // for an environment: a server named alone has none, and $base is then
 // the root, which every devopsy the script runs would take for one.
-//
-// It exports AskedEnv as asked, what asked for the script (an operation's kind, else devopsy's
-// flag, "" for a script that waits for nothing), before any wait: the one word a lock's wait
-// given up names (act_gave_up, and its devopsy's), whatever helpers the script sets after.
-func basePrelude(t *Target, asked string) string {
-	return basePreludeOf(t, asked, false)
+func basePrelude(t *Target) string {
+	return basePreludeOf(t, false)
 }
 
 // basePreludeOf is basePrelude, for a login shell when shell is set (serverCheck's).
-func basePreludeOf(t *Target, asked string, shell bool) string {
+func basePreludeOf(t *Target, shell bool) string {
 	envExport := ""
 	if t.Path != "" {
 		envExport = `# The images' rules count a snapshot's bookmarks as the environment's own.
@@ -368,8 +363,6 @@ images_dir=$(setting images)
 keep=$(setting keep)
 max_keep=$(setting max_keep)
 base="$root"/` + Quote(t.Path) + `
-act_env=` + Quote(t.Path) + `
-` + AskedEnv + `=` + Quote(asked) + `; export ` + AskedEnv + `
 # Where this environment's snapshots go: the server's snapshot root, by
 # the same path, else its own snapshots/.
 snap_root=$(setting snapshot_root)
@@ -388,10 +381,10 @@ const envOn = `env_on=$base; [ -z "${` + AddressEnv + `:-}" ] || env_on="@$` + A
 // --project-users, --server-setup), which acts on no environment: t's path left out, even
 // for an environment's address, so that it exports none, which every devopsy it runs would
 // take for the one it acts on.
-func serverPrelude(t *Target, asked string) string {
+func serverPrelude(t *Target) string {
 	s := *t
 	s.Path = ""
-	return basePrelude(&s, asked)
+	return basePrelude(&s)
 }
 
 // LockGaveUpExit is devopsy's exit when a wait for a lock or another process gave up, nothing

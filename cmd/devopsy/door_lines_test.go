@@ -140,9 +140,8 @@ func TestDoorWritesASyncKeyAdded(t *testing.T) {
 
 // A code the door says for the admin is a line of the request's project's: a verdict's (a vet's,
 // the labels' check) and a condition of the server's alike, none before begin read the id, none
-// for W0016, the log's own. A wait the door gave up is the request's line, the lock by its name
-// and what was asked, on the request's environment.
-func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
+// for W0016, the log's own.
+func TestDoorWritesWhatItSays(t *testing.T) {
 	t.Parallel()
 	log := filepath.Join(t.TempDir(), "shop.log")
 	w := newDoorLines(activity.Log{Path: log}, activity.Project{Path: log, Lines: activity.DoorLines}, "devopsy-shop", "shop", testProjectID, testOp, "up", nil)
@@ -150,11 +149,9 @@ func TestDoorWritesWhatItSaysAndGivesUp(t *testing.T) {
 	doorCodeSaidBy(nil, report.VetFailed)
 	doorCodeSaidBy(w, report.DoorRecordsUnwritten)
 	doorCodeSaidBy(w, report.ActivityUnwritten)
-	doorGaveUp(w, activity.LockProjectUsers, "another rewrite of the live project users' list", "")
 	ls := activityLinesAt(t, log)
-	if len(ls) != 3 || !doorLineIs(ls[0], activity.KindAdminCode, "shop/") || ls[0].Code != report.VetFailed.ID ||
-		!doorLineIs(ls[1], activity.KindAdminCode, "shop/") || ls[1].Code != report.DoorRecordsUnwritten.ID ||
-		!doorLineIs(ls[2], activity.KindLockGaveUp, "shop/") || ls[2].Lock != activity.LockProjectUsers || ls[2].Asked != "up" {
+	if len(ls) != 2 || !doorLineIs(ls[0], activity.KindAdminCode, "shop/") || ls[0].Code != report.VetFailed.ID ||
+		!doorLineIs(ls[1], activity.KindAdminCode, "shop/") || ls[1].Code != report.DoorRecordsUnwritten.ID {
 		t.Errorf("the request's lines: %+v", ls)
 	}
 }

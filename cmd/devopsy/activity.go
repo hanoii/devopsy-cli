@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/hanoii/devopsy-cli/internal/activity"
@@ -25,8 +24,7 @@ import (
 
 // activityLog is the server's activity log as this devopsy writes it: the host's (activity.Path)
 // in a release build, under remote.HostRootEnv in a development one only (deployUserHost), the
-// lines it did not take counted beside the deploy user's server.yaml, and its counted lines there
-// too (activityCounts). None for a project user, whose devopsy writes no line, none inside a
+// lines it did not take counted beside the deploy user's server.yaml. None for a project user, whose devopsy writes no line, none inside a
 // door's request (inDoor), whose lines are the door's own (doorLines), and none on a server
 // --server-setup never set up (no record, the one sign of one), which has no log to miss.
 func activityLog() activity.Log {
@@ -42,11 +40,8 @@ func serverActivityLog() activity.Log {
 	if _, err := os.Stat(setup.RecordPath(remote.UserConfigFile())); err != nil {
 		return activity.Log{}
 	}
-	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile(), Counts: besideServerYAML(activityCounts)}
+	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile()}
 }
-
-// activityCounts is the counter's file beside server.yaml (activity.Log.AppendCounted).
-const activityCounts = "activity-counts"
 
 // besideServerYAML is name's path beside the deploy user's server.yaml, "" with no home for it.
 func besideServerYAML(name string) string {
@@ -145,33 +140,9 @@ func setService(l *activity.Line, name string) {
 	}
 }
 
-// noteGaveUp writes a lock wait this process gave up (boundedWait's at its bound) as a
-// lock-gave-up note: lock by its name, held the wait's words, its environment env where the
-// wait's site knows it, else the release this devopsy runs in (waitEnv), what asked (goAsked).
-// None where this server writes no log, a project user's among them (activityLog); inside a
-// door's request, its writer's from begin on (doorWriter).
-func noteGaveUp(lock, held, env string) {
-	// The door's, through its request's writer, on the request's environment unless the wait's
-	// site named one.
-	if inDoor {
-		doorGaveUp(doorWriter, lock, held, env)
-		return
-	}
-	g := activityLog()
-	if !g.On() {
-		return
-	}
-	if env == "" {
-		env = waitEnv()
-	}
-	if l, ok := gaveUpLine(env, lock, held, goAsked()); ok {
-		g.Append(l)
-	}
-}
-
-// waitEnv is the environment of the release this devopsy runs in, by its working directory's
+// runsInEnv is the environment of the release this devopsy runs in, by its working directory's
 // project (releasePlace), "" in none.
-func waitEnv() string {
+func runsInEnv() string {
 	wd, err := os.Getwd()
 	if err != nil {
 		return ""
@@ -184,82 +155,18 @@ func waitEnv() string {
 	return env
 }
 
-// askedDid is what main runs, a compose word's verb or the kind of what it execs (cli.Plan.Did),
-// kept before its start locks: what asked a wait for them.
-var askedDid string
-
-// openOps are the operations this process has open (openOp), the innermost last, each removed
-// by its end (goOp.close): what runs when a wait is given up or a code is said; openOpsMu
-// guards it, for the tests that run operations side by side in one process.
-var (
-	openOps   []*goOp
-	openOpsMu sync.Mutex
-)
-
-// close takes op out of openOps, once: the operation it was opened inside is open again.
-func (op *goOp) close() {
-	openOpsMu.Lock()
-	defer openOpsMu.Unlock()
-	if i := slices.Index(openOps, op); i >= 0 {
-		openOps = slices.Delete(openOps, i, i+1)
-	}
-}
-
-// innermostOp is the operation this process has open innermost (openOps), nil for none.
-func innermostOp() *goOp {
-	openOpsMu.Lock()
-	defer openOpsMu.Unlock()
-	if n := len(openOps); n > 0 {
-		return openOps[n-1]
-	}
-	return nil
-}
-
-// codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin goes
-// on the innermost operation open with a record, its end's code, its first one kept; with
-// none, it is a note of its own (admin-code, counted), on the release this devopsy runs in
-// (waitEnv). The code alone, never a value said with it. Nothing where this server writes no
-// log (a project user's devopsy, the door, whose own hook is doorCodeSaid).
+// codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin is
+// an admin-code note on the release this devopsy runs in (runsInEnv), else on the server. The
+// code alone, never a value said with it. Nothing where this server writes no log (a project
+// user's devopsy, the door, whose own hook is doorCodeSaid).
 func codeSaid(c report.Code) {
-	if op := innermostOp(); op != nil && op.f != nil {
-		op.set(func(l *activity.Line) { l.Code = cmp.Or(l.Code, c.ID) })
-		return
-	}
 	g := activityLog()
 	if !g.On() {
 		return
 	}
 	l := activityLine(activity.KindAdminCode, activity.PhaseNote)
-	l.Env, l.Code = waitEnv(), c.ID
-	g.AppendCounted(l)
-}
-
-// goAsked is what asked a wait this process gave up: the kind of the innermost operation it has
-// open (openOps), else what asked for the script it runs in (remote.AskedEnv, its prelude's),
-// else what main runs (askedDid), else the word devopsy was run with where it is one of
-// devopsy's flags (cli.IsFlag, past -v and --ssh-option), never an argument nor a flag it passes
-// to compose.
-func goAsked() string {
-	if op := innermostOp(); op != nil {
-		return op.kind
-	}
-	if a := os.Getenv(remote.AskedEnv); a != "" {
-		return a
-	}
-	if askedDid != "" {
-		return askedDid
-	}
-	args := os.Args[1:]
-	for n := cli.GlobalWord(args); n > 0; n = cli.GlobalWord(args) {
-		args = args[n:]
-	}
-	if len(args) > 0 && strings.HasPrefix(args[0], "@") {
-		args = args[1:]
-	}
-	if len(args) > 0 && cli.IsFlag(args[0]) {
-		return args[0]
-	}
-	return ""
+	l.Env, l.Code = runsInEnv(), c.ID
+	g.Append(l)
 }
 
 // invocationOp is the id this devopsy's lines carry: its session's, else its own.

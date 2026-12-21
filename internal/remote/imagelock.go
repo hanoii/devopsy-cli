@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
@@ -66,8 +65,7 @@ func leftPath(t *Target) string {
 //     server's image lock (ImagesLock) on fd 8, always taken after the
 //     release lock (fd 9). With now it never waits; otherwise up to 10
 //     minutes, naming the holders (image_holders). Returns LockGaveUpExit when it
-//     could not take it in time (now: at once), its wait given up a lock-gave-up note
-//     first (act_gave_up), 130 when a signal ended its wait,
+//     could not take it in time (now: at once), 130 when a signal ended its wait,
 //     and 1 when Docker does not answer a removal's take (removals need it, or
 //     every image would look gone), $il_busy saying why. A flock ends with its
 //     processes, so a holder that dies frees it; a fetch's children keep
@@ -126,7 +124,7 @@ image_lock() {
       il_held=$(image_holders)
       il_busy="the server's images are still held by $il_held"
       exec 8>&-
-      ` + waitEnded("il_s", activity.LockImages, "$il_held", `devopsy --say error "$il_busy after 10 minutes"`, `return "$wait_rc"`) + `
+      ` + waitEnded("il_s", `devopsy --say error "$il_busy after 10 minutes"`, `return "$wait_rc"`) + `
     fi
     ` + sayTook("il_t", `"done waiting for the server's images"`) + `  fi
   # A project user's docker is the door's client, this devopsy (the same file, links resolved),

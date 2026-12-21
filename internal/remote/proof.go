@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
 
@@ -66,13 +65,6 @@ func proofHead(tty bool) string {
 // there) taken for none. It carries no token, since it says nothing, and its own devopsy
 // --activity-write is no script's need, the head being put in front once the needs were read
 // (Call.Run).
-//
-// act_gave_up <lock> [<held>] is the one note of a script's lock wait that gave up
-// (lock-gave-up, through act_try): the lock by its name (activity.Locks), the wait's words for
-// what held it, what asked (AskedEnv, set once where the script's prelude is built,
-// basePrelude) and the environment (act_env, basePrelude's, an operation's own where its helpers set it).
-// Every give-up branch calls it before it says anything, and only for flock's own timeout, never
-// a wait a signal ended (lockWaitOr, image_lock, keysLock).
 const headDevopsy = `devopsy() { ` + NestedEnv + `=1 ` + ProofEnv + `=$` + ProofVar + ` command devopsy "$@"; }
 act_try() {
   [ -n "${server_features+x}" ] || server_features=" $(act_features) " || server_features=
@@ -89,9 +81,6 @@ act_write() {
   else
     command devopsy ` + ActivityWriteFlag + ` "$@" 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- >/dev/null 2>&1 || true
   fi
-}
-act_gave_up() {
-  act_try ` + ActivityAccessFeature + ` note ` + activity.KindLockGaveUp + ` --lock "$1" ${2:+--held "$2"} ${` + AskedEnv + `:+--asked "$` + AskedEnv + `"} ${act_env:+--env "$act_env"} --pid "$$"
 }
 act_features() {
   if command -v timeout >/dev/null 2>&1; then

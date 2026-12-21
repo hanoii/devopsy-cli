@@ -187,8 +187,6 @@ func (p *loadedProject) starting(plan *Plan, args []string) {
 // the project's .devopsy/.
 type Output struct {
 	Text string
-	Read *Did
-	Dir  string
 }
 
 func (o *Output) Error() string { return o.Text }
@@ -369,7 +367,7 @@ func Build(cwd string, args []string, environ []string) (*Plan, error) {
 			// Masked before quoting: quoting can escape a secret out of sight.
 			b.WriteString(DotenvLine(k, secrets.Value(k, v)) + "\n")
 		}
-		return nil, &Output{Text: b.String(), Dir: p.dir, Read: &Did{Kind: activity.KindRead, What: activity.ReadEnv, Shown: len(args) > 1}}
+		return nil, &Output{Text: b.String()}
 	case "--context-hash":
 		service := ""
 		if len(args) == 2 {
@@ -544,11 +542,10 @@ func capability(p *loadedProject, args []string) (*Plan, error) {
 	}
 	cmdArgs := append([]string{file}, args[2:]...)
 	secrets := p.newSecrets()
-	// The env capability prints the environment's values as it computes them, unmasked: a read
-	// in its line's place.
-	did := &Did{Kind: activity.KindCapability, Command: name + " " + action}
-	if name == "env" {
-		did = &Did{Kind: activity.KindRead, What: activity.ReadCapability, Shown: true}
+	// The env capability only prints the environment's values as it computes them: no line.
+	var did *Did
+	if name != "env" {
+		did = &Did{Kind: activity.KindCapability, Command: name + " " + action}
 	}
 	return &Plan{
 		Path:    file,

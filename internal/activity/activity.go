@@ -173,10 +173,9 @@ type Line struct {
 	Interactive bool     `json:"interactive,omitempty"`
 	TTY         bool     `json:"tty,omitempty"`
 	Port        int      `json:"port,omitempty"`
-	// What is what a read printed (ReadVars and the others); Shown that it printed values
-	// unmasked.
-	What  string `json:"what,omitempty"`
-	Shown bool   `json:"shown,omitempty"`
+	// What is a door's request's class (DoorClasses), and what a door-refused or not-written
+	// line stands for.
+	What string `json:"what,omitempty"`
 	// Key, Comment and Restricted are an SSH key's, as the server wrote it: its SHA256
 	// fingerprint, its comment (at most MaxComment bytes), and whether its options hold restrict,
 	// no other option (a command= or a from= is a value). For is the project a project user is
@@ -188,24 +187,15 @@ type Line struct {
 	// one by), on its removal's line, which has no Key.
 	KeysLine string `json:"line,omitempty"`
 	For      string `json:"for,omitempty"`
-	// Lock, Held and Asked are a lock wait's that gave up: the lock, by its fixed name (Locks);
-	// the wait's own words for what held it, at most MaxHeld bytes; what asked for it, an
-	// operation's kind, devopsy's own flag or a compose verb, never an argument.
-	Lock  string `json:"lock,omitempty"`
-	Held  string `json:"held,omitempty"`
+	// Asked is what a door-refused line's request asked: a compose verb or the door's request
+	// word, never an argument.
 	Asked string `json:"asked,omitempty"`
 	// Code is a message for the server's admin said (report.Code's id): an admin-code note's, and
-	// an operation's end that said one. Freed and Left are --gc's: the bytes what it removed
+	// a door-refused line's that said one. Freed and Left are --gc's: the bytes what it removed
 	// held, as its listing and Docker counted them, and how many things it left.
 	Code  string `json:"code,omitempty"`
 	Freed int64  `json:"freed,omitempty"`
 	Left  int    `json:"left,omitempty"`
-	// Count, Hour and Last are a counted line's count (AppendCounted): how many more of its key
-	// ran in the clock hour starting at Hour (HourFormat, RFC 3339 in UTC) after the one written
-	// in full, the last at Last (TimeFormat); its words say the count alone (countWords).
-	Count int    `json:"count,omitempty"`
-	Hour  string `json:"hour,omitempty"`
-	Last  string `json:"last,omitempty"`
 	// Flags are a compose word's flags behind the door, by the names door.Verbs has them under,
 	// never a value; Image and Digest an image the door fetched for a project, the reference
 	// asked as door.Policy.Claimable took it and the digest of the manifest its registry served;
@@ -316,44 +306,21 @@ func capList(names []string) ([]string, int) {
 type Kind struct {
 	Name string
 	// Phase is the kind's shape: PhaseStart for an operation (a start and an end), PhaseEnd for
-	// one line alone, PhaseExec for what devopsy ran, PhaseNote for a note. The writer, the
-	// counter and the view read it here, never from a list of their own.
+	// one line alone, PhaseExec for what devopsy ran, PhaseNote for a note. The writer and the
+	// view read it here, never from a list of their own.
 	Phase string
 	// Words is the line's Msg from its fields: lowercase, no final period.
 	Words func(Line) string
-	// CountKey is a counted kind's key for a line (AppendCounted): the line's fields its count
-	// goes by, and false where this line is not counted; nil for a kind never counted.
+	// CountKey is the key a project's file writes a line of this kind under once an hour
+	// (Project.Turn, the door's lines alone): the line's fields it goes by, and false where this
+	// line is written each time; nil for a kind always written. The server's log writes every
+	// line.
 	CountKey func(Line) (Line, bool)
-	// OpenOnly is a note's that belongs only to an operation still open where it is (its start
-	// before it, its end after it or not there), else is a row of its own: a lock wait given up
-	// happens inside the operation that waits, or in none.
-	OpenOnly bool
 	// RecordCut is an operation's whose cut its sweep words from its record alone, reading
 	// nothing of the place it ran in: a destroy's, whose environment may be gone, and the
 	// server's, which run in none.
 	RecordCut bool
 }
-
-// The locks a wait gives up on (Line.Lock): an environment's release, snapshot and sync locks,
-// the server's images', a keys file's, the server's setup's, the uid claims', a start lock, the
-// project users' records'.
-const (
-	LockRelease      = "release"
-	LockSnapshot     = "snapshot"
-	LockSync         = "sync"
-	LockImages       = "images"
-	LockKeys         = "keys"
-	LockSetup        = "setup"
-	LockUIDs         = "uids"
-	LockStart        = "start"
-	LockProjectUsers = "project-users"
-)
-
-// Locks are the locks' names, the only ones a line keeps.
-var Locks = []string{LockRelease, LockSnapshot, LockSync, LockImages, LockKeys, LockSetup, LockUIDs, LockStart, LockProjectUsers}
-
-// MaxHeld caps a lock-gave-up's Held.
-const MaxHeld = 200
 
 // The kinds.
 const (
@@ -390,8 +357,6 @@ const (
 	KindSSHKeyAdded      = "ssh-key-added"
 	KindSSHKeyRemoved    = "ssh-key-removed"
 	KindProjectUserEnded = "project-user-ended"
-	// A lock wait that gave up, a note under the operation open around it, else a row alone.
-	KindLockGaveUp = "lock-gave-up"
 	// Notes of what marks and settles an environment: a mark written and removed, services an
 	// operation cut off left stopped started again, an import's writer left running ended.
 	KindMarked       = "marked"
@@ -428,7 +393,7 @@ const (
 	KindLeftoverEmptied = "leftover-emptied"
 	// What devopsy ran on a target (PhaseExec): a compose word, a project command, a typed
 	// --capability, a --shell, a --shell-host, a --forward, a --destroy typed in place in a
-	// release; and a read of an environment's values (a note, a row of its own).
+	// release.
 	KindCompose        = "compose"
 	KindCommand        = "command"
 	KindCapability     = "capability"
@@ -436,7 +401,6 @@ const (
 	KindShellHost      = "shell-host"
 	KindForward        = "forward"
 	KindDestroyInPlace = "destroy-in-place"
-	KindRead           = "read"
 	// The server's own (Env empty): its clean-up (--gc), a project user added, removed and
 	// destroyed (--project-users), operations with their records beside server.yaml; the project
 	// users' setup and a reboot asked, one line alone; the server back on a new boot, and still
@@ -453,24 +417,9 @@ const (
 	KindAdminCode          = "admin-code"
 )
 
-// What a read printed (Line.What): an environment's variables files (--vars), a child's read of
-// its parent's (inherit), its variables (--env, the env capability), their definitions
-// (--env-trace, --debug env), the imported values --debug labels and --debug imports print, and
-// compose's own resolved config.
-const (
-	ReadVars       = "vars"
-	ReadInherit    = "inherit"
-	ReadEnv        = "env"
-	ReadTrace      = "trace"
-	ReadCapability = "capability"
-	ReadDebug      = "debug"
-	ReadLabels     = "labels"
-	ReadImports    = "imports"
-	ReadConfig     = "config"
-)
-
-// CountedVerbs are the compose words counted per key and hour (AppendCounted): what enters or
-// copies out of a service's container. Every other word changes containers, each a line.
+// CountedVerbs are the compose words a project's file writes once an hour per key (CountKey):
+// what enters or copies out of a service's container. Every other word changes containers,
+// each a line.
 var CountedVerbs = []string{"exec", "run", "cp", "attach", "export"}
 
 // What a level left with no environment held, a leftover note's changed: its .env, and the list
@@ -617,23 +566,6 @@ var Kinds = []Kind{
 	{Name: KindProjectUserEnded, Phase: PhaseNote, Words: func(l Line) string {
 		return "the processes of " + forWords(l) + " ended"
 	}},
-	{Name: KindLockGaveUp, Phase: PhaseNote, OpenOnly: true, Words: func(l Line) string {
-		lock := "the " + l.Lock + " lock"
-		w := "gave up waiting for " + lock
-		held := l.Held
-		// The wait's words that name the lock themselves (the start lock of env:shop:prod) say
-		// it in its place, never after it.
-		if rest, ok := strings.CutPrefix(held, lock); ok {
-			w, held = "gave up waiting for "+lock+rest, ""
-		}
-		if l.Asked != "" {
-			w = l.Asked + " " + w
-		}
-		if held != "" {
-			w += " (" + held + ")"
-		}
-		return w
-	}},
 	{Name: KindMarked, Phase: PhaseNote, Words: func(l Line) string { return "marked: " + markWords(l) }},
 	{Name: KindCleared, Phase: PhaseNote, Words: func(l Line) string { return "mark cleared: " + markWords(l) }},
 	{Name: KindStartedAgain, Phase: PhaseNote, Words: func(l Line) string {
@@ -698,12 +630,7 @@ var Kinds = []Kind{
 	}},
 	{Name: KindCommand, Phase: PhaseExec, Words: func(l Line) string { return named("project command", l.Command) + " ran" }},
 	{Name: KindCapability, Phase: PhaseExec, Words: func(l Line) string { return named("capability", l.Command) + " ran" }},
-	{Name: KindShell, Phase: PhaseExec, Words: shellWords, CountKey: func(l Line) (Line, bool) {
-		if l.Interactive {
-			return Line{}, false
-		}
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, TTY: l.TTY, By: l.By}, true
-	}},
+	{Name: KindShell, Phase: PhaseExec, Words: shellWords},
 	{Name: KindShellHost, Phase: PhaseExec, Words: func(l Line) string {
 		if l.Env == "" || strings.HasSuffix(l.Env, "/") {
 			return "a shell opened on the host, in the release root"
@@ -712,14 +639,9 @@ var Kinds = []Kind{
 	}},
 	{Name: KindForward, Phase: PhaseExec, Words: func(l Line) string {
 		return fmt.Sprintf("a forward opened to %s's port %d", nameOr(l.Service, "a service"), l.Port)
-	}, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, Port: l.Port, By: l.By}, true
 	}},
 	{Name: KindDestroyInPlace, Phase: PhaseExec, Words: func(Line) string {
 		return "a destroy in place started, of this environment's containers, volumes, built images and data"
-	}},
-	{Name: KindRead, Phase: PhaseNote, Words: readWords, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, What: l.What, Shown: l.Shown, Child: l.Child, By: l.By}, true
 	}},
 	{Name: KindGC, Phase: PhaseStart, RecordCut: true, Words: gcWords},
 	{Name: KindProjectUserAdd, Phase: PhaseStart, RecordCut: true, Words: projectUserWords},
@@ -1022,43 +944,6 @@ func forWords(l Line) string {
 
 // MaxComment caps an SSH key's comment in a line, in bytes.
 const MaxComment = 100
-
-// readWords are a read's: what it printed, and whether values were shown unmasked.
-func readWords(l Line) string {
-	var w string
-	switch l.What {
-	case ReadVars:
-		w = "the variables files read"
-		if l.Env != "" && strings.HasSuffix(l.Env, "/") {
-			w = "the level's variables file read"
-		}
-	case ReadInherit:
-		w = "the variables read for " + other(l.Child) + "'s inherit"
-		if l.Child == "" {
-			w = "the variables read for a child's inherit"
-		}
-	case ReadEnv:
-		w = "the environment's variables printed"
-	case ReadTrace:
-		w = "the variables' definitions printed"
-	case ReadCapability:
-		w = "the env capability's variables printed"
-	case ReadDebug:
-		w = "the variables' definitions printed by --debug env"
-	case ReadLabels:
-		w = "the release's imported values printed by --debug labels"
-	case ReadImports:
-		w = "the imported values of the host's projects printed by --debug imports"
-	case ReadConfig:
-		w = "compose's resolved config printed"
-	default:
-		w = "the environment's values read"
-	}
-	if l.Shown {
-		return w + ", values shown"
-	}
-	return w
-}
 
 // destroyWords are the words of a destroy's start and end: the environment is the line's own.
 func destroyWords(l Line) string {
@@ -1623,7 +1508,7 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	if l.T == "" {
 		l.T = Time(now)
 	}
-	l.Msg = k.Words(l) + codeWords(l) + countWords(l)
+	l.Msg = k.Words(l) + codeWords(l)
 	b, err := json.Marshal(l)
 	if err != nil {
 		return nil, err
@@ -1639,42 +1524,13 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// codeWords is the message for the admin an operation said (Code), after its words: an
-// admin-code note's words say it already.
+// codeWords is the message for the admin a door-refused line carries (Code), after its words:
+// an admin-code note's words say it already.
 func codeWords(l Line) string {
 	if l.Code == "" || l.Kind == KindAdminCode {
 		return ""
 	}
 	return "; it said " + l.Code
-}
-
-// countWords is what a counted line's count adds to its words (AppendCounted): how many more of
-// its key ran in its hour, the hour and the last one's time left to its fields (Hour, Last), so
-// that a reader says them in its own zone (CountTimes).
-func countWords(l Line) string {
-	if l.Count == 0 {
-		return ""
-	}
-	return fmt.Sprintf(", %d more", l.Count)
-}
-
-// CountTimes is what a counted line's times add to its words where it is shown, in loc: its
-// hour's span and its last one's time; "" for a line with no count, or with an hour that does
-// not parse.
-func CountTimes(l Line, loc *time.Location) string {
-	if l.Count == 0 {
-		return ""
-	}
-	h, err := time.Parse(HourFormat, l.Hour)
-	if err != nil {
-		return ""
-	}
-	h = h.In(loc)
-	w := " between " + h.Format("15:04") + " and " + h.Add(time.Hour).Format("15:04")
-	if last, err := time.Parse(TimeFormat, l.Last); err == nil {
-		w += ", the last at " + last.In(loc).Format("15:04")
-	}
-	return w
 }
 
 // cutWords is a line's Msg once cut to fit.

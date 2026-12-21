@@ -145,7 +145,7 @@ func TestVarsScripts(t *testing.T) {
 		t.Errorf("unset's outcomes %v\n%s", keys, out)
 	}
 
-	out = runVarsScript(t, root, VarsReadScript(tg, nil, false), "")
+	out = runVarsScript(t, root, VarsReadScript(tg, nil), "")
 	read, err := ReadVarsOutput(out)
 	if err != nil || read.File != file || read.Content != string(got) || len(read.Configs) != 0 {
 		t.Fatalf("read %q: %+v (%v)", out, read, err)
@@ -174,7 +174,7 @@ func TestVarsScripts(t *testing.T) {
 
 	// Reading a target with nothing yet creates nothing.
 	empty := filepath.Join(root, "new")
-	if out := runVarsScript(t, root, VarsReadScript(&Target{Path: "new"}, nil, false), ""); out != empty+"/shared/.env\n" {
+	if out := runVarsScript(t, root, VarsReadScript(&Target{Path: "new"}, nil), ""); out != empty+"/shared/.env\n" {
 		t.Fatalf("read empty %q", out)
 	}
 	if _, err := os.Stat(empty); err == nil {
@@ -202,11 +202,11 @@ func TestVarsScripts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, level, false), ""))
+	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, level), ""))
 	if err != nil || read.Content != "SHARED='1'\n" || strings.Join(read.Configs, "") != "secrets: [A]\nsecrets: [B]\n" {
 		t.Fatalf("level read: %+v (%v)", read, err)
 	}
-	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, nil, false), ""))
+	read, err = ReadVarsOutput(runVarsScript(t, root, VarsReadScript(tl, nil), ""))
 	if err != nil || strings.Join(read.Configs, "") != "secrets: [A]\n" {
 		t.Fatalf("own read: %+v (%v)", read, err)
 	}
@@ -313,11 +313,9 @@ func TestVarsEditLine(t *testing.T) {
 	}
 }
 
-// A --vars read (list, get) and a parent's read for its child are a line each, optional:
-// written where the server lists activity-access, on the file's environment or level, shown as
-// the operator asks (get, list --show), the parent's naming its child; none where it does not,
-// the read the same.
-func TestVarsReadLine(t *testing.T) {
+// A --vars read and a parent's read for its child write no line, on a server that lists
+// activity-access too.
+func TestVarsReadsWriteNoLine(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	tg := &Target{Name: "prod", Host: "h", Path: "app/prod"}
@@ -328,33 +326,16 @@ func TestVarsReadLine(t *testing.T) {
 	lines := filepath.Join(t.TempDir(), "lines")
 	with := []string{"FAKE_ACTIVITY=" + lines, "FAKE_FEATURES=" + FeaturesList()}
 	level := &Level{Name: "project", Dir: "app", Link: "project.env"}
-	for _, c := range []struct {
-		script string
-		want   string
-	}{
-		{VarsReadScript(tg, nil, false), "line read --pid * --what vars --env app/prod"},
-		{VarsReadScript(tg, nil, true), "line read --pid * --what vars --env app/prod --shown"},
-		{VarsReadScript(tg, level, false), "line read --pid * --what vars --env app/"},
-		{ParentReadScript(tg, "vm2:dev", activity.KindInherit), "line read --pid * --what inherit --env app/prod --child vm2:dev"},
-	} {
-		plain, err := runVarsRaw(t, root, c.script, "", "FAKE_ACTIVITY="+lines)
-		if got := readFile(lines); got != "" {
-			t.Errorf("a server without the feature: %q", got)
-		}
-		out, err2 := runVarsRaw(t, root, c.script, "", with...)
-		got := strings.TrimSpace(readFile(lines))
-		os.Remove(lines)
-		// The fake's trace is its settings, which name its features: the output's start the same.
-		if ok, _ := filepath.Match(c.want, got); !ok || (err == nil) != (err2 == nil) || !strings.HasPrefix(out, plain[:strings.Index(plain, "\n")+1]) || strings.Contains(got, "s3cret") {
-			t.Errorf("the read's line %q, want %q (%v, %v)\n%s", got, c.want, err, err2, out)
+	for _, script := range []string{VarsReadScript(tg, nil), VarsReadScript(tg, level), ParentReadScript(tg)} {
+		out, err := runVarsRaw(t, root, script, "", with...)
+		if got := readFile(lines); got != "" || err != nil {
+			t.Errorf("a read's lines %q (%v)\n%s", got, err, out)
 		}
 	}
 }
 
-// A --vars edit or an --inherit whose lock wait is given up writes the wait's lock-gave-up note,
-// the script's word as what asked, then its own line busy, and exits 75, alike: an environment's
-// wait names the release running there, a level's and a plain directory's the other edit of its
-// file, which alone takes its lock.
+// A --vars edit or an --inherit whose lock wait is given up writes its own line busy, on the
+// environment, the level or the plain directory it edits, and exits 75, alike.
 func TestOneLineEditLockGivenUp(t *testing.T) {
 	t.Parallel()
 	root, bin := t.TempDir(), t.TempDir()
@@ -367,16 +348,11 @@ func TestOneLineEditLockGivenUp(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	prod := regexp.QuoteMeta(root) + "/app/prod"
 	for name, c := range map[string]struct{ script, want string }{
-		"vars": {VarsSetScript(tg, nil, nil), "note " + activity.KindLockGaveUp + " --lock release --held the release running on " + prod + " --asked vars-set --env app/prod --pid ([0-9]+)\n" +
-			"line vars-set --env app/prod --pid ([0-9]+) --result busy --exit 75\n"},
-		"vars level": {VarsSetScript(tg, &Level{Name: "project", Dir: "app", Link: "project.env"}, nil), "note " + activity.KindLockGaveUp + " --lock release --held another edit of " + regexp.QuoteMeta(root) + "/app/.env --asked vars-set --env app/ --pid ([0-9]+)\n" +
-			"line vars-set --env app/ --pid ([0-9]+) --result busy --exit 75\n"},
-		"vars plain": {VarsSetScript(&Target{Name: "qa", Host: "h", Path: "app/qa"}, nil, nil), "note " + activity.KindLockGaveUp + " --lock release --held another edit of " + regexp.QuoteMeta(root) + "/app/qa/.devopsy/.env --asked vars-set --env app/qa --pid ([0-9]+)\n" +
-			"line vars-set --env app/qa --pid ([0-9]+) --result busy --exit 75\n"},
-		"inherit": {InheritWriteScript(tg, nil, "", "vm1:app/dev", activity.KindInherit), "note " + activity.KindLockGaveUp + " --lock release --held the release running on " + prod + " --asked inherit --env app/prod --pid ([0-9]+)\n" +
-			"line inherit --env app/prod --pid ([0-9]+) --result busy --exit 75 --parent vm1:app/dev\n"},
+		"vars":       {VarsSetScript(tg, nil, nil), "line vars-set --env app/prod --pid ([0-9]+) --result busy --exit 75\n"},
+		"vars level": {VarsSetScript(tg, &Level{Name: "project", Dir: "app", Link: "project.env"}, nil), "line vars-set --env app/ --pid ([0-9]+) --result busy --exit 75\n"},
+		"vars plain": {VarsSetScript(&Target{Name: "qa", Host: "h", Path: "app/qa"}, nil, nil), "line vars-set --env app/qa --pid ([0-9]+) --result busy --exit 75\n"},
+		"inherit":    {InheritWriteScript(tg, nil, "", "vm1:app/dev"), "line inherit --env app/prod --pid ([0-9]+) --result busy --exit 75 --parent vm1:app/dev\n"},
 	} {
 		// A plain directory, its edits' own lock beside its .env.
 		if err := os.MkdirAll(filepath.Join(root, "app", "qa", ".devopsy"), 0o755); err != nil {
@@ -398,8 +374,7 @@ func TestOneLineEditLockGivenUp(t *testing.T) {
 			t.Errorf("%s: exit %d, want %d:\n%s", name, code, LockGaveUpExit, out)
 		}
 		got := readFile(lines)
-		m := regexp.MustCompile("^" + c.want + "$").FindStringSubmatch(got)
-		if m == nil || m[1] != m[2] {
+		if !regexp.MustCompile("^" + c.want + "$").MatchString(got) {
 			t.Errorf("%s: a lock given up wrote:\n%s", name, got)
 		}
 	}
@@ -423,7 +398,7 @@ func TestInheritWriteMode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", "umask 022\n"+InheritWriteScript(tg, []string{"A"}, "", "vm1:prod", activity.KindSync))
+	cmd := exec.Command("sh", "-c", "umask 022\n"+InheritWriteScript(tg, []string{"A"}, "", "vm1:prod"))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 	cmd.Stdin = strings.NewReader(GatedInput("A='secret'\n"))
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -582,7 +557,7 @@ func TestVarsReadLevelListsEachEnv(t *testing.T) {
 	write(t, filepath.Join(base, "prod", "shared", "current", ".devopsy", "config.yaml"), "project: app\nsecrets: [OF_SHARED]\n")
 	write(t, filepath.Join(base, ".env"), "A='1'\n")
 	level := &Level{Name: "project", Dir: "app", Link: "project.env"}
-	out, err := runVarsRaw(t, root, VarsReadScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, level, false), "")
+	out, err := runVarsRaw(t, root, VarsReadScript(&Target{Name: "prod", Host: "h", Path: "app/prod"}, level), "")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -644,7 +619,7 @@ func TestInheritWriteFailsWhenTakesCannotBeRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		cmd := exec.Command("sh", "-c", InheritWriteScript(tg, nil, pending, "vm1:prod", activity.KindSync))
+		cmd := exec.Command("sh", "-c", InheritWriteScript(tg, nil, pending, "vm1:prod"))
 		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
 		cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
 		out, err := cmd.CombinedOutput()
@@ -681,7 +656,7 @@ func TestInheritLineFollowsItsWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", "exec 1</dev/null\n"+InheritWriteScript(tg, nil, "", "vm1:prod", activity.KindInherit))
+	cmd := exec.Command("sh", "-c", "exec 1</dev/null\n"+InheritWriteScript(tg, nil, "", "vm1:prod"))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
 	cmd.Stdin = strings.NewReader(GatedInput("A='new'\n"))
 	out, err := cmd.CombinedOutput()
@@ -705,7 +680,7 @@ func TestInheritLineFollowsItsWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Remove(lines)
-	cmd = exec.Command("sh", "-c", InheritWriteScript(tg, nil, "", "vm1:prod", activity.KindInherit))
+	cmd = exec.Command("sh", "-c", InheritWriteScript(tg, nil, "", "vm1:prod"))
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "FAKE_ACTIVITY=" + lines}
 	cmd.Stdin = strings.NewReader(GatedInput("A='newer'\n"))
 	out, err = cmd.CombinedOutput()

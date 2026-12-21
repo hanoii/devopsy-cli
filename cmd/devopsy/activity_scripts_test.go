@@ -352,82 +352,9 @@ func TestActivityOfSessionGone(t *testing.T) {
 	}
 }
 
-// --follow shows what was read as one view, then each line as it is written (a reload's start
-// and end), until interrupted; the server's reader ends with its session.
-func TestActivityFollow(t *testing.T) {
-	t.Parallel()
-	if _, err := os.Stat("/proc/self/environ"); err != nil {
-		t.Skip("no /proc: the server's reader is found there")
-	}
-	s, host := activitySetup(t)
-	s.releaseProd(nil)
-	cmd := exec.Command(binary, "@prod", "--activity", "--follow")
-	cmd.Dir = s.project
-	cmd.Env = append(append([]string{}, s.env...), remote.HeartbeatEveryEnv+"=1")
-	var out lockedBuffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	exited := false
-	defer func() {
-		if !exited {
-			_ = cmd.Process.Kill()
-			<-done
-		}
-	}()
-	wait := func(what string, ok func(string) bool) {
-		t.Helper()
-		for start := time.Now(); !ok(out.String()) && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
-		}
-		if !ok(out.String()) {
-			t.Fatalf("%s:\n%s", what, out.String())
-		}
-	}
-	wait("the view read", func(o string) bool { return strings.Contains(o, "went live") })
-	if o, code := s.run(nil, "@prod", "--reload"); code != 0 {
-		t.Fatalf("reload (%d):\n%s", code, o)
-	}
-	wait("the reload's lines as they came", func(o string) bool {
-		return regexp.MustCompile(`shop/prod +reload +start `).MatchString(o) && regexp.MustCompile(`shop/prod +reload +ok `).MatchString(o)
-	})
-	// The server's reader, by its environment: this test's host root.
-	reader := func() bool {
-		procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
-		for _, p := range procs {
-			if !strings.Contains(readString(p), remote.ActivityReadFlag) {
-				continue
-			}
-			if strings.Contains(readString(filepath.Join(filepath.Dir(p), "environ")), remote.HostRootEnv+"="+host+"\x00") {
-				return true
-			}
-		}
-		return false
-	}
-	if !reader() {
-		t.Fatal("no reader on the server while following")
-	}
-	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-		exited = true
-	case <-time.After(startWait):
-		t.Fatalf("still following once interrupted:\n%s", out.String())
-	}
-	for start := time.Now(); reader() && time.Since(start) < startWait; time.Sleep(50 * time.Millisecond) {
-	}
-	if reader() {
-		t.Error("the server's reader outlived its session")
-	}
-}
-
 // endedOnce says what of the operations that started in the log's lines from to to (not
 // included) has no end, or more than one, in the whole log after from, and any line after from
-// of what devopsy ran or read (an operation's own calls are nested, and write none): "" when
+// of what devopsy ran (an operation's own calls are nested, and write none): "" when
 // each has one end and there is no such line.
 func endedOnce(t *testing.T, host string, from, to int) string {
 	t.Helper()
@@ -438,7 +365,7 @@ func endedOnce(t *testing.T, host string, from, to int) string {
 		if l.Phase == activity.PhaseEnd {
 			ends[keyOf(l)]++
 		}
-		if l.Phase == activity.PhaseExec || l.Kind == activity.KindRead {
+		if l.Phase == activity.PhaseExec {
 			bad = append(bad, fmt.Sprintf("a %s line on %s: %s", l.Kind, l.Env, l.Msg))
 		}
 	}
@@ -1739,21 +1666,30 @@ func TestActivityOfAResolvedCutBeforeItsFirstChange(t *testing.T) {
 	before := len(activityLines(t, host))
 	cmd := exec.Command(binary, "--import", "db", "--resolved", "--yes")
 	cmd.Dir = prod
-	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_STOP_WAIT="+hold)
-	var said bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &said, &said
+	// At -v, devopsy says when it takes the signal: the stop is let go only then, or devopsy
+	// could pass its first change before it sees the signal.
+	cmd.Env = append(append([]string{}, s.env...), "PWD="+prod, "COMPOSE_PROJECT_NAME=shop-prod", "FAKE_STOP_WAIT="+hold, "DEVOPSY_VERBOSE=1")
+	saidFile := filepath.Join(t.TempDir(), "said")
+	f, err := os.Create(saidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	waitFile(t, hold, "the leftover's stop", startWait, func() string { return said.String() })
+	said := func() string { return readString(saidFile) }
+	waitFile(t, hold, "the leftover's stop", startWait, said)
 	_ = cmd.Process.Signal(syscall.SIGTERM)
+	waitText(t, saidFile, "debug: interrupted by terminated", "the interrupt taken")
 	write(t, hold+".go", "", 0o644)
 	_ = cmd.Wait()
 	if got := strings.Join(opsSummary(t, activityLines(t, host)[before:], 0), "\n"); got != "import-resolved start | import-resolved end cancelled exit=130" {
-		t.Errorf("a --resolved signalled while it ended a leftover: %s\n%s", got, said.String())
+		t.Errorf("a --resolved signalled while it ended a leftover: %s\n%s", got, said())
 	}
 	if readMark(filepath.Join(s.root, "shop", "prod")) == nil {
-		t.Errorf("the mark went with a --resolved cut before its first change:\n%s", said.String())
+		t.Errorf("the mark went with a --resolved cut before its first change:\n%s", said())
 	}
 }
 

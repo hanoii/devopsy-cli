@@ -357,7 +357,7 @@ fi
 // itself for a plain devopsy directory (a project maintained in place), for a login shell
 // when shell is set (basePreludeOf).
 func enter(t *Target, shell bool) string {
-	return basePreludeOf(t, "", shell) + `if [ -d "$base/current" ]; then
+	return basePreludeOf(t, shell) + `if [ -d "$base/current" ]; then
   cd "$base/current"
 elif [ -d "$base/.devopsy" ]; then
   cd "$base"
@@ -387,7 +387,7 @@ func ShellScript(t *Target) string {
 // RootShellScript opens the user's login shell in the server's release
 // root: --shell-host on a server named alone, its line a server's (no env).
 func RootShellScript(t *Target) string {
-	return "set -eu\n" + basePrelude(t, "") + `cd "$root"
+	return "set -eu\n" + basePrelude(t) + `cd "$root"
 ` + shellHostLine("") + `exec "${SHELL:-/bin/sh}" -l
 `
 }

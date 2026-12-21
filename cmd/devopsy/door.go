@@ -395,7 +395,7 @@ func doorRecord(r refusalLine, what string) {
 
 var doorWho string
 
-// doorAskedWord is what a request's door-refused and lock-gave-up lines say was asked, args its
+// doorAskedWord is what a request's door-refused line says was asked, args its
 // words: the compose verb where it is one of door.Verbs, else the request's word where it is one
 // of the door's (doorRequests), else none, never a word of the caller's own.
 func doorAskedWord(args []string) string {
@@ -506,7 +506,7 @@ func runDoor(args []string) int {
 	if err != nil {
 		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
-	claims, err := projectClaims(claimsStore(releases.Root), policy.Project)
+	claims, err := projectClaims(claimsStoreUnder(releases.Root, nil), policy.Project)
 	if err != nil {
 		return doorRefused(refusal, fmt.Errorf("refused: the project's uid claims: %w", err))
 	}

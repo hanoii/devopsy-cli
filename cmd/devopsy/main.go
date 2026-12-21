@@ -5,7 +5,6 @@
 package main
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -400,10 +399,6 @@ func run() int {
 	var output *cli.Output
 	switch {
 	case errors.As(err, &output):
-		// What prints an environment's values on a target is a read, written before it prints.
-		if output.Read != nil {
-			execLine(&cli.Plan{Did: output.Read, Dir: output.Dir})
-		}
 		fmt.Print(output.Text)
 		return 0
 	case errors.As(err, &exitErr):
@@ -456,9 +451,6 @@ func run() int {
 	}
 	// A project user's start takes its locks at the door, which holds the claims.
 	var startLocks []*uids.Lock
-	if d := plan.Did; d != nil {
-		askedDid = cmp.Or(d.Verb, d.Kind)
-	}
 	if plan.StartsUIDs && !behindDoor() {
 		if startLocks, err = holdStartLocks(plan); err != nil {
 			return failErr(err)

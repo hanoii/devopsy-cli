@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
@@ -186,7 +185,7 @@ func keysLockFile(file string) string {
 // scripts wait for the same lock, its wait naming the file as keysName does, the door's output
 // held while it is held (takeHeldLock: the deploy user's end of the user takes it).
 func takeKeysLock(ctx context.Context, file string) (*heldLock, error) {
-	return takeHeldLock(ctx, keysLockFile(file), syscall.LOCK_EX, boundedWait{what: remote.KeysHeld(keysName(file)), lock: activity.LockKeys, bound: time.Minute}, report.Default())
+	return takeHeldLock(ctx, keysLockFile(file), syscall.LOCK_EX, boundedWait{what: remote.KeysHeld(keysName(file)), bound: time.Minute}, report.Default())
 }
 
 // keysName is file, a keys file, as a wait for its lock names it (remote.KeysHeld): a project

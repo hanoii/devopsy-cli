@@ -1473,7 +1473,7 @@ func TestPreludeSnapshotDir(t *testing.T) {
 		bin := t.TempDir()
 		write(t, filepath.Join(bin, "devopsy"), "#!/bin/sh\nprintf 'root=/srv\\nkeep=5\\nmax_keep=5\\nsnapshot_root="+root+"\\nsnapshot_max_keep=7\\n'\n")
 		os.Chmod(filepath.Join(bin, "devopsy"), 0o755)
-		cmd := exec.Command("sh", "-c", basePrelude(tg, "")+`echo "$snaps $snap_max_keep"`)
+		cmd := exec.Command("sh", "-c", basePrelude(tg)+`echo "$snaps $snap_max_keep"`)
 		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 		out, err := cmd.CombinedOutput()
 		if err != nil || strings.TrimSpace(string(out)) != want+" 7" {

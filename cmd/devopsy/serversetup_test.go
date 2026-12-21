@@ -1312,7 +1312,7 @@ func TestServerSetupNamesAVolumeThatHoldsReleases(t *testing.T) {
 	if got := readString(config); !strings.HasSuffix(got, "releases:\n  root: "+vol+"\n") {
 		t.Errorf("the config:\n%s", got)
 	}
-	if uid, err := claimsStore(vol).Lookup(owner); err != nil || uid != was {
+	if uid, err := claimsStoreUnder(vol, nil).Lookup(owner); err != nil || uid != was {
 		t.Errorf("%s is %d (%v) on the volume named, %d as its data is owned", owner, uid, err, was)
 	}
 	if fileExists(filepath.Join(home, uids.DirName)) {
@@ -2018,10 +2018,10 @@ func TestProjectUsersAddRefusesARootNotReady(t *testing.T) {
 	}
 }
 
-// A message for the server's admin goes into the activity log by its code alone: on the end of
-// the operation that said it (an add refused for W0002, the space unguarded), else in a note of
-// its own, counted (a listing refused for W0014, the door's settings that do not read: the first
-// in an hour written, the next counted).
+// A message for the server's admin goes into the activity log by its code alone, an admin-code
+// note each time it is said: inside an operation (an add refused for W0002, the space
+// unguarded), its end carrying none, and with none open (a listing refused for W0014, the door's
+// settings that do not read, twice).
 func TestAdminCodesLogged(t *testing.T) {
 	t.Parallel()
 	home, host, root := t.TempDir(), t.TempDir(), t.TempDir()
@@ -2040,8 +2040,8 @@ func TestAdminCodesLogged(t *testing.T) {
 	}
 	out := run(remote.ProjectUsersFlag, "add", "shop")
 	ls := activityLines(t, host)
-	if len(ls) != 2 || ls[1].Kind != activity.KindProjectUserAdd || ls[1].Result != activity.ResultRefused || ls[1].Code != report.SpaceUnguarded.ID ||
-		!strings.HasSuffix(ls[1].Msg, "; it said W0002") || !strings.Contains(out, report.SpaceUnguarded.Msg()) {
+	if len(ls) != 3 || ls[1].Kind != activity.KindAdminCode || ls[1].Code != report.SpaceUnguarded.ID || ls[1].Op != ls[0].Op ||
+		ls[2].Kind != activity.KindProjectUserAdd || ls[2].Result != activity.ResultRefused || ls[2].Code != "" || !strings.Contains(out, report.SpaceUnguarded.Msg()) {
 		t.Fatalf("the add's lines %+v:\n%s", ls, out)
 	}
 	write(t, filepath.Join(home, "door", "users", "devopsy-x.yaml"), "project: x\nshell: /bin/sh\n", 0o644)
@@ -2049,8 +2049,11 @@ func TestAdminCodesLogged(t *testing.T) {
 		out = run(remote.ProjectUsersFlag, "list")
 	}
 	ls = activityLines(t, host)
-	if len(ls) != 3 || ls[2].Kind != activity.KindAdminCode || ls[2].Code != report.DoorConfigUnread.ID || ls[2].Env != "" || !strings.Contains(out, report.DoorConfigUnread.Msg()) {
-		t.Errorf("the listings' lines %+v:\n%s", ls[2:], out)
+	listed := func(l activity.Line) bool {
+		return l.Kind == activity.KindAdminCode && l.Code == report.DoorConfigUnread.ID && l.Env == ""
+	}
+	if len(ls) != 5 || !listed(ls[3]) || !listed(ls[4]) || !strings.Contains(out, report.DoorConfigUnread.Msg()) {
+		t.Errorf("the listings' lines %+v:\n%s", ls[3:], out)
 	}
 }
 

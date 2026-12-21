@@ -301,16 +301,14 @@ func TestActivityDataE2E(t *testing.T) {
 }
 
 // What is typed on a target writes its line on the server, and what devopsy runs on its own none:
-// an up with its services, an exec three times one line and its count once its hour is past
-// (moved back here, then written by the next release's sweep), a project command whose script
-// calls devopsy exec its own line alone, --env a read, a forward its line, a --shell-host with
+// an up with its services, an exec three times three lines, a project command whose script
+// calls devopsy exec its own line alone, --env none, a forward its line, a --shell-host with
 // its stdin closed its line on the environment; the releases' own pulls and ups none. A --vars
-// set, list and unset write their lines by key, never a value, and a key added and removed on
-// the server its line each, by its fingerprint. --gc after a one-off went past its age writes
+// set and unset write their lines by key, never a value, and a list none, and a key added and
+// removed on the server its line each, by its fingerprint. --gc after a one-off went past its age writes
 // its start and its end, by what it removed; its dry run writes nothing.
 func TestActivityAccessE2E(t *testing.T) {
 	activityLog(t)
-	t.Cleanup(func() { srv(t, "rm -f .config/devopsy/activity-counts") })
 	dir := project(t, "accesse2e", map[string]string{
 		".devopsy/config.yaml":     "project: accesse2e\nenvironments:\n  prod:\n    mode: image\n    release: {run: deploy}\n",
 		".devopsy/compose.yaml":    "services:\n  web:\n    image: busybox:1.37\n    command: [sleep, infinity]\n  db:\n    image: busybox:1.37\n    command: [sleep, infinity]\n",
@@ -320,7 +318,7 @@ func TestActivityAccessE2E(t *testing.T) {
 	exec := func(kind string) []activity.Line {
 		var ls []activity.Line
 		for _, e := range activityJSON(t, dir, "@server:prod") {
-			if e.Open == "" && e.Pending == "" && (e.Line.Phase == activity.PhaseExec || e.Line.Kind == activity.KindRead) && (kind == "" || e.Line.Kind == kind) {
+			if e.Open == "" && e.Line.Phase == activity.PhaseExec && (kind == "" || e.Line.Kind == kind) {
 				ls = append(ls, e.Line)
 			}
 		}
@@ -349,27 +347,18 @@ func TestActivityAccessE2E(t *testing.T) {
 	run("devopsy @server:prod --shell-host </dev/null")
 	var got []string
 	for _, l := range exec("") {
-		w := l.Kind + " " + l.Verb + l.Command + l.What + " " + l.Service + strings.Join(l.Changed, ",")
+		w := l.Kind + " " + l.Verb + l.Command + " " + l.Service + strings.Join(l.Changed, ",")
 		if l.Env != "accesse2e/prod" || l.Release == "" && l.Kind != activity.KindShellHost {
 			t.Errorf("%s: env %q release %q", l.Msg, l.Env, l.Release)
 		}
 		got = append(got, w)
 	}
-	want := []string{"compose up web,db", "compose exec web", "command inner ", "read env ", "forward  web", "shell-host  "}
+	want := []string{"compose up web,db", "compose exec web", "compose exec web", "compose exec web", "command inner ", "forward  web", "shell-host  "}
 	if strings.Join(got, "; ") != strings.Join(want, "; ") {
 		t.Errorf("the lines:\n%q\nwant:\n%q", got, want)
 	}
-	// Its hour moved back: the next release's sweep writes the count, and its own calls nothing.
-	if out, code := srv(t, `sed -i 's/"hour":"[^"]*"/"hour":"2026-01-01T00:00:00Z"/g' .config/devopsy/activity-counts`); code != 0 {
-		t.Fatalf("moving the counts' hour (%d): %s", code, out)
-	}
-	run("devopsy @server:prod --release")
-	ls := exec("")
-	if len(ls) != len(want)+1 || ls[len(ls)-1].Kind != activity.KindCompose || ls[len(ls)-1].Verb != "exec" || ls[len(ls)-1].Count != 2 || ls[len(ls)-1].Hour != "2026-01-01T00:00:00Z" {
-		t.Errorf("after the next release: %+v", ls[len(want):])
-	}
 
-	// The variables: an edit's line by key, a listing's read, never a value.
+	// The variables: an edit's line by key, never a value, a listing none.
 	run("LOG_LEVEL=e2e-s3cret-level devopsy @server:prod --vars set LOG_LEVEL")
 	run("devopsy @server:prod --vars >/dev/null")
 	run("devopsy @server:prod --vars unset LOG_LEVEL")
@@ -381,11 +370,9 @@ func TestActivityAccessE2E(t *testing.T) {
 			t.Errorf("a value in the log: %s", e.Raw)
 		case l.Kind == activity.KindVarsSet || l.Kind == activity.KindVarsUnset:
 			vars = append(vars, l.Kind+" "+l.Result+" "+strings.Join(l.Changed, ","))
-		case l.Kind == activity.KindRead && l.What == activity.ReadVars:
-			vars = append(vars, "read vars")
 		}
 	}
-	if want := []string{"vars-set ok LOG_LEVEL", "read vars", "vars-unset ok LOG_LEVEL"}; !slices.Equal(vars, want) {
+	if want := []string{"vars-set ok LOG_LEVEL", "vars-unset ok LOG_LEVEL"}; !slices.Equal(vars, want) {
 		t.Errorf("the variables' lines: %q, want %q", vars, want)
 	}
 

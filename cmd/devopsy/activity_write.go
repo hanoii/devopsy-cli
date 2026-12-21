@@ -85,9 +85,8 @@ func activityArgs(word string, args []string, words int, names ...string) ([]str
 	return args[:words], opts, -1
 }
 
-// activityBools are the writer's options that take no value: a read's values shown unmasked,
-// a key's lines on stdin.
-var activityBools = []string{"shown", "key-line"}
+// activityBools are the writer's options that take no value: a key's lines on stdin.
+var activityBools = []string{"key-line"}
 
 // cutFlag is arg's name without its dashes when it is one of names.
 func cutFlag(arg string, names []string) (string, bool) {
@@ -228,23 +227,11 @@ func validResult(r string) bool {
 // prune's; a role's; services left down; a sync's mark written; what a destroy cut off left moved
 // aside removed; a level left with no environment removed or emptied (its env the level's,
 // <project>/[<instance>/], its changed what it held, activity.LeftoverEnv, LeftoverImages); the
-// server back from a reboot (its pid the reboot's act's); a lock wait given up (--lock <name>
-// [--held <words>] [--asked <what>], gaveUpLine).
+// server back from a reboot (its pid the reboot's act's).
 func activityNote(args []string) int {
-	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed", "lock", "held", "asked")
+	words, opts, code := activityArgs("note", args, 1, "env", "pid", "release", "release-dir", "exit", "role", "down", "mark", "parent", "changed")
 	if code >= 0 {
 		return code
-	}
-	if words[0] == activity.KindLockGaveUp {
-		l, ok := gaveUpLine(opts["env"], opts["lock"], opts["held"], opts["asked"])
-		if !ok {
-			return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " note " + words[0], Word: opts["lock"], Usage: activityWriteUsage})
-		}
-		if pid := activityPid(opts["pid"]); pid != 0 {
-			l.Pid = pid
-		}
-		activityLog().Append(activity.Formed(l))
-		return 0
 	}
 	switch words[0] {
 	case activity.KindUpload, activity.KindSwitch, activity.KindPrune, activity.KindRole, activity.KindLeftDown, activity.KindMarked,
@@ -274,20 +261,17 @@ func activityNote(args []string) int {
 }
 
 // activityOneLine is --activity-write line <kind> --env <env> --pid <pid> [--result <result>]
-// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>] [--what <what>
-// --child <address> --shown] [--key-line --for <project>]: a line alone, its phase the
-// registry's: an operation's one line (oneLines), an end with no start and no record, for an
-// operation that cannot be cut halfway (an --inherit's write, a --vars edit, a key's edit, one mv
-// under the lock), with its result; or a line of what devopsy ran or read that a script writes
-// (scriptLines: a --shell-host's, a read of the variables files or of a parent's for its
-// child), with none, through the counter. A --vars edit's and an --inherit's names are
-// variables' names, a name that is none dropped, and a read's what one a script reads
-// (scriptReads), else none. A key's edit (keyLines) takes --key-line: the authorized_keys lines
+// [--exit <code>] [--parent <address>] [--changed <names>] [--same <names>] [--key-line --for
+// <project>]: a line alone, its phase the registry's: an operation's one line (oneLines), an end
+// with no start and no record, for an operation that cannot be cut halfway (an --inherit's write,
+// a --vars edit, a key's edit, one mv under the lock), with its result; or a --shell-host's line,
+// the one way in that runs no devopsy after it, with none. A --vars edit's
+// and an --inherit's names are variables' names, a name that is none dropped. A key's edit (keyLines) takes --key-line: the authorized_keys lines
 // on its stdin, one line written for each key sshd reads there (ParseAuthorizedKeys, an odd
 // line's key included), its fingerprint, comment and restrict derived from the line (keyFields), never the session's word for them, and one for each odd
 // line that holds no key, by its id, a project user's by its project (setFor).
 func activityOneLine(args []string) int {
-	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "what", "child", "shown", "key-line", "for")
+	words, opts, code := activityArgs("line", args, 1, "env", "pid", "result", "exit", "parent", "changed", "same", "key-line", "for")
 	if code >= 0 {
 		return code
 	}
@@ -297,22 +281,16 @@ func activityOneLine(args []string) int {
 	case ok && keys != (opts["key-line"] != ""):
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line " + words[0], Word: "--key-line", Usage: activityWriteUsage})
 	case ok && slices.Contains(oneLines, k.Name) && validResult(opts["result"]):
-	case ok && slices.Contains(scriptLines, k.Name) && opts["result"] == "":
+	case ok && k.Name == activity.KindShellHost && opts["result"] == "":
 	default:
 		return usage(nil, cli.UsageError{Flag: remote.ActivityWriteFlag + " line", Word: words[0], Usage: activityWriteUsage})
 	}
 	l := activityLine(k.Name, k.Phase)
 	l.Env, l.Result = opts["env"], opts["result"]
-	setSides(&l, opts["parent"], opts["child"])
+	setSides(&l, opts["parent"], "")
 	if slices.Contains(varLines, k.Name) {
 		l.SetChanged(varNames(opts["changed"]))
 		l.SetSame(varNames(opts["same"]))
-	}
-	if k.Name == activity.KindRead {
-		if slices.Contains(scriptReads, opts["what"]) {
-			l.What = opts["what"]
-		}
-		l.Shown = opts["shown"] != ""
 	}
 	if pid := activityPid(opts["pid"]); pid != 0 {
 		l.Pid = pid
@@ -323,7 +301,7 @@ func activityOneLine(args []string) int {
 	l = activity.Formed(l)
 	g := activityLog()
 	if !keys {
-		g.AppendCounted(l)
+		g.Append(l)
 		return 0
 	}
 	setFor(&l, opts["for"])
@@ -341,12 +319,12 @@ func activityOneLine(args []string) int {
 	for _, key := range read {
 		kl := l
 		keyFields(&kl, key)
-		g.AppendCounted(kl)
+		g.Append(kl)
 	}
 	for _, id := range ids {
 		kl := l
 		kl.KeysLine = id
-		g.AppendCounted(kl)
+		g.Append(kl)
 	}
 	return 0
 }
@@ -378,22 +356,6 @@ func cutText(s string, n int) string {
 	return s[:n]
 }
 
-// gaveUpLine is a lock-gave-up note on env, a script's (activityNote) or Go's (noteGaveUp): the
-// lock by its name, false for one that is none (activity.Locks), the wait's words for what held
-// it cut to activity.MaxHeld, what asked only where it reads as a kind, a flag or a verb within
-// its cap (activity.Forms), never an argument.
-func gaveUpLine(env, lock, held, asked string) (activity.Line, bool) {
-	if !slices.Contains(activity.Locks, lock) {
-		return activity.Line{}, false
-	}
-	l := activityLine(activity.KindLockGaveUp, activity.PhaseNote)
-	l.Env, l.Lock, l.Held = env, lock, cutText(held, activity.MaxHeld)
-	if activity.Fits("asked", asked) {
-		l.Asked = asked
-	}
-	return l, true
-}
-
 // setFor fills l's for, the project a project user is of, only where it reads as a project's
 // name (remote.ValidName), and its project's id where the server keeps one (readProjectID):
 // a fact read here, never made.
@@ -418,15 +380,6 @@ func varNames(s string) []string {
 	return names
 }
 
-// scriptLines are the kinds of what devopsy ran or read that a script writes, as one line with
-// no result: a --shell-host's, the one way in that runs no devopsy after it, and a read a
-// script makes itself (scriptReads).
-var scriptLines = []string{activity.KindShellHost, activity.KindRead}
-
-// scriptReads are the reads a script writes: the variables files (--vars list and get), a
-// parent's variables for its child's inherit.
-var scriptReads = []string{activity.ReadVars, activity.ReadInherit}
-
 // activitySweep is --activity-write sweep <base> [--self <record>], run by whatever takes an
 // environment's release lock exclusively, once it holds it, on its base (sweepHeld), its own
 // record, the script's of that name ("" for a script with none), left alone; then on the
@@ -440,8 +393,7 @@ func activitySweep(args []string) int {
 	}
 	sweepHeld(words[0], opts["self"], false, "")
 	sweepDestroys(words[0], opts["self"])
-	// The server's own records, and a past hour's counts, written where nothing counted came
-	// since.
+	// The server's own records.
 	sweepServer(false)
 	return 0
 }
@@ -851,8 +803,6 @@ const (
 // client it runs holds it), its phase, which a failure carries as its step, and whether it
 // changed anything yet. One with no record (its start wrote nothing) ends nothing.
 type goOp struct {
-	// kind is its kind; it is in openOps until its end.
-	kind    string
 	record  string
 	f       *os.File
 	phase   string
@@ -897,13 +847,10 @@ func startServerOp(kind string, set func(*activity.Line)) *goOp {
 // (opStopper). Nothing on a server writing no log. Called once its caller catches signals
 // (interruptible), so none kills it between its record and its start.
 func openOp(dir, env string, server bool, kind string, set func(*activity.Line)) *goOp {
-	op := &goOp{kind: kind}
+	op := &goOp{}
 	if !server {
 		opStopper = activity.RecordID(kind, os.Getpid())
 	}
-	openOpsMu.Lock()
-	openOps = append(openOps, op)
-	openOpsMu.Unlock()
 	g := activityLog()
 	if !g.On() || dir == "" || env == "" && !server {
 		return op
@@ -948,8 +895,8 @@ func serverRecords() string {
 	return ""
 }
 
-// sweepServer ends as cut each record of serverRecords whose operation is gone (sweepHeld), the
-// counter's past hours written with it, where this server writes a log; with start, for an operation's,
+// sweepServer ends as cut each record of serverRecords whose operation is gone (sweepHeld),
+// where this server writes a log; with start, for an operation's,
 // it makes that directory first (0700), else a sweep leaves none where there was none, which
 // would keep the destroys' records' directory from going once empty: its directory, "" where
 // there is none, or it is no directory of its own.
@@ -958,8 +905,7 @@ func sweepServer(start bool) string {
 	if !g.On() {
 		return ""
 	}
-	// The counter's past hours written, and the projects' files no longer kept removed.
-	defer g.Flush()
+	// The projects' files no longer kept removed.
 	defer sweepProjects()
 	dir := serverRecords()
 	if dir == "" {
@@ -1030,7 +976,6 @@ func under(root, path string) (string, bool) {
 // end ends op with result, its step, the exit where it is not ok, the services it left down;
 // at most once.
 func (op *goOp) end(result, step string, exit int, down []string) {
-	op.close()
 	if op.f == nil {
 		return
 	}
@@ -1084,7 +1029,6 @@ func scriptPid(l *activity.Line) {
 // abandon lets op's record go with no end, as a kill would, for a test's cut: the next sweep
 // ends it as cut.
 func (op *goOp) abandon() {
-	op.close()
 	if op.f != nil {
 		op.f.Close()
 		op.f = nil

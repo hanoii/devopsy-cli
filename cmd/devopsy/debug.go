@@ -13,17 +13,12 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/cli"
 	"github.com/hanoii/devopsy-cli/internal/images"
 	"github.com/hanoii/devopsy-cli/internal/layout"
 	"github.com/hanoii/devopsy-cli/internal/remote"
 	"github.com/hanoii/devopsy-cli/internal/report"
 )
-
-// debugReads are the topics that print a variable's value, by what the read they write names
-// (activity.Line.What): env's masked but with --show, labels' and imports' as they are.
-var debugReads = map[string]string{"env": activity.ReadDebug, "labels": activity.ReadLabels, "imports": activity.ReadImports}
 
 // debugTopics are what `devopsy --debug <topic>` explains.
 var debugTopics = []string{"environments", "env", "capabilities", "labels", "imports", "schema"}
@@ -40,10 +35,6 @@ func runDebug(cwd string, args []string) int {
 	topic := ""
 	if len(args) > 0 {
 		topic = args[0]
-	}
-	// A topic that prints a value is a read, written before it prints, shown when unmasked.
-	if what, ok := debugReads[topic]; ok {
-		goRead(projectDir, what, topic != "env" || slices.Contains(args[1:], "--show"))
 	}
 	switch topic {
 	case "":

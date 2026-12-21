@@ -90,7 +90,7 @@ func TestNotWrittenBoundCoversEveryKey(t *testing.T) {
 			verbs++
 		}
 	}
-	kinds := []string{activity.KindImageFetch, activity.KindSyncKeyAdded, activity.KindDoorRefused, activity.KindAdminCode, activity.KindLockGaveUp}
+	kinds := []string{activity.KindImageFetch, activity.KindSyncKeyAdded, activity.KindDoorRefused, activity.KindAdminCode}
 	if n := verbs + len(activity.DoorWrittenClasses()) + len(kinds); n > activity.MaxNotWritten {
 		t.Errorf("not-written keys: %d verbs, %d classes and %d kinds, past the bound %d", verbs, len(activity.DoorWrittenClasses()), len(kinds), activity.MaxNotWritten)
 	}

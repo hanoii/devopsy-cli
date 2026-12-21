@@ -37,8 +37,8 @@ func randomDoorLine(r *rand.Rand) Line {
 		Env: "shop/" + strings.Repeat("e", r.IntN(MaxDoorEnv-5)), Release: w(), Snapshot: w(), Service: w(), Parent: w(),
 		Child: w(), Mark: w(), V: w(), Was: w(), Commit: w(), Branch: w(), Mode: w(), Role: w(), Prev: w(), Down: list(),
 		Changed: list(), Same: list(), Verb: w(), Command: w(), Redirected: list(), What: w(), Key: w(), Comment: w(),
-		KeysLine: w(), For: w(), Lock: w(), Held: w(), Asked: w(), Code: w(), Flags: list(), Image: w(), Digest: w(),
-		Capped: w(), Hour: w(), Last: w(), User: strings.Repeat("u", 32), As: "devopsy-" + strings.Repeat("s", 24),
+		KeysLine: w(), For: w(), Asked: w(), Code: w(), Flags: list(), Image: w(), Digest: w(),
+		Capped: w(), User: strings.Repeat("u", 32), As: "devopsy-" + strings.Repeat("s", 24),
 		Project: "0123456789abcdef", By: w(), From: w(), Run: w(), Boot: w(), Pid: r.Int()}
 }
 

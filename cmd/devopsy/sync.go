@@ -26,9 +26,6 @@ import (
 // syncJob is a sync about to run.
 type syncJob struct {
 	child, parent *remote.Target
-	// asked is the job's kind, what asked a wait of each script it builds (remote.AskedEnv):
-	// activity.KindSync, KindReset, KindRelease or KindInherit, set where the job is made.
-	asked string
 	// projectName and parentName are the compose projects of child and
 	// parent.
 	projectName, parentName string
@@ -167,8 +164,8 @@ const staleInherit = time.Hour
 // anything changes: c is a child with a run step, p released; across servers, a child the parent's server can
 // reach, and the sync's key pair; with the child's facts (a release's
 // check), both sides of one kind and the child's host keys there.
-func syncPreflight(c, p *remote.Target, projectName, asked string, child *remote.Current) (*syncJob, error) {
-	reset := asked == activity.KindReset
+func syncPreflight(c, p *remote.Target, projectName, kind string, child *remote.Current) (*syncJob, error) {
+	reset := kind == activity.KindReset
 	if c.Parent == "" {
 		return nil, fmt.Errorf("@%s is not a child: environment %s has no parent: in %s", targetRef(c), c.Name, cmp.Or(c.File, "the project's config"))
 	}
@@ -180,7 +177,7 @@ func syncPreflight(c, p *remote.Target, projectName, asked string, child *remote
 	}
 	// The sync's id is the invocation's (remote.Op): one invocation holds one sync, and both
 	// servers' activity lines then carry it.
-	job := &syncJob{child: c, parent: p, asked: asked, projectName: projectName, parentName: p.ComposeName(), id: remote.Op, reset: reset}
+	job := &syncJob{child: c, parent: p, projectName: projectName, parentName: p.ComposeName(), id: remote.Op, reset: reset}
 	job.sameHost = sameHost(c.Host, p.Host)
 	// Addresses that resolve apart may still be one machine: a marker the parent's check
 	// writes says so, once read back through the child's address (sameMachine).
@@ -214,7 +211,7 @@ func syncPreflight(c, p *remote.Target, projectName, asked string, child *remote
 	// which came with restoreMarkNeed: a parent without it would clear the
 	// mark over what it does not copy.
 	needs := append(remote.Needs(remote.PushScript(p, job.parentName, pushEnv)), restoreMarkNeed)
-	check := remote.ParentCheckScript(p, job.parentName, job.asked, needs)
+	check := remote.ParentCheckScript(p, job.parentName, needs)
 	if probe {
 		check += remote.SameMachineMark(job.id)
 	}
@@ -733,11 +730,11 @@ func runSync(t *remote.Target, projectName string, reset bool, args []string) in
 	if t.ParentErr != nil {
 		return failErr(t.ParentErr)
 	}
-	asked := activity.KindSync
+	kind := activity.KindSync
 	if reset {
-		asked = activity.KindReset
+		kind = activity.KindReset
 	}
-	job, err := syncPreflight(t, p, projectName, asked, nil)
+	job, err := syncPreflight(t, p, projectName, kind, nil)
 	if err != nil {
 		return failErr(err)
 	}
@@ -767,7 +764,7 @@ func runSync(t *remote.Target, projectName string, reset bool, args []string) in
 	o := job.sameServer(&remote.SyncOptions{From: p.Address, ID: job.id, Images: job.images, Reset: reset, Again: flag})
 	// --accept-image lets the child's images through the check against the
 	// parent's data (img sync-check), as it does a release's.
-	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, job.asked), false, rlog)
+	code := runSyncSession(job, imagesAccept(accept)+remote.HolderScript(t, projectName, o, kind), false, rlog)
 
 	// The log goes with the release syncd into, after its own.
 	rlog.save(t, "sync", code, "", remote.SyncingInto, true)

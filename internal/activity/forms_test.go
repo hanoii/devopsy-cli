@@ -75,13 +75,13 @@ func TestFormedDropsWhatIsOffItsForm(t *testing.T) {
 	}
 	in := Line{Kind: KindRelease, Phase: PhaseEnd, Result: ResultFailed, Step: "run", Exit: &exit, StepExit: &bad,
 		At: "somewhere", Env: "shop/prod", Release: "20261201120000", Prev: "yesterday", Mark: MarkCopy,
-		Changed: append([]string{"a b", "$(x)"}, many...), Down: []string{"web", "db;rm"}, Held: "a\nb",
+		Changed: append([]string{"a b", "$(x)"}, many...), Down: []string{"web", "db;rm"}, Comment: "a\nb",
 		Asked: "--release", Code: "W9999", Pid: 1, Boot: "not-a-boot", By: "ci@example.com", Run: "http://example.com/run"}
 	l := Formed(in)
 	switch {
 	case l.Step != "run", l.Exit == nil || *l.Exit != 3, l.StepExit != nil, l.At != "", l.Env != "shop/prod", l.Release != "20261201120000",
 		l.Prev != "", l.Mark != MarkCopy, len(l.Changed) != MaxList, l.More != 7, !slices.Equal(l.Down, []string{"web"}), l.DownMore != 1,
-		l.Held != "", l.Asked != "--release", l.Code != "", l.Pid != 0, l.Boot != "", l.By != "ci@example.com", l.Run != "":
+		l.Comment != "", l.Asked != "", l.Code != "", l.Pid != 0, l.Boot != "", l.By != "ci@example.com", l.Run != "":
 		t.Errorf("formed:\n%+v", l)
 	}
 	if !Fits("step", "run") || Fits("step", "anything") || Fits("exit", "1") || !Fits("env", "shop/eu/prod") || Fits("env", "shop/a/b/c") {

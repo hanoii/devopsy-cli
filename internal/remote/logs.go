@@ -16,7 +16,7 @@ func LogSaveScript(t *Target, id string, appendTo bool) string {
 	if appendTo {
 		redirect = ">>"
 	}
-	return "set -eu\n" + basePrelude(t, "") + fmt.Sprintf(`d="$base/releases/"%s
+	return "set -eu\n" + basePrelude(t) + fmt.Sprintf(`d="$base/releases/"%s
 [ -d "$d" ] || { cat > /dev/null; exit 0; }
 umask 077
 cat %s "$d/%s"
@@ -37,7 +37,7 @@ cat %s "$d/%s"
 // snapshot log are made empty at its fetch's start, all a release cut in
 // its fetch may have).
 func LogReadScript(t *Target, prefix string) string {
-	s := "set -eu\n" + basePrelude(t, "--log")
+	s := "set -eu\n" + basePrelude(t)
 	// Some log of $d holds something, its tokens apart.
 	var held []string
 	for _, f := range LogFilesBut(ProofsFile) {

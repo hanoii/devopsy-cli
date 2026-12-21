@@ -291,21 +291,13 @@ type Environment struct {
 // ServerInfoScript runs ServerFactsFlag on the server, after the
 // prelude's checks: a server without it refuses, naming the upgrade.
 func ServerInfoScript(t *Target) string {
-	return "set -eu\n" + serverPrelude(t, "--server-info") + devopsyCall("", []string{ServerFactsFlag}, true) + "\n"
+	return "set -eu\n" + serverPrelude(t) + devopsyCall("", []string{ServerFactsFlag}, true) + "\n"
 }
 
 // ActivityScript prints the server's activity log since age (--activity's, ParseAge's form),
-// its lines as they are, then its open operations', on stdout; with follow, every line written
-// after them, until the session ends: its stdin a pipe devopsy keeps open with a heartbeat
-// (SyncWatchEnv), so a session gone, even silently, ends it.
-func ActivityScript(t *Target, age string, follow bool) string {
-	args := []string{ActivityReadFlag, age}
-	env := ""
-	if follow {
-		args = append(args, "--follow")
-		env = "export " + SyncWatchEnv + "=1\n"
-	}
-	return "set -eu\n" + serverPrelude(t, "--activity") + env + devopsyCall("", args, true) + "\n"
+// its lines as they are, then its open operations', on stdout.
+func ActivityScript(t *Target, age string) string {
+	return "set -eu\n" + serverPrelude(t) + devopsyCall("", []string{ActivityReadFlag, age}, true) + "\n"
 }
 
 // UIDClaim is one entry of the uid claims: its owner (env:<project>[:<instance>]:<environment>,

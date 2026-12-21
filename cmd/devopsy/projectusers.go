@@ -609,7 +609,7 @@ func addUser(ctx context.Context, op *goOp, d *remote.Door, project, who, entry,
 	sayAdded(report.Default(), who, project, entry, ref, had, remote.KeysLeft(remote.DoorKeysFile(who)), gave)
 	if _, ok := d.Users[who]; !ok {
 		// A first add: what the deploy user's releases of the project left is its now.
-		if claims, err := projectClaims(claimsStore(r.Root), project); err == nil {
+		if claims, err := projectClaims(claimsStoreUnder(r.Root, nil), project); err == nil {
 			// With the release root elsewhere than the deploy user's home, the project's
 			// directory there is the user's tree now.
 			dirs := filepath.Join(r.Root, project)
@@ -660,7 +660,7 @@ func takeProjectID(record, passwd, group string) (int, error) {
 	if err := os.MkdirAll(filepath.Dir(record), 0o700); err != nil {
 		return 0, err
 	}
-	lock, err := takeLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", lock: activity.LockProjectUsers, bound: time.Minute}, report.Default())
+	lock, err := takeLock(context.Background(), record+".lock", syscall.LOCK_EX, boundedWait{what: "another --project-users add", bound: time.Minute}, report.Default())
 	if err != nil {
 		return 0, err
 	}

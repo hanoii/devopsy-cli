@@ -49,7 +49,7 @@ case "$snaps" in
   *) [ ! -e "$snaps" ] || rm -rf "$snaps" || { devopsy --say error "could not remove $snaps"; exit 1; } ;;
 esac
 `
-	return "set -eu\n" + basePrelude(t, activity.KindDestroy) + NoExit255 + `act_dir=$(
+	return "set -eu\n" + basePrelude(t) + NoExit255 + `act_dir=$(
   ` + activityWrite + ` records --env ` + Quote(t.Path) + ` --pid "$$" 4>&- </dev/null 2>/dev/null
 ) || act_dir=
 ` + activityHelpersIn(activity.KindDestroy, t.Path, `"$act_dir"`) + `act_post_end() { [ -z "$act_dir" ] || rmdir "$act_dir" 2>/dev/null || true; }
@@ -151,7 +151,7 @@ func EnvironmentsScript(t *Target) string {
 	if t.Project.Instances {
 		glob = `"$dir"/*/*/releases`
 	}
-	return "set -eu\n" + basePrelude(t, "--environments") + `dir="$root"/` + Quote(t.Project.Name) + `
+	return "set -eu\n" + basePrelude(t) + `dir="$root"/` + Quote(t.Project.Name) + `
 for r in ` + glob + `; do
   [ -d "$r" ] || continue
   d=${r%/releases}
@@ -168,7 +168,7 @@ done
 // devopsy refusing) must stop the release, not read as a new instance.
 func InstanceExistsScript(t *Target) string {
 	dir := t.Project.Name + "/" + t.Instance
-	return "set -eu\n" + basePrelude(t, "") + `if [ -d "$root"/` + Quote(dir) + ` ]; then echo yes; else echo no; fi
+	return "set -eu\n" + basePrelude(t) + `if [ -d "$root"/` + Quote(dir) + ` ]; then echo yes; else echo no; fi
 `
 }
 
@@ -176,7 +176,7 @@ func InstanceExistsScript(t *Target) string {
 // the role, one per line: --release checks it before uploading anything,
 // in its first session, which checks the server first (basePrelude).
 func RoleHoldersScript(t *Target, role string) string {
-	return "set -eu\n" + basePrelude(t, "") + "docker ps --filter " + Quote("label=devopsy.role="+role) + ` --format '{{.Label "com.docker.compose.project"}}' | sort -u
+	return "set -eu\n" + basePrelude(t) + "docker ps --filter " + Quote("label=devopsy.role="+role) + ` --format '{{.Label "com.docker.compose.project"}}' | sort -u
 `
 }
 
@@ -213,7 +213,7 @@ else
   devopsy --say info "emptied $d, which stays: the directory it is in is not this user's"
 fi`
 	}
-	s := "set -eu\n" + basePrelude(t, activity.KindDestroy) + "child=.env\n"
+	s := "set -eu\n" + basePrelude(t) + "child=.env\n"
 	for i := len(t.Levels) - 1; i >= 0; i-- {
 		s += `d="$root"/` + Quote(t.Levels[i].Dir) + `
 [ -d "$d" ] || exit 0

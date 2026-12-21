@@ -9,7 +9,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/hanoii/devopsy-cli/internal/activity"
 	"github.com/hanoii/devopsy-cli/internal/pathlock"
 	"golang.org/x/sys/unix"
 )
@@ -301,18 +300,18 @@ func TestBadEntriesHoldTheirUIDs(t *testing.T) {
 }
 
 // TestStartLock keeps the start lock shared among starts, exclusive against a free, waited
-// for through Wait, by its name (activity.LockStart), and close-on-exec until KeepAcrossExec.
+// for through Wait, and close-on-exec until KeepAcrossExec.
 func TestStartLock(t *testing.T) {
 	t.Parallel()
 	s := store(t)
 	o := env(t, "shop", "", "prod")
 	waited := ""
-	s.Wait = func(lock, what string, try func() (bool, error)) (func(), error) {
+	s.Wait = func(what string, try func() (bool, error)) (func(), error) {
 		ok, err := try()
 		if err != nil || ok {
 			return nil, err
 		}
-		waited = lock + ": " + what
+		waited = what
 		return nil, syscall.EWOULDBLOCK
 	}
 	a, err := s.LockStart(o, syscall.LOCK_SH)
@@ -323,7 +322,7 @@ func TestStartLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a second start refused: %v", err)
 	}
-	if _, err := s.LockStart(o, syscall.LOCK_EX); err == nil || waited != activity.LockStart+": the start lock of "+o.String() {
+	if _, err := s.LockStart(o, syscall.LOCK_EX); err == nil || waited != "the start lock of "+o.String() {
 		t.Fatalf("exclusive taken beside starts: %v, waited %q", err, waited)
 	}
 	flags, err := unix.FcntlInt(a.Fd(), unix.F_GETFD, 0)
@@ -385,15 +384,15 @@ func TestStartLockAfterFree(t *testing.T) {
 	if st, ok := now.Sys().(*syscall.Stat_t); err != nil || !ok || uint64(st.Dev) != uint64(held.Dev) || st.Ino != held.Ino {
 		t.Fatalf("the start holds a removed file: %v", err)
 	}
-	s.Wait = func(string, string, func() (bool, error)) (func(), error) { return nil, syscall.EWOULDBLOCK }
+	s.Wait = func(string, func() (bool, error)) (func(), error) { return nil, syscall.EWOULDBLOCK }
 	if _, err := s.LockStart(o, syscall.LOCK_EX); err == nil {
 		t.Fatal("a second free took the lock beside the start")
 	}
 }
 
-// TestClaimsLockNamed keeps the claims' lock waited for through Wait by its name
-// (activity.LockUIDs), which a wait given up notes.
-func TestClaimsLockNamed(t *testing.T) {
+// TestClaimsLockWaited keeps the claims' lock waited for through Wait, which announces and bounds
+// it.
+func TestClaimsLockWaited(t *testing.T) {
 	t.Parallel()
 	s := store(t)
 	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
@@ -408,14 +407,14 @@ func TestClaimsLockNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	waited := ""
-	s.Wait = func(lock, what string, try func() (bool, error)) (func(), error) {
+	s.Wait = func(what string, try func() (bool, error)) (func(), error) {
 		if ok, err := try(); ok || err != nil {
 			return nil, err
 		}
-		waited = lock + ": " + what
+		waited = what
 		return nil, syscall.EWOULDBLOCK
 	}
-	if _, _, err := s.LookupPair(env(t, "shop", "", "prod")); err == nil || waited != activity.LockUIDs+": the uid claims' lock" {
+	if _, _, err := s.LookupPair(env(t, "shop", "", "prod")); err == nil || waited != "the uid claims' lock" {
 		t.Errorf("%v, waited %q", err, waited)
 	}
 }
@@ -577,17 +576,21 @@ func TestAWaitsReleaseRunsOnceTheClaimsLockIsLetGo(t *testing.T) {
 	}
 	var lets []let
 	takes := 0
-	path := map[string]string{activity.LockUIDs: filepath.Join(s.Dir, ".lock")}
-	s.Wait = func(lock, what string, try func() (bool, error)) (func(), error) {
+	path := map[string]string{"claims": filepath.Join(s.Dir, ".lock")}
+	s.Wait = func(what string, try func() (bool, error)) (func(), error) {
 		if ok, err := try(); err != nil || !ok {
 			t.Fatalf("the wait for %s: %v, %v", what, ok, err)
 		}
 		takes++
+		lock := "start"
+		if what == "the uid claims' lock" {
+			lock = "claims"
+		}
 		return func() { lets = append(lets, let{lock, held(path[lock])}) }, nil
 	}
 	o := env(t, "shop", "", "prod")
 	p := o.ProjectOf()
-	claims, starts := let{activity.LockUIDs, false}, let{activity.LockStart, true}
+	claims, starts := let{"claims", false}, let{"start", true}
 	// Two claims made, each under the claims' lock, then a read under it.
 	if _, _, err := s.LookupPair(o); err != nil {
 		t.Fatal(err)
@@ -599,7 +602,7 @@ func TestAWaitsReleaseRunsOnceTheClaimsLockIsLetGo(t *testing.T) {
 		t.Fatalf("what the claims' lock's waits held was let go %+v, want once each, the lock free", lets)
 	}
 	// A start lock's, at once: before LockStart gives the lock.
-	lets, path[activity.LockStart] = nil, filepath.Join(s.Dir, locksDir, o.String())
+	lets, path["start"] = nil, filepath.Join(s.Dir, locksDir, o.String())
 	start, err := s.LockStart(o, syscall.LOCK_EX)
 	if err != nil {
 		t.Fatal(err)
@@ -612,7 +615,7 @@ func TestAWaitsReleaseRunsOnceTheClaimsLockIsLetGo(t *testing.T) {
 	}
 	start.Close()
 	// A free that reads under the claims' lock, its project's start lock held around it.
-	lets, path[activity.LockStart] = nil, filepath.Join(s.Dir, locksDir, p.String())
+	lets, path["start"] = nil, filepath.Join(s.Dir, locksDir, p.String())
 	plock, err := s.LockStart(p, syscall.LOCK_EX)
 	if err != nil {
 		t.Fatal(err)
