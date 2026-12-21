@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +33,8 @@ func TestNestedMarkerReachesWhatDevopsyRuns(t *testing.T) {
 }
 
 // execSummary is each line of ls written for what devopsy ran (PhaseExec), as
-// "<kind> <verb or command> <service or changed> [redirected] [interactive] [count=<n>]", with the env and the release they name checked against env and release.
+// "<kind> <verb or command> <service or changed> [redirected] [interactive]", with the env and
+// the release they name checked against env and release.
 func execSummary(t *testing.T, ls []activity.Line, env, release string) []string {
 	t.Helper()
 	var out []string
@@ -52,9 +52,6 @@ func execSummary(t *testing.T, ls []activity.Line, env, release string) []string
 		if l.Interactive {
 			w = append(w, "interactive")
 		}
-		if l.Count > 0 {
-			w = append(w, fmt.Sprintf("count=%d", l.Count))
-		}
 		out = append(out, strings.Join(w, " "))
 	}
 	return out
@@ -68,11 +65,11 @@ func execSummary(t *testing.T, ls []activity.Line, env, release string) []string
 // compose's flags before the verb that point it elsewhere naming no service but redirected (-p
 // and -f with their values apart or attached, the hidden --workdir); a word devopsy's table of
 // compose's verbs lacks with no verb; a project command by name, the words its script runs
-// through devopsy none; --shell interactive, and with a command counted, a word that names no
+// through devopsy none; --shell interactive, and with a command not, a word that names no
 // service of the release's no service; nothing for a word that only reads (config, --env,
 // --debug env among them) or for --dry-run. A typed
-// --run-step's words write theirs, the same called nested none. exec is counted: three in an
-// hour are one line, the rest pending in --activity.
+// --run-step's words write theirs, the same called nested none. Every exec is a line, and
+// --activity folds a run of the same into one row.
 func TestExecLines(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -144,21 +141,18 @@ func TestExecLines(t *testing.T) {
 			t.Errorf("%v nested %v: %q, want %q", c.args, c.nested, got, c.want)
 		}
 	}
-	// Counted: the first exec of the hour wrote its line, the next ones pending.
-	for range 2 {
+	// Every exec written, and a run of the same one row in the view.
+	before := len(activityLines(t, host))
+	for range 3 {
 		if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "exec", "app", "db"); code != 0 {
 			t.Fatalf("exec (%d):\n%s", code, out)
 		}
 	}
-	out, code := s.run(nil, "@prod", "--activity", "--json")
-	var pending []activity.Entry
-	for _, raw := range strings.Split(strings.TrimSpace(out), "\n") {
-		if e := activity.Parse(raw); e.Pending != "" {
-			pending = append(pending, e)
-		}
+	if got := len(execSummary(t, activityLines(t, host)[before:], "shop/prod", release)); got != 3 {
+		t.Errorf("three execs, %d lines", got)
 	}
-	if code != 0 || len(pending) != 1 || pending[0].Pending != activity.PendingSoFar || pending[0].Line.Count != 2 || pending[0].Line.Service != "app" {
-		t.Errorf("--activity's pending counts (%d): %+v\n%s", code, pending, out)
+	if out, code := s.run(nil, "@prod", "--activity"); code != 0 || strings.Count(out, "compose exec ran on app, 3 times, the last at ") != 1 {
+		t.Errorf("--activity's folded run (%d):\n%s", code, out)
 	}
 }
 
@@ -336,7 +330,7 @@ func TestNoLineInsideTheDoor(t *testing.T) {
 
 // A compose word's verb comes from devopsy's own table of compose's verbs, never what Docker said
 // before: on a server where nothing cached compose's commands yet (a first word typed through
-// the hatch), exec still has its verb, and is counted.
+// the hatch), exec still has its verb.
 func TestExecLineVerbWithNoComposeCache(t *testing.T) {
 	t.Parallel()
 	s, host := activitySetup(t)
@@ -344,12 +338,10 @@ func TestExecLineVerbWithNoComposeCache(t *testing.T) {
 	anyCompose(t, s)
 	release := strings.TrimPrefix(s.current("prod"), "releases/")
 	before := len(activityLines(t, host))
-	for range 3 {
-		if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "--", "exec", "app", "true"); code != 0 {
-			t.Fatalf("-- exec (%d):\n%s", code, out)
-		}
+	if out, code := s.run([]string{"FAKE_ANY_COMPOSE=1"}, "@prod", "--", "exec", "app", "true"); code != 0 {
+		t.Fatalf("-- exec (%d):\n%s", code, out)
 	}
 	if got := strings.Join(execSummary(t, activityLines(t, host)[before:], "shop/prod", release), "\n"); got != "compose exec app" {
-		t.Errorf("three -- exec app true: %q, want one line, the rest counted", got)
+		t.Errorf("-- exec app true: %q", got)
 	}
 }

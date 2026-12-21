@@ -27,9 +27,6 @@ type Entry struct {
 	Line   Line
 	Parsed bool
 	Open   string
-	// Pending is a pending count's state (PendingSoFar, PendingDue), for an entry that is no
-	// line of the log but a count not yet written as the reader prints it (PendingLine).
-	Pending string
 }
 
 // An open record's state as the reader finds it: its lock held, its operation runs; free, the
@@ -417,11 +414,6 @@ func Parse(raw string) Entry {
 		e.Line, e.Parsed, e.Open = *o.Open, true, o.State
 		return e
 	}
-	var p pendingLine
-	if json.Unmarshal([]byte(raw), &p) == nil && p.Pending != nil && (p.State == PendingSoFar || p.State == PendingDue) {
-		e.Line, e.Parsed, e.Pending = *p.Pending, true, p.State
-		return e
-	}
 	e.Parsed = json.Unmarshal([]byte(raw), &e.Line) == nil
 	return e
 }
@@ -433,7 +425,7 @@ type unparsedLine struct {
 }
 
 // UnparsedLine is raw, a line that does not parse, as --json prints it: an object of the
-// reader's own, as an open record (OpenLine) and a pending count (PendingLine) are.
+// reader's own, as an open record (OpenLine) is.
 func UnparsedLine(raw string) string {
 	b, _ := json.Marshal(unparsedLine{Unparsed: raw})
 	return string(b)
@@ -458,7 +450,7 @@ func parseLogLine(raw string) []Entry {
 		return []Entry{e}
 	}
 	next := Parse(raw[i:])
-	if !next.Parsed || next.Open != "" || next.Pending != "" {
+	if !next.Parsed || next.Open != "" {
 		return []Entry{e}
 	}
 	return []Entry{{Raw: raw[:i]}, next}

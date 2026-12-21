@@ -170,9 +170,6 @@ var Forms = map[string]Form{
 		}
 	}},
 	"left":   count(func(l *Line) *int { return &l.Left }),
-	"count":  count(func(l *Line) *int { return &l.Count }),
-	"hour":   str(func(l *Line) *string { return &l.Hour }, timeForm(HourFormat)),
-	"last":   str(func(l *Line) *string { return &l.Last }, timeForm(TimeFormat)),
 	"flags":  list(func(l *Line) (*[]string, *int) { return &l.Flags, nil }, matchCap(flagForm, 64)),
 	"image":  str(func(l *Line) *string { return &l.Image }, textCap(imageMax)),
 	"digest": str(func(l *Line) *string { return &l.Digest }, matchCap(digestForm, 71)),

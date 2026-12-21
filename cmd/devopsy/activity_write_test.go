@@ -221,7 +221,7 @@ func TestActivityWriteSweep(t *testing.T) {
 // mark or not, the mark's code then on its end, which says the mark keeps them down, else
 // before anything was copied (another sync's files or mark: a holder queued behind it); a push
 // with its own stop lines on the parent left, else before. The script's own record, passed as --self, is
-// never swept, though its lock is free here. The sweep writes the counts of the hours past.
+// never swept, though its lock is free here.
 func TestActivitySweepSyncs(t *testing.T) {
 	t.Parallel()
 	env, host := activityHost(t)
@@ -281,25 +281,6 @@ func TestActivitySweepSyncs(t *testing.T) {
 	write(t, other, `{"kind":"release","phase":"start","pid":4242}`+"\n", 0o600)
 	if out, code := activityWrite(t, env, "sweep", base, "--self", self); code != 0 || out != "" || !fileExists(self) || fileExists(other) || len(activityLines(t, host)) != before+1 {
 		t.Errorf("another's record of the self's pid (%d, %q): self there %v, other there %v, %d lines more", code, out, fileExists(self), fileExists(other), len(activityLines(t, host))-before)
-	}
-	// A count whose hour has passed is written by the sweep, though nothing counted came since;
-	// the running hour's stays.
-	var home string
-	for _, e := range env {
-		if v, ok := strings.CutPrefix(e, "DEVOPSY_HOME="); ok {
-			home = v
-		}
-	}
-	now := time.Now().UTC()
-	write(t, filepath.Join(home, activityCounts), fmt.Sprintf(`{"a":{"line":{"kind":"compose","phase":"exec","env":"shop/prod","verb":"exec","service":"app"},"hour":%q,"count":2,"last":%q},`+
-		`"b":{"line":{"kind":"compose","phase":"exec","env":"shop/prod","verb":"exec","service":"db"},"hour":%q,"count":3}}`,
-		now.Add(-2*time.Hour).Format(activity.HourFormat), now.Add(-2*time.Hour).Format(time.RFC3339), now.Format(activity.HourFormat)), 0o600)
-	before = len(activityLines(t, host))
-	if out, code := activityWrite(t, env, "sweep", base, "--self", self); code != 0 || out != "" {
-		t.Fatalf("the sweep (%d): %q", code, out)
-	}
-	if ls := activityLines(t, host)[before:]; len(ls) != 1 || ls[0].Service != "app" || ls[0].Count != 2 || !strings.Contains(readString(filepath.Join(home, activityCounts)), `"db"`) {
-		t.Errorf("the sweep's flush: %+v\n%s", ls, readString(filepath.Join(home, activityCounts)))
 	}
 }
 

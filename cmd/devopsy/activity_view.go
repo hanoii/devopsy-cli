@@ -267,8 +267,7 @@ func runActivityRead(args []string) int {
 }
 
 // activitySnapshot is what --activity shows of this server's log since age (readActivity), its
-// operations still open after its lines (openRecords), then its counts not yet written
-// (activity.PendingLines), read so that no operation shows "no end
+// operations still open after its lines (openRecords), read so that no operation shows "no end
 // written" by a race with its writers: the log, then the records, then the log's rest (ReadOn),
 // of which only the ends of starts read and not ended, or of records listed, are shown. A record is in place before its
 // start is written, and its taken name until its end is (Log.End), so a start read has its
@@ -313,10 +312,6 @@ func activitySnapshot(age string) (shown, rest []activity.Entry, pos activity.Po
 		if !ended[keyOf(e.Line)] {
 			shown = append(shown, e)
 		}
-	}
-	// Then the counts not yet written, the running hour's among them, read with no lock.
-	for _, p := range activity.PendingLines(activityLog().Counts) {
-		shown = append(shown, activity.Parse(activity.PendingLine(p)))
 	}
 	return shown, rest, pos, -1
 }
@@ -485,7 +480,7 @@ func onEnv(l activity.Line, env string) bool {
 // parse shows its text alone. Every cell is quoted as it shows (report.Copyable).
 func activityGrid(es []activity.Entry, loc *time.Location, borders bool) *layout.Grid {
 	g := newActivityGrid(borders, layout.NewWidths())
-	for _, op := range activityOps(es) {
+	for _, op := range foldRuns(activityOps(es), loc) {
 		g.Rows = append(g.Rows, layout.Row{Cells: layout.Cells(op.cells(loc)...)})
 		for _, n := range op.notes {
 			c := lineCells(n, loc)
@@ -529,6 +524,10 @@ type activityOp struct {
 	start, end *activity.Entry
 	open       string
 	notes      []activity.Entry
+	// last and runs are a run's folded into this row (foldRuns): its last line, and how many
+	// lines it stands for, 0 for one.
+	last *activity.Entry
+	runs int
 	// startAt and endAt are where its start and end are among the lines read, endAt -1 with
 	// no end read: whether it is open where a note is (noteOwner).
 	startAt, endAt int
@@ -670,15 +669,9 @@ func openOnly(l activity.Line) bool {
 
 // rowAlone says whether e is always a row of its own, never under an operation of its op: a
 // line of what devopsy ran (PhaseExec), which a host shell's or a project command's op shares
-// with whatever else it ran; a line the door wrote (its as), whose op is its caller's word; a
-// counted line (its kind's count key in the registry), which stands
-// for every call of its key in its hour; and a count not yet written.
+// with whatever else it ran, and a line the door wrote (its as), whose op is its caller's word.
 func rowAlone(e activity.Entry) bool {
-	if e.Pending != "" || e.Line.Phase == activity.PhaseExec || e.Line.As != "" {
-		return true
-	}
-	k, ok := activity.KindOf(e.Line.Kind)
-	return ok && k.CountKey != nil
+	return e.Line.Phase == activity.PhaseExec || e.Line.As != ""
 }
 
 // noteOwner is the operation among ops (one invocation's, by its op, each with a start) the note
@@ -727,7 +720,47 @@ func (op *activityOp) cells(loc *time.Location) []string {
 	case op.start != nil && op.start.Parsed && op.start.Line.Phase == activity.PhaseStart:
 		c[3] = cmp.Or(op.open, noEnd)
 	}
+	if op.runs > 1 {
+		// The last one's time alone where it is on the first one's day.
+		last := lineCells(*op.last, loc)[0]
+		day, _, _ := strings.Cut(c[0], " ")
+		if d, t, ok := strings.Cut(last, " "); ok && d == day {
+			last = t
+		}
+		c[6] += fmt.Sprintf(", %d times, the last at %s", op.runs, last)
+	}
 	return c
+}
+
+// lone is op's one line where op is a row of one line with no notes, a start's aside (whose end
+// may follow); nil for any other.
+func (op *activityOp) lone() *activity.Entry {
+	if len(op.notes) > 0 || op.open != "" || (op.start == nil) == (op.end == nil) {
+		return nil
+	}
+	e := cmp.Or(op.start, op.end)
+	if !e.Parsed || e.Line.Phase == activity.PhaseStart {
+		return nil
+	}
+	return e
+}
+
+// foldRuns folds each run of rows next to each other, each one line alone (lone), whose cells but
+// the time are the same into its first row, with its last line and how many there were: a job
+// that runs devopsy exec every minute is one row an hour, every line still in the log.
+func foldRuns(rows []*activityOp, loc *time.Location) []*activityOp {
+	var out []*activityOp
+	for _, op := range rows {
+		if n := len(out); n > 0 {
+			prev := out[n-1]
+			if a, b := prev.lone(), op.lone(); a != nil && b != nil && slices.Equal(lineCells(*a, loc)[1:], lineCells(*b, loc)[1:]) {
+				prev.last, prev.runs = b, max(prev.runs, 1)+1
+				continue
+			}
+		}
+		out = append(out, op)
+	}
+	return out
 }
 
 // placeOf is env as the view shows it: a project's level (<project>/) its project alone; an
@@ -740,8 +773,8 @@ func placeOf(env string) string {
 }
 
 // lineCells are e's cells as a row of its own: its time in loc, the environment, its kind, its
-// result (else its phase, or an open record's state), took, who and its words, a count's times
-// in loc after them (activity.CountTimes); a line that does not parse, its text alone.
+// result (else its phase, or an open record's state), took, who and its words; a line that does
+// not parse, its text alone.
 func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells := make([]string, 7)
 	if !e.Parsed {
@@ -758,17 +791,13 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	cells[2] = l.Kind
 	cells[3] = l.Result
 	if l.Phase != activity.PhaseEnd {
-		cells[3] = cmp.Or(e.Open, e.Pending, l.Phase)
+		cells[3] = cmp.Or(e.Open, l.Phase)
 	}
 	if l.Took != nil {
 		cells[4] = report.Took(time.Duration(*l.Took) * time.Millisecond)
 	}
 	cells[5] = whoOf(l)
-	// A count's times in loc too, its words saying the count alone.
-	cells[6] = l.Msg + activity.CountTimes(l, loc)
-	if e.Pending == activity.PendingSoFar {
-		cells[6] += ", so far"
-	}
+	cells[6] = l.Msg
 	for i := range cells {
 		cells[i] = report.Copyable(cells[i])
 	}

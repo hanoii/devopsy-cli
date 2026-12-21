@@ -60,9 +60,10 @@ it yet; one whose end was never written says `no end written`. The
 projects' lines take their place among the server's by their time. An
 upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
-target. A counted line not yet written (Counted lines)
-is a row too, its result `so-far` while its hour runs and `due` once
-the hour is past. Under the view, the last release, rollback or restore
+target. A run of rows next to each other that say the same thing but
+for their time (a job that runs `devopsy exec` every minute) is one
+row, which says how many there were and the last one's time; the log
+and `--json` keep every line. Under the view, the last release, rollback or restore
 that did not go live cleanly is named with the `--log` command that shows
 why, until a later one goes live in its environment: then nothing is named.
 
@@ -71,8 +72,7 @@ row each, until interrupted; it ends on the server with its session. It
 does not follow the projects' files: a line the door writes meanwhile
 shows in the next `--activity`. `--json` prints the lines as they are, one JSON object a line, for
 agents and log shippers, an operation still open as `{"open":<its
-start>,"state":"running"}` (or `"cut"`) after them, then each count not
-yet written as `{"pending":<its line>,"state":"so-far"}` (or `"due"`). A
+start>,"state":"running"}` (or `"cut"`) after them. A
 line that does not parse (for example one cut short) is printed where
 the log has it, as `{"unparsed":"<its bytes>"}`, so every line `--json`
 prints parses. At a terminal, a control character in any of them shows
@@ -132,7 +132,6 @@ Its keys come in this order, each where it has a value:
 | `flags` | on a compose line the door wrote, compose's flags after its command, by name, never their values |
 | `image`, `digest` | on an `image-fetch`, the image as the compose file names it and the digest fetched |
 | `capped` | on a `not-written` line, the kind of the lines not written, its `verb` or `what` their compose verb or request class |
-| `count`, `hour`, `last` | on a counted line written for its hour: how many more ran in that hour after its first line, the hour's start (RFC 3339 in UTC, `2026-12-01T14:00:00Z`), and the last one's time; its `msg` says the count alone, and the view adds the hour and the last time in the operator's zone |
 | `user` | the login that ran it |
 | `by` | who the session says runs it: the operator's user and host, or the CI's user |
 | `from` | the client's address and port, as the session's SSH connection says |
@@ -490,9 +489,10 @@ another number. Every line the door writes counts, a refusal's and the
 line of a command that finds nothing to do included. Reaching the cap
 never refuses a request.
 
-A line of a counted kind ([Counted lines](#counted-lines)) is written
-once an hour: the same line again in that hour is neither written nor
-counted.
+A `compose` line of `exec`, `run`, `cp`, `attach` or `export` and an
+`admin-code` note are written once an hour, as a `door-request` and a
+`door-refused` are: the same line again in that hour is neither written
+nor counted.
 
 Past the cap, the door writes one `not-written` line for each kind that
 goes past it, a `compose` line by its verb and a `door-request` by its
@@ -553,22 +553,6 @@ A project user's devopsy writes no line of its own: the door's lines are
 the only record of what a project user did. A project user's
 `--activity` is refused before anything is read; the server's admin
 reads the project's lines with the server's.
-
-### Counted lines
-
-compose's `exec`, `run`, `cp`, `attach` and `export`, a `--shell` with a
-command, a forward and a read are counted: the first of an hour writes
-its line at once, and the same again in that hour (the same
-environment, release, verb, service, terminal or not, and who) adds one
-to a count, written as one line once the hour is past, by the next
-counted line or the next command that sweeps the log, its `count`,
-`hour` and `last` set. `--activity` shows a count not yet written
-(Reading it), and a count's hour and last time in the operator's zone,
-as its other times. The counts are kept in `activity-counts` beside the deploy
-user's `server.yaml`; past 1000 at once, a new one is written whole.
-The door counts nothing: a project's counted line is written once an
-hour, and the same again in that hour is left out
-([Behind the door](#behind-the-door)).
 
 ## The file
 

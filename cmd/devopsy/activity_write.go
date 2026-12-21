@@ -277,7 +277,7 @@ func activityNote(args []string) int {
 // <project>]: a line alone, its phase the registry's: an operation's one line (oneLines), an end
 // with no start and no record, for an operation that cannot be cut halfway (an --inherit's write,
 // a --vars edit, a key's edit, one mv under the lock), with its result; or a --shell-host's line,
-// the one way in that runs no devopsy after it, with none, through the counter. A --vars edit's
+// the one way in that runs no devopsy after it, with none. A --vars edit's
 // and an --inherit's names are variables' names, a name that is none dropped. A key's edit (keyLines) takes --key-line: the authorized_keys lines
 // on its stdin, one line written for each key sshd reads there (ParseAuthorizedKeys, an odd
 // line's key included), its fingerprint, comment and restrict derived from the line (keyFields), never the session's word for them, and one for each odd
@@ -313,7 +313,7 @@ func activityOneLine(args []string) int {
 	l = activity.Formed(l)
 	g := activityLog()
 	if !keys {
-		g.AppendCounted(l)
+		g.Append(l)
 		return 0
 	}
 	setFor(&l, opts["for"])
@@ -331,12 +331,12 @@ func activityOneLine(args []string) int {
 	for _, key := range read {
 		kl := l
 		keyFields(&kl, key)
-		g.AppendCounted(kl)
+		g.Append(kl)
 	}
 	for _, id := range ids {
 		kl := l
 		kl.KeysLine = id
-		g.AppendCounted(kl)
+		g.Append(kl)
 	}
 	return 0
 }
@@ -929,8 +929,8 @@ func serverRecords() string {
 	return ""
 }
 
-// sweepServer ends as cut each record of serverRecords whose operation is gone (sweepHeld), the
-// counter's past hours written with it, where this server writes a log; with start, for an operation's,
+// sweepServer ends as cut each record of serverRecords whose operation is gone (sweepHeld),
+// where this server writes a log; with start, for an operation's,
 // it makes that directory first (0700), else a sweep leaves none where there was none, which
 // would keep the destroys' records' directory from going once empty: its directory, "" where
 // there is none, or it is no directory of its own.
@@ -939,8 +939,7 @@ func sweepServer(start bool) string {
 	if !g.On() {
 		return ""
 	}
-	// The counter's past hours written, and the projects' files no longer kept removed.
-	defer g.Flush()
+	// The projects' files no longer kept removed.
 	defer sweepProjects()
 	dir := serverRecords()
 	if dir == "" {

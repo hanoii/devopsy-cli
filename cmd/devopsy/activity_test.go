@@ -752,7 +752,7 @@ func TestServerSetupW0016FixFollowsWhatKeptTheLineOut(t *testing.T) {
 // running or cut by its open record, else "no end written", and a record whose end the log
 // holds (written after the record was listed) is no row; an end whose start was not read,
 // and a note with no operation (an upload whose release stopped before its start), rows of
-// their own; a line of what devopsy ran and a count not yet written rows of their own,
+// their own; a line of what devopsy ran a row of its own,
 // never under an operation of their op and environment. A one-line end (its kind's phase in the
 // registry) owns the notes of its op and environment after it, the nearest of several, never one
 // before it nor one an operation with a start owns (an inherit inside a release); an end whose
@@ -811,8 +811,6 @@ func TestActivityViewPairs(t *testing.T) {
 		line("13.m", "snapshot-pruned", "note", "shop/qa", 130, `,"snapshot":"s1","release":"r0"`),
 		line("13.m", "gc", "end", "", 130, `,"result":"ok"`),
 		line("13.m", "snapshot-pruned", "note", "shop/qa", 131, `,"snapshot":"s2","release":"r0"`),
-		// A count not yet written.
-		`{"pending":` + line("", "compose", "exec", "shop/prod", 0, `,"verb":"exec","count":3`) + `,"state":"so-far"}`,
 		// A project user's lines under the deploy user's op: none pairs with the deploy user's, and
 		// a door's note is a row of its own, never under the operation of its op.
 		line("14.n", "release", "start", "shop/qa", 140, ``),
@@ -852,7 +850,6 @@ func TestActivityViewPairs(t *testing.T) {
 		"shop/x switch note",
 		"(server) gc ok  +snapshot-pruned",
 		"shop/qa snapshot-pruned note",
-		"shop/prod compose so-far",
 		"shop/qa release " + noEnd,
 		"shop/qa lock-gave-up note",
 		"shop/qa release ok",
@@ -862,13 +859,17 @@ func TestActivityViewPairs(t *testing.T) {
 	}
 }
 
-// A line of a kind this devopsy no longer writes, from before (a read), shows by its own words.
+// A line this devopsy no longer writes, from before (a read, a counted line), shows by its own
+// words.
 func TestActivityOldLinesShowByTheirWords(t *testing.T) {
 	t.Parallel()
-	es := activityEntries(`{"t":"2026-12-01T14:00:00.000Z","kind":"read","phase":"note","env":"shop/prod","what":"env","shown":true,"msg":"the environment's variables printed, values shown"}`)
-	ops := activityOps(es)
-	if len(ops) != 1 || ops[0].cells(time.UTC)[6] != "the environment's variables printed, values shown" {
-		t.Errorf("an old read: %+v", ops)
+	for raw, words := range map[string]string{
+		`{"t":"2026-12-01T14:00:00.000Z","kind":"read","phase":"note","env":"shop/prod","what":"env","shown":true,"msg":"the environment's variables printed, values shown"}`: "the environment's variables printed, values shown",
+		`{"t":"2026-12-01T15:00:00.000Z","kind":"compose","phase":"exec","env":"shop/prod","verb":"exec","count":2,"hour":"2026-12-01T14:00:00Z","msg":"compose exec ran on web, 2 more"}`: "compose exec ran on web, 2 more",
+	} {
+		if ops := activityOps(activityEntries(raw)); len(ops) != 1 || ops[0].cells(time.UTC)[6] != words {
+			t.Errorf("%s: %+v", raw, ops)
+		}
 	}
 }
 
@@ -889,28 +890,32 @@ func TestActivityEnvLinesTakeLevels(t *testing.T) {
 	}
 }
 
-// A count's times show in the view's zone, as its TIME does, after the words the line holds (the
-// count alone), a pending count so far said so after them; --json keeps the line's fields.
-func TestActivityCountTimesInTheViewsZone(t *testing.T) {
+// A run of rows next to each other that say the same but their time is one row: its first
+// time, how many and the last one's time in the view's zone, its date only where it is another
+// day; a row between ends the run.
+func TestActivityFoldsRuns(t *testing.T) {
 	t.Parallel()
-	count := `,"verb":"exec","service":"web","count":3,"hour":"2026-12-01T14:00:00Z","last":"2026-12-01T14:05:00.000Z","msg":"compose exec ran on web, 3 more"`
-	written := `{"t":"2026-12-01T15:01:00.000Z","kind":"compose","phase":"exec","env":"shop/prod"` + count + `}`
-	pending := `{"pending":{"t":"2026-12-01T14:05:00.000Z","kind":"compose","phase":"exec","env":"shop/prod"` + count + `},"state":"so-far"}`
+	at := func(t, service string) string {
+		return `{"t":"` + t + `","kind":"compose","phase":"exec","env":"shop/prod","verb":"exec","service":"` + service + `","msg":"compose exec ran on ` + service + `"}`
+	}
+	es := activityEntries(strings.Join([]string{
+		at("2026-12-01T14:00:00.000Z", "web"), at("2026-12-01T14:01:00.000Z", "web"), at("2026-12-01T14:05:00.000Z", "web"),
+		at("2026-12-01T14:06:00.000Z", "db"),
+		at("2026-12-01T23:00:00.000Z", "web"), at("2026-12-02T04:00:00.000Z", "web"),
+	}, "\n"))
 	west := time.FixedZone("", -3*3600)
-	for _, c := range []struct{ raw, time, words string }{
-		{written, "2026-12-01 12:01:00", "compose exec ran on web, 3 more between 11:00 and 12:00, the last at 11:05"},
-		{pending, "2026-12-01 11:05:00", "compose exec ran on web, 3 more between 11:00 and 12:00, the last at 11:05, so far"},
-	} {
-		es := activityEntries(c.raw)
-		if len(es) != 1 {
-			t.Fatalf("%s: %d entries", c.raw, len(es))
-		}
-		if cells := lineCells(es[0], west); cells[0] != c.time || cells[6] != c.words {
-			t.Errorf("%s:\n time %q, words %q\nwant %q, %q", c.raw, cells[0], cells[6], c.time, c.words)
-		}
-		if l := es[0].Line; l.Hour != "2026-12-01T14:00:00Z" || l.Last != "2026-12-01T14:05:00.000Z" || l.Msg != "compose exec ran on web, 3 more" {
-			t.Errorf("%s: the line's fields %+v", c.raw, l)
-		}
+	var got []string
+	for _, op := range foldRuns(activityOps(es), west) {
+		c := op.cells(west)
+		got = append(got, c[0]+" "+c[6])
+	}
+	want := []string{
+		"2026-12-01 11:00:00 compose exec ran on web, 3 times, the last at 11:05:00",
+		"2026-12-01 11:06:00 compose exec ran on db",
+		"2026-12-01 20:00:00 compose exec ran on web, 2 times, the last at 2026-12-02 01:00:00",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 

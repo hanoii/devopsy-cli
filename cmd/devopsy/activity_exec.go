@@ -82,7 +82,7 @@ func execLine(plan *cli.Plan) {
 	}
 	// A person at a terminal and a job with none are told apart.
 	l.TTY = term.IsTerminal(int(os.Stdin.Fd()))
-	g.AppendCounted(l)
+	g.Append(l)
 }
 
 // placedLine is a line of kind, its phase the registry's, on the release projectDir (a
@@ -189,7 +189,7 @@ func forwardLine(cwd, service string, port int) {
 	}
 	setService(&l, service)
 	l.Port = port
-	g.AppendCounted(l)
+	g.Append(l)
 }
 
 // destroyLine writes that a destroy typed in place in a release started (destroyData, reached

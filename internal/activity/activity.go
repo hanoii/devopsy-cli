@@ -199,12 +199,6 @@ type Line struct {
 	Code  string `json:"code,omitempty"`
 	Freed int64  `json:"freed,omitempty"`
 	Left  int    `json:"left,omitempty"`
-	// Count, Hour and Last are a counted line's count (AppendCounted): how many more of its key
-	// ran in the clock hour starting at Hour (HourFormat, RFC 3339 in UTC) after the one written
-	// in full, the last at Last (TimeFormat); its words say the count alone (countWords).
-	Count int    `json:"count,omitempty"`
-	Hour  string `json:"hour,omitempty"`
-	Last  string `json:"last,omitempty"`
 	// Flags are a compose word's flags behind the door, by the names door.Verbs has them under,
 	// never a value; Image and Digest an image the door fetched for a project, the reference
 	// asked as door.Policy.Claimable took it and the digest of the manifest its registry served;
@@ -315,13 +309,15 @@ func capList(names []string) ([]string, int) {
 type Kind struct {
 	Name string
 	// Phase is the kind's shape: PhaseStart for an operation (a start and an end), PhaseEnd for
-	// one line alone, PhaseExec for what devopsy ran, PhaseNote for a note. The writer, the
-	// counter and the view read it here, never from a list of their own.
+	// one line alone, PhaseExec for what devopsy ran, PhaseNote for a note. The writer and the
+	// view read it here, never from a list of their own.
 	Phase string
 	// Words is the line's Msg from its fields: lowercase, no final period.
 	Words func(Line) string
-	// CountKey is a counted kind's key for a line (AppendCounted): the line's fields its count
-	// goes by, and false where this line is not counted; nil for a kind never counted.
+	// CountKey is the key a project's file writes a line of this kind under once an hour
+	// (Project.Turn, the door's lines alone): the line's fields it goes by, and false where this
+	// line is written each time; nil for a kind always written. The server's log writes every
+	// line.
 	CountKey func(Line) (Line, bool)
 	// OpenOnly is a note's that belongs only to an operation still open where it is (its start
 	// before it, its end after it or not there), else is a row of its own: a lock wait given up
@@ -451,8 +447,9 @@ const (
 	KindAdminCode          = "admin-code"
 )
 
-// CountedVerbs are the compose words counted per key and hour (AppendCounted): what enters or
-// copies out of a service's container. Every other word changes containers, each a line.
+// CountedVerbs are the compose words a project's file writes once an hour per key (CountKey):
+// what enters or copies out of a service's container. Every other word changes containers,
+// each a line.
 var CountedVerbs = []string{"exec", "run", "cp", "attach", "export"}
 
 // What a level left with no environment held, a leftover note's changed: its .env, and the list
@@ -680,12 +677,7 @@ var Kinds = []Kind{
 	}},
 	{Name: KindCommand, Phase: PhaseExec, Words: func(l Line) string { return named("project command", l.Command) + " ran" }},
 	{Name: KindCapability, Phase: PhaseExec, Words: func(l Line) string { return named("capability", l.Command) + " ran" }},
-	{Name: KindShell, Phase: PhaseExec, Words: shellWords, CountKey: func(l Line) (Line, bool) {
-		if l.Interactive {
-			return Line{}, false
-		}
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, TTY: l.TTY, By: l.By}, true
-	}},
+	{Name: KindShell, Phase: PhaseExec, Words: shellWords},
 	{Name: KindShellHost, Phase: PhaseExec, Words: func(l Line) string {
 		if l.Env == "" || strings.HasSuffix(l.Env, "/") {
 			return "a shell opened on the host, in the release root"
@@ -694,8 +686,6 @@ var Kinds = []Kind{
 	}},
 	{Name: KindForward, Phase: PhaseExec, Words: func(l Line) string {
 		return fmt.Sprintf("a forward opened to %s's port %d", nameOr(l.Service, "a service"), l.Port)
-	}, CountKey: func(l Line) (Line, bool) {
-		return Line{Kind: l.Kind, Phase: l.Phase, Env: l.Env, Release: l.Release, Service: l.Service, Port: l.Port, By: l.By}, true
 	}},
 	{Name: KindDestroyInPlace, Phase: PhaseExec, Words: func(Line) string {
 		return "a destroy in place started, of this environment's containers, volumes, built images and data"
@@ -1565,7 +1555,7 @@ func Encode(l Line, now time.Time, max int) ([]byte, error) {
 	if l.T == "" {
 		l.T = Time(now)
 	}
-	l.Msg = k.Words(l) + codeWords(l) + countWords(l)
+	l.Msg = k.Words(l) + codeWords(l)
 	b, err := json.Marshal(l)
 	if err != nil {
 		return nil, err
@@ -1588,35 +1578,6 @@ func codeWords(l Line) string {
 		return ""
 	}
 	return "; it said " + l.Code
-}
-
-// countWords is what a counted line's count adds to its words (AppendCounted): how many more of
-// its key ran in its hour, the hour and the last one's time left to its fields (Hour, Last), so
-// that a reader says them in its own zone (CountTimes).
-func countWords(l Line) string {
-	if l.Count == 0 {
-		return ""
-	}
-	return fmt.Sprintf(", %d more", l.Count)
-}
-
-// CountTimes is what a counted line's times add to its words where it is shown, in loc: its
-// hour's span and its last one's time; "" for a line with no count, or with an hour that does
-// not parse.
-func CountTimes(l Line, loc *time.Location) string {
-	if l.Count == 0 {
-		return ""
-	}
-	h, err := time.Parse(HourFormat, l.Hour)
-	if err != nil {
-		return ""
-	}
-	h = h.In(loc)
-	w := " between " + h.Format("15:04") + " and " + h.Add(time.Hour).Format("15:04")
-	if last, err := time.Parse(TimeFormat, l.Last); err == nil {
-		w += ", the last at " + last.In(loc).Format("15:04")
-	}
-	return w
 }
 
 // cutWords is a line's Msg once cut to fit.

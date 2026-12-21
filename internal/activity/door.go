@@ -343,7 +343,7 @@ func dropOptional(l *Line) bool {
 	for _, f := range []*string{&l.Held, &l.Comment, &l.Image, &l.Digest, &l.Service, &l.Parent, &l.Child,
 		&l.Release, &l.Snapshot, &l.Prev, &l.Command, &l.What, &l.Key, &l.KeysLine, &l.For, &l.Commit,
 		&l.Branch, &l.Role, &l.Asked, &l.Lock, &l.Code, &l.Step, &l.At, &l.Mark, &l.Verb, &l.Mode,
-		&l.V, &l.Was, &l.Hour, &l.Last, &l.Boot, &l.Capped} {
+		&l.V, &l.Was, &l.Boot, &l.Capped} {
 		if *f != "" {
 			*f = ""
 			return true

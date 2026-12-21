@@ -1002,7 +1002,6 @@ func TestReaderReadsALineCutShort(t *testing.T) {
 	}
 	for _, raw := range []string{
 		OpenLine(OpenRunning, Line{Kind: KindRelease, Phase: PhaseStart, Held: lineStart}),
-		PendingLine(Pending{State: PendingDue, Line: Line{Kind: KindAdminCode, Phase: PhaseNote, Count: 2}}),
 		`cut` + OpenLine(OpenCut, Line{Kind: KindRelease, Phase: PhaseStart}),
 	} {
 		if es := parseLogLine(raw); len(es) != 1 {

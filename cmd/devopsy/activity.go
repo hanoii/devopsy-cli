@@ -25,8 +25,7 @@ import (
 
 // activityLog is the server's activity log as this devopsy writes it: the host's (activity.Path)
 // in a release build, under remote.HostRootEnv in a development one only (deployUserHost), the
-// lines it did not take counted beside the deploy user's server.yaml, and its counted lines there
-// too (activityCounts). None for a project user, whose devopsy writes no line, none inside a
+// lines it did not take counted beside the deploy user's server.yaml. None for a project user, whose devopsy writes no line, none inside a
 // door's request (inDoor), whose lines are the door's own (doorLines), and none on a server
 // --server-setup never set up (no record, the one sign of one), which has no log to miss.
 func activityLog() activity.Log {
@@ -42,11 +41,8 @@ func serverActivityLog() activity.Log {
 	if _, err := os.Stat(setup.RecordPath(remote.UserConfigFile())); err != nil {
 		return activity.Log{}
 	}
-	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile(), Counts: besideServerYAML(activityCounts)}
+	return activity.Log{Path: deployUserHost().path(activity.Path), Unwritten: activityUnwrittenFile()}
 }
-
-// activityCounts is the counter's file beside server.yaml (activity.Log.AppendCounted).
-const activityCounts = "activity-counts"
 
 // besideServerYAML is name's path beside the deploy user's server.yaml, "" with no home for it.
 func besideServerYAML(name string) string {
@@ -217,7 +213,7 @@ func innermostOp() *goOp {
 
 // codeSaid is report's OnCode in devopsy's own process: a code said for the server's admin goes
 // on the innermost operation open with a record, its end's code, its first one kept; with
-// none, it is a note of its own (admin-code, counted), on the release this devopsy runs in
+// none, it is a note of its own (admin-code), on the release this devopsy runs in
 // (waitEnv). The code alone, never a value said with it. Nothing where this server writes no
 // log (a project user's devopsy, the door, whose own hook is doorCodeSaid).
 func codeSaid(c report.Code) {
@@ -231,7 +227,7 @@ func codeSaid(c report.Code) {
 	}
 	l := activityLine(activity.KindAdminCode, activity.PhaseNote)
 	l.Env, l.Code = waitEnv(), c.ID
-	g.AppendCounted(l)
+	g.Append(l)
 }
 
 // goAsked is what asked a wait this process gave up: the kind of the innermost operation it has
