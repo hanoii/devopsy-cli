@@ -109,7 +109,7 @@ var doorWriter *doorLines
 // id (its id, "" for none), asked its word and op the invocation's id, to file; nil where the
 // server writes no log (g).
 func newDoorLines(g activity.Log, file activity.Project, as, project, id, op, asked string, bound *sharedBound) *doorLines {
-	if g.Path == "" {
+	if !g.On() {
 		return nil
 	}
 	return &doorLines{file: file, user: currentLogin().name, as: as, project: id, level: door.ProjectLevel(project), op: op, asked: asked, pid: os.Getpid(), boot: bootIDOf(deployUserHost()), bound: bound}
