@@ -61,10 +61,11 @@ ends it; one whose end was never written shows `no end written`. Lines
 from the projects' files take their place among the server's by time.
 An upload whose release stopped before its start, waiting for another
 release, is a row of its own, and so is each line of what ran on a
-target. Rows next to each other that differ only in their time (for
-example a job that runs `devopsy exec` every minute) show as one row,
-which says how many there were and the time of the last; the log and
-`--json` keep every line.
+target. Rows of one line each, next to each other, that differ only in
+their time (for example a job that runs `devopsy exec` every minute) show as
+one row, with how many there were and the time of the last. An
+operation's `start`, an operation with no end yet and an operation with
+notes always keep a row each. The log and `--json` keep every line.
 
 Under the view, the last release, rollback or restore that did not go
 live cleanly is named with the `--log` command that shows why, until a
@@ -106,7 +107,7 @@ Its keys come in this order, each where it has a value:
 | `env` | the environment, as its directory under the release root: `<project>/[<instance>/]<environment>`; a project's or an instance's level, `<project>/` or `<project>/<instance>/`, for a line of that level; none for the server's own |
 | `release`, `snapshot` | the release and the snapshot it is on, by id |
 | `service` | the service it is on, by name |
-| `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's; on a parent's read for its child, the child |
+| `parent`, `child` | a sync's other side, by its address as the operator named it (`<server>:[<instance>/]<environment>`): where the data came from on the child's lines, where it went on the parent's |
 | `mark` | on a `marked` or `cleared` note, and on a `cut` end at `stopped` whose services the data's mark keeps down, why the data is marked: `copy` (a copy cut), `settled` (a sync cut off before it decided), `finish` (a complete copy whose finish failed), `import` or `restore` (one that did not complete) |
 | `took` | on an end but a `cut` one, the milliseconds since its start |
 | `v`, `was` | the server's devopsy, on a start and on the setup's lines, and the one before it on an upgrade |
@@ -123,11 +124,12 @@ Its keys come in this order, each where it has a value:
 | `tty` | on an `exec` line, whether its stdin was a terminal |
 | `port` | on a forward's line, the service's port |
 | `what` | on a line the door wrote, the request's class ([Behind the door](#behind-the-door)) |
-| `code` | on an `admin-code` note, the code of a message for the server's admin ([Codes](codes.md)) |
+| `code` | on an `admin-code` note, and on a `door-refused` line whose refusal said a message for the server's admin, that message's code ([Codes](codes.md)) |
 | `freed`, `left` | on a `gc` end, the bytes what it removed held, as its listing and Docker counted them, and how many things it left |
 | `key`, `comment`, `restricted` | on an SSH key's line, the key's SHA256 fingerprint, its comment (at most 100 bytes) and whether sshd restricts it, its options holding `restrict` in any case with nothing after it that gives back a pty, a forward or `~/.ssh/rc`, as the server wrote it; no other option, since a `command=` or a `from=` is a value |
 | `line` | on an `ssh-key-removed` line of a line that holds no key, the line's id, as `--ssh-keys` gives it |
 | `for` | on a project user's lines, the user's project by name |
+| `asked` | on a `door-refused` line, the request refused: a compose verb (for example `up`), or the door's own word for any other request (for example `firewall`), never an argument |
 | `flags` | on a compose line the door wrote, compose's flags after its command, by name, never their values |
 | `image`, `digest` | on an `image-fetch`, the image as the compose file names it and the digest fetched |
 | `capped` | on a `not-written` line, the kind of the lines not written, its `verb` or `what` their compose verb or request class |
@@ -172,10 +174,13 @@ outright, the next command that locks the environment, as `cut`.
 
 A refusal before the lock (another release running, a wait for it given
 up) writes no operation, so a release that stops there has only its
-upload's note. A sync or a reset that gives up its wait already has its
-`start`, and ends `busy`. In the rare case of a writer killed while it
-writes the end, the operation keeps its `start` and no end, and the view
-shows `no end written`.
+upload's note. A sync or a reset waits first to write its inherited
+variables, then for the environment's lock. One that gives up the first
+wait has no `start` yet, so it writes no line and exits 75, with nothing
+changed; one that gives up the wait for the lock has its `start`, and
+ends `busy`. In the rare case of a writer killed while it writes the
+end, the operation keeps its `start` and no end, and the view shows
+`no end written`.
 
 While one runs, a file in the environment's directory,
 `.devopsy-activity.<kind>.<pid>`, holds its start's fields, locked for as
