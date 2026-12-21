@@ -216,9 +216,9 @@ func TestOperationWords(t *testing.T) {
 	}
 }
 
-// TestVarsWordsCountKeysNotNamed is a bug: a --vars set whose keys are all counted, none
-// named (more, with no changed, as for names not of the form devopsy writes), says "nothing
-// changed" though it changed them.
+// TestVarsWordsCountKeysNotNamed keeps a --vars edit whose keys are all counted, none named
+// (more, with no changed, as for names too long to hold), saying how many it changed rather
+// than "nothing changed".
 func TestVarsWordsCountKeysNotNamed(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {

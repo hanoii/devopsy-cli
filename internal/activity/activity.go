@@ -890,10 +890,11 @@ func varsWords(l Line) string {
 		if len(l.Same) > 0 || l.SameMore > 0 {
 			same = namesWords(l.Same, l.SameMore) + as
 		}
+		changed := len(l.Changed) > 0 || l.More > 0
 		switch {
-		case len(l.Changed) > 0 && same != "":
+		case changed && same != "":
 			return done + listWords(l) + "; " + same
-		case len(l.Changed) > 0:
+		case changed:
 			return done + listWords(l)
 		case same != "":
 			return "nothing changed: " + same
