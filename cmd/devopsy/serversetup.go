@@ -473,8 +473,8 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		// The copy refused by what is at /dev/log: its own code, said by Say alone, as W0016.
 		if a.Syslog == activity.SyslogUnheard {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemActivity), Lines: []string{report.ActivityUncopied.Msg(),
-				"the log itself still takes every line; only the copies are dropped"},
-				Remedies: []report.Remedy{report.Fix("to keep the copy, start what listens at " + activity.SyslogPath + " as root (under systemd, systemd-journald-dev-log.socket)"),
+				"the log itself still takes every line"},
+				Remedies: []report.Remedy{report.Fix("to keep the copy, start the server's syslog daemon as root (under systemd, the unit systemd-journald-dev-log.socket)"),
 					report.Fix("to stop the copy, set activity: syslog: false in the deploy user's config.yaml")}})
 		}
 		if a.Flag == setup.FlagUnsupported {

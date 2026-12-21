@@ -630,12 +630,13 @@ A copy reads:
 devopsy[48347]: release 20261201140158 failed (its run step) {"t":"2026-12-01T14:02:11.412Z","op":"1764597611.3fa2c1","kind":"release","phase":"end","result":"failed","step":"run","env":"shop/prod","release":"20261201140158","user":"devopsy","pid":48213}
 ```
 
-- The tag is `devopsy`, with no time or host: journald and rsyslog
-  add their own.
-- The header's pid is the process that wrote the copy, and the
-  JSON's `pid` that of the operation's start, so an end's two can
-  differ. Find the lines of one operation by their `op`, never by the
-  pid or journald's `_PID`.
+- The tag is `devopsy`. The copy carries no time or host: journald
+  and rsyslog add their own.
+- The pid in brackets after the tag is the process that wrote the
+  copy, and the JSON's `pid` is the process that started the
+  operation, so the two can differ on an operation's end. Find the
+  lines of one operation by their `op`, never by either pid or
+  journald's `_PID`.
 - The words are the line's `msg`, escaped as `--activity` shows them.
   A deploy user's line the log did not take
   ([W0016](codes.md#w0016)) starts `unwritten: `, and its copy is the
@@ -658,8 +659,8 @@ devopsy[48347]: release 20261201140158 failed (its run step) {"t":"2026-12-01T14
 A project user can make the door write a `warning`, within the
 project's hourly cap: a `not-written` line, by asking past
 `activity-lines`, or a line with a code the door says about that
-user's request (`W0011`, `W0012`, `W0013`). A project user can never make an
-`err`: a line the door writes carries no result but `ok`.
+user's request (`W0011`, `W0012`, `W0013`). A project user can never
+make an `err`: a line the door writes carries no result but `ok`.
 
 Every line of what ran on a target (`"phase":"exec"`) is copied as
 `info`; a forwarder that wants operations alone drops them by that key.
@@ -704,8 +705,8 @@ when it was written (`W0016`), or the log was changed since.
 
 ### Examples
 
-A watcher, of your own, that mails each warning and error as it comes
-(devopsy installs none of it):
+To mail each warning and error as it comes, run a watcher of your
+own, since devopsy installs none:
 
 ```sh
 journalctl -t devopsy _UID=$(id -u deploy) -p warning -f -n 0 -o cat --all |
