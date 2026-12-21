@@ -211,7 +211,9 @@ func TestMerge(t *testing.T) {
 }
 
 // ReadAll reads the log and every project's file, its rotated one included, as one by time,
-// since since; a directory not there is none, and files that are no project's are left out.
+// since since; a rotated file with no live one beside it is read alone (a door ended right after
+// its rotation's rename), a live file last written before since is not opened, a directory not
+// there is none, and files that are no project's are left out.
 func TestReadAll(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -224,6 +226,8 @@ func TestReadAll(t *testing.T) {
 		ProjectFile(projects, "aa") + ".1": line("0", "a0"),
 		ProjectFile(projects, "aa"):        line("2", "a2"),
 		ProjectFile(projects, "bb"):        line("3", "b3") + line("6", "b6"),
+		ProjectFile(projects, "cc") + ".1": line("7", "c7"),
+		ProjectFile(projects, "dd"):        line("8", "d8"),
 		filepath.Join(projects, "other"):   line("4", "x4"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
@@ -234,8 +238,16 @@ func TestReadAll(t *testing.T) {
 		}
 	}
 	since := time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC)
+	// dd's file, last written before since, cannot be read either: opened, it would be unread.
+	dd := ProjectFile(projects, "dd")
+	if err := os.Chtimes(dd, since.Add(-time.Hour), since.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dd, 0); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct{ projects, want string }{
-		{projects, "a0 s1 a2 b3 s5 b6"},
+		{projects, "a0 s1 a2 b3 s5 b6 c7"},
 		{filepath.Join(dir, "none"), "s1 s5"},
 	} {
 		r, err := ReadAll(path, c.projects, since)
@@ -246,35 +258,5 @@ func TestReadAll(t *testing.T) {
 		if err != nil || strings.Join(got, " ") != c.want || len(r.Unread) != 0 {
 			t.Errorf("%s: %v, read %q, want %q, unread %q", c.projects, err, got, c.want, r.Unread)
 		}
-	}
-}
-
-// Review round 1 of refactor/activity-door-facts, a bug: a project whose live file is gone with
-// its rotated one left (a door's rotation whose retry ran past its bound, or a door ended right
-// after the rename, the user then removed) has its rotated file's lines left out of the admin's
-// read: ReadProjects lists the live files alone (projectFiles), and ReadSince of a live file not
-// there is none. Its lines stay on disk until the sweep, unread by --activity.
-func TestReadAllReadsARotatedFileWithoutItsLiveOne(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path, projects := filepath.Join(dir, "activity.log"), filepath.Join(dir, "projects")
-	if err := os.MkdirAll(projects, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	line := func(min, op string) string {
-		return `{"t":"2026-12-01T14:0` + min + `:00.000Z","op":"` + op + `","kind":"upload","phase":"note"}` + "\n"
-	}
-	for name, body := range map[string]string{path: line("1", "s1"), ProjectFile(projects, "cc") + ".1": line("2", "c2")} {
-		if err := os.WriteFile(name, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r, err := ReadAll(path, projects, time.Date(2026, 12, 1, 14, 0, 0, 0, time.UTC))
-	var got []string
-	for _, e := range r.Entries {
-		got = append(got, e.Line.Op)
-	}
-	if err != nil || strings.Join(got, " ") != "s1 c2" {
-		t.Errorf("a rotated file with no live one beside it: %v, read %q, want s1 c2", err, got)
 	}
 }

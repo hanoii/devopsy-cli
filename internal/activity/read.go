@@ -584,23 +584,31 @@ func Follow(ctx context.Context, path string, pos Position, each time.Duration, 
 	}
 }
 
-// projectFiles are the projects' live files under dir (ProjectFile), by name; none where it
-// cannot be listed or dir is "".
-func projectFiles(dir string) []string {
+// projectFiles are the projects' files under dir by their live file's path (ProjectFile): live
+// those whose live file is there, alone those whose rotated file (.1) is there without it (a door
+// ended right after its rotation's rename); none where it cannot be listed or dir is "".
+func projectFiles(dir string) (live, alone []string) {
 	if dir == "" {
-		return nil
+		return nil, nil
 	}
 	des, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	var out []string
+	names := map[string]bool{}
 	for _, de := range des {
-		if strings.HasSuffix(de.Name(), ProjectSuffix) {
-			out = append(out, filepath.Join(dir, de.Name()))
+		names[de.Name()] = true
+	}
+	for _, de := range des {
+		name := de.Name()
+		switch stem, rotated := strings.CutSuffix(name, ".1"); {
+		case strings.HasSuffix(name, ProjectSuffix):
+			live = append(live, filepath.Join(dir, name))
+		case rotated && strings.HasSuffix(stem, ProjectSuffix) && !names[stem]:
+			alone = append(alone, filepath.Join(dir, stem))
 		}
 	}
-	return out
+	return live, alone
 }
 
 // ReadAll is ReadSince of the log at path, with every project's file under projects read too
@@ -637,7 +645,12 @@ func ReadProjects(dir string, since time.Time) Projects {
 		}
 		return p
 	}
-	for _, file := range projectFiles(dir) {
+	live, alone := projectFiles(dir)
+	for _, file := range live {
+		// A live file last written before since holds no line since, nor its rotated one, older.
+		if fi, err := os.Stat(file); err == nil && fi.ModTime().Before(since) {
+			continue
+		}
 		r, err := ReadSince(file, since)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -649,50 +662,77 @@ func ReadProjects(dir string, since time.Time) Projects {
 		p.Lists = append(p.Lists, r.Entries)
 		p.Unread = append(p.Unread, r.Unread...)
 	}
+	for _, file := range alone {
+		es, err := readAlone(file+".1", since)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			p.Unread = append(p.Unread, file+".1")
+		case len(es) > 0:
+			p.Lists = append(p.Lists, es)
+		}
+	}
 	return p
+}
+
+// readAlone are the lines since since of name, a project's rotated file with no live one beside
+// it, read as a rotated file (readRotated) with no wait for a live one: a project's file is
+// rotated by its door alone, never by logrotate, so no new live file is on its way.
+func readAlone(name string, since time.Time) ([]Entry, error) {
+	f, err := openRegular(name, os.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if len(heldLog{rotated: []held{{name, f}}}.within(since)) == 0 {
+		return nil, nil
+	}
+	var r Read
+	err = r.readFile(held{name, f}, since)
+	return r.Entries, err
 }
 
 // Merge is lists' lines as one, by time, each list's in its own order: a line that does not
 // parse, or has no time, takes the time of the line before it in its list; lines of one time
 // in the order of their lists.
 func Merge(lists ...[]Entry) []Entry {
+	// head is a list's next line, its time t read once (at): a line that does not parse, or has
+	// none, keeps the time of the line before it.
 	type head struct {
-		es   []Entry
-		i    int
-		last time.Time
+		es []Entry
+		i  int
+		t  time.Time
+	}
+	at := func(h *head) {
+		if t, ok := h.es[h.i].Line.When(); h.es[h.i].Parsed && ok {
+			h.t = t
+		}
 	}
 	heads := make([]*head, 0, len(lists))
 	n := 0
 	for _, es := range lists {
 		if len(es) > 0 {
-			heads = append(heads, &head{es: es})
+			h := &head{es: es}
+			at(h)
+			heads = append(heads, h)
 			n += len(es)
 		}
 	}
 	if len(heads) == 1 {
 		return heads[0].es
 	}
-	when := func(h *head) time.Time {
-		if t, ok := h.es[h.i].Line.When(); h.es[h.i].Parsed && ok {
-			return t
-		}
-		return h.last
-	}
 	out := make([]Entry, 0, n)
 	for len(out) < n {
 		var best *head
-		var bt time.Time
 		for _, h := range heads {
-			if h.i == len(h.es) {
-				continue
-			}
-			if t := when(h); best == nil || t.Before(bt) {
-				best, bt = h, t
+			if h.i < len(h.es) && (best == nil || h.t.Before(best.t)) {
+				best = h
 			}
 		}
 		out = append(out, best.es[best.i])
-		best.last = bt
-		best.i++
+		if best.i++; best.i < len(best.es) {
+			at(best)
+		}
 	}
 	return out
 }
