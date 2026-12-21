@@ -229,7 +229,7 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	if out, code := s.run(nil, "@devopsy@one:", "--server-setup", "--yes"); code != 0 || !strings.Contains(out, "it takes devopsy's lines again, 2 of them lost before it") {
 		t.Errorf("its fix of a count alone (%d):\n%s", code, out)
 	}
-	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Count(out, "W0016") != 1 || !strings.Contains(out, "project shop1's") || !strings.Contains(out, activityUnwritten+"-shop1;") {
+	if out, _ := s.run(nil, "@devopsy@one:", "--server-info"); strings.Count(out, "W0016") != 1 || !strings.Contains(out, "project shop1's") || !strings.Contains(out, activityUnwritten+"-shop1\n") {
 		t.Errorf("a project's count after the server's log took a line, want it alone warned:\n%s", out)
 	}
 	os.Remove(project)

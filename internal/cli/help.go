@@ -671,9 +671,9 @@ match.
 	"--activity": `Usage: devopsy [@<server>|@<target>] --activity [--since <age>] [--follow] [--json | --borders | --no-borders]
 
 What devopsy did on the server, from its activity log
-(/var/lib/devopsy/activity.log, and its rotated files where <age>
-reaches them) and each project user's file (/var/lib/devopsy/projects/),
-merged by time: an operation a row, the oldest first, with its result,
+(/var/lib/devopsy/activity.log, and the rotated files <age> reaches)
+and each project user's file (under /var/lib/devopsy/projects/), merged
+by time: an operation a row, the oldest first, with its result,
 how long it took, the environment, the login and what the session claims
 of who ran it, its notes (the upload, the switch, a role) under it. One
 still open is running, or cut once killed until the next command to lock
@@ -682,15 +682,16 @@ or a duration (36h, 90m). With an environment's address, that
 environment's lines alone; without a server, the log of the Linux server
 it runs on (in --shell-host).
 
---follow then shows each line the log takes, until interrupted; a
-project's lines show at the next --activity.
+--follow then shows each line the log takes, until interrupted, and
+none from a project user's file, which the next --activity shows.
 --json prints the lines as the log holds them, one JSON object a line,
 then an operation still open as {"open":<its start>,"state":"running"}
 (or "cut").
 
-The deploy user reads the log and the projects' files, its own. The
-log's rotated files are root's, in the adm group, which --server-setup
-adds the deploy user to. A project user's --activity is refused.
+The deploy user reads the log and the project users' files, which it
+owns. The log's rotated files are root's, in the adm group, which
+--server-setup adds the deploy user to. A project user's --activity is
+refused.
 `,
 	"--server-info": `Usage: devopsy [@<server>] --server-info [--json | --borders | --no-borders]
 

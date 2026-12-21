@@ -462,8 +462,8 @@ it lets through before it acts:
 - for each request it refuses, a `door-refused` line, beside the
   refusal's line in `refused.log`
   ([What a compose file may hold](project-users.md#what-a-compose-file-may-hold));
-- for each message it says for the server's admin, an `admin-code`,
-  a message about the server included.
+- for each message it says for the server's admin, one about the
+  server included, an `admin-code`.
 
 Each line the door writes has:
 
@@ -509,16 +509,17 @@ the `.1` before it. A file not written for `max_age` is removed by the
 deploy user's next operation, its `.1` with it, so a removed project
 user's lines stay until then.
 
-A project's lines are kept by size: at most twice `max_size`, its file
-and the `.1`. At the default 10 MiB and 200 lines an hour, a project at
-its cap keeps about four days of lines, and a busy project under it
-weeks; a higher `activity-lines` keeps fewer days.
+A project's lines are kept by size, in the project's file and its `.1`:
+about twice `max_size`. At the default 10 MiB, a project writing its
+200 lines an hour at 1 KiB a line, the most a line takes, keeps at most
+about four days of lines, and a busy project under that cap keeps
+weeks. A higher `activity-lines` keeps fewer days.
 
 When the door cannot write a request's line (the disk is full, a write
-fails, or the project's file cannot be opened), it counts the line in
-the project's own count (`W0016`, [Codes](codes.md#w0016)), which only
-the project's next line taken ends. What happens to the request depends
-on what it does:
+fails, or the project's file cannot be opened), it adds the line to the
+project's own count (`W0016`, [Codes](codes.md#w0016)), which ends only
+when the project's file takes a line again. What happens to the request
+depends on what the request does:
 
 - a request that starts something or gives access is refused for now,
   with nothing changed, and the door tells the project user to report
@@ -612,10 +613,11 @@ hour, and the same again in that hour is left out
   ([Codes](codes.md#w0016)) until a line goes through: `--server-setup`
   then applies, if only to write its own line, which ends the warning
   once the log takes it. A project's file has a count of its own,
-  which `--server-info` names by the project and only a line that file
-  takes ends: once the cause is fixed, the project's next request ends
-  it, and a count nothing adds to for `max_age` is removed. On a server
+  which `--server-info` names by the project. The count ends only when
+  that file takes a line: once the cause is fixed, the project's next
+  request ends it. A count nothing is added to for `max_age` is
+  removed. On a server
   `--server-setup` never set up, nothing is written or counted.
-- The log's lines are removed by their age only, and a project's also by
-  its file's size ([Behind the door](#behind-the-door)); devopsy has no
-  command that removes or edits them.
+- The log's lines are removed by age only, and a project's lines also by
+  the size of the project's file ([Behind the door](#behind-the-door));
+  devopsy has no command that removes or edits either.
