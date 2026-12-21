@@ -856,8 +856,9 @@ user's project down where `--status` shows an operation cut
 `activity-lines` is how many lines an hour the door writes to the
 project's activity file, 200 by default. Reaching that number never
 refuses a request: the lines past it are left out. What the door does
-refuse, for now, is a request that starts something or gives access
-when the file does not take the request's line. A `stop` or a `down`
+refuse is a request that starts something or gives access when the
+file does not take the request's line, and trying again changes nothing
+until the server's admin fixes the cause. A `stop` or a `down`
 given a time (`-t`, `--timeout`) is such a request, and so is a `stop`,
 a `down` or an `rm -s` when a service in the compose file has a
 `pre_stop` hook ([Behind the door](activity.md#behind-the-door)).

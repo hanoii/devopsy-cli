@@ -35,7 +35,7 @@ are `admin-code` notes too, counted by the hour
 | W0013 | a project's label is one the server neither checks nor lets through | Read the label in the line above it, or in `<space>/refused.log`. Either give it a vet (`door: vets:`, for a service's label: a vet's label on an image is refused), or, when nothing on the server acts on it, list it under `door: labels:`, as the key or as its namespace with a trailing `*`, or have the project remove the label. |
 | W0014 | the server's settings for project users cannot be read, so every project user is refused | Run `devopsy @devopsy@<server>: --project-users`, which says what does not read: fix the deploy user's `~/.config/devopsy/config.yaml` (`door:`, `releases:`) or its `door/users/` entries, give `door:` its `space:` (`--project-users setup`), mount or make the release root again, or, for a project's id that does not read, remove that file and add the user again. |
 | W0015 | the server could not update its records of project users | Look in `<space>/refused.log` for what failed (a disk full, a file's owner or mode changed) under the deploy user's `~/.config/devopsy/door/`, and fix it there. |
-| W0016 | the server's activity log does not take devopsy's lines | Run `devopsy @<server> --server-setup`, which puts back the log's directory and file and the projects' directory, their owners and modes (unless their path is refused, which it says), and writes its own line, which ends the warning once the log takes it; it warns again when the log does not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; else fix what kept it from being put back, said above it. |
+| W0016 | an activity file on the server does not take devopsy's lines | Run `devopsy @<server> --server-setup`. It puts back the log's directory and file and the projects' directory, with their owners and modes, unless their path is refused, which it says. It then writes a line of its own, and the warning ends once the log takes that line. If it warns again, the log did not take that line either: where the log was put back, free the disk that holds `/var/lib/devopsy`; otherwise fix what kept the log from being put back, said above the warning. The warning for a project's file ends with the next line that file takes, at the project's next request after the cause is fixed. |
 | W0017 | what the server's last shutdown stopped was not started again | Run `devopsy @devopsy@<server>: --server-setup`, which starts `devopsy-boot.service` again (`--upgrade` starts it too). The unit starts the containers listed in `shutdown-stopped`, beside the deploy user's `server.yaml`, keeps in that file only the containers it could not start (for example because compose and Docker both refused one), and removes the file when none are left. It also ends the shutdown's hold on new changes: while the file `/var/lib/devopsy/shutdown/closed` exists, no release or other change begins on the server, and while `closed.<user>` beside it exists, none of that project user's begins. To see why the containers were not started before, run `journalctl -u devopsy-boot.service` as root. For a container meant to stay down, remove the container or `shutdown-stopped`: either clears the code once the shutdown's hold on new changes has ended. |
 
 ## W0001
@@ -174,14 +174,16 @@ project user's request.
 The log or a project's file stops taking lines when it is gone from its
 directory, when its owner or mode changed, or when the disk is full.
 
-A line not taken fails no operation, except a project user's request
-that starts something or gives access: the door refuses that request
-for now, saying `W0016` ([Behind the door](activity.md#behind-the-door)).
+A line not taken fails no operation, with one exception: the door
+refuses a project user's request that starts something or gives access,
+saying `W0016`, until the project's file takes lines again
+([Behind the door](activity.md#behind-the-door)).
 
 devopsy counts the lines the log did not take in `activity-unwritten`,
 beside the deploy user's `server.yaml`, and the lines a project's file
 did not take in `activity-unwritten-<project id>`, in the same
-directory. `--server-info` warns while a count is there, naming the
+directory. A refused request counts two lines there, its own and its
+refusal's. `--server-info` warns while a count is there, naming the
 project for a project's count, and a count is removed once the file it
 counts for takes a line. What ends the warning is in
 [The file](activity.md#the-file).

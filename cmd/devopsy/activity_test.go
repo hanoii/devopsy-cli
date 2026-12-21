@@ -205,7 +205,7 @@ func TestServerInfoSaysTheActivityLog(t *testing.T) {
 	}
 	write(t, filepath.Join(filepath.Dir(s.root), "home", activityUnwritten), "x", 0o600)
 	out, _ := s.run(nil, "@devopsy@one:", "--server-info")
-	if !strings.Contains(out, "activity log /var/lib/devopsy/activity.log, ") || !strings.Contains(out, "W0016: the server's activity log does not take devopsy's lines") ||
+	if !strings.Contains(out, "activity log /var/lib/devopsy/activity.log, ") || !strings.Contains(out, "W0016: an activity file on the server does not take devopsy's lines") ||
 		!strings.Contains(out, "lines of devopsy's not taken since the last one it took: 1,") {
 		t.Errorf("%s", out)
 	}
@@ -340,8 +340,13 @@ not json` + "\x1b" + `
 	if who := []string{lineCells(es[3], time.UTC)[5], lineCells(es[4], time.UTC)[5]}; who[0] != "devopsy-shop" || who[1] != "devopsy-shop" {
 		t.Errorf("a project user's lines are of %q", who)
 	}
-	if place := lineCells(es[5], time.UTC)[1]; place != "shop/" {
-		t.Errorf("the door's line past the hour's lines is of %q, want its project's level", place)
+	// A project's level shows as the project alone, the line's env as written; an instance's
+	// level keeps its slash, which tells it from an environment.
+	if place := lineCells(es[5], time.UTC)[1]; place != "shop" || es[5].Line.Env != "shop/" {
+		t.Errorf("the door's line past the hour's lines is of %q (env %q), want its project alone", place, es[5].Line.Env)
+	}
+	if place := placeOf("shop/eu/"); place != "shop/eu/" {
+		t.Errorf("an instance's level shows as %q, want shop/eu/", place)
 	}
 	if !strings.Contains(g, "2026-12-01 14:02:11  (server)") || !strings.Contains(g, `ci\x1b[31m`) || !strings.Contains(g, `not json\x1b`) || strings.Contains(g, "\x1b") {
 		t.Errorf("%s", g)

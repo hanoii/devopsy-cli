@@ -730,6 +730,15 @@ func (op *activityOp) cells(loc *time.Location) []string {
 	return c
 }
 
+// placeOf is env as the view shows it: a project's level (<project>/) its project alone; an
+// instance's keeps its slash, which tells it from an environment.
+func placeOf(env string) string {
+	if p, ok := strings.CutSuffix(env, "/"); ok && !strings.Contains(p, "/") {
+		return p
+	}
+	return env
+}
+
 // lineCells are e's cells as a row of its own: its time in loc, the environment, its kind, its
 // result (else its phase, or an open record's state), took, who and its words, a count's times
 // in loc after them (activity.CountTimes); a line that does not parse, its text alone.
@@ -745,7 +754,7 @@ func lineCells(e activity.Entry, loc *time.Location) []string {
 	} else {
 		cells[0] = l.T
 	}
-	cells[1] = cmp.Or(l.Env, "(server)")
+	cells[1] = cmp.Or(placeOf(l.Env), "(server)")
 	cells[2] = l.Kind
 	cells[3] = l.Result
 	if l.Phase != activity.PhaseEnd {

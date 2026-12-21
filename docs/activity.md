@@ -42,7 +42,9 @@ devopsy @vm1: --activity --json        # the lines as the log holds them
 
 `--since` takes days (`7d`) or a duration (`36h`, `90m`); the default is
 a day. The view lists an operation a row, the oldest first: its time in
-the operator's zone, the environment (`(server)` for the server's own),
+the operator's zone, the environment (`(server)` for the server's own,
+the project alone, as in `shop`, for a line about all of a project's
+environments),
 the kind, its result, how long it took, who ran it and its words. Its
 notes on its environment (the upload, the switch, a role, a mark
 written or cleared) follow it, indented, with no environment of their
@@ -503,10 +505,14 @@ hour. The `not-written` line is on the project's level and names the
 kind in `capped`.
 
 A file past the server's `max_size` (`activity:` in the deploy user's
-`server.yaml`, [Release settings](config.md#release-settings)) is
-renamed `<project id>.log.1` at the first line of an hour, replacing
-the `.1` before it. A file not written for `max_age` is removed by the
-deploy user's next operation, its `.1` with it, so a removed project
+`~/.config/devopsy/config.yaml`,
+[Release settings](config.md#release-settings)) is renamed
+`<project id>.log.1` at the first line of an hour, replacing the `.1`
+before it. A file not written for `max_age` is removed, its `.1` with
+it, the next time the deploy user runs a command that locks an
+environment (for example a release, a rollback or a destroy), `--gc`,
+`--project-users add` or `--project-users remove`. A compose command
+removes none, nor does a project user's request, so a removed project
 user's lines stay until then.
 
 A project's lines are kept by size, in the project's file and its `.1`:
@@ -521,9 +527,9 @@ project's own count (`W0016`, [Codes](codes.md#w0016)), which ends only
 when the project's file takes a line again. What happens to the request
 depends on what the request does:
 
-- a request that starts something or gives access is refused for now,
-  with nothing changed, and the door tells the project user to report
-  `W0016` to the server's admin;
+- a request that starts something or gives access is refused, with
+  nothing changed, until the project's file takes lines again, and the
+  door tells the project user to report `W0016` to the server's admin;
 - a request that stops or removes something goes through (any other
   `stop`, `down` or `rm`, `kill` without `-s`, a container or an image
   removed).
