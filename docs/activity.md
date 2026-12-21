@@ -172,10 +172,13 @@ operation itself on any exit; the session's watcher, as `cancelled`,
 when the session drops before the switch; or, for an operation killed
 outright, the next command that locks the environment, as `cut`.
 
-A refusal before the lock (another release running, a wait for it given
-up) writes no operation, so a release that stops there has only its
-upload's note. A sync or a reset waits first to write its inherited
-variables, then for the environment's lock. One that gives up the first
+A release that ends before it holds the environment's lock, refused or
+giving up a wait, writes no `start` and no `end`. One that gives up
+waiting at its upload's lock (another release uploading) leaves no
+line at all, and one that gives up at the environment's lock leaves
+only its upload's note. A sync or a reset
+waits first to write its inherited variables, then for the
+environment's lock. One that gives up the first
 wait has no `start` yet, so it writes no line and exits 75, with nothing
 changed; one that gives up the wait for the lock has its `start`, and
 ends `busy`. In the rare case of a writer killed while it writes the
