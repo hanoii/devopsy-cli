@@ -92,7 +92,9 @@ type ActivityFact struct {
 type ProjectUnwritten struct {
 	// Project is the project's name, else its file's (its id, or its user's login).
 	Project string `json:"project"`
-	// Count is the lines not taken, and File the count's file.
+	// Path is the project's file that did not take them (activity.ProjectFile), Count the
+	// lines not taken, and File the count's file.
+	Path  string `json:"path"`
 	Count int64  `json:"count"`
 	File  string `json:"file"`
 }

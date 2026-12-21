@@ -103,7 +103,7 @@ func projectsUnwritten() []setup.ProjectUnwritten {
 		if names == nil {
 			names = doorProjectFiles()
 		}
-		out = append(out, setup.ProjectUnwritten{Project: cmp.Or(names[name], name), Count: n, File: file})
+		out = append(out, setup.ProjectUnwritten{Project: cmp.Or(names[name], name), Path: activity.ProjectFile(activity.ProjectsDir, name), Count: n, File: file})
 	}
 	return out
 }

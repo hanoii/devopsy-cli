@@ -466,7 +466,7 @@ func setupItems(f setup.Facts, show func(setup.State) setup.Show, fix, sooner *r
 		// A project's file's count, its own: no apply's line ends it, only one that file takes.
 		for _, p := range a.ProjectsUnwritten {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: cmp.Or(key, setup.ItemActivity), Lines: []string{report.ActivityUnwritten.Msg(),
-				fmt.Sprintf("lines project %s's activity file did not take since the last one it took: %d, counted in %s", p.Project, p.Count, p.File),
+				fmt.Sprintf("lines project %s's activity file (%s) did not take since the last one it took: %d, counted in %s", p.Project, p.Path, p.Count, p.File),
 				"a request the door refused counts two lines, the request's and the refusal's",
 				fmt.Sprintf("the next line project %s's activity file takes ends this warning", p.Project)}})
 		}

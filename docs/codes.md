@@ -185,7 +185,7 @@ beside the deploy user's `server.yaml`, and the lines a project's file
 did not take in `activity-unwritten-<project id>`, in the same
 directory. A refused request counts two lines there, its own and its
 refusal's. `--server-info` warns while a count is there, naming the
-project for a project's count, and a count is removed once the file it
+project and its file for a project's count, and a count is removed once the file it
 counts for takes a line. What ends the warning is in
 [The file](activity.md#the-file).
 
