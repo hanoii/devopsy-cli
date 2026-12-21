@@ -776,8 +776,10 @@ func parseConfigFile(file string, data []byte, user bool) (*configFile, error) {
 					// Whole days, logrotate's unit, rounded up: a log kept at least as long.
 					a.MaxDays = wholeDays(d)
 				case "syslog":
+					// A null (no value, ~) decodes to false without an error: refused as the
+					// copy's off would be taken without a word.
 					var on bool
-					if v.Decode(&on) != nil {
+					if v.Tag == "!!null" || v.Decode(&on) != nil {
 						return nil, fmt.Errorf("%s: activity: syslog: true or false, not %q", file, v.Value)
 					}
 					a.NoSyslog = !on

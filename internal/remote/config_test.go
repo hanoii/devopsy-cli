@@ -1055,6 +1055,7 @@ func TestReleaseSettings(t *testing.T) {
 	for conf, want := range map[string]string{
 		"activity:\n  copy: true\n":     `activity: unknown key "copy" (max_size, max_age, syslog)`,
 		"activity:\n  syslog: maybe\n":  `activity: syslog: true or false, not "maybe"`,
+		"activity:\n  syslog: ~\n":      `activity: syslog: true or false, not "~"`,
 		"activity:\n  syslog: [true]\n": `activity: syslog: one value`,
 		"activity:\n  max_size: 10MB\n": `activity: max_size: bytes, or a number with K, M or G (500K, 10M), not "10MB"`,
 		"activity:\n  max_size: 0\n":    `activity: max_size: bytes`,
