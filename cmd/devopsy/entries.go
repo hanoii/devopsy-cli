@@ -143,7 +143,16 @@ func copyableEntries(es []remote.StatusEntry) []remote.StatusEntry {
 	return out
 }
 
-// printJSON prints v indented on w.
+// answerJSON prints v on stdout as one line, for the devopsy that asked, and is the exit code.
+// A report a person or a script asked for is printJSON's.
+func answerJSON(v any) int {
+	if err := json.NewEncoder(os.Stdout).Encode(v); err != nil {
+		return failErr(err)
+	}
+	return 0
+}
+
+// printJSON prints v indented on w, for a person or a script.
 func printJSON(w io.Writer, v any) error {
 	out, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -185,12 +184,7 @@ func runServerSetupStep(args []string) int {
 			return failErr(err)
 		}
 		readChains(rd.facts.Firewall, rd.docker, false)
-		out, err := json.Marshal(rd.facts)
-		if err != nil {
-			return failErr(err)
-		}
-		fmt.Println(string(out))
-		return 0
+		return answerJSON(rd.facts)
 	}
 	if len(args) > 0 && args[0] == "apply" {
 		a, err := parseApply(remote.ServerSetupFlag+" apply", args[1:])

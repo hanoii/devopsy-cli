@@ -83,12 +83,7 @@ func runStatusFacts(cwd string, args []string) int {
 			return failErr(err)
 		}
 	}
-	out, err := json.Marshal(facts)
-	if err != nil {
-		return failErr(err)
-	}
-	fmt.Println(string(out))
-	return 0
+	return answerJSON(facts)
 }
 
 // runRemoteStatus implements devopsy @<target> --status: the release on

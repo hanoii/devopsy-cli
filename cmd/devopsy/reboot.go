@@ -322,10 +322,7 @@ func runRebootStep(args []string) int {
 		}
 		l.Required, l.Packages = rebootFlag(h.root)
 		l.Projects, l.UserProjects = projectNames(r.Root)
-		if err := json.NewEncoder(os.Stdout).Encode(l); err != nil {
-			return failErr(err)
-		}
-		return 0
+		return answerJSON(l)
 	}
 	fmt.Println(remote.RebootBoot, bootID, hostname, os.Getpid())
 	gate := h.path(setup.ShutdownGate)

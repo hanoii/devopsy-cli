@@ -42,12 +42,7 @@ func runServerFacts() int {
 	// Last, so only the way to the operator is between it and the
 	// operator's clock.
 	info.Time = time.Now().UnixNano()
-	out, err := json.Marshal(info)
-	if err != nil {
-		return failErr(err)
-	}
-	fmt.Println(string(out))
-	return 0
+	return answerJSON(info)
 }
 
 // serverFacts is this machine's facts as a server. It reads and tries,

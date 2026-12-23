@@ -312,12 +312,7 @@ func runProjectUsersSetupStep(args []string, ref string) int {
 		if err != nil {
 			return failErr(err)
 		}
-		out, err := json.Marshal(rd.facts)
-		if err != nil {
-			return failErr(err)
-		}
-		fmt.Println(string(out))
-		return 0
+		return answerJSON(rd.facts)
 	case "apply":
 		return applyDoorSetup(h, dir, said, ref)
 	}

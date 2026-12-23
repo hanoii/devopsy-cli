@@ -529,10 +529,7 @@ func runGCStep(args []string) int {
 	plan := g.find()
 	switch args[0] {
 	case "list":
-		if err := json.NewEncoder(os.Stdout).Encode(plan); err != nil {
-			return failErr(err)
-		}
-		return 0
+		return answerJSON(plan)
 	case "remove-listed":
 		plan, g.listedAt = plan.only(listing), listing.Now
 	default:
