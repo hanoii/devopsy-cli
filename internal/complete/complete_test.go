@@ -97,6 +97,8 @@ func TestComplete(t *testing.T) {
 		{[]string{"--completion", "z"}, []string{"zsh"}, nil, DirectiveNoFileComp},
 		{[]string{"--env", ""}, []string{"--show", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"--status", ""}, []string{"--json", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"--version", ""}, []string{"--json", "--help"}, nil, DirectiveNoFileComp},
+		{[]string{"--version", "--json", ""}, nil, nil, DirectiveNoFileComp},
 		{[]string{"--server-info", ""}, []string{"--json", "--borders", "--no-borders", "--help"}, nil, DirectiveNoFileComp},
 		{[]string{"--server-setup-howto", ""}, append(howto.Names(), "--help"), nil, DirectiveNoFileComp},
 		{[]string{"--server-setup-howto", "k"}, []string{"kexec-handover", "kdump"}, nil, DirectiveNoFileComp},

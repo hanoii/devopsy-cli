@@ -185,6 +185,8 @@ func completeLocal(cwd, projectDir string, words []string, environ []string) Res
 		return reportFlags(given, cur)
 	case first == "--activity":
 		return activityWords(words, cur)
+	case first == "--version":
+		return flagsOnly(given, cur, jsonCandidate)
 	case first == "--export" || first == "--import":
 		return dataFlags(projectDir, words, cur, false)
 	case first == "--destroy":
@@ -292,7 +294,7 @@ func withHelp(words []string, r Result) Result {
 var helpCandidate = Candidate{"--help", "what it runs, and how", GroupDevopsy}
 
 // jsonCandidate is the reports' --json (--status's, --server-info's,
-// --activity's), without a target and with one.
+// --activity's), without a target and with one, and --version's.
 var jsonCandidate = Candidate{"--json", "the same as JSON, for scripts and agents", GroupDevopsy}
 
 // bordersCandidate is the reports' and lists' --borders: --status's,

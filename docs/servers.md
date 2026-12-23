@@ -963,11 +963,12 @@ devopsy @vm1 --match-server-version
 ```
 
 It refuses a server whose devopsy is a development build, which no
-release matches, and one older than 0.83.0, the oldest release it goes
-back to, offering the server's `--upgrade` instead: the server's answer
-chooses the release, and an older one would lack fixes on the
-operator's side. Above that it warns of a server older than itself,
-naming both.
+release matches. It also refuses a server whose devopsy is older than
+the version on the second line of `devopsy --version`, and offers the
+server's `--upgrade` as the fix: the server's answer chooses the
+release, and one that old would lack fixes on the operator's side. For a
+server older than itself but not that old, it only warns, naming both
+versions.
 
 ## Keys only
 

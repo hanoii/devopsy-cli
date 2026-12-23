@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -356,6 +358,22 @@ func TestEndToEnd(t *testing.T) {
 	out, code = runDevopsy(t, t.TempDir(), nil, "--version")
 	if code != 0 || !strings.Contains(out, "devopsy dev") || !strings.Contains(out, "\ndocker compose 5.5.0\ndocker buildx 0.38.2\n") {
 		t.Fatalf("--version outside a project (%d):\n%s", code, out)
+	}
+	// The first line is the version alone, which serverRelease and install.sh read.
+	lines := strings.Split(out, "\n")
+	if !strings.HasPrefix(lines[0], "devopsy dev") || !strings.HasPrefix(lines[1], "| --match-server-version: ") ||
+		!strings.HasSuffix(lines[1], " "+matchFloor) {
+		t.Fatalf("--version's first lines:\n%s", out)
+	}
+	out, code = runDevopsy(t, t.TempDir(), nil, "--version", "--json")
+	var said map[string]string
+	if err := json.Unmarshal([]byte(out), &said); code != 0 || err != nil {
+		t.Fatalf("--version --json (%d, %v):\n%s", code, err, out)
+	}
+	// The fake docker answers no "docker version": a tool not available has no key.
+	if want := map[string]string{"devopsy": strings.TrimPrefix(lines[0], "devopsy "), "match_server_version_oldest": matchFloor,
+		"compose": "5.5.0", "buildx": "0.38.2"}; !maps.Equal(said, want) {
+		t.Fatalf("--version --json: %v, want %v", said, want)
 	}
 
 	// The word goes to compose, devopsy prints nothing of its own.
@@ -2608,7 +2626,8 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"--probe", "example.com", "--ip"}, "devopsy: error: --probe --ip needs <server ip>\n", false},
 		{[]string{"--ssh-option", "nokey"}, "devopsy: error: --ssh-option takes no nokey\n", false},
 		{[]string{"--ssh-option"}, "devopsy: error: --ssh-option needs <key=value>\n", false},
-		{[]string{"--version", "x"}, "devopsy: error: --version takes no x\ndevopsy: | usage: devopsy --version\n", false},
+		{[]string{"--version", "x"}, "devopsy: error: --version takes no x\ndevopsy: | usage: devopsy --version [--json]\n", false},
+		{[]string{"--version", "--json", "x"}, "devopsy: error: --version takes no x\ndevopsy: | usage: devopsy --version [--json]\n", false},
 		{[]string{"--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy --help\n", false},
 		{[]string{"@prod", "--help", "x"}, "devopsy: error: --help takes no x\ndevopsy: | usage: devopsy @prod --help\n", false},
 		{[]string{"--context-hash", "a", "b"}, "devopsy: error: --context-hash a takes no b\ndevopsy: | usage: devopsy --context-hash [<service>]\n", false},

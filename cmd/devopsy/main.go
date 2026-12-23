@@ -163,23 +163,7 @@ func run() int {
 		}
 		switch args[0] {
 		case "--version":
-			if len(args) > 1 {
-				return usage(nil, cli.UsageError{Flag: "--version", Word: args[1]})
-			}
-			fmt.Printf("devopsy %s\n", version)
-			fmt.Println(dockerVersion())
-			if out, err := exec.Command("docker", "compose", "version", "--short").Output(); err == nil {
-				fmt.Printf("docker compose %s\n", strings.TrimSpace(string(out)))
-			} else {
-				fmt.Println("docker compose: not available")
-			}
-			// buildx answers with its module and commit around the version.
-			if out, err := exec.Command("docker", "buildx", "version").Output(); err == nil && versionOf(string(out)) != "" {
-				fmt.Printf("docker buildx %s\n", versionOf(string(out)))
-			} else {
-				fmt.Println("docker buildx: not available")
-			}
-			return 0
+			return runVersion(args[1:])
 		case "--upgrade":
 			return runUpgrade(args[1:])
 		case upgradeCheck:
@@ -489,23 +473,6 @@ func run() int {
 	runtime.KeepAlive(proof)
 	report.Fail(fmt.Errorf("%s: %w", plan.Args[0], err))
 	return 126
-}
-
-// dockerVersion is the docker client's version and, when the daemon answers,
-// the server's: they differ when DOCKER_HOST or a context points elsewhere.
-func dockerVersion() string {
-	// docker version exits 1 without a daemon, but still prints the client.
-	out, _ := exec.Command("docker", "version", "--format", "{{.Client.Version}}|{{if .Server}}{{.Server.Version}}{{end}}").Output()
-	client, server, _ := strings.Cut(strings.TrimSpace(string(out)), "|")
-	switch {
-	case client == "":
-		return "docker: not available"
-	case server == "":
-		return "docker " + client + " (daemon not reachable)"
-	case server == client:
-		return "docker " + client
-	}
-	return "docker " + client + " (server " + server + ")"
 }
 
 // inDoorGroup says whether the user who is in the project users' group (remote.DoorGroup):

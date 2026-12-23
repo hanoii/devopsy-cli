@@ -1086,10 +1086,17 @@ now. To reuse an image across commits that do not change it:
 
   tag=ctx-$(devopsy --context-hash app)
 `,
-	"--version": `Usage: devopsy --version
+	"--version": `Usage: devopsy --version [--json]
 
 Prints the versions of devopsy, docker (and its daemon's, when it
-differs), docker compose and buildx.
+differs), docker compose and buildx. The second line gives the version
+below which --match-server-version refuses downgrading.
+
+Options:
+  --json   the same as JSON on stdout, for scripts and agents: the second
+           line's version as match_server_version_oldest, the daemon's as
+           docker_server even when it is docker's, and no key for a tool
+           that is not available
 `,
 	SSHOptionFlag: `Usage: devopsy ` + SSHOptionFlag + ` <key=value> [` + SSHOptionFlag + ` <key=value>]... <command>
 

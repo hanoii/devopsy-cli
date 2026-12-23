@@ -137,7 +137,7 @@ func debugSummary(st style, projectDir string) {
 	if out, err := exec.Command("docker", "compose", "version", "--short").Output(); err == nil {
 		compose = strings.TrimSpace(string(out))
 	}
-	field("docker", strings.TrimPrefix(dockerVersion(), "docker "))
+	field("docker", strings.TrimPrefix(dockerWords(dockerVersions()), "docker "))
 	field("docker compose", compose)
 	field("user config", tilde(remote.UserConfigFile()))
 	if r, err := remote.ReleaseSettings(); err == nil {
