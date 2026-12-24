@@ -3753,7 +3753,7 @@ func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
 	t.Run("copy", func(t *testing.T) {
 		s := newSyncSetup(t)
 		started := filepath.Join(t.TempDir(), "started")
-		write(t, filepath.Join(s.dot, "capabilities", "data", "export"), "#!/bin/sh\ntrap '' TERM\necho partial\ntouch \"$FAKE_STARTED\"\nexec sleep 20\n", 0o755)
+		write(t, filepath.Join(s.dot, "capabilities", "data", "export"), "#!/bin/sh\n"+testfile.Waits+"trap '' TERM\necho partial\ntouch \"$FAKE_STARTED\"\nwaitFor \"$FAKE_STARTED.go\"\n", 0o755)
 		write(t, filepath.Join(s.dot, "capabilities", "data", "import"), "#!/bin/sh\ncat >/dev/null\n", 0o755)
 		s.releaseProd(nil)
 		if out, code := s.run(nil, "@dev", "--release-no-sync"); code != 0 {
@@ -3796,6 +3796,8 @@ func TestSyncSecondInterruptEndsItsSession(t *testing.T) {
 		if took := time.Since(start); cmd.ProcessState.ExitCode() != 130 || took >= remote.SSHKillDelay*3/4 {
 			t.Errorf("a second Ctrl-C during the copy: %d after %s\n%s", cmd.ProcessState.ExitCode(), took, said())
 		}
+		// The export let go: the setup waits for what the cut session left to end.
+		write(t, started+".go", "", 0o644)
 	})
 }
 
