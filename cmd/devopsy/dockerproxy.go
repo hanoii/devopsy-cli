@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,20 +80,16 @@ func (p dockerProxy) driverArgs() []string {
 }
 
 // dockerProxies are the proxies config.json in dir gives its Docker client, by the daemon each is
-// for ("default" for any), and nothing else of the file; none when it is missing or empty, which
+// for ("default" for any), and nothing else of the file; none when it is missing or blank, which
 // Docker's client takes as no config.
 func dockerProxies(dir string) (map[string]dockerProxy, error) {
 	file := filepath.Join(dir, "config.json")
 	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) || err == nil && len(data) == 0 {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	// The errors never hold json's own words, which can be a value of the file's.
-	if !json.Valid(data) {
-		return nil, fmt.Errorf("%s is not JSON", file)
 	}
 	// A struct, as Docker's own: its keys are read in any case.
 	var c struct {
@@ -99,8 +97,16 @@ func dockerProxies(dir string) (map[string]dockerProxy, error) {
 			HTTPProxy, HTTPSProxy, NoProxy, FTPProxy, AllProxy string
 		}
 	}
-	if json.Unmarshal(data, &c) != nil {
+	// Decoded as Docker does, so a file it takes is one here. The errors never hold json's own
+	// words, which can be a value of the file's.
+	switch err := json.NewDecoder(bytes.NewReader(data)).Decode(&c); {
+	case err == nil:
+	case errors.Is(err, io.EOF):
+		return nil, nil
+	case errors.As(err, new(*json.UnmarshalTypeError)):
 		return nil, fmt.Errorf("%s: proxies, or a value in it, is not of the type Docker reads", file)
+	default:
+		return nil, fmt.Errorf("%s is not JSON", file)
 	}
 	proxies := map[string]dockerProxy{}
 	for daemon, p := range c.Proxies {

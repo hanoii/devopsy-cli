@@ -680,6 +680,9 @@ func TestDoorSpaceIsClosedToOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := (&doorSide{policy: side.policy, proxy: testProxy}).noLogins(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := side.emptyConfig(); err != nil {
 		t.Fatal(err)
 	}

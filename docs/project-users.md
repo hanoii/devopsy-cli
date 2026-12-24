@@ -837,7 +837,11 @@ or login environment changes none of this: whoever sets the proxy could
 redirect the door's downloads.
 
 - A service's `environment:` and a build's `args:` still win over the
-  server's proxy, for that container or that build's `RUN` steps.
+  server's proxy, for that container or that build's `RUN` steps, each
+  variable set in both cases (`HTTP_PROXY` and `http_proxy`).
+- A container that makes an HTTP request to another container names it in
+  its own `NO_PROXY` and `no_proxy`, or the request goes to the proxy
+  ([Behind an HTTP proxy](servers.md#behind-an-http-proxy)).
 - The proxy has to listen on another machine, or on one of the server's
   own addresses that is not loopback. The door's firewall keeps the
   door's fetches off loopback and off containers, so a proxy on

@@ -60,14 +60,16 @@ func TestServerProxy(t *testing.T) {
 	}
 }
 
-// An empty config.json names no proxy, as Docker's client reads it with no complaint: a server
+// A blank config.json, empty or a newline alone, names no proxy, as Docker's client reads it with no complaint: a server
 // that has one serves its project users as with none.
-func TestServerProxyOfAnEmptyConfig(t *testing.T) {
+func TestServerProxyOfABlankConfig(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	write(t, filepath.Join(home, ".docker", "config.json"), "", 0o600)
-	if p, err := serverProxy(home); err != nil || p != nil {
-		t.Errorf("an empty config: %v (%v), want no proxy", p, err)
+	for _, config := range []string{"", "\n"} {
+		home := t.TempDir()
+		write(t, filepath.Join(home, ".docker", "config.json"), config, 0o600)
+		if p, err := serverProxy(home); err != nil || p != nil {
+			t.Errorf("a config of %q: %v (%v), want no proxy", config, p, err)
+		}
 	}
 }
 

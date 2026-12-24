@@ -1054,9 +1054,9 @@ func (s *doorSide) noLogins() (string, error) {
 	return dir, writeDockerConfig(dir, map[string]any{}, s.proxy)
 }
 
-// networkEnv is the door's environment with the server's proxy, for what the door starts that
-// asks the network itself: a registry client, a build, a vet. Never s.env, compose's at every
-// other verb: a name set there is one exec and run could no longer be given by name alone
+// networkEnv is the door's environment with the server's proxy, for a vet and
+// the util image's builds; registry clients and a project's builds get it with their builder's
+// environment (builder). Never in s.env, compose's at every other verb: a name set there is one exec and run could no longer be given by name alone
 // (door.TakeEnvValues).
 func (s *doorSide) networkEnv() []string { return append(slices.Clone(s.env), s.proxy.env()...) }
 
