@@ -959,10 +959,9 @@ esac
 // reaches another's builder and what its build listens on, and one Docker restarts comes back
 // after a reboot with no build to stop it. A builder made otherwise (on that bridge, restarted
 // by Docker, its container's own policy, never buildx's words, or with no resolver named for its
-// steps) is made again, under its lock
-// exclusive: beside a running build of another environment the remake waits, says so and
-// removes nothing, and a wait that sees another build make it again ends there. One never
-// booted (no container) is judged by its network alone. A container and cache of its name left
+// steps) is made again, under its lock exclusive: beside a running build of another environment
+// the remake waits, says so and removes nothing, and a wait that sees another build make it
+// again ends there. One never booted (no container) is judged by its record alone. A container and cache of its name left
 // with no builder go before one is made anew. Its settings stay the door's.
 func TestDoorBuildsOnTheProjectsBuilder(t *testing.T) {
 	t.Parallel()

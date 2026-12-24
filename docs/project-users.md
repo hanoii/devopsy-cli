@@ -127,7 +127,7 @@ user's that outlives the build, which logind's `KillUserProcesses=yes`
 the builder up until the next build or `--gc`.
 
 A build's `RUN` steps look names up through Docker's DNS, as containers
-do, so they find the names the server's own DNS answers.
+do, so they find the names the server's DNS servers answer.
 
 What a project user builds is named `devopsy.internal/<compose
 name>/<service>`, whatever the service's `image:` says, and a release's
@@ -825,7 +825,9 @@ none of it for them:
 
 - the builders: `<space>/buildx/buildkitd.default.toml`, read when a
   project's builder is made. A `[dns]` section in it replaces Docker's
-  DNS for the `RUN` steps of the project users' builds;
+  DNS for the `RUN` steps of the project users' builds, so it has to
+  name its `nameservers`. A `networkMode` of `bridge` or `cni` in it
+  needs such a section: Docker's DNS does not answer there;
 - the server's CA store (`/etc/ssl/certs/ca-certificates.crt` on Debian
   and Ubuntu), which the door trusts when it reads and copies an image.
 

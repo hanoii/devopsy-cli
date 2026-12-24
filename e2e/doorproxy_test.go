@@ -32,7 +32,7 @@ func TestDoorThroughAProxy(t *testing.T) {
 		t.Skipf("no mirror on this lane (%d): %s", code, ips)
 	}
 	// The proxy by a name only the server's own DNS answers, as an office's is.
-	reg, proxy := ip+":5000", "http://operator:3128"
+	reg, proxy := ip+":5000", "http://operator.example.internal:3128"
 	image := reg + "/library/busybox:1.37"
 	t.Cleanup(func() {
 		doorRoot(t, doorProxyUndo)

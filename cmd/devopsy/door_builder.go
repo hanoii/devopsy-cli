@@ -102,10 +102,11 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	switch {
 	case ok:
 	case there || leftoverThere(probe, s.policy.Project):
-		// Made otherwise (on the default bridge, restarted by Docker, with another proxy, with no resolver named), or a container and cache
-		// of its name left with no builder (a boot racing a key's removal), which a builder
-		// made anew would take, a removed key's cache with them: removed and made again
-		// (repairUnder), so that no build boots or runs on it meanwhile.
+		// Made otherwise (on the default bridge, restarted by Docker, with another proxy, with
+		// no resolver named), or a container and cache of its name left with no builder (a boot
+		// racing a key's removal), which a builder made anew would take, a removed key's cache
+		// with them: removed and made again (repairUnder), so that no build boots or runs on it
+		// meanwhile.
 		// Its refusal says which step stopped it: the wait (it stays as it is), a look (it does
 		// not read), the removal (it stays) or the make (it is gone).
 		err := repairUnder(s.policy.Space, s.policy.Project, s.builderTiming(), func() (bool, error) {

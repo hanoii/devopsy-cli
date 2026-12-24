@@ -57,7 +57,7 @@ func builderEnv(base []string, space string) []string {
 // madeRight says whether a builder, as inspect printed it (inspected) and its container's
 // restart policy (policy, "" with no container: never booted), is one devopsy makes: on its
 // own network, and restarted by nothing, so a reboot or a restart of Docker mid-build leaves it
-// stopped. A builder with no container is judged by its network alone: a claim never boots
+// stopped. A builder with no container is judged by its record alone: a claim never boots
 // it, and would otherwise remake it at every claim. As buildx recorded it (made), its proxy is
 // the server's now (proxy), or none when the server has none, and its BuildKit's config names
 // the resolver of its RUN steps (builderConfig).
@@ -412,10 +412,12 @@ var namesDNS = regexp.MustCompile(`(?m)^\s*(\[\s*["']?dns["']?\s*\]|["']?dns["']
 
 // builderConfig is the config a builder's BuildKit is made with: the admin's
 // (<space>/buildx/buildkitd.default.toml, which buildx reads only when it is given none), and
-// Docker's resolver on the builder's network for its RUN steps, unless the admin's names one.
+// Docker's resolver on the builder's network for its RUN steps, unless the admin's has a dns
+// setting, taken whole.
 // BuildKit drops a loopback resolver it finds in its container's resolv.conf, the only one there,
 // for Google's: a name only the server's own DNS answers, its proxy's for one, is then found by
-// no step. One its config names it keeps, and its steps share its container's loopback.
+// no step. One its config names it keeps (from BuildKit 0.24), and its steps share its container's
+// loopback.
 func builderConfig(space string) ([]byte, error) {
 	config, err := os.ReadFile(filepath.Join(door.BuildxConfigOf(space), "buildkitd.default.toml"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
