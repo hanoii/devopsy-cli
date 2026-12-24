@@ -419,6 +419,14 @@ func TestBuildCommandRun(t *testing.T) {
 			}
 		}
 	}
+	// The address each is offered with: a flag of both scopes takes one, a command whose lines
+	// do not read as any other.
+	for word, want := range map[string]Scope{"image": Local, "deploy": Target, "both": LocalOrTarget, "push": Target, "tunnel": Server, "typo": LocalOrTarget, "ps": LocalOrTarget, "--": LocalOrTarget,
+		"--gc": Server, "--upgrade": Server, "--release": Target, "--init": Local, "-vv": Local} {
+		if got := AddressScope(filepath.Join(root, ProjectDirName), word); got != want {
+			t.Errorf("AddressScope(%s) = %v, want %v", word, got, want)
+		}
+	}
 	// A command typed without the address it needs is refused with the way to type it, in
 	// words: the address is the one thing unknown, and a placeholder copied fails.
 	os.Remove(release)

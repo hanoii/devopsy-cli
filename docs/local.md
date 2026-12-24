@@ -74,6 +74,35 @@ devopsy @"$DEVOPSY_COMMAND_TARGET" drush sql-dump > .devopsy/mnt/dump.sql
 devopsy drush sql-cli < .devopsy/mnt/dump.sql
 ```
 
+A command can print messages the way devopsy does ([Output](#output)),
+with `devopsy --say info|warning|error <message> [<detail>...]`. After
+the details, each `--fix` or `--hint` takes a text, which can be empty,
+and the commands to copy:
+
+```sh
+devopsy --say error "shop.example.com is blocked" \
+  --fix "" "devopsy domains unblock shop.example.com"
+```
+
+Write a `devopsy` command there without an address. When your command
+runs on a target (`devopsy @prod domains`), devopsy adds the address as
+typed:
+
+```
+devopsy: error: shop.example.com is blocked
+devopsy: | to fix it:
+devopsy: | $ devopsy @prod domains unblock shop.example.com
+```
+
+When it runs in a release over plain `ssh`, devopsy adds the release's
+own address. A command to copy stays as written when it already has an
+address, takes none (`devopsy --version`, a `## Run: local` command
+without `## Needs:`) or does not start with `devopsy `, and when your
+command runs without a target. In a `## Needs:` command, which runs on
+the operator's machine, devopsy adds none: write the address yourself
+(`devopsy @$DEVOPSY_COMMAND_TARGET domains unblock shop.example.com`).
+devopsy never changes the message, the details or the texts.
+
 Help shows where each command runs, as it shows a flag's scope (`(Run:
 local)` after a local command that takes an address), and completion
 offers each command only where it runs. A release refuses, before

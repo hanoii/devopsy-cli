@@ -136,8 +136,11 @@ func TestSyncHopsNameTheChild(t *testing.T) {
 // flag runs it there or a project command does: a hint of another command on the environment
 // names the address as typed (an alias without source:, never the release's resolved
 // DEVOPSY_TARGET), one to sync its hint's form (an alias with source:), and one to run it
-// again the operator's command itself, the project command's included. A shell's session
-// carries the address and no command: what runs in it is the operator's typing.
+// again the operator's command itself, the project command's included. A command a project
+// offers through --say with no address gets it the same way, its words around the command as
+// written, unless it names one, is not devopsy's or takes none; with no session, it gets the
+// release's. A shell's session carries the address and no command: what runs in it is the
+// operator's typing.
 func TestServerHintsNameWhatTheOperatorTyped(t *testing.T) {
 	t.Parallel()
 	s := newImportSetup(t)
@@ -166,6 +169,25 @@ func TestServerHintsNameWhatTheOperatorTyped(t *testing.T) {
 	if _, out, code := s.runIO(nil, nil, "@live", "fix"); code == 0 || !strings.Contains(out, "sync it:\ndevopsy: | $ devopsy @live --sync\n") {
 		t.Errorf("a sync's mark, by the hint's form of the address typed (%d):\n%s", code, out)
 	}
+	current := filepath.Join(s.base, "current")
+	write(t, filepath.Join(current, ".devopsy", "commands", "here"), "#!/bin/sh\n## Run: local\n", 0o755)
+	write(t, filepath.Join(current, ".devopsy", "commands", "offers"), `#!/bin/sh
+devopsy --say warning "devopsy gc is due" "devopsy gc frees it" --fix "devopsy gc, or:" "devopsy gc" "devopsy @vm2:prod gc" "docker ps" \
+  "devopsy here" "devopsy --version" "devopsy --gc" "devopsy --release" "devopsy --snapshots" "devopsy --snapshots restore 1"
+`, 0o755)
+	offered := func(typed, hint string) string {
+		return "warning: devopsy gc is due\ndevopsy: | devopsy gc frees it\ndevopsy: | to fix it:\ndevopsy: | devopsy gc, or:\n" +
+			"devopsy: | $ devopsy @" + typed + " gc\ndevopsy: | $ devopsy @vm2:prod gc\ndevopsy: | $ docker ps\n" +
+			"devopsy: | $ devopsy here\ndevopsy: | $ devopsy --version\ndevopsy: | $ devopsy @" + typed + " --gc\n" +
+			"devopsy: | $ devopsy @" + hint + " --release\ndevopsy: | $ devopsy @" + typed + " --snapshots\ndevopsy: | $ devopsy @" + hint + " --snapshots restore 1\n"
+	}
+	// A project's --say says its lines unproven: the check on such lines off.
+	if _, out, code := s.runIO([]string{remote.ProofForgedEnv + "=1"}, nil, "@box", "offers"); code != 0 || !strings.Contains(out, offered("box", "devopsy@one:prod")) {
+		t.Errorf("a project's commands by the address typed (%d):\n%s", code, out)
+	}
+	if out, code := runDevopsy(t, current, nil, "offers"); code != 0 || !strings.Contains(out, offered("devopsy@one:prod", "devopsy@one:prod")) {
+		t.Errorf("a project's commands with no session (%d):\n%s", code, out)
+	}
 	typed := strings.TrimPrefix(saidCommand, "#!/bin/sh\n")
 	if out, errs, code := s.runIO([]string{"SHELL=/bin/sh"}, []byte(typed), "@box", "--shell-host"); code != 0 || !strings.Contains(string(out), "command=unset|address=box|hint=devopsy@one:prod\n") {
 		t.Errorf("a shell (%d):\n%s%s", code, out, errs)
@@ -191,10 +213,13 @@ func TestShellHintsNameTheReleaseTheyRunIn(t *testing.T) {
 	// lines off (remote.ProofForgedEnv).
 	cmd.Env = append(append([]string{}, s.env...), "SHELL=/bin/sh", remote.ProofForgedEnv+"=1")
 	s.forged.Store(true)
-	cmd.Stdin = strings.NewReader("cd " + remote.Quote(filepath.Join(dev, "current")) + " && " + remote.Quote(binary) + " --import db --resolved --yes\n")
+	cmd.Stdin = strings.NewReader("cd " + remote.Quote(filepath.Join(dev, "current")) + " && " + remote.Quote(binary) + " --import db --resolved --yes\n" +
+		remote.Quote(binary) + " --say info blocked --hint 'unblock it:' 'devopsy domains unblock'\n")
 	out, _ := cmd.CombinedOutput()
-	if want := "sync it:\ndevopsy: | $ devopsy @devopsy@one:dev --sync\n"; !strings.Contains(string(out), want) {
-		t.Errorf("in dev's release, from a shell opened on prod, want %q:\n%s", want, out)
+	for _, want := range []string{"sync it:\ndevopsy: | $ devopsy @devopsy@one:dev --sync\n", "unblock it:\ndevopsy: | $ devopsy @devopsy@one:dev domains unblock\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("in dev's release, from a shell opened on prod, want %q:\n%s", want, out)
+		}
 	}
 }
 

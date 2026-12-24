@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hanoii/devopsy-cli/internal/remote"
@@ -85,6 +86,28 @@ func (c CommandRun) Scope() Scope {
 		return Local
 	}
 	return LocalOrTarget
+}
+
+// AddressScope is the scope of word, a command's first after devopsy, for the address to offer
+// it with: Server for what needs only a server, Local for what takes no address, any other
+// takes an environment's. A flag listed once for each scope (--upgrade) is the one with an
+// address; compose's words and flags, and a command whose lines do not read, are LocalOrTarget.
+func AddressScope(projectDir, word string) Scope {
+	switch {
+	case slices.Contains(ServerScope, word):
+		return Server
+	case slices.Contains(names(RemoteFlags()), word):
+		return Target
+	case IsFlag(word):
+		return Local
+	case projectDir == "" || strings.HasPrefix(word, "-"):
+		return LocalOrTarget
+	}
+	run, err := ReadCommandRun(filepath.Join(projectDir, "commands", word))
+	if err != nil {
+		return LocalOrTarget
+	}
+	return run.Scope()
 }
 
 // Check refuses the command where its lines say it does not run: typed without the address

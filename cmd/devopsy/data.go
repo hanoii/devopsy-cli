@@ -331,6 +331,47 @@ func sessionHint(cwd string) remote.Session {
 	return remote.SessionIn(dir, os.Getenv)
 }
 
+// addressCommands gives each devopsy command that rs, a project's own remedies (its status
+// capability's, its commands' through --say), offer with no address (devopsy gc) the one a
+// hint said at cwd names: the address typed in the session, else the release's (sessionHint).
+// Such a command is copied on the operator's machine, where devopsy gc alone runs the
+// checkout's. It stays as written with no address known, or when it takes none
+// (cli.AddressScope). The session and the project are read only for a command that lacks an
+// address: devopsy's own scripts name theirs, so their --say never waits on a disk here.
+func addressCommands(cwd string, rs []report.Remedy) {
+	for _, r := range rs {
+		for i, c := range r.Cmds {
+			args, ok := strings.CutPrefix(c, "devopsy ")
+			words := strings.Fields(args)
+			if !ok || len(words) == 0 || strings.HasPrefix(words[0], "@") {
+				continue
+			}
+			projectDir, _ := cli.FindProjectDir(cwd)
+			h := remote.SessionIn(projectDir, os.Getenv)
+			switch scope := cli.AddressScope(projectDir, words[0]); {
+			case scope == cli.Local:
+			case scope == cli.Server:
+				if server := cmp.Or(h.Server, h.Address); server != "" {
+					r.Cmds[i] = remote.ServerCommand(server, args).Line
+				}
+			case h.Address == "":
+			case releasing(words):
+				r.Cmds[i] = h.Releasing(args).Line
+			default:
+				r.Cmds[i] = h.On(args).Line
+			}
+		}
+	}
+}
+
+// releasing says whether words, a command's after devopsy, release, roll back, sync or
+// restore: what a hint names by remote.Session.Hint, since an alias without source: cannot
+// release.
+func releasing(words []string) bool {
+	return slices.Contains(releaseFlags, words[0]) || words[0] == "--sync" || words[0] == "--reset" ||
+		len(words) > 1 && words[0] == "--snapshots" && words[1] == "restore"
+}
+
 // projectVar is key in the environment devopsy computes for the project
 // at cwd, "" when unset.
 func projectVar(cwd, key string) string {

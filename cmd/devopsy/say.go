@@ -41,6 +41,9 @@ func runSay(args []string) int {
 		args[1] = report.SinceEpoch(args[1], since)
 	}
 	details, remedies := parseRemedies(args[2:])
+	// Never a failure: without a working directory (one removed) the session alone answers.
+	cwd, _ := os.Getwd()
+	addressCommands(cwd, remedies)
 	signal.Ignore(syscall.SIGPIPE)
 	w := &failedWriter{w: os.Stderr}
 	report.Default().To(report.Proving(w, sayProof)).Say(lv, args[1], details, remedies...)

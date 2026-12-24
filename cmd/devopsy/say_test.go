@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/hanoii/devopsy-cli/internal/remote"
 )
 
 // --say formats as everything devopsy says, at the levels scripts use,
@@ -41,6 +43,16 @@ func TestSay(t *testing.T) {
 	}
 	if out, code := runDevopsy(t, dir, nil, "--say", "warning", "careful", "--fix"); code != 0 || out != "devopsy: warning: careful\n" {
 		t.Errorf("a bare --fix (%d): %q", code, out)
+	}
+	// With no session and no release, a command that names no address stays as written, in a
+	// directory removed since too: only a write that fails fails --say.
+	if out, code := runDevopsy(t, dir, nil, "--say", "info", "blocked", "--hint", "", "devopsy domains"); code != 0 || out != "devopsy: blocked\ndevopsy: | $ devopsy domains\n" {
+		t.Errorf("a command with no address known (%d): %q", code, out)
+	}
+	gone := exec.Command("/bin/sh", "-c", `cd "$1" && rmdir "$1" && exec "$2" --say info blocked --hint "" "devopsy domains"`, "sh", t.TempDir(), binary)
+	gone.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + dir, remote.AddressEnv + "=box", remote.HintAddressEnv + "=vm1:prod"}
+	if out, err := gone.CombinedOutput(); err != nil || string(out) != "devopsy: blocked\ndevopsy: | $ devopsy @box domains\n" {
+		t.Errorf("in a removed directory (%v): %q", err, out)
 	}
 	for _, lv := range []string{"loud", "debug", "trace"} {
 		if out, code := runDevopsy(t, dir, nil, "--say", lv, "x"); code != 2 || !strings.HasPrefix(out, "devopsy: error: --say takes no "+lv+"\ndevopsy: | usage: devopsy --say info|warning|error ") {
