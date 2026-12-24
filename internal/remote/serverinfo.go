@@ -232,6 +232,9 @@ type DoorFacts struct {
 	// Listeners are the host's TCP listeners every container reaches (DoorListeners), from the
 	// firewall's root read.
 	Listeners []string `json:"listeners,omitempty"`
+	// BuildersNoDNS is the network mode of the admin's config for the builders when their RUN
+	// steps find no name by it: bridge or cni, with no dns setting; else empty.
+	BuildersNoDNS string `json:"builders_no_dns,omitempty"`
 	// Keyless are the project users with no key that still hold something, read by the deploy
 	// user.
 	Keyless []KeylessUser `json:"keyless,omitempty"`

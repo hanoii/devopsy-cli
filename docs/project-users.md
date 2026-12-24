@@ -827,7 +827,11 @@ none of it for them:
   project's builder is made. A `[dns]` section in it replaces Docker's
   DNS for the `RUN` steps of the project users' builds, so it has to
   name its `nameservers`. A `networkMode` of `bridge` or `cni` in it
-  needs such a section: Docker's DNS does not answer there;
+  needs such a section: Docker's DNS does not answer there, and
+  `--server-info` warns when it is missing, once the server has a
+  project user. A builder already made keeps the file as it was, so the
+  warning also offers the command that removes the stopped builders, for
+  the next builds to make again;
 - the server's CA store (`/etc/ssl/certs/ca-certificates.crt` on Debian
   and Ubuntu), which the door trusts when it reads and copies an image.
 

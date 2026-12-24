@@ -419,7 +419,7 @@ var namesDNS = regexp.MustCompile(`(?m)^\s*(\[\s*["']?dns["']?\s*\]|["']?dns["']
 // no step. One its config names it keeps (from BuildKit 0.24), and its steps share its container's
 // loopback.
 func builderConfig(space string) ([]byte, error) {
-	config, err := os.ReadFile(filepath.Join(door.BuildxConfigOf(space), "buildkitd.default.toml"))
+	config, err := os.ReadFile(buildersConfigOf(space))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
@@ -427,6 +427,31 @@ func builderConfig(space string) ([]byte, error) {
 		return config, nil
 	}
 	return append(config, "\n[dns]\nnameservers = [\"127.0.0.11\"]\n"...), nil
+}
+
+// buildersConfigOf is the admin's config for the project users' builders in space, buildx's
+// default one.
+func buildersConfigOf(space string) string {
+	return filepath.Join(door.BuildxConfigOf(space), "buildkitd.default.toml")
+}
+
+// networkModeSet finds a BuildKit network mode that gives RUN steps a network of BuildKit's own,
+// where Docker's resolver does not answer.
+var networkModeSet = regexp.MustCompile(`(?m)^[^#\n]*\bnetworkMode["']?\s*=\s*["'](bridge|cni)["']`)
+
+// buildersNoDNS is the network mode the admin's config for the builders in space sets (bridge or
+// cni) with no dns setting, so that their RUN steps find no name, else "": what builderConfig
+// adds, Docker's resolver, does not answer there. A config that does not read is "", each build's
+// to say.
+func buildersNoDNS(space string) string {
+	config, err := os.ReadFile(buildersConfigOf(space))
+	if err != nil || namesDNS.Match(config) {
+		return ""
+	}
+	if m := networkModeSet.FindSubmatch(config); m != nil {
+		return string(m[1])
+	}
+	return ""
 }
 
 // builderContainer is project's builder's container's restart policy, and whether it has one

@@ -148,7 +148,8 @@ func toolFix(door bool) report.Remedy {
 	return toolsFix
 }
 
-// doorFacts are the server's door, nil with none: its space's mount, its users, the host's
+// doorFacts are the server's door, nil with none: its space's mount, its users, whether its
+// builders' config leaves their RUN steps with no DNS (buildersNoDNS), the host's
 // listeners from read, the root read of the firewall ("" when none was made), and, with
 // pieces, which of its host pieces differ from this devopsy's and sshd's state
 // (doorPiecesStale).
@@ -157,7 +158,7 @@ func doorFacts(read string, pieces bool) *remote.DoorFacts {
 	if err != nil || d == nil || d.Space == "" {
 		return nil
 	}
-	f := &remote.DoorFacts{Space: d.Space, Users: len(d.Users)}
+	f := &remote.DoorFacts{Space: d.Space, Users: len(d.Users), BuildersNoDNS: buildersNoDNS(d.Space)}
 	if err := spaceGuarded(d.Space); err != nil {
 		f.Unguarded = err.Error()
 	}
@@ -219,6 +220,19 @@ func doorStaleLines(stale []string) []string {
 		lines = append(lines, "while the sudo rule differs, the door's lines in the activity log can lack their op: the rule on the host might not pass it to the door")
 	}
 	return lines
+}
+
+// buildersNoDNSWarning is what the builders' config in space, which sets the network mode mode
+// with no dns setting (buildersNoDNS), leaves project users' builds without, and its fix: the
+// setting, then the builders removed, since a builder keeps the config it was made with. Only
+// the stopped ones are, never one a build runs on.
+func buildersNoDNSWarning(space, mode string) ([]string, report.Remedy) {
+	config := buildersConfigOf(space)
+	return []string{"the RUN steps of project users' builds have no DNS",
+			config + " sets networkMode to " + mode + ", where Docker's DNS does not answer, and has no [dns] section",
+			"a builder already made keeps the config it was made with, and one removed is made again by its project's next build, with an empty cache"},
+		report.Fix("in that file, add a [dns] section whose nameservers the builds can reach (for example nameservers = [\"192.0.2.53\"]), then, as the deploy user and between builds, remove the builders, which skips any with a build running:",
+			"env "+remote.QuoteWord("BUILDX_CONFIG="+door.BuildxConfigOf(space))+" docker buildx rm --all-inactive --force")
 }
 
 // sshdBehindLines is the warning of an sshd that has not read its config since it last changed
@@ -711,6 +725,10 @@ func serverInfoReport(info remote.ServerInfo, host, ref, local string, now time.
 		}
 		if dr.StaleUnread != "" {
 			warn("the door's pieces on the host were not checked: " + dr.StaleUnread)
+		}
+		if dr.BuildersNoDNS != "" && dr.Users > 0 {
+			lines, fix := buildersNoDNSWarning(dr.Space, dr.BuildersNoDNS)
+			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: lines, Remedies: []report.Remedy{fix}})
 		}
 		if len(dr.Listeners) > 0 {
 			es = append(es, remote.StatusEntry{Level: remote.StatusWarning, Key: key, Lines: append([]string{"every container reaches what the host listens on beyond loopback"}, dr.Listeners...),

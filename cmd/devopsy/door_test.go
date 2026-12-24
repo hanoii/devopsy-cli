@@ -1121,6 +1121,31 @@ func TestBuilderConfigNamesTheResolver(t *testing.T) {
 	}
 }
 
+// The builders' config is told as leaving RUN steps with no DNS only where it sets a network mode
+// of BuildKit's own and no resolver.
+func TestBuildersNoDNS(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ admin, want string }{
+		"no config":                 {"", ""},
+		"a mirror":                  {"[registry.\"mirror.example.com\"]\n  http = true\n", ""},
+		"bridge":                    {"[worker.oci]\n  networkMode = \"bridge\"\n", "bridge"},
+		"cni":                       {"[worker.oci]\n  networkMode = 'cni'\n", "cni"},
+		"bridge as a dotted key":    {"worker.oci.networkMode = \"bridge\"\n", "bridge"},
+		"bridge and a resolver":     {"[worker.oci]\n  networkMode = \"bridge\"\n[dns]\n  nameservers = [\"192.0.2.53\"]\n", ""},
+		"bridge commented out":      {"[worker.oci]\n  # networkMode = \"bridge\"\n", ""},
+		"bridge, dns commented out": {"[worker.oci]\n  networkMode = \"bridge\"\n# [dns]\n", "bridge"},
+		"the host's network":        {"[worker.oci]\n  networkMode = \"host\"\n", ""},
+	} {
+		space := t.TempDir()
+		if c.admin != "" {
+			write(t, buildersConfigOf(space), c.admin, 0o644)
+		}
+		if got := buildersNoDNS(space); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // A builder whose inspect fails is not a builder gone: its container and its cache stay.
 func TestDoorKeepsABuildersCacheWhenItsInspectFails(t *testing.T) {
 	t.Parallel()

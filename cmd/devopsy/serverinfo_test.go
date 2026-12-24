@@ -369,6 +369,11 @@ func TestServerInfoReport(t *testing.T) {
 		{"door listeners", func(i *remote.ServerInfo) {
 			i.Door = &remote.DoorFacts{Space: "/space", Listeners: []string{"0.0.0.0:5432 (postgres)"}}
 		}, "", "every container reaches what the host listens on beyond loopback\n0.0.0.0:5432 (postgres)|make each listen on 127.0.0.1"},
+		// The builders' config leaves RUN steps with no DNS: the file, and the builders to make
+		// again.
+		{"door builders with no DNS", func(i *remote.ServerInfo) {
+			i.Door = &remote.DoorFacts{Space: "/space", Users: 1, BuildersNoDNS: "cni"}
+		}, "", "the RUN steps of project users' builds have no DNS\n/space/buildx/buildkitd.default.toml sets networkMode to cni, where Docker's DNS does not answer, and has no [dns] section\na builder already made keeps the config it was made with|$ env BUILDX_CONFIG=/space/buildx docker buildx rm --all-inactive --force"},
 		// Project users on a host that shows them every user's processes: what it exposes, and
 		// the setup that hides them, as the fix.
 		{"door processes shown", func(i *remote.ServerInfo) {
