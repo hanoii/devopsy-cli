@@ -825,6 +825,42 @@ none of it for them:
 - the server's CA store (`/etc/ssl/certs/ca-certificates.crt` on Debian
   and Ubuntu), which the door trusts when it reads and copies an image.
 
+### Behind a proxy
+
+On a server that reaches the Internet through an HTTP proxy ([Behind an
+HTTP proxy](servers.md#behind-an-http-proxy)), project users get the
+proxy of the deploy user's Docker client: `proxies.default` in the
+deploy user's `~/.docker/config.json`. The door gives it to what fetches
+their images, to their builds and containers, and to the vets, and reads
+nothing else of that file. A proxy in a project user's own Docker config
+or login environment changes none of this: whoever sets the proxy could
+redirect the door's downloads.
+
+- A service's `environment:` and a build's `args:` still win over the
+  server's proxy, for that container or that build's `RUN` steps, each
+  variable set in both cases (`HTTP_PROXY` and `http_proxy`).
+- A container that makes an HTTP request to another container names it in
+  its own `NO_PROXY` and `no_proxy`, or the request goes to the proxy
+  ([Behind an HTTP proxy](servers.md#behind-an-http-proxy)).
+- The proxy has to listen on another machine, or on one of the server's
+  own addresses that is not loopback. The door's firewall keeps the
+  door's fetches off loopback and off containers, so a proxy on
+  `127.0.0.1` or in a container on a Docker network does not work.
+- A proxy on the server itself has to refuse the server's loopback, its
+  containers' networks and the metadata addresses, or send everything
+  to another proxy: the firewall cannot see what a proxy connects to for
+  a project's containers.
+- The proxy's address must hold no login: every project user could read
+  it in its containers. With a login there, or a `config.json` that
+  cannot be opened or does not read as Docker's, the door refuses every
+  project user with [`W0014`](codes.md#w0014).
+- When the server's proxy is added, changed or removed, a project's next
+  build or fetch makes its builder again, without its build cache. While
+  one of the project's builds runs, that build or fetch waits up to a
+  minute and is then refused. It works once the running build has ended.
+- A container keeps the proxy it was created with until it is created
+  again (`up -d --force-recreate`).
+
 ## Shared networks, roles and vets
 
 A project user's entry is a file of the deploy user's,

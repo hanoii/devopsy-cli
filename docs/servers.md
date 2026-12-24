@@ -91,6 +91,9 @@ client gives every container that user creates the proxy, as
 HTTP clients follow them for every request, a container's requests to
 another container included. The server's list names no project's
 services: a project's own containers say what they reach directly.
+Project users get the same proxy with nothing more to set, as long as it
+listens on neither loopback nor a container's address
+([Behind a proxy](project-users.md#behind-a-proxy)).
 
 - A container that makes an HTTP request to another container names it in
   its own `NO_PROXY` and `no_proxy` (for example `NO_PROXY: app` on a

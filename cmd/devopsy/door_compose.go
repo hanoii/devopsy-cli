@@ -683,7 +683,7 @@ func (s *doorSide) regrant(entries []string) error {
 	if s.policy.UID == "" {
 		return errors.New("no project user to give " + strings.Join(entries, ", ") + " back to")
 	}
-	if err := ensureUtilImageWith(context.Background(), s.real); err != nil {
+	if err := ensureUtilImageWith(context.Background(), s.real, s.networkEnv()); err != nil {
 		return err
 	}
 	args := slices.Concat([]string{"run", "--rm", "--network", "none"}, door.RootUtil())

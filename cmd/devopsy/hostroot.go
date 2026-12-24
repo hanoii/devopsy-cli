@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -99,7 +100,7 @@ func (r hostRun) dockerArgs() []string {
 // run readies the util image, then runs r, its stdout into stdout and its stderr devopsy's:
 // an error readying the image comes as it is, and a failed run as failed words it.
 func (r hostRun) run(stdout io.Writer, failed func(error) error) error {
-	if err := ensureUtilImageWith(context.Background(), cmp.Or(r.Docker, "docker")); err != nil {
+	if err := ensureUtilImageWith(context.Background(), cmp.Or(r.Docker, "docker"), os.Environ()); err != nil {
 		return err
 	}
 	return r.runReady(context.Background(), stdout, failed)
@@ -125,7 +126,7 @@ func (r hostRun) read(ctx context.Context, build bool, building string, stdout i
 		if !dockerHere(dockerInfoWith(ctx, cmp.Or(r.Docker, "docker"))) {
 			return errNotThisHost
 		}
-		if err := ensureUtilImageSaying(ctx, building, cmp.Or(r.Docker, "docker")); err != nil {
+		if err := ensureUtilImageSaying(ctx, building, cmp.Or(r.Docker, "docker"), os.Environ()); err != nil {
 			return err
 		}
 		return r.runReady(ctx, stdout, failed)

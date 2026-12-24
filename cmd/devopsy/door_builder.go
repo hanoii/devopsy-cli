@@ -33,6 +33,9 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	// the repository config the project user put in it, which can name a program (a promisor
 	// remote's uploadpack) git then runs as the deploy user, Docker's socket in hand.
 	b := []string{"BUILDX_CONFIG=" + door.BuildxConfigOf(s.policy.Space), "BUILDX_BUILDER=" + name, "BUILDX_GIT_INFO=false", "BUILDX_GIT_LABELS=false"}
+	// The server's proxy for the clients this runs on the host: imagetools' reads and copies, and
+	// a build's tokens, which BuildKit asks its client for.
+	b = append(b, s.proxy.env()...)
 	env := builderEnv(s.env, s.policy.Space)
 	// Every docker call here is quiet, its words in the refusal alone: a look whose failure is an
 	// answer, or a make another use won (a lost race), says nothing, as its words would read as
@@ -54,7 +57,11 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 			return true, false, dockerFailed("docker buildx inspect", err)
 		}
 		policy, booted := builderContainer(probe, s.policy.Project)
-		return true, madeRight(string(out), network, policy, booted), nil
+		proxy, err := builderProxy(s.policy.Space, s.policy.Project)
+		if err != nil {
+			return true, false, err
+		}
+		return true, madeRight(string(out), network, policy, booted, proxy, s.proxy.driverOpts()), nil
 	}
 	// Its network, made again when a prune took it, and its container on it (builderBootable).
 	network_ := func() error {
@@ -67,7 +74,8 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	// its boot's look (network_).
 	create := func() error {
 		err := madeOrThere(func() ([]byte, error) {
-			return probe("buildx", "create", "--name", name, "--driver", "docker-container", "--driver-opt", "network="+network, "--driver-opt", "restart-policy=no")
+			// BuildKit pulls a build's images itself, by its container's own proxy.
+			return probe(append([]string{"buildx", "create", "--name", name, "--driver", "docker-container", "--driver-opt", "network=" + network, "--driver-opt", "restart-policy=no"}, s.proxy.driverArgs()...)...)
 		}, func() bool {
 			_, ok, _ := right()
 			return ok
@@ -84,7 +92,7 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	switch {
 	case ok:
 	case there || leftoverThere(probe, s.policy.Project):
-		// Made otherwise (on the default bridge, restarted by Docker), or a container and cache
+		// Made otherwise (on the default bridge, restarted by Docker, with another proxy), or a container and cache
 		// of its name left with no builder (a boot racing a key's removal), which a builder
 		// made anew would take, a removed key's cache with them: removed and made again
 		// (repairUnder), so that no build boots or runs on it meanwhile.

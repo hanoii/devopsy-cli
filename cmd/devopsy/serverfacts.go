@@ -411,7 +411,7 @@ func parseDockerInfo(out []byte, d *remote.DockerFacts) error {
 		name, _, _ := strings.Cut(o, ",")
 		d.Security = append(d.Security, strings.TrimPrefix(name, "name="))
 	}
-	d.Proxy = cmp.Or(info.HTTPSProxy, info.HTTPProxy)
+	d.Proxy = noLogin(cmp.Or(info.HTTPSProxy, info.HTTPProxy))
 	return nil
 }
 
@@ -427,29 +427,17 @@ func dockerConfigDir() string {
 
 // clientProxies are the proxies config.json in dir gives the containers its client creates,
 // those naming one, by the daemon they are for; none when the file is missing or unreadable,
-// which gives containers none either.
+// which gives containers none either. A login in one is masked.
 func clientProxies(dir string) []remote.ClientProxy {
-	file := filepath.Join(dir, "config.json")
-	data, err := os.ReadFile(file)
+	proxies, err := dockerProxies(dir)
 	if err != nil {
 		return nil
 	}
-	var c struct {
-		Proxies map[string]struct {
-			HTTPProxy  string `json:"httpProxy"`
-			HTTPSProxy string `json:"httpsProxy"`
-			AllProxy   string `json:"allProxy"`
-			NoProxy    string `json:"noProxy"`
-		} `json:"proxies"`
-	}
-	if json.Unmarshal(data, &c) != nil {
-		return nil
-	}
 	var ps []remote.ClientProxy
-	for _, k := range sortedKeysOf(c.Proxies) {
-		p := c.Proxies[k]
-		if proxy := cmp.Or(p.HTTPSProxy, p.HTTPProxy, p.AllProxy); proxy != "" {
-			ps = append(ps, remote.ClientProxy{For: k, File: file, Proxy: proxy, NoProxy: p.NoProxy})
+	for _, k := range sortedKeysOf(proxies) {
+		p := proxies[k]
+		if proxy := cmp.Or(p["httpsProxy"], p["httpProxy"], p["allProxy"]); proxy != "" {
+			ps = append(ps, remote.ClientProxy{For: k, File: filepath.Join(dir, "config.json"), Proxy: noLogin(proxy), NoProxy: p["noProxy"]})
 		}
 	}
 	return ps

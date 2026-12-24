@@ -25,21 +25,23 @@ import (
 // harmless: a build tags the image only once complete, and the image a
 // rebuild replaced is removed without -f, so one a container still runs
 // stays.
-func ensureUtilImage(ctx context.Context) error { return ensureUtilImageWith(ctx, "docker") }
+func ensureUtilImage(ctx context.Context) error {
+	return ensureUtilImageWith(ctx, "docker", os.Environ())
+}
 
-// ensureUtilImageWith is ensureUtilImage through the docker given: the door's own, for
-// its grants.
-func ensureUtilImageWith(ctx context.Context, docker string) error {
-	return ensureUtilImageSaying(ctx, "building "+remote.UtilImage, docker)
+// ensureUtilImageWith is ensureUtilImage through the docker given, a build of it under env: the
+// door's own, for its grants, which has the server's proxy to give it (networkEnv).
+func ensureUtilImageWith(ctx context.Context, docker string, env []string) error {
+	return ensureUtilImageSaying(ctx, "building "+remote.UtilImage, docker, env)
 }
 
 // ensureUtilImageSaying is ensureUtilImageWith saying building, before a build, as its caller
 // words why it needs the image where nothing else said so (the setup's plan).
-func ensureUtilImageSaying(ctx context.Context, building, docker string) error {
+func ensureUtilImageSaying(ctx context.Context, building, docker string, env []string) error {
 	out, err := exec.CommandContext(ctx, docker, "image", "inspect", "-f", "{{.Id}} {{.Created}}", remote.UtilImage).Output()
 	if err != nil {
 		report.Info(building)
-		if err := buildUtilImage(ctx, false, docker); err != nil {
+		if err := buildUtilImage(ctx, false, docker, env); err != nil {
 			return fmt.Errorf("building %s: %w", remote.UtilImage, err)
 		}
 		return nil
@@ -51,7 +53,7 @@ func ensureUtilImageSaying(ctx context.Context, building, docker string) error {
 		return nil
 	}
 	report.Info("updating " + remote.UtilImage + ", built over a week ago")
-	if err := buildUtilImage(ctx, true, docker); err != nil {
+	if err := buildUtilImage(ctx, true, docker, env); err != nil {
 		if ctx.Err() != nil {
 			return interrupted(ctx, err)
 		}
@@ -71,7 +73,7 @@ func ensureUtilImageSaying(ctx context.Context, building, docker string) error {
 // never a pipe: a docker that exits before reading it (its daemon down)
 // would raise SIGPIPE, which interruptible takes for the operator's
 // interrupt, cancelling the whole command.
-func buildUtilImage(ctx context.Context, refresh bool, docker string) error {
+func buildUtilImage(ctx context.Context, refresh bool, docker string, env []string) error {
 	f, err := os.CreateTemp("", "devopsy-util-*.Dockerfile")
 	if err != nil {
 		return err
@@ -86,7 +88,7 @@ func buildUtilImage(ctx context.Context, refresh bool, docker string) error {
 	}
 	cmd := exec.CommandContext(ctx, docker, remote.BuildUtilImageArgs(refresh)...)
 	cmd.Stdin = f
-	ran := dockerSaying(cmd, docker, os.Environ())
+	ran := dockerSaying(cmd, docker, env)
 	cmd.Stdout = io.Discard // the image's id
 	return ran(cmd.Run())
 }

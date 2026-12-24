@@ -85,8 +85,8 @@ func doorGroupHeld() error {
 
 // doorServes says why the server's door can serve none of its users, nil when it can or it has
 // none: the one judgment of everything the door reads of the server before a request, not of
-// its caller (its settings and its users' entries, a space, the release settings, the release
-// root), for the door's refusal (refuseSettings) and the admin's --project-users and
+// its caller (its settings and its users' entries, a space, the server's proxy, the release
+// settings, the release root), for the door's refusal (refuseSettings) and the admin's --project-users and
 // --server-info alike (sayDoorUnread, ServerInfo.DoorUnread), which then say the same.
 func doorServes() error {
 	d, err := remote.ServerDoor()
@@ -106,6 +106,13 @@ func doorServes() error {
 		if _, _, err := readProjectID(door.ProjectIDFileOf(remote.DoorDir(), u.Project)); err != nil {
 			return err
 		}
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	if _, err := serverProxy(home); err != nil {
+		return err
 	}
 	r, err := remote.ReleaseSettings()
 	if err != nil {
@@ -506,13 +513,17 @@ func runDoor(args []string) int {
 	if err != nil {
 		return refuseSettings(report.Default(), doorWho, refusal, err)
 	}
+	proxy, err := serverProxy(home)
+	if err != nil {
+		return refuseSettings(report.Default(), doorWho, refusal, err)
+	}
 	claims, err := projectClaims(claimsStoreUnder(releases.Root, nil), policy.Project)
 	if err != nil {
 		return doorRefused(refusal, fmt.Errorf("refused: the project's uid claims: %w", err))
 	}
 	policy.ProjectUIDs = claimedUIDs(claims)
 	policy.EnvUID = func(name string) (uint32, bool) { return envUID(claims, name) }
-	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), unrecorded: unrecorded, asked: asked, bound: bound}
+	side := &doorSide{handedOver: handedOver(args), policy: policy, claims: claims, uidRoot: releases.Root, imagesRoot: releases.Root, real: realDocker(), env: os.Environ(), proxy: proxy, vets: settings.Vets, keysAt: keysAt, keysFile: remote.DoorKeysFile(doorWho), unrecorded: unrecorded, asked: asked, bound: bound}
 	lines := activity.DoorLines
 	if settings.ActivityLines != nil {
 		lines = *settings.ActivityLines
@@ -971,18 +982,30 @@ func (s *doorSide) writeLogins(config string) (string, error) {
 		}
 	}
 	dir := door.LoginsDirOf(s.policy.Space, s.policy.Project)
-	return dir, s.whileAUser(func() error { return writeAuths(dir, auths) })
+	return dir, s.whileAUser(func() error { return writeAuths(dir, auths, s.proxy) })
 }
 
-// writeAuths writes a project's logins' directory, dir, holding auths alone.
-func writeAuths(dir string, auths map[string]map[string]string) error {
+// writeAuths writes a project's logins' directory, dir, holding auths alone and, when the
+// server has one, its proxy, which a build's RUN steps get.
+func writeAuths(dir string, auths map[string]map[string]string, proxy dockerProxy) error {
 	if err := doorDir(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
+	return writeDockerConfig(dir, map[string]any{"auths": auths}, proxy)
+}
+
+// writeDockerConfig writes dir, a Docker config directory of the door's, holding config and the
+// server's proxy (nil for none) alone: renamed into place, so that a request beside this one
+// reads one file or the other, whole. dir's parent is its caller's: the space itself for one,
+// which every project user goes through.
+func writeDockerConfig(dir string, config map[string]any, proxy dockerProxy) error {
 	if err := doorDir(dir, 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(map[string]any{"auths": auths})
+	if proxy != nil {
+		config["proxies"] = map[string]dockerProxy{"default": proxy}
+	}
+	data, err := json.Marshal(config)
 	if err != nil {
 		return err
 	}
@@ -1008,17 +1031,34 @@ func profileArgs(profiles string) []string {
 // composeEnv is the environment every compose the door runs gets: compose reads its logins,
 // helpers and plugins from DOCKER_CONFIG, the deploy user's own ~/.docker when unset, so a
 // build gets the project's logins (from its docker config, config) and anything else an empty
-// one.
+// one, or one with the server's proxy alone, which compose gives the containers it creates.
 func (s *doorSide) composeEnv(config string, build bool) ([]string, error) {
-	dir, err := s.emptyConfig()
+	of := s.noLogins
 	if build {
-		dir, err = s.logins(config)
+		of = func() (string, error) { return s.logins(config) }
 	}
+	dir, err := of()
 	if err != nil {
 		return nil, err
 	}
 	return append(slices.Clone(s.env), "DOCKER_CONFIG="+dir), nil
 }
+
+// noLogins is a Docker config directory for a compose that needs no logins: emptyConfig's, or on
+// a server with a proxy a directory of its own (<space>/docker-proxy) holding that proxy.
+func (s *doorSide) noLogins() (string, error) {
+	if s.proxy == nil {
+		return s.emptyConfig()
+	}
+	dir := filepath.Join(s.policy.Space, "docker-proxy")
+	return dir, writeDockerConfig(dir, map[string]any{}, s.proxy)
+}
+
+// networkEnv is the door's environment with the server's proxy, for a vet and
+// the util image's builds; registry clients and a project's builds get it with their builder's
+// environment (builder). Never in s.env, compose's at every other verb: a name set there is one exec and run could no longer be given by name alone
+// (door.TakeEnvValues).
+func (s *doorSide) networkEnv() []string { return append(slices.Clone(s.env), s.proxy.env()...) }
 
 // emptyConfig is a Docker config directory with nothing in it, the deploy user's and closed to
 // writes (<space>/docker-empty), for a compose that needs no logins.

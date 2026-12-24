@@ -301,13 +301,14 @@ func runLanes(n int) (int, error) {
 // deploy user's login shell, a port closed on the second server, devopsy's
 // firewall and its stand-in metadata service, an activity log a test made.
 func resetLane(l lane) {
-	_, _ = docker("exec", l.operator, "sh", "-c", "pkill -x devopsy; pkill -x ssh; pkill -x script; iptables -F; tc qdisc del dev eth0 root 2>/dev/null; rm -f "+sshConfigKey+" "+sshConfigKey+".pub; true")
+	_, _ = docker("exec", l.operator, "sh", "-c", "pkill -x devopsy; pkill -x ssh; pkill -x script; pkill -x tinyproxy; iptables -F; tc qdisc del dev eth0 root 2>/dev/null; rm -f "+sshConfigKey+" "+sshConfigKey+".pub; true")
 	_, _ = docker("exec", l.server, "sh", "-c", remote.FirewallRemove())
 	_, _ = docker("exec", l.server, "sh", "-c", "ip link del srvfwmd0 2>/dev/null; docker rm -f srvfw-md >/dev/null 2>&1; tc qdisc del dev eth0 root 2>/dev/null; usermod -s /bin/sh devopsy; rm -f /etc/devopsy/deploy-user; rm -rf "+activityDir+"; userdel -r admin2 2>/dev/null; c=/home/devopsy/.config/devopsy; rm -rf $c/activity; [ ! -e $c/server.yaml.e2e-made ] || rm -f $c/server.yaml $c/server.yaml.e2e-made; [ ! -e $c/config.yaml.e2e-made ] || rm -f $c/config.yaml $c/config.yaml.e2e-made; for m in $(awk '$2 ~ \"^/home/devopsy/\" {print $2}' /proc/mounts); do umount -l \"$m\"; done; true")
 	_, _ = docker("exec", l.server2(), "sh", "-c", "iptables -F INPUT; rm -rf "+activityDir+"; c=/home/devopsy/.config/devopsy; rm -rf $c/activity; [ ! -e $c/server.yaml.e2e-made ] || rm -f $c/server.yaml $c/server.yaml.e2e-made; true")
 	// The door server's vet held (doorVetHold), a compose a test's user stalled
 	// (doorStalledCompose), and the mounts a test made below the door's space
 	// (TestDoorReflinks' XFS), never the space's own: none there when the lane has no door server.
+	_, _ = docker("exec", "devopsy-e2e-door-"+l.run, "sh", "-c", doorProxyUndo)
 	_, _ = docker("exec", "devopsy-e2e-door-"+l.run, "sh", "-c", "pkill -9 -u devopsy -f '"+doorStalledCompose+"'; rm -f /etc/devopsy/deploy-user "+doorVetHold+"; rm -rf "+activityDir+"; c=/home/devopsy/.config/devopsy; rm -rf $c/activity; [ ! -e $c/server.yaml.e2e-made ] || rm -f $c/server.yaml $c/server.yaml.e2e-made; for m in $(awk '$2 ~ \"^"+doorSpace+"/.\" || $2 ~ \"^/var/tmp/door\" {print $2}' /proc/mounts | sort -r); do umount -l \"$m\"; done; true")
 	// A shutdown's record, gate and project users' holds a test left and its start still running
 	// (TestShutdownStepE2E): --server-info warns of a record no start took or a hold left, and a
