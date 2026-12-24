@@ -57,11 +57,11 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 			return true, false, dockerFailed("docker buildx inspect", err)
 		}
 		policy, booted := builderContainer(probe, s.policy.Project)
-		proxy, err := builderProxy(s.policy.Space, s.policy.Project)
+		made, err := readBuilder(s.policy.Space, s.policy.Project)
 		if err != nil {
 			return true, false, err
 		}
-		return true, madeRight(string(out), network, policy, booted, proxy, s.proxy.driverOpts()), nil
+		return true, madeRight(string(out), network, policy, booted, made, s.proxy.driverOpts()), nil
 	}
 	// Its network, made again when a prune took it, and its container on it (builderBootable).
 	network_ := func() error {
@@ -73,9 +73,19 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	// create records the builder, quiet (a lost race says nothing), its network made after, at
 	// its boot's look (network_).
 	create := func() error {
-		err := madeOrThere(func() ([]byte, error) {
+		config, err := builderConfig(s.policy.Space)
+		if err != nil {
+			return fmt.Errorf("could not be made: %w", err)
+		}
+		// buildx copies it into its record.
+		file, err := tempFile(config)
+		if err != nil {
+			return fmt.Errorf("could not be made: %w", err)
+		}
+		defer os.Remove(file)
+		err = madeOrThere(func() ([]byte, error) {
 			// BuildKit pulls a build's images itself, by its container's own proxy.
-			return probe(append([]string{"buildx", "create", "--name", name, "--driver", "docker-container", "--driver-opt", "network=" + network, "--driver-opt", "restart-policy=no"}, s.proxy.driverArgs()...)...)
+			return probe(append([]string{"buildx", "create", "--name", name, "--driver", "docker-container", "--driver-opt", "network=" + network, "--driver-opt", "restart-policy=no", "--buildkitd-config", file}, s.proxy.driverArgs()...)...)
 		}, func() bool {
 			_, ok, _ := right()
 			return ok
@@ -92,10 +102,11 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 	switch {
 	case ok:
 	case there || leftoverThere(probe, s.policy.Project):
-		// Made otherwise (on the default bridge, restarted by Docker, with another proxy), or a container and cache
-		// of its name left with no builder (a boot racing a key's removal), which a builder
-		// made anew would take, a removed key's cache with them: removed and made again
-		// (repairUnder), so that no build boots or runs on it meanwhile.
+		// Made otherwise (on the default bridge, restarted by Docker, with another proxy, with
+		// no resolver named), or a container and cache of its name left with no builder (a boot
+		// racing a key's removal), which a builder made anew would take, a removed key's cache
+		// with them: removed and made again (repairUnder), so that no build boots or runs on it
+		// meanwhile.
 		// Its refusal says which step stopped it: the wait (it stays as it is), a look (it does
 		// not read), the removal (it stays) or the make (it is gone).
 		err := repairUnder(s.policy.Space, s.policy.Project, s.builderTiming(), func() (bool, error) {
@@ -126,6 +137,20 @@ func (s *doorSide) ensureBuilder() ([]string, error) {
 }
 
 var composeProfile = regexp.MustCompile(`^(\*|[a-zA-Z0-9][a-zA-Z0-9_.-]*)$`)
+
+// tempFile is a file of its own holding data, its caller's to remove.
+func tempFile(data []byte) (string, error) {
+	f, err := os.CreateTemp("", "devopsy-door-*")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
 
 // unlinkedFile is a descriptor that survives exec on a file with no name.
 func unlinkedFile(data []byte) (int, error) {

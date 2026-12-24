@@ -328,7 +328,7 @@ esac
 		t.Fatal(err)
 	}
 	defer stopper.Close()
-	write(t, filepath.Join(door.BuildxConfigOf(space), "instances", "devopsy-shop"), `{"Name":"devopsy-shop","Driver":"docker-container"}`, 0o644)
+	write(t, filepath.Join(door.BuildxConfigOf(space), "instances", "devopsy-shop"), builderRecordRight, 0o644)
 	start := time.Now()
 	if err := removeBuilder(docker, nil, space, "devopsy-shop"); err != nil {
 		t.Fatal(err)
@@ -366,7 +366,7 @@ func TestBuilderRemovalOutlastsALockWait(t *testing.T) {
 	space := filepath.Join(dir, "space")
 	log := filepath.Join(dir, "docker.log")
 	record := filepath.Join(door.BuildxConfigOf(space), "instances", "devopsy-shop")
-	write(t, record, `{"Name":"devopsy-shop","Driver":"docker-container"}`, 0o644)
+	write(t, record, builderRecordRight, 0o644)
 	docker := filepath.Join(dir, "docker")
 	write(t, docker, `#!/bin/sh
 echo "$*" >>`+log+`

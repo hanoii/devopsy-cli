@@ -445,10 +445,11 @@ func writeTimes(times map[string]float64) {
 }
 
 // start runs the image as role (server or operator) in a container
-// named name, reached as role on l's network, with devopsy.
+// named name, reached as role on l's network, and as <role>.example.internal: Docker in a server
+// asks the network's DNS no name without a dot. With devopsy.
 func (l lane) start(name, role string) error {
 	runID, _, _ := strings.Cut(l.run, "-")
-	args := slices.Concat([]string{"run", "-d", "--privileged", "--name", name}, runLabels(runID), []string{"--hostname", role, "--network", l.network, "--network-alias", role})
+	args := slices.Concat([]string{"run", "-d", "--privileged", "--name", name}, runLabels(runID), []string{"--hostname", role, "--network", l.network, "--network-alias", role, "--network-alias", role + ".example.internal"})
 	if role != "operator" {
 		args = append(args, "-v", "/var/lib/docker")
 	}

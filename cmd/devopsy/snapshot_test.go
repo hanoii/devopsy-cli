@@ -2925,8 +2925,7 @@ func TestReleaseSnapshotCases(t *testing.T) {
 
 // waitReleaseTars waits until nothing of the setup's server runs: on Linux every process working
 // under its release root or carrying the setup's DOCKER_LOG (a release's detached tar, a cancelled
-// release's script still settling), by /proc, elsewhere a detached release-tar, by ps -E (its
-// environment, the same DOCKER_LOG).
+// release's script still settling), by /proc, elsewhere every one carrying it, by ps -E.
 func (s *syncSetup) waitReleaseTars() {
 	s.t.Helper()
 	for start := time.Now(); ; time.Sleep(100 * time.Millisecond) {
@@ -2969,7 +2968,7 @@ func (s *syncSetup) serverRuns() string {
 	if len(procs) == 0 {
 		out, _ := exec.Command("ps", "-E", "-A", "-o", "command=").Output()
 		for _, line := range strings.Split(string(out), "\n") {
-			if strings.Contains(line, "release-tar") && strings.Contains(line, "DOCKER_LOG="+s.log) {
+			if strings.Contains(line, "DOCKER_LOG="+s.log) {
 				return line
 			}
 		}

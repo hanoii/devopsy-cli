@@ -958,10 +958,10 @@ esac
 // its id, on Docker's default bridge, which every container shares, one project's build step
 // reaches another's builder and what its build listens on, and one Docker restarts comes back
 // after a reboot with no build to stop it. A builder made otherwise (on that bridge, restarted
-// by Docker, its container's own policy, never buildx's words) is made again, under its lock
-// exclusive: beside a running build of another environment the remake waits, says so and
-// removes nothing, and a wait that sees another build make it again ends there. One never
-// booted (no container) is judged by its network alone. A container and cache of its name left
+// by Docker, its container's own policy, never buildx's words, or with no resolver named for its
+// steps) is made again, under its lock exclusive: beside a running build of another environment
+// the remake waits, says so and removes nothing, and a wait that sees another build make it
+// again ends there. One never booted (no container) is judged by its record alone. A container and cache of its name left
 // with no builder go before one is made anew. Its settings stay the door's.
 func TestDoorBuildsOnTheProjectsBuilder(t *testing.T) {
 	t.Parallel()
@@ -977,7 +977,7 @@ case "$*" in
   'network ls -q --no-trunc --filter name=^devopsy-shop-build$') if [ -e `+dir+`/net ]; then echo netid; fi ;;
   "container inspect --format "*) [ -e `+policy+` ] && cat `+policy+` ;;
   "buildx create "*) echo "Driver Options: network=\"${8#network=}\" restart-policy=\"${10#restart-policy=}\"" >`+made+`; rm -f `+policy+`
-    mkdir -p "$BUILDX_CONFIG/instances" && : >"$BUILDX_CONFIG/instances/devopsy-shop" ;;
+    mkdir -p "$BUILDX_CONFIG/instances" && printf '{"Nodes":[{"Files":{"buildkitd.toml":"%s"}}]}' "$(base64 <"${12}" | tr -d '\n')" >"$BUILDX_CONFIG/instances/devopsy-shop" ;;
   "buildx rm "*) rm -f `+made+` `+policy+` `+dir+`/state "$BUILDX_CONFIG/instances/devopsy-shop" ;;
   "volume inspect "*) [ -e `+dir+`/state ] ;;
   "rm -f "*) rm -f `+policy+` ;;
@@ -1003,11 +1003,18 @@ esac
 			t.Errorf("a build's environment: %q", env)
 		}
 		// One request reads it once, for every claim and build it makes.
-		got, _ := os.ReadFile(log)
-		if again, err := side.builder(); err != nil || !slices.Equal(again, env) || readString(log) != string(got) {
+		got := readString(log)
+		if again, err := side.builder(); err != nil || !slices.Equal(again, env) || readString(log) != got {
 			t.Errorf("the builder read again in one request (%v):\n%s", err, readString(log))
 		}
-		return string(got), nil
+		// The config's file is a temporary one, gone once buildx copied it.
+		config := regexp.MustCompile(`(--buildkitd-config) (\S+)`)
+		for _, m := range config.FindAllStringSubmatch(got, -1) {
+			if _, err := os.Stat(m[2]); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the builder's config is left behind: %v", err)
+			}
+		}
+		return config.ReplaceAllString(got, "$1 F"), nil
 	}
 	container := space + " container inspect --format {{.HostConfig.RestartPolicy.Name}} buildx_buildkit_devopsy-shop0\n"
 	// Its boot's look (builderBootable), once its record is right: the network's id, and the
@@ -1018,7 +1025,7 @@ esac
 	inspect := space + " buildx inspect devopsy-shop\n" + container
 	// A look for a container and cache of its name left with no builder: none.
 	leftover := container + space + " volume inspect buildx_buildkit_devopsy-shop0_state\n"
-	create := space + " buildx create --name devopsy-shop --driver docker-container --driver-opt network=devopsy-shop-build --driver-opt restart-policy=no\n"
+	create := space + " buildx create --name devopsy-shop --driver docker-container --driver-opt network=devopsy-shop-build --driver-opt restart-policy=no --buildkitd-config F\n"
 	if got, err := build(); err != nil || got != leftover+create+boot+space+" network create devopsy-shop-build\n" {
 		t.Errorf("the first build (%v) asked:\n%s", err, got)
 	}
@@ -1047,6 +1054,12 @@ esac
 		if got, err := build(); err != nil || got != remade {
 			t.Errorf("a builder %s (%v), asked:\n%s", name, err, got)
 		}
+	}
+	// Made before devopsy named its steps' resolver.
+	write(t, filepath.Join(space, "instances", "devopsy-shop"), `{"Nodes":[{"DriverOpts":{"network":"devopsy-shop-build"}}]}`, 0o644)
+	write(t, policy, "no\n", 0o644)
+	if got, err := build(); err != nil || got != remade {
+		t.Errorf("a builder whose steps ask Google's resolver (%v), asked:\n%s", err, got)
 	}
 	// A container and cache left with no builder (a boot racing a key's removal) go before a
 	// builder is made anew, which would take them, a removed key's cache with them: under its
@@ -1081,6 +1094,33 @@ esac
 	running.Close()
 }
 
+// builderRecordRight is buildx's record of a builder of shop's as devopsy makes it, its config "[dns]".
+const builderRecordRight = `{"Name":"devopsy-shop","Driver":"docker-container","Nodes":[{"Files":{"buildkitd.toml":"W2Ruc10K"}}]}`
+
+// A builder's config names Docker's resolver for its RUN steps, which BuildKit would otherwise
+// replace with Google's, and keeps what the admin set for every builder, its own resolver too.
+func TestBuilderConfigNamesTheResolver(t *testing.T) {
+	t.Parallel()
+	const own = "\n[dns]\nnameservers = [\"127.0.0.11\"]\n"
+	mirror := "[registry.\"mirror.example.com\"]\n  http = true"
+	for name, c := range map[string]struct{ admin, want string }{
+		"no config of the admin's":     {"", own},
+		"a mirror":                     {mirror, mirror + own},
+		"a resolver":                   {mirror + "\n[dns]\n  nameservers = [\"192.0.2.53\"]\n", mirror + "\n[dns]\n  nameservers = [\"192.0.2.53\"]\n"},
+		"a resolver as a dotted key":   {"dns.nameservers = [\"192.0.2.53\"]\n", "dns.nameservers = [\"192.0.2.53\"]\n"},
+		"a resolver commented out":     {"# [dns]\n", "# [dns]\n" + own},
+		"a registry with dns its name": {"[registry.\"dns\"]\n", "[registry.\"dns\"]\n" + own},
+	} {
+		space := t.TempDir()
+		if c.admin != "" {
+			write(t, filepath.Join(door.BuildxConfigOf(space), "buildkitd.default.toml"), c.admin, 0o644)
+		}
+		if got, err := builderConfig(space); err != nil || string(got) != c.want {
+			t.Errorf("%s: %v\n%s\nwant:\n%s", name, err, got, c.want)
+		}
+	}
+}
+
 // A builder whose inspect fails is not a builder gone: its container and its cache stay.
 func TestDoorKeepsABuildersCacheWhenItsInspectFails(t *testing.T) {
 	t.Parallel()
@@ -1090,7 +1130,7 @@ func TestDoorKeepsABuildersCacheWhenItsInspectFails(t *testing.T) {
 	space := filepath.Join(dir, "space")
 	// The builder is there by everything but the first inspect: buildx's record of it, its
 	// listing, its container (running, as devopsy makes it) and its state volume.
-	write(t, filepath.Join(door.BuildxConfigOf(space), "instances", "devopsy-shop"), `{"Name":"devopsy-shop","Driver":"docker-container"}`, 0o644)
+	write(t, filepath.Join(door.BuildxConfigOf(space), "instances", "devopsy-shop"), builderRecordRight, 0o644)
 	docker := filepath.Join(dir, "docker")
 	write(t, docker, `#!/bin/sh
 echo "$*" >>`+log+`
@@ -1133,7 +1173,7 @@ case "$*" in
     echo 'Driver Options: network="devopsy-shop-build" restart-policy="no"' ;;
   'container inspect --format {{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}} buildx_buildkit_devopsy-shop0') echo netid ;;
   'network ls -q --no-trunc --filter name=^devopsy-shop-build$') echo netid ;;
-  "container inspect --format "*) mkdir -p "$(dirname `+record+`)"; : >`+record+`; : >`+looked+`; echo no ;;
+  "container inspect --format "*) mkdir -p "$(dirname `+record+`)"; echo '`+builderRecordRight+`' >`+record+`; : >`+looked+`; echo no ;;
   "buildx create "*) echo 'ERROR: existing instance for "devopsy-shop" but no append mode' >&2; exit 1 ;;
   "volume inspect "*|"network inspect "*) ;;
 esac
@@ -1164,13 +1204,13 @@ func TestDoorBuilderBootsOnItsNetworkMadeAgain(t *testing.T) {
 	net, attached := filepath.Join(dir, "net"), filepath.Join(dir, "attached")
 	write(t, attached, "old\n", 0o644)
 	record := filepath.Join(door.BuildxConfigOf(space), "instances", "devopsy-shop")
-	write(t, record, `{"Name":"devopsy-shop","Driver":"docker-container"}`, 0o644)
+	write(t, record, builderRecordRight, 0o644)
 	docker := filepath.Join(dir, "docker")
 	write(t, docker, `#!/bin/sh
 echo "$*" >>`+log+`
 case "$*" in
   "buildx inspect devopsy-shop") [ -e `+record+` ] && echo 'Driver Options: network="devopsy-shop-build" restart-policy="no"' ;;
-  "buildx create "*) mkdir -p "$BUILDX_CONFIG/instances" && : >`+record+` ;;
+  "buildx create "*) mkdir -p "$BUILDX_CONFIG/instances" && echo '`+builderRecordRight+`' >`+record+` ;;
   "buildx rm devopsy-shop") rm -f `+record+` `+attached+` ;;
   'container inspect --format {{range .NetworkSettings.Networks}}{{.NetworkID}} {{end}} buildx_buildkit_devopsy-shop0') [ -e `+attached+` ] && cat `+attached+` ;;
   'network ls -q --no-trunc --filter name=^devopsy-shop-build$') if [ -e `+net+` ]; then cat `+net+`; fi ;;
@@ -1206,7 +1246,7 @@ func TestDoorSaysABuilderRemovedAndNotMadeAgainIsGone(t *testing.T) {
 	log := filepath.Join(dir, "docker.log")
 	space := filepath.Join(dir, "space")
 	record := filepath.Join(door.BuildxConfigOf(space), "instances", "devopsy-shop")
-	write(t, record, `{"Name":"devopsy-shop","Driver":"docker-container"}`, 0o644)
+	write(t, record, builderRecordRight, 0o644)
 	docker := filepath.Join(dir, "docker")
 	write(t, docker, `#!/bin/sh
 echo "$*" >>`+log+`

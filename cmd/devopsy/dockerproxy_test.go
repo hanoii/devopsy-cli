@@ -222,10 +222,11 @@ case "$*" in
         esac
         opts="$opts${opts:+,}\"${o%%=*}\":\"${o#*=}\""
       fi
+      [ "$1" = --buildkitd-config ] && config=$(base64 <"$2" | tr -d '\n')
       shift
     done
     mkdir -p "$BUILDX_CONFIG/instances"
-    printf '{"Name":"devopsy-shop","Driver":"docker-container","Nodes":[{"Name":"devopsy-shop0","DriverOpts":{%s}}]}' "$opts" >"$BUILDX_CONFIG/instances/devopsy-shop" ;;
+    printf '{"Name":"devopsy-shop","Driver":"docker-container","Nodes":[{"Name":"devopsy-shop0","DriverOpts":{%s},"Files":{"buildkitd.toml":"%s"}}]}' "$opts" "$config" >"$BUILDX_CONFIG/instances/devopsy-shop" ;;
   "buildx rm "*) rm -f "$BUILDX_CONFIG/instances/devopsy-shop" ;;
   "network ls "*) echo netid ;;
   *) exit 1 ;;
