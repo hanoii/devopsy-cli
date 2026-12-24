@@ -59,14 +59,16 @@ iptables -I DOCKER-USER 1 -d `+ip[0]+` -j REJECT`); code != 0 {
     user: "${DEVOPSY_UID:?}:${DEVOPSY_UID:?}"
     security_opt: [no-new-privileges]
     environment: {HTTP_PROXY: "http://own.example.com:1"}
+    volumes: [./mnt/data:/d]
+    labels: {devopsy.mnt.owner: user}
     command: [sleep, infinity]
 `, map[string]string{
 		".devopsy/config.yaml": "project: " + name + "\ndefaults:\n  mode: build\n  release: deploy\n  rollback: deploy\nenvironments:\n  prod: {}\n",
 		".devopsy/Dockerfile":  "FROM " + image + "\nRUN wget -q -O /reached http://" + reg + "/v2/ && echo \"$HTTP_PROXY\" >/built\n",
 	})
 	commitAll(t, dir)
-	if out, code := op(t, dir, "devopsy @prod --release 2>&1"); code == 0 {
-		t.Fatalf("the control: a release reached the registry with no proxy:\n%s", out)
+	if out, code := op(t, dir, "devopsy @prod --release 2>&1"); code == 0 || !strings.Contains(out, reg) || !strings.Contains(out, "connection refused") {
+		t.Fatalf("the control: a release with no proxy did not fail to reach the registry (%d):\n%s", code, out)
 	}
 	if out, code := doorRoot(t, `set -e
 cd /home/devopsy
@@ -80,6 +82,9 @@ chown devopsy .docker/config.json`); code != 0 {
 	if out, code := op(t, dir, "devopsy @prod --release 2>&1"); code != 0 {
 		logs, _ := op(t, "/", "tail -20 /tmp/doorproxy.log")
 		t.Fatalf("a release through the proxy (%d):\n%s\nthe proxy's log:\n%s", code, out, logs)
+	}
+	if out, code := doorAs(t, "devopsy-"+name, "echo x >"+doorSpace+"/mnt/"+name+"-prod/data/f"); code != 0 {
+		t.Errorf("the project user no longer reaches its data through the space (%d): %s", code, out)
 	}
 	if out, _ := doorRoot(t, "docker exec "+name+"-prod-web-1 sh -c 'cat /built; echo $HTTP_PROXY'"); strings.TrimSpace(out) != proxy+"\n"+proxy {
 		t.Errorf("a RUN step's proxy, then its container's, want %s twice:\n%s", proxy, out)

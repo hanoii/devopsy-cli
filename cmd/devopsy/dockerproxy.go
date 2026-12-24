@@ -28,8 +28,7 @@ var proxyKeys = []struct {
 	{"allProxy", "ALL_PROXY", true},
 }
 
-// dockerProxy is one of config.json's proxies: its proxyKeys that are set. The keys Docker does
-// not give a proxy by are left out.
+// dockerProxy is one of config.json's proxies: its proxyKeys that are set, and no other key.
 type dockerProxy map[string]string
 
 // set says whether p names a proxy: a noProxy alone sends nothing anywhere.
@@ -79,38 +78,38 @@ func (p dockerProxy) driverArgs() []string {
 }
 
 // dockerProxies are the proxies config.json in dir gives its Docker client, by the daemon each is
-// for ("default" for any), and nothing else of the file; none when it is missing.
+// for ("default" for any), and nothing else of the file; none when it is missing or empty, which
+// Docker's client takes as no config.
 func dockerProxies(dir string) (map[string]dockerProxy, error) {
 	file := filepath.Join(dir, "config.json")
 	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) || err == nil && len(data) == 0 {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var c struct {
-		Proxies map[string]map[string]any `json:"proxies"`
+	// The errors never hold json's own words, which can be a value of the file's.
+	if !json.Valid(data) {
+		return nil, fmt.Errorf("%s is not JSON", file)
 	}
-	// The error's own words can hold a value of the file's.
+	// A struct, as Docker's own: its keys are read in any case.
+	var c struct {
+		Proxies map[string]struct {
+			HTTPProxy, HTTPSProxy, NoProxy, FTPProxy, AllProxy string
+		}
+	}
 	if json.Unmarshal(data, &c) != nil {
-		return nil, fmt.Errorf("%s: not JSON, or its proxies: are not as Docker reads them", file)
+		return nil, fmt.Errorf("%s: proxies, or a value in it, is not of the type Docker reads", file)
 	}
 	proxies := map[string]dockerProxy{}
-	for daemon, given := range c.Proxies {
-		p := dockerProxy{}
-		for _, k := range proxyKeys {
-			switch v := given[k.key].(type) {
-			case nil:
-			case string:
-				if v != "" {
-					p[k.key] = v
-				}
-			default:
-				return nil, fmt.Errorf("%s: proxies.%s.%s is not a string", file, daemon, k.key)
+	for daemon, p := range c.Proxies {
+		proxies[daemon] = dockerProxy{}
+		for key, v := range map[string]string{"httpProxy": p.HTTPProxy, "httpsProxy": p.HTTPSProxy, "noProxy": p.NoProxy, "ftpProxy": p.FTPProxy, "allProxy": p.AllProxy} {
+			if v != "" {
+				proxies[daemon][key] = v
 			}
 		}
-		proxies[daemon] = p
 	}
 	return proxies, nil
 }
@@ -131,7 +130,7 @@ func serverProxy(home string) (dockerProxy, error) {
 	}
 	for _, k := range proxyKeys {
 		if k.address && strings.Contains(p[k.key], "@") {
-			return nil, fmt.Errorf("%s: proxies.default.%s holds a login, which every project user could read in its containers: give the proxy's address without one", filepath.Join(dir, "config.json"), k.key)
+			return nil, fmt.Errorf("%s: proxies.default.%s has a login (the part before @), which every project user could read in its containers: remove the login", filepath.Join(dir, "config.json"), k.key)
 		}
 	}
 	return p, nil

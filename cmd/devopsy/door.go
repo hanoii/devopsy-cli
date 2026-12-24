@@ -988,21 +988,22 @@ func (s *doorSide) writeLogins(config string) (string, error) {
 // writeAuths writes a project's logins' directory, dir, holding auths alone and, when the
 // server has one, its proxy, which a build's RUN steps get.
 func writeAuths(dir string, auths map[string]map[string]string, proxy dockerProxy) error {
-	config := map[string]any{"auths": auths}
-	if proxy != nil {
-		config["proxies"] = map[string]dockerProxy{"default": proxy}
-	}
-	return writeDockerConfig(dir, config)
-}
-
-// writeDockerConfig writes dir, a Docker config directory of the door's, holding config alone:
-// renamed into place, so that a request beside this one reads one file or the other, whole.
-func writeDockerConfig(dir string, config map[string]any) error {
 	if err := doorDir(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
+	return writeDockerConfig(dir, map[string]any{"auths": auths}, proxy)
+}
+
+// writeDockerConfig writes dir, a Docker config directory of the door's, holding config and the
+// server's proxy (nil for none) alone: renamed into place, so that a request beside this one
+// reads one file or the other, whole. dir's parent is its caller's: the space itself for one,
+// which every project user goes through.
+func writeDockerConfig(dir string, config map[string]any, proxy dockerProxy) error {
 	if err := doorDir(dir, 0o700); err != nil {
 		return err
+	}
+	if proxy != nil {
+		config["proxies"] = map[string]dockerProxy{"default": proxy}
 	}
 	data, err := json.Marshal(config)
 	if err != nil {
@@ -1032,10 +1033,11 @@ func profileArgs(profiles string) []string {
 // build gets the project's logins (from its docker config, config) and anything else an empty
 // one, or one with the server's proxy alone, which compose gives the containers it creates.
 func (s *doorSide) composeEnv(config string, build bool) ([]string, error) {
-	dir, err := s.noLogins()
+	of := s.noLogins
 	if build {
-		dir, err = s.logins(config)
+		of = func() (string, error) { return s.logins(config) }
 	}
+	dir, err := of()
 	if err != nil {
 		return nil, err
 	}
@@ -1049,7 +1051,7 @@ func (s *doorSide) noLogins() (string, error) {
 		return s.emptyConfig()
 	}
 	dir := filepath.Join(s.policy.Space, "docker-proxy")
-	return dir, writeDockerConfig(dir, map[string]any{"proxies": map[string]dockerProxy{"default": s.proxy}})
+	return dir, writeDockerConfig(dir, map[string]any{}, s.proxy)
 }
 
 // networkEnv is the door's environment with the server's proxy, for what the door starts that

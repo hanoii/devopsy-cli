@@ -355,12 +355,17 @@ func builderNodes(out []byte) map[string]builderNode {
 	return nodes
 }
 
+// builderRecord is buildx's record of project's builder in space.
+func builderRecord(space, project string) string {
+	return filepath.Join(door.BuildxConfigOf(space), "instances", door.BuilderOf(project))
+}
+
 // builderRecorded says whether buildx has project's builder in space: buildx's own record of
 // it (<BUILDX_CONFIG>/instances/<builder>, made by buildx create, removed by buildx rm), the one
 // answer that tells a builder gone from a look that failed, which is an error; one project's
 // alone, where buildx ls would load every project's builder, and wait on a builder that hangs.
 func builderRecorded(space, project string) (bool, error) {
-	_, err := os.Stat(filepath.Join(door.BuildxConfigOf(space), "instances", door.BuilderOf(project)))
+	_, err := os.Stat(builderRecord(space, project))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -371,7 +376,7 @@ func builderRecorded(space, project string) (bool, error) {
 // container, by buildx's record of it (builderRecorded): the proxy it was made with, the only
 // ones devopsy gives. A record that does not read as buildx writes one has none.
 func builderProxy(space, project string) (map[string]string, error) {
-	data, err := os.ReadFile(filepath.Join(door.BuildxConfigOf(space), "instances", door.BuilderOf(project)))
+	data, err := os.ReadFile(builderRecord(space, project))
 	if err != nil {
 		return nil, err
 	}

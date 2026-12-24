@@ -104,17 +104,18 @@ A server that reaches the Internet only through an HTTP proxy needs it in
 four places: apt, for installs and unattended upgrades, which run with no
 proxy in their environment; Docker's daemon, for its pulls; the deploy
 user's Docker client, which passes it to every container and build that user
-makes, and from which project users get it; and the login environment, which
-every SSH session gets, devopsy --upgrade among what runs there. Each leaves
-loopback (localhost, 127.0.0.1, ::1) and the hosts to reach without the
-proxy out of it: curl and libcurl send even localhost to a proxy unless its
-list names it. A project's own services never go in the list, since each
-container names those it reaches itself. The proxy's address carries no
-login: the login environment is every user's to read, and every container's
-environment shows it. With project users, it is no loopback address either,
-and no container's: their firewall keeps devopsy's downloads for them off
-both. --server-info shows the daemon's proxy and the containers' under
-docker, and warns when one is set without the other.
+makes, and where devopsy reads it for project users; and the login
+environment, which every SSH session gets, devopsy --upgrade among what runs
+there. Each leaves loopback (localhost, 127.0.0.1, ::1) and the hosts to
+reach without the proxy out of it: curl and libcurl send even localhost to a
+proxy unless its list names it. A project's own services never go in the
+list, since each container names those it reaches itself. The proxy's
+address carries no login: the login environment is every user's to read, and
+every container's environment shows it. On a server with project users, the
+proxy also listens on neither loopback nor a container's address, since the
+firewall keeps what devopsy fetches for project users off both: one of the
+server's other addresses works. --server-info shows the daemon's proxy and
+the containers' under docker, and warns when one is set without the other.
 
 Run each step as root on the server, Debian or Ubuntu with systemd. The
 deploy user is the Unix user devopsy logs in as, which must exist. A step's

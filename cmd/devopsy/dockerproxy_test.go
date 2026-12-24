@@ -30,16 +30,18 @@ func TestServerProxy(t *testing.T) {
 		want   dockerProxy
 		err    string
 	}{
-		"no file":          {},
+		"no file": {},
+		"keys in another case, as Docker reads them": {config: `{"Proxies":{"default":{"HTTPProxy":"http://proxy.example.com:3128"}}}`, want: dockerProxy{"httpProxy": "http://proxy.example.com:3128"}},
+		"an empty object":  {config: "{}"},
 		"no proxies":       {config: `{"auths":{"registry.example.com":{"auth":"eA=="}}}`},
 		"a noProxy alone":  {config: `{"proxies":{"default":{"noProxy":"localhost"}}}`},
 		"another daemon's": {config: `{"proxies":{"tcp://vm2.example.com:2376":{"httpProxy":"http://proxy.example.com:3128"}}}`},
 		"the how-to's": {config: `{"auths":{"registry.example.com":{"auth":"eA=="}},"credsStore":"pass","proxies":{"default":` + strings.TrimSuffix(testProxyJSON, "}") + `,"other":"x"}}}`,
 			want: testProxy},
-		"a login":         {config: `{"proxies":{"default":{"httpsProxy":"http://alice:s3cret@proxy.example.com:3128"}}}`, err: "proxies.default.httpsProxy holds a login"},
-		"a login, no URL": {config: `{"proxies":{"default":{"httpProxy":"alice:s3cret%@proxy.example.com:3128"}}}`, err: "proxies.default.httpProxy holds a login"},
-		"not JSON":        {config: `{"proxies": s3cret`, err: "not JSON"},
-		"not a string":    {config: `{"proxies":{"default":{"httpProxy":["s3cret"]}}}`, err: "proxies.default.httpProxy is not a string"},
+		"a login":         {config: `{"proxies":{"default":{"httpsProxy":"http://alice:s3cret@proxy.example.com:3128"}}}`, err: "proxies.default.httpsProxy has a login"},
+		"a login, no URL": {config: `{"proxies":{"default":{"httpProxy":"alice:s3cret%@proxy.example.com:3128"}}}`, err: "proxies.default.httpProxy has a login"},
+		"not JSON":        {config: `{"proxies": s3cret`, err: "is not JSON"},
+		"not a string":    {config: `{"proxies":{"default":{"httpProxy":["s3cret"]}}}`, err: "not of the type Docker reads"},
 	} {
 		home := t.TempDir()
 		if c.config != "" {
@@ -55,6 +57,35 @@ func TestServerProxy(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "s3cret") {
 			t.Errorf("%s: %v, want %q and no value", name, err, c.err)
 		}
+	}
+}
+
+// An empty config.json names no proxy, as Docker's client reads it with no complaint: a server
+// that has one serves its project users as with none.
+func TestServerProxyOfAnEmptyConfig(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	write(t, filepath.Join(home, ".docker", "config.json"), "", 0o600)
+	if p, err := serverProxy(home); err != nil || p != nil {
+		t.Errorf("an empty config: %v (%v), want no proxy", p, err)
+	}
+}
+
+// The Docker config a compose gets on a server with a proxy leaves the space's own mode as
+// --project-users setup set it: every project user goes through the space to its entries, its
+// clones and its work directories, and closed to them, none of its reads there works.
+func TestDoorProxyConfigLeavesTheSpaceOpen(t *testing.T) {
+	t.Parallel()
+	space := filepath.Join(t.TempDir(), "space")
+	if err := os.Mkdir(space, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	side := &doorSide{policy: door.Policy{Project: "shop", Space: space}, proxy: testProxy}
+	if _, err := side.composeEnv("", false); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(space); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("the space after a compose with the server's proxy is %v (%v), want 0755", fi.Mode().Perm(), err)
 	}
 }
 
