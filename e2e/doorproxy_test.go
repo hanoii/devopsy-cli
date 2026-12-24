@@ -24,7 +24,7 @@ true`
 // fall back to Docker Hub past the mirror; the proxy runs on the operator, another machine to
 // the server. The control: with no proxy named, the same release fails.
 func TestDoorThroughAProxy(t *testing.T) {
-	const name = "doorproxy"
+	const name, proxyLog = "doorproxy", "/var/log/tinyproxy/tinyproxy.log"
 	doorUser(t, name)
 	ips, code := doorRoot(t, "getent hosts mirror operator | awk '{print $1}'")
 	ip := strings.Fields(ips)
@@ -37,8 +37,10 @@ func TestDoorThroughAProxy(t *testing.T) {
 		doorRoot(t, doorProxyUndo)
 		op(t, "/", "pkill -x tinyproxy; true")
 	})
-	if out, code := op(t, "/", `printf 'User nobody\nGroup nogroup\nPort 3128\nTimeout 60\nMaxClients 100\nLogLevel Connect\nLogFile "/tmp/doorproxy.log"\n' >/tmp/doorproxy.conf
-rm -f /tmp/doorproxy.log; install -o nobody /dev/null /tmp/doorproxy.log; tinyproxy -c /tmp/doorproxy.conf`); code != 0 {
+	// Its package's own paths: a host with AppArmor's profile of tinyproxy (Ubuntu 26.04, GitHub's
+	// runner) holds the one in this container to them.
+	if out, code := op(t, "/", `printf 'User tinyproxy\nGroup tinyproxy\nPort 3128\nTimeout 60\nMaxClients 100\nLogLevel Connect\nLogFile "`+proxyLog+`"\n' >/etc/tinyproxy/tinyproxy.conf
+rm -f `+proxyLog+`; tinyproxy`); code != 0 {
 		t.Fatalf("the proxy (%d): %s", code, out)
 	}
 	// The door's clients on the host, and every container, its builder among them: Docker's
@@ -80,7 +82,7 @@ chown devopsy .docker/config.json`); code != 0 {
 		t.Fatalf("the deploy user's proxy (%d): %s", code, out)
 	}
 	if out, code := op(t, dir, "devopsy @prod --release 2>&1"); code != 0 {
-		logs, _ := op(t, "/", "tail -20 /tmp/doorproxy.log")
+		logs, _ := op(t, "/", "tail -20 "+proxyLog)
 		t.Fatalf("a release through the proxy (%d):\n%s\nthe proxy's log:\n%s", code, out, logs)
 	}
 	if out, code := doorAs(t, "devopsy-"+name, "echo x >"+doorSpace+"/mnt/"+name+"-prod/data/f"); code != 0 {
@@ -95,7 +97,7 @@ chown devopsy .docker/config.json`); code != 0 {
 	if out, _ := doorRoot(t, "docker exec "+name+"-prod-own-1 sh -c 'echo $HTTP_PROXY'"); strings.TrimSpace(out) != "http://own.example.com:1" {
 		t.Errorf("a service's own proxy lost to the server's: %s", out)
 	}
-	if logs, code := op(t, "/", "cat /tmp/doorproxy.log"); code != 0 || !strings.Contains(logs, "/v2/library/busybox/manifests/") {
+	if logs, code := op(t, "/", "cat "+proxyLog); code != 0 || !strings.Contains(logs, "/v2/library/busybox/manifests/") {
 		t.Errorf("the proxy saw no manifest asked (%d):\n%s", code, logs)
 	}
 }
