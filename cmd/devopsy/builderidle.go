@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,10 +58,11 @@ func builderEnv(base []string, space string) []string {
 // restart policy (policy, "" with no container: never booted), is one devopsy makes: on its
 // own network, and restarted by nothing, so a reboot or a restart of Docker mid-build leaves it
 // stopped. A builder with no container is judged by its network alone: a claim never boots
-// it, and would otherwise remake it at every claim. Its proxy, by the options buildx recorded
-// (recorded, builderProxy), is the server's now (want), or none when the server has none.
-func madeRight(inspected, network, policy string, container bool, recorded, want map[string]string) bool {
-	if !strings.Contains(inspected, `network="`+network+`"`) || !maps.Equal(recorded, want) {
+// it, and would otherwise remake it at every claim. As buildx recorded it (made), its proxy is
+// the server's now (proxy), or none when the server has none, and its BuildKit's config names
+// the resolver of its RUN steps (builderConfig).
+func madeRight(inspected, network, policy string, container bool, made builderMade, proxy map[string]string) bool {
+	if !strings.Contains(inspected, `network="`+network+`"`) || !maps.Equal(made.proxy, proxy) || !namesDNS.Match(made.config) {
 		return false
 	}
 	return !container || policy == "no" || policy == ""
@@ -372,27 +374,57 @@ func builderRecorded(space, project string) (bool, error) {
 	return err == nil, err
 }
 
-// builderProxy is the options of project's builder in space that set a variable of its
-// container, by buildx's record of it (builderRecorded): the proxy it was made with, the only
-// ones devopsy gives. A record that does not read as buildx writes one has none.
-func builderProxy(space, project string) (map[string]string, error) {
+// builderMade is what a builder was made with: the options that set a variable of its container
+// (proxy: devopsy gives no others), and its BuildKit's config.
+type builderMade struct {
+	proxy  map[string]string
+	config []byte
+}
+
+// readBuilder is what project's builder in space was made with, by buildx's record of it
+// (builderRecorded). A record that does not read as buildx writes one has nothing.
+func readBuilder(space, project string) (builderMade, error) {
+	made := builderMade{proxy: map[string]string{}}
 	data, err := os.ReadFile(builderRecord(space, project))
 	if err != nil {
-		return nil, err
+		return made, err
 	}
 	var record struct {
-		Nodes []struct{ DriverOpts map[string]string }
+		Nodes []struct {
+			DriverOpts map[string]string
+			Files      map[string][]byte
+		}
 	}
 	_ = json.Unmarshal(data, &record)
-	opts := map[string]string{}
 	for _, n := range record.Nodes {
 		for k, v := range n.DriverOpts {
 			if strings.HasPrefix(k, buildkitOptPrefix) {
-				opts[k] = v
+				made.proxy[k] = v
 			}
 		}
+		made.config = append(made.config, n.Files["buildkitd.toml"]...)
 	}
-	return opts, nil
+	return made, nil
+}
+
+// namesDNS finds BuildKit's dns setting in a config of its own.
+var namesDNS = regexp.MustCompile(`(?m)^\s*(\[\s*["']?dns["']?\s*\]|["']?dns["']?\s*[.=])`)
+
+// builderConfig is the config a builder's BuildKit is made with: the admin's
+// (<space>/buildx/buildkitd.default.toml, which buildx reads only when it is given none), and
+// Docker's resolver on the builder's network for its RUN steps, unless the admin's names one.
+// BuildKit drops a loopback resolver it finds in its container's resolv.conf, the only one there,
+// for Google's: a name only the server's own DNS answers, its proxy's for one, is then found by
+// no step. One its config names it keeps, and its steps share its container's loopback.
+func builderConfig(space string) ([]byte, error) {
+	config, err := os.ReadFile(filepath.Join(door.BuildxConfigOf(space), "buildkitd.default.toml"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if namesDNS.Match(config) {
+		return config, nil
+	}
+	return append(config, "\n[dns]\nnameservers = [\"127.0.0.11\"]\n"...), nil
 }
 
 // builderContainer is project's builder's container's restart policy, and whether it has one

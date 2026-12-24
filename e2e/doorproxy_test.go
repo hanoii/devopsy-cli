@@ -26,12 +26,13 @@ true`
 func TestDoorThroughAProxy(t *testing.T) {
 	const name, proxyLog = "doorproxy", "/var/log/tinyproxy/tinyproxy.log"
 	doorUser(t, name)
-	ips, code := doorRoot(t, "getent hosts mirror operator | awk '{print $1}'")
-	ip := strings.Fields(ips)
-	if code != 0 || len(ip) != 2 {
+	ips, code := doorRoot(t, "getent hosts mirror | awk '{print $1; exit}'")
+	ip := strings.TrimSpace(ips)
+	if code != 0 || ip == "" {
 		t.Skipf("no mirror on this lane (%d): %s", code, ips)
 	}
-	reg, proxy := ip[0]+":5000", "http://"+ip[1]+":3128"
+	// The proxy by a name only the server's own DNS answers, as an office's is.
+	reg, proxy := ip+":5000", "http://operator:3128"
 	image := reg + "/library/busybox:1.37"
 	t.Cleanup(func() {
 		doorRoot(t, doorProxyUndo)
@@ -46,8 +47,8 @@ rm -f `+proxyLog+`; tinyproxy`); code != 0 {
 	// The door's clients on the host, and every container, its builder among them: Docker's
 	// daemon keeps its way to the mirror, for the builder's own image.
 	if out, code := doorRoot(t, `set -e
-iptables -I OUTPUT 1 -d `+ip[0]+` -m owner --gid-owner devopsy-door -j REJECT
-iptables -I DOCKER-USER 1 -d `+ip[0]+` -j REJECT`); code != 0 {
+iptables -I OUTPUT 1 -d `+ip+` -m owner --gid-owner devopsy-door -j REJECT
+iptables -I DOCKER-USER 1 -d `+ip+` -j REJECT`); code != 0 {
 		t.Fatalf("closing the way to the registry (%d): %s", code, out)
 	}
 	dir := doorProject(t, name, `services:
