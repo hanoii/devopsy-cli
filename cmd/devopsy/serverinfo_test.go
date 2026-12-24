@@ -130,7 +130,7 @@ func TestHostContainers(t *testing.T) {
 // What --server-info prints of the facts, and what it warns about: a
 // healthy server says nothing; each problem is one warning with its fix.
 // clientProxies reads the proxies config.json gives containers, those naming one, by the
-// daemon they are for, and none from a file that is missing or not JSON.
+// daemon they are for, a login in one masked, and none from a file that is missing or not JSON.
 func TestClientProxies(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -140,12 +140,12 @@ func TestClientProxies(t *testing.T) {
 	file := filepath.Join(dir, "config.json")
 	if err := os.WriteFile(file, []byte(`{"auths":{"registry.example.com":{"auth":"eA=="}},"proxies":{
 		"tcp://docker.example.com:2376":{"httpProxy":"http://other.example.com:8080"},
-		"default":{"httpProxy":"http://proxy.example.com:8080","httpsProxy":"http://proxy.example.com:3128","noProxy":"localhost"},
+		"default":{"httpProxy":"http://proxy.example.com:8080","httpsProxy":"http://alice:s3cret@proxy.example.com:3128","noProxy":"localhost"},
 		"tcp://none.example.com:2376":{"noProxy":"localhost"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	want := []remote.ClientProxy{
-		{For: "default", File: file, Proxy: "http://proxy.example.com:3128", NoProxy: "localhost"},
+		{For: "default", File: file, Proxy: "http://***@proxy.example.com:3128", NoProxy: "localhost"},
 		{For: "tcp://docker.example.com:2376", File: file, Proxy: "http://other.example.com:8080"},
 	}
 	if ps := clientProxies(dir); !slices.Equal(ps, want) {

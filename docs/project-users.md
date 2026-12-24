@@ -825,6 +825,32 @@ none of it for them:
 - the server's CA store (`/etc/ssl/certs/ca-certificates.crt` on Debian
   and Ubuntu), which the door trusts when it reads and copies an image.
 
+### Behind a proxy
+
+On a server that reaches the Internet through an HTTP proxy ([Behind an
+HTTP proxy](servers.md#behind-an-http-proxy)), project users get the
+proxy of the deploy user's Docker client: `proxies.default` in the
+deploy user's `~/.docker/config.json`. The door gives it to what fetches
+their images, to their builds and containers, and to the vets, and reads
+nothing else of that file. A proxy in a project user's own Docker config
+or environment changes none of this: whoever sets the proxy could
+redirect the door's downloads.
+
+- A service's `environment:` and a build's `args:` still win over the
+  server's proxy, for that container or that build's `RUN` steps.
+- The proxy listens on another machine, or on one of the server's own
+  addresses that is not loopback (Docker's bridge address, for one). The
+  door's firewall keeps it off loopback and off containers, so a proxy
+  on `127.0.0.1` or in a container on a Docker network does not work.
+- The proxy's address holds no login: every project user could read it
+  in its containers. With one there, or with a file that is not JSON,
+  the door refuses every project user with [`W0014`](codes.md#w0014).
+- When the proxy changes, a project's next build or fetch makes its
+  builder again, without its build cache. While one of its builds runs,
+  that waits up to a minute, then is refused until the build ends.
+- A container keeps the proxy it was created with until it is created
+  again (`up -d --force-recreate`).
+
 ## Shared networks, roles and vets
 
 A project user's entry is a file of the deploy user's,

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,9 +57,10 @@ func builderEnv(base []string, space string) []string {
 // restart policy (policy, "" with no container: never booted), is one devopsy makes: on its
 // own network, and restarted by nothing, so a reboot or a restart of Docker mid-build leaves it
 // stopped. A builder with no container is judged by its network alone: a claim never boots
-// it, and would otherwise remake it at every claim.
-func madeRight(inspected, network, policy string, container bool) bool {
-	if !strings.Contains(inspected, `network="`+network+`"`) {
+// it, and would otherwise remake it at every claim. Its proxy, by the options buildx recorded
+// (recorded, builderProxy), is the server's now (want), or none when the server has none.
+func madeRight(inspected, network, policy string, container bool, recorded, want map[string]string) bool {
+	if !strings.Contains(inspected, `network="`+network+`"`) || !maps.Equal(recorded, want) {
 		return false
 	}
 	return !container || policy == "no" || policy == ""
@@ -363,6 +365,29 @@ func builderRecorded(space, project string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// builderProxy is the options of project's builder in space that set a variable of its
+// container, by buildx's record of it (builderRecorded): the proxy it was made with, the only
+// ones devopsy gives. A record that does not read as buildx writes one has none.
+func builderProxy(space, project string) (map[string]string, error) {
+	data, err := os.ReadFile(filepath.Join(door.BuildxConfigOf(space), "instances", door.BuilderOf(project)))
+	if err != nil {
+		return nil, err
+	}
+	var record struct {
+		Nodes []struct{ DriverOpts map[string]string }
+	}
+	_ = json.Unmarshal(data, &record)
+	opts := map[string]string{}
+	for _, n := range record.Nodes {
+		for k, v := range n.DriverOpts {
+			if strings.HasPrefix(k, buildkitOptPrefix) {
+				opts[k] = v
+			}
+		}
+	}
+	return opts, nil
 }
 
 // builderContainer is project's builder's container's restart policy, and whether it has one

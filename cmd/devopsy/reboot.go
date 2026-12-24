@@ -292,7 +292,7 @@ func runRebootStep(args []string) int {
 	}
 	if !look {
 		// Readied before any lock: a build holds none.
-		if err := ensureUtilImageSaying(context.Background(), "building "+remote.UtilImage+", which the reboot runs as root through", "docker"); err != nil {
+		if err := ensureUtilImageSaying(context.Background(), "building "+remote.UtilImage+", which the reboot runs as root through", "docker", os.Environ()); err != nil {
 			line(activity.ResultFailed, "image")
 			report.SayErr(report.ErrorLevel, fmt.Errorf("%w: nothing rebooted", err), asRoot)
 			return 1

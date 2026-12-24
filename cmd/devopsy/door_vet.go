@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -138,7 +137,7 @@ func (s *doorSide) runVet(v remote.DoorVet, checked []byte, rerun bool) vetRun {
 	out := capBuffer{max: vetMaxOut}
 	c := exec.Command(v.Command)
 	c.Stdin, c.Stdout, c.Stderr = bytes.NewReader(checked), &out, &said
-	c.Env = append(slices.Clone(s.env), "DEVOPSY_DOOR_PROJECT="+s.policy.Project, "DEVOPSY_DOOR_JOINABLE="+strings.Join(s.policy.Joinable, ","), "DEVOPSY_DOOR_USERS="+s.liveUsers)
+	c.Env = append(s.networkEnv(), "DEVOPSY_DOOR_PROJECT="+s.policy.Project, "DEVOPSY_DOOR_JOINABLE="+strings.Join(s.policy.Joinable, ","), "DEVOPSY_DOOR_USERS="+s.liveUsers)
 	if s.projectID != "" {
 		c.Env = append(c.Env, "DEVOPSY_DOOR_PROJECT_ID="+s.projectID)
 	}

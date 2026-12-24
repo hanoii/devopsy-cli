@@ -97,6 +97,9 @@ func (s *doorSide) request(config string, argv []string) int {
 		return a.Exit
 	}
 	env := s.env
+	if a.Docker[0] == "build" {
+		env = s.networkEnv()
+	}
 	stdin := io.Reader(os.Stdin)
 	if a.Stdin != "" {
 		stdin = strings.NewReader(a.Stdin)

@@ -48,7 +48,9 @@ type doorSide struct {
 	imagesRoot string
 	real       string
 	env        []string
-	vets       []remote.DoorVet
+	// proxy is the server's proxy (serverProxy), nil for none.
+	proxy dockerProxy
+	vets  []remote.DoorVet
 	// projectID is the caller's project id, "" while it has none, and liveUsers the live users'
 	// list (door.LiveUsersOf), both as the request's start left them (doorUsers.idAtStart); gens
 	// the generations of the door's projects' starts, which a start takes before its vets.

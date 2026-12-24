@@ -683,7 +683,7 @@ func TestDoorSpaceIsClosedToOthers(t *testing.T) {
 	if _, err := side.emptyConfig(); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeAuths(door.LoginsDirOf(space, "shop"), nil); err != nil {
+	if err := writeAuths(door.LoginsDirOf(space, "shop"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	through := regexp.MustCompile(`^(mnt|clones|work)$`)
